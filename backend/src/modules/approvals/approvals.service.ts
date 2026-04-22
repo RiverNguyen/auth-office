@@ -1,0 +1,1533 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+import { existsSync, statSync } from 'fs';
+import { join } from 'path';
+
+import { PrismaService } from '../../prisma/prisma.service';
+import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
+import { getActivePublishStep } from '../workflows/workflow-publish-step.util';
+import { PublishingService } from '../publishing/publishing.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { ApproveDocumentDto } from './dto/approve-document.dto';
+import { DelegateDocumentDto } from './dto/delegate-document.dto';
+import { RejectDocumentDto } from './dto/reject-document.dto';
+import { SendBackDocumentDto } from './dto/send-back-document.dto';
+
+export const STATUS_MAP: Record<string, string> = {
+  submit: 'submitted',
+  review: 'reviewing',
+  approve: 'reviewing',
+  initial_sign: 'initial_signing',
+  sign: 'signing',
+  publish: 'publishing',
+};
+export const FINAL_STATUS_MAP: Record<string, string> = {
+  submit: 'submitted',
+  review: 'approved',
+  approve: 'approved',
+  initial_sign: 'approved',
+  sign: 'signed',
+  publish: 'published',
+};
+export const NOTIF_TYPE_MAP: Record<string, string> = {
+  submit: 'info',
+  review: 'approval',
+  approve: 'approval',
+  initial_sign: 'approval',
+  sign: 'signature',
+  publish: 'publish',
+};
+const STEP_INCLUDE = {
+  orderBy: { stepOrder: 'asc' } as const,
+  include: { Assignees: { orderBy: { signOrder: 'asc' } as const } },
+};
+
+@Injectable()
+export class ApprovalsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly workflowStepMail: WorkflowStepMailService,
+    private readonly publishingService: PublishingService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
+
+  async findPending(approverId: number) {
+    const approvals = await this.prisma.docApproval.findMany({
+      where: {
+        approverId,
+        status: 'waiting',
+        Document: {
+          status: { not: 'overdue' },
+        },
+      },
+      include: {
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            urgency: true,
+            status: true,
+            currentStep: true,
+            createdAt: true,
+            Creator: { select: { id: true, fullName: true } },
+            DocumentType: { select: { id: true, name: true, code: true } },
+            DocAttachments: {
+              where: { fileType: 'pdf', deletedAt: null },
+              select: { id: true },
+            },
+            DocSignatures: {
+              where: { signerId: approverId, isConfirmed: true },
+              select: { attachmentId: true },
+            },
+          },
+        },
+        WorkflowStep: {
+          select: {
+            stepName: true,
+            stepOrder: true,
+            actionType: true,
+            sendBackToStep: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    return (approvals as any[])
+      .filter(
+        (a) =>
+          a.WorkflowStep.stepOrder === a.Document.currentStep &&
+          a.WorkflowStep.actionType !== 'sign',
+      )
+      .map((a) => {
+        const doc = a.Document;
+        const totalPdfCount = doc.DocAttachments?.length || 0;
+        const signedCount = new Set(
+          (doc.DocSignatures || []).map((s: any) => s.attachmentId),
+        ).size;
+
+        return {
+          ...a,
+          Document: {
+            ...doc,
+            totalPdfCount,
+            signedCount,
+            allSigned: totalPdfCount > 0 && signedCount === totalPdfCount,
+          },
+        };
+      });
+  }
+
+  /**
+   * Một số luồng (đặc biệt khi chuyển status sang `publishing`)
+   * có thể thiếu `docApproval waiting` cho bước `publish`.
+   * Endpoint này giúp tạo lại cho đúng approver hiện tại để UI bật nút Ban hành/Từ chối.
+   */
+  async ensurePublishPending(documentId: number, approverId: number) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: {
+          include: { WorkflowSteps: { orderBy: { stepOrder: 'asc' } } },
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException('Document not found');
+
+    if (doc.status !== 'publishing') {
+      return { ensured: false, reason: 'Document is not publishing' };
+    }
+
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const publishStep = steps.find(
+      (s) => s.stepOrder === doc.currentStep && s.actionType === 'publish',
+    );
+    if (!publishStep) {
+      return { ensured: false, reason: 'No publish step at currentStep' };
+    }
+
+    // Expected assignee for publish step (trùng logic backend resolve)
+    const expectedAssigneeId = await this.resolveAssignee(
+      {
+        id: publishStep.id,
+        assigneeType: publishStep.assigneeType,
+        assigneeId: publishStep.assigneeId,
+        actionType: 'publish',
+      },
+      doc.branchId,
+      doc.createdBy,
+      doc.receiverDepartmentId,
+      doc.specificAssignees,
+    );
+
+    if (!expectedAssigneeId || expectedAssigneeId !== approverId) {
+      return {
+        ensured: false,
+        reason: 'Approver does not match publish assignee',
+        expectedAssigneeId,
+      };
+    }
+
+    const exists = await this.prisma.docApproval.findFirst({
+      where: {
+        documentId,
+        stepId: publishStep.id,
+        approverId,
+        status: 'waiting',
+      },
+    });
+    if (exists) return { ensured: true, created: false };
+
+    const deadline = publishStep.deadlineHours
+      ? new Date(Date.now() + publishStep.deadlineHours * 60 * 60 * 1000)
+      : null;
+
+    const [inAppEnabled, smsEnabled] = await Promise.all([
+      this.notificationsService.isStepArrivalInAppEnabled(
+        approverId,
+        doc.branchId,
+      ),
+      this.notificationsService.isStepArrivalSmsEnabled(approverId, doc.branchId),
+    ]);
+
+    const txOps: any[] = [
+      this.prisma.docApproval.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          stepId: publishStep.id,
+          approverId,
+          action: 'pending',
+          status: 'waiting',
+          deadline,
+        },
+      }),
+    ];
+
+    if (inAppEnabled) {
+      txOps.push(
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: approverId,
+            title: `Văn bản cần ${publishStep.stepName}`,
+            message: `Văn bản "${doc.title}" đang chờ bạn ${'ban hành'}`,
+            type: NOTIF_TYPE_MAP[publishStep.actionType] ?? 'info',
+            referenceType: 'document',
+            referenceId: documentId,
+          },
+        }),
+      );
+    }
+
+    await this.prisma.$transaction(txOps);
+    if (inAppEnabled) {
+      void this.notificationsService.dispatchPushForUsers([approverId]);
+    }
+    if (smsEnabled) {
+      void this.notificationsService.dispatchSmsForUsers(
+        [approverId],
+        `Văn bản cần ${publishStep.stepName}`,
+        `Văn bản "${doc.title}" đang chờ bạn ban hành`,
+      );
+    }
+
+    return { ensured: true, created: true };
+  }
+
+  async approve(
+    documentId: number,
+    approverId: number,
+    dto: ApproveDocumentDto,
+  ) {
+    const approval = await this.findApproval(documentId, approverId);
+
+    // Prevent concurrent approve processing by atomic lock
+    const { count } = await this.prisma.docApproval.updateMany({
+      where: {
+        id: approval.id,
+        status: 'waiting',
+      },
+      data: { status: 'processing' },
+    });
+
+    if (count === 0) {
+      if (approval.status === 'processing') {
+        return { message: 'Yêu cầu đang được xử lý, vui lòng đợi.' };
+      }
+      throw new BadRequestException(
+        'Bản ghi không ở trạng thái chờ duyệt hoặc đã bị xử lý.',
+      );
+    }
+
+    try {
+      const doc = await this.prisma.document.findUnique({
+        where: { id: documentId },
+        include: {
+          Workflow: { include: { WorkflowSteps: STEP_INCLUDE } },
+          DocApprovals: {
+            select: {
+              approverId: true,
+              action: true,
+              status: true,
+            },
+          },
+        },
+      });
+      if (!doc) throw new NotFoundException('Document not found');
+
+      const steps = doc.Workflow?.WorkflowSteps ?? [];
+      const currentStep = steps.find((s) => s.id === approval.stepId);
+
+      const subAssignees = currentStep?.Assignees ?? [];
+
+      // Ký hộ: người được ủy quyền (B) vừa ký xong -> Chốt luôn và chuyển bước tiếp theo (không cần qua bước xác nhận lại)
+      const initialTxOps: any[] = [];
+      if (approval.delegatedFromApprovalId) {
+        initialTxOps.push(
+          this.prisma.docApproval.update({
+            where: { id: approval.id },
+            data: {
+              action: 'approved',
+              comment: dto.comment,
+              status: 'done',
+              actedAt: new Date(),
+            },
+          }),
+        );
+      }
+
+      // Sequential signing inside a step:
+      // - Nếu có danh sách ký tuần tự (Assignees) + người thực hiện chính (assigneeType/assigneeId)
+      //   thì thứ tự ký = tất cả subAssignees theo signOrder, sau đó tới người thực hiện chính.
+      const hasMainAssignee =
+        !!currentStep?.assigneeType &&
+        currentStep.assigneeId !== null &&
+        currentStep.assigneeId !== undefined;
+      const totalSigners = subAssignees.length + (hasMainAssignee ? 1 : 0);
+
+      // Số lần đã ký xong trong bước này
+      const approvedCountBefore = await this.prisma.docApproval.count({
+        where: {
+          documentId,
+          stepId: currentStep!.id,
+          action: 'approved',
+          status: 'done',
+        },
+      });
+      const totalAfterApprove = approvedCountBefore + 1;
+      const hasMoreSigners =
+        totalSigners > 0 && totalAfterApprove < totalSigners;
+
+      if (hasMoreSigners) {
+        // Sub-signer flow: không chuyển bước, chỉ chuyển sang người ký tiếp theo trong cùng bước
+        const isNextSubSigner = totalAfterApprove < subAssignees.length;
+
+        let nextTarget: any = null;
+        let deadlineHours: number | null | undefined = null;
+
+        if (isNextSubSigner) {
+          const nextSub = subAssignees.find(
+            (sa) => sa.signOrder === totalAfterApprove + 1,
+          );
+          if (!nextSub)
+            throw new BadRequestException('Không tìm thấy người ký tiếp theo');
+          nextTarget = {
+            // specificAssignees được lưu theo WorkflowStep.id, không theo WorkflowStepAssignee.id
+            id: currentStep!.id,
+            assigneeType: nextSub.assigneeType,
+            assigneeId: nextSub.assigneeId,
+          };
+          deadlineHours = nextSub.deadlineHours;
+        } else if (hasMainAssignee && currentStep) {
+          // Sau khi tất cả subAssignee đã ký xong, chuyển tới người thực hiện chính của bước
+          nextTarget = {
+            // Include `id` so resolveAssignee can apply specificAssignees override for step.id
+            id: currentStep.id,
+            assigneeType: currentStep.assigneeType,
+            assigneeId: currentStep.assigneeId,
+          };
+          deadlineHours = currentStep.deadlineHours;
+        }
+
+        const nextAssigneeId = nextTarget
+          ? await this.resolveAssignee(
+              nextTarget,
+              doc.branchId,
+              doc.createdBy,
+              doc.receiverDepartmentId,
+              // Apply override mapping for tgd/ptgd/block_head selections stored from UI
+              doc.specificAssignees,
+            )
+          : null;
+        const deadline = deadlineHours
+          ? new Date(Date.now() + deadlineHours * 60 * 60 * 1000)
+          : null;
+
+        const txOps: any[] = [
+          this.prisma.docApproval.update({
+            where: { id: approval.id },
+            data: {
+              action: 'approved',
+              comment: dto.comment,
+              status: 'done',
+              actedAt: new Date(),
+            },
+          }),
+          this.prisma.docHistory.create({
+            data: {
+              branchId: doc.branchId,
+              documentId,
+              userId: approverId,
+              action: currentStep?.actionType ?? 'approve',
+              description: `Hoàn thành ký (${totalAfterApprove}/${totalSigners}) tại bước "${currentStep?.stepName}", chuyển tới người ký tiếp theo`,
+            },
+          }),
+        ];
+
+        if (nextAssigneeId) {
+          const [inAppEnabled, smsEnabled] = await Promise.all([
+            this.notificationsService.isStepArrivalInAppEnabled(
+              nextAssigneeId,
+              doc.branchId,
+            ),
+            this.notificationsService.isStepArrivalSmsEnabled(
+              nextAssigneeId,
+              doc.branchId,
+            ),
+          ]);
+
+          txOps.push(
+            this.prisma.docApproval.create({
+              data: {
+                branchId: doc.branchId,
+                documentId,
+                stepId: currentStep!.id,
+                approverId: nextAssigneeId,
+                action: 'pending',
+                status: 'waiting',
+                deadline,
+              },
+            }),
+          );
+
+          if (inAppEnabled) {
+            txOps.push(
+              this.prisma.notification.create({
+                data: {
+                  branchId: doc.branchId,
+                  userId: nextAssigneeId,
+                  title: `Văn bản cần ${currentStep!.stepName} (${totalAfterApprove + 1}/${subAssignees.length})`,
+                  message: `Văn bản "${doc.title}" đang chờ bạn ${currentStep!.stepName.toLowerCase()}`,
+                  type: NOTIF_TYPE_MAP[currentStep!.actionType] ?? 'info',
+                  referenceType: 'document',
+                  referenceId: documentId,
+                },
+              }),
+            );
+          }
+
+          await this.prisma.$transaction(txOps);
+          if (inAppEnabled) {
+            void this.notificationsService.dispatchPushForUsers([nextAssigneeId]);
+          }
+          if (smsEnabled) {
+            void this.notificationsService.dispatchSmsForUsers(
+              [nextAssigneeId],
+              `Văn bản cần ${currentStep!.stepName}`,
+              `Văn bản "${doc.title}" đang chờ bạn xử lý`,
+            );
+          }
+          return {
+            message: `Phê duyệt thành công (${totalAfterApprove}/${subAssignees.length})`,
+          };
+        }
+
+        await this.prisma.$transaction(txOps);
+        return {
+          message: `Phê duyệt thành công (${totalAfterApprove}/${subAssignees.length})`,
+        };
+      }
+
+      // Normal flow: advance to next step
+      const nextStep = currentStep
+        ? steps.find((s) => s.stepOrder > currentStep.stepOrder)
+        : null;
+
+      const nextStatus = nextStep
+        ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+        : (FINAL_STATUS_MAP[currentStep?.actionType ?? ''] ?? 'approved');
+      const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
+      const isCompleted = !nextStep;
+
+      const txOps: any[] = [
+        ...initialTxOps,
+        ...(initialTxOps.length === 0
+          ? [
+              this.prisma.docApproval.update({
+                where: { id: approval.id },
+                data: {
+                  action: 'approved',
+                  comment: dto.comment,
+                  status: 'done',
+                  actedAt: new Date(),
+                },
+              }),
+            ]
+          : []),
+        this.prisma.document.update({
+          where: { id: documentId },
+          data: {
+            status: nextStatus,
+            currentStep: nextStepOrder,
+            ...(isCompleted ? { completedAt: new Date() } : {}),
+          },
+        }),
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId,
+            userId: approverId,
+            action: currentStep?.actionType ?? 'approve',
+            description: (() => {
+              const baseDesc = isCompleted
+                ? `Hoàn thành bước "${currentStep?.stepName ?? ''}", văn bản đã hoàn tất luồng xử lý`
+                : `Phê duyệt văn bản, chuyển sang bước "${nextStep?.stepName ?? ''}"`;
+              return approval.delegatedFromApprovalId
+                ? `${baseDesc} (Ký hộ)`
+                : baseDesc;
+            })(),
+          },
+        }),
+      ];
+
+      if (nextStep) {
+        // Validate: consecutive approve→sign steps must not have the same person
+        if (
+          currentStep &&
+          ['approve', 'review'].includes(currentStep.actionType) &&
+          nextStep.actionType === 'sign'
+        ) {
+          const nextAssigneeId = await this.resolveAssignee(
+            nextStep,
+            doc.branchId,
+            doc.createdBy,
+            doc.receiverDepartmentId,
+            doc.specificAssignees,
+          );
+          // Validation 2: Prevent the same person from signing multiple times in the same workflow
+          const alreadySigned = (doc as any).DocApprovals?.some(
+            (a) =>
+              a.approverId === nextAssigneeId &&
+              a.status === 'done' &&
+              ['approved', 'signed'].includes(a.action),
+          );
+
+          if (
+            alreadySigned ||
+            (nextAssigneeId && nextAssigneeId === approverId)
+          ) {
+            // Revert the lock before throwing
+            await this.prisma.docApproval.update({
+              where: { id: approval.id },
+              data: { status: 'waiting' },
+            });
+            throw new BadRequestException(
+              `Người xử lý của bước tiếp theo ("${nextStep.stepName}") đã thực hiện phê duyệt/ký văn bản này ở bước trước đó. Vui lòng cấu hình lại luồng hoặc chọn người khác xử lý để đảm bảo tính khách quan.`,
+            );
+          }
+        }
+        await this.createApprovalForStep(txOps, nextStep, doc);
+      }
+
+      if (isCompleted) {
+        // Thông báo cho người tạo khi hoàn tất các bước trước ban hành
+        txOps.push(
+          this.prisma.notification.create({
+            data: {
+              branchId: doc.branchId,
+              userId: doc.createdBy,
+              title: 'Văn bản đã hoàn tất phê duyệt',
+              message: `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`,
+              type: 'success',
+              referenceType: 'document',
+              referenceId: documentId,
+            },
+          }),
+        );
+
+        // Nếu bước hoàn tất CHÍNH LÀ bước ban hành, gửi thông báo diện rộng
+        if (currentStep?.actionType === 'publish') {
+          const { userIds, scope, targetDeptIds } =
+            await this.publishingService.resolveAllPublishRecipients(
+              documentId,
+              doc.branchId,
+              approverId,
+            );
+          userIds.forEach((userId) => {
+            txOps.push(
+              this.prisma.notification.create({
+                data: {
+                  branchId: doc.branchId,
+                  userId,
+                  title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
+                  message: `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
+                  type: 'publish',
+                  referenceType: 'document',
+                  referenceId: documentId,
+                },
+              }),
+            );
+          });
+          // Sẽ lưu scope và list vào DocPublish ở đoạn sau
+          (doc as any)._tempPublishScope = scope;
+          (doc as any)._tempPublishDeptIds = targetDeptIds;
+        }
+      } else {
+        // Nếu còn bước tiếp theo: thông báo cho người tạo biết văn bản đã được duyệt ở bước hiện tại
+        txOps.push(
+          this.prisma.notification.create({
+            data: {
+              branchId: doc.branchId,
+              userId: doc.createdBy,
+              title: 'Văn bản đã được duyệt',
+              message: `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`,
+              type: 'approval',
+              referenceType: 'document',
+              referenceId: documentId,
+            },
+          }),
+        );
+      }
+
+      await this.prisma.$transaction(txOps);
+      const pushUsers = await this.collectPushUsers(documentId, [doc.createdBy]);
+      void this.notificationsService.dispatchPushForUsers(pushUsers);
+      
+      // Notify creator via SMS if doc is completed or approved
+      const creatorTitle = isCompleted ? 'Văn bản đã hoàn tất phê duyệt' : 'Văn bản đã được duyệt';
+      const creatorMsg = isCompleted 
+        ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.` 
+        : `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`;
+      void this.notificationsService.dispatchSmsForUsers([doc.createdBy], creatorTitle, creatorMsg);
+      
+      // Notify next approvers via SMS if exists
+      if (nextStep) {
+        const nextApproverId = await this.resolveAssignee(nextStep, doc.branchId, doc.createdBy, doc.receiverDepartmentId, doc.specificAssignees);
+        if (nextApproverId) {
+          const smsEnabled = await this.notificationsService.isStepArrivalSmsEnabled(
+            nextApproverId,
+            doc.branchId,
+          );
+          if (smsEnabled) {
+            void this.notificationsService.dispatchSmsForUsers([nextApproverId], `Văn bản cần ${nextStep.stepName}`, `Văn bản "${doc.title}" đang chờ bạn xử lý`);
+          }
+        }
+      }
+
+      if (
+        isCompleted &&
+        currentStep &&
+        ['approve', 'review'].includes(currentStep.actionType)
+      ) {
+        void this.workflowStepMail.sendForWorkflowStep({
+          documentId,
+          documentNumber: doc.documentNumber,
+          title: doc.title,
+          branchId: doc.branchId,
+          stepConditions: currentStep.conditions,
+          subject: `Cập nhật luồng phê duyệt: ${doc.documentNumber}`,
+          template: 'default',
+        });
+      }
+
+      /** Ban hành từ màn chi tiết (approve bước publish) — trước đây không gọi PublishingService nên không gửi email. */
+      let publishEmail:
+        | {
+            attempted: boolean;
+            sent: boolean;
+            recipients?: string[];
+            hint?: string;
+          }
+        | undefined;
+
+      if (
+        isCompleted &&
+        currentStep?.actionType === 'publish' &&
+        doc.branchId != null
+      ) {
+        const activePublish = getActivePublishStep(steps);
+        if (!activePublish) {
+          publishEmail = {
+            attempted: false,
+            sent: false,
+            hint: 'Không tìm thấy bước Ban hành đang hiệu lực (stepOrder > 0) trên quy trình — kiểm tra cấu hình luồng.',
+          };
+        } else {
+          const sent = await this.workflowStepMail.sendForWorkflowStep({
+            documentId,
+            documentNumber: doc.documentNumber,
+            title: doc.title,
+            branchId: doc.branchId,
+            stepConditions: activePublish.conditions,
+            subject: `Văn bản đã ban hành: ${doc.documentNumber}`,
+            template: 'publish',
+          });
+
+          publishEmail = {
+            attempted: true,
+            sent: sent.length > 0,
+            recipients: sent.length ? sent : undefined,
+            hint:
+              sent.length === 0
+                ? 'Không gửi được email (chưa cấu hình người nhận, SMTP chưa cấu hình, hoặc lỗi gửi). Xem log backend.'
+                : undefined,
+          };
+
+          await this.prisma.docPublish.upsert({
+            where: { documentId },
+            create: {
+              branchId: doc.branchId,
+              documentId,
+              publishedBy: approverId,
+              publishDate: new Date(),
+              publishNumber: doc.documentNumber,
+              distributionScope: (doc as any)._tempPublishScope ?? 'department',
+              distributionList: (doc as any)._tempPublishDeptIds ?? [],
+              emailSent: sent.length > 0,
+              emailRecipients: sent.length ? (sent as any) : undefined,
+              emailSentAt: sent.length ? new Date() : null,
+            },
+            update: {
+              publishedBy: approverId,
+              distributionScope: (doc as any)._tempPublishScope ?? 'department',
+              distributionList: (doc as any)._tempPublishDeptIds ?? [],
+              emailSent: sent.length > 0,
+              emailRecipients: sent.length ? (sent as any) : undefined,
+              emailSentAt: sent.length ? new Date() : null,
+            },
+          });
+        }
+      }
+
+      return {
+        message: 'Phê duyệt văn bản thành công',
+        ...(publishEmail ? { email: publishEmail } : {}),
+      };
+    } catch (error) {
+      // Revert the lock if an error occurs
+      await this.prisma.docApproval.update({
+        where: { id: approval.id },
+        data: { status: 'waiting' },
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Send-back: gửi lại văn bản về bước trước đó (theo cấu hình sendBackToStep).
+   */
+  async sendBack(
+    documentId: number,
+    senderId: number,
+    dto: SendBackDocumentDto,
+  ) {
+    const approval = await this.findApproval(documentId, senderId);
+
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: { include: { WorkflowSteps: STEP_INCLUDE } },
+      },
+    });
+    if (!doc) throw new NotFoundException('Document not found');
+
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const currentStep = steps.find((s) => s.id === approval.stepId);
+
+    if (!currentStep?.sendBackToStep) {
+      throw new BadRequestException('Bước này không được cấu hình gửi lại');
+    }
+
+    const targetStep = steps.find(
+      (s) => s.stepOrder === currentStep.sendBackToStep,
+    );
+    if (!targetStep) {
+      throw new BadRequestException(
+        `Bước gửi lại (stepOrder=${currentStep.sendBackToStep}) không tồn tại`,
+      );
+    }
+
+    const sender = await this.prisma.user.findUnique({
+      where: { id: senderId },
+      select: { fullName: true },
+    });
+
+    const targetStatus = STATUS_MAP[targetStep.actionType] ?? 'reviewing';
+
+    // When sending back, we must create waiting approval for the actor who
+    // previously handled `targetStep` (latest done approval).
+    // This ensures FE unlock/notifications go to the correct user.
+    const latestTargetDone = await this.prisma.docApproval.findFirst({
+      where: { documentId, stepId: targetStep.id, status: 'done' },
+      orderBy: { actedAt: 'desc' },
+      select: { approverId: true, deadline: true },
+    });
+
+    const returnApproverId = latestTargetDone?.approverId ?? doc.createdBy;
+
+    const allSteps = doc.Workflow?.WorkflowSteps ?? [];
+    const targetStepOrder = targetStep.stepOrder;
+
+    const txOps: any[] = [];
+    const forcedDeadline = latestTargetDone?.deadline ?? null;
+
+    // === V2 §4.4: Handle signatures for partial/full rejection ===
+    if (dto.attachmentId) {
+      // Partial reject: only reset the rejected attachment's signatures for the target signer
+      txOps.push(
+        this.prisma.docSignature.updateMany({
+          where: {
+            documentId,
+            attachmentId: dto.attachmentId,
+            signerId: returnApproverId,
+          },
+          data: { isConfirmed: false, isDraft: true },
+        }),
+      );
+    } else {
+      // Full reject: reset ALL signatures by the target signer across all attachments
+      txOps.push(
+        this.prisma.docSignature.updateMany({
+          where: { documentId, signerId: returnApproverId },
+          data: { isConfirmed: false, isDraft: true },
+        }),
+      );
+    }
+
+    // === Revert PDF files to pre-stamp version for rejected attachments ===
+    const attachmentsToRevert = await this.prisma.docAttachment.findMany({
+      where: {
+        documentId,
+        deletedAt: null,
+        ...(dto.attachmentId ? { id: dto.attachmentId } : {}),
+      },
+    });
+
+    for (const attachment of attachmentsToRevert) {
+      const signedRegex = /^(.*)_signed_(\d+)\.pdf$/i;
+      const match = attachment.fileName.match(signedRegex);
+      if (!match) continue; // original file, no revert needed
+
+      const baseName = match[1];
+      const currentVer = parseInt(match[2], 10);
+      const prevVer = currentVer - 1;
+
+      const pad2 = (n: number) => n.toString().padStart(2, '0');
+      const prevFileName =
+        prevVer === 0
+          ? `${baseName}.pdf`
+          : `${baseName}_signed_${pad2(prevVer)}.pdf`;
+
+      // Try multiple candidate paths for the previous version
+      const uploadRoot = join(process.cwd(), 'uploads');
+      const candidatePaths = [
+        {
+          filePath: `/uploads/signed/${prevFileName}`,
+          absPath: join(uploadRoot, 'signed', prevFileName),
+        },
+        {
+          filePath: `/uploads/documents/${prevFileName}`,
+          absPath: join(uploadRoot, 'documents', prevFileName),
+        },
+        {
+          filePath: `/uploads/${prevFileName}`,
+          absPath: join(uploadRoot, prevFileName),
+        },
+      ];
+
+      // For version 0 (reverting to original), also scan uploads/documents/ for files matching baseName
+      if (prevVer === 0) {
+        try {
+          const { readdirSync } = require('fs');
+          const docsDir = join(uploadRoot, 'documents');
+          if (existsSync(docsDir)) {
+            const files = readdirSync(docsDir) as string[];
+            const matchingFile = files.find(
+              (f: string) => f === prevFileName || f.startsWith(baseName),
+            );
+            if (matchingFile) {
+              candidatePaths.unshift({
+                filePath: `/uploads/documents/${matchingFile}`,
+                absPath: join(docsDir, matchingFile),
+              });
+            }
+          }
+        } catch {
+          /* ignore scan errors */
+        }
+      }
+
+      // Find the first existing candidate
+      const found = candidatePaths.find(
+        (c) =>
+          existsSync(c.absPath) &&
+          attachment.fileName !== c.filePath.split('/').pop(),
+      );
+
+      if (found) {
+        const st = statSync(found.absPath);
+        txOps.push(
+          this.prisma.docAttachment.update({
+            where: { id: attachment.id },
+            data: {
+              uploadedBy: senderId,
+              fileName: found.filePath.split('/').pop()!,
+              filePath: found.filePath,
+              fileSize: BigInt(st.size),
+              fileHash: `reverted_v${prevVer}`,
+            },
+          }),
+        );
+      }
+    }
+
+    // Delete signatures from future steps (steps strictly after the target step)
+    // For partial reject: only delete future signatures on the rejected attachment
+    // For full reject: delete ALL future signatures
+    const futureStepIds = allSteps
+      .filter((s) => s.stepOrder > targetStepOrder)
+      .map((s) => s.id);
+
+    if (futureStepIds.length > 0) {
+      const futureApprovals = await this.prisma.docApproval.findMany({
+        where: { documentId, stepId: { in: futureStepIds } },
+        select: { approverId: true },
+      });
+      const futureSignerIds = [
+        ...new Set(futureApprovals.map((a) => a.approverId)),
+      ];
+
+      if (futureSignerIds.length > 0) {
+        txOps.push(
+          this.prisma.docSignature.deleteMany({
+            where: {
+              documentId,
+              signerId: { in: futureSignerIds },
+              ...(dto.attachmentId ? { attachmentId: dto.attachmentId } : {}),
+            },
+          }),
+        );
+      }
+    }
+
+    // 3. Document/Approval global updates
+    txOps.push(
+      this.prisma.docApproval.updateMany({
+        where: {
+          documentId,
+          stepId: targetStep.id,
+          action: 'approved',
+          status: 'done',
+        },
+        data: { action: 'reset' },
+      }),
+      this.prisma.docApproval.update({
+        where: { id: approval.id },
+        data: {
+          action: 'sent_back',
+          comment: dto.comment,
+          status: 'done',
+          actedAt: new Date(),
+        },
+      }),
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: {
+          status: 'rejected',
+          rejectionReason: dto.comment,
+          currentStep: targetStep.stepOrder,
+        },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId: senderId,
+          action: 'send_back',
+          description: `Văn bản bị từ chối: Gửi lại từ bước "${currentStep.stepName}" về bước "${targetStep.stepName}"${dto.comment ? ': ' + dto.comment : ''}`,
+        },
+      }),
+    );
+
+    await this.createApprovalForStep(
+      txOps,
+      targetStep,
+      doc,
+      returnApproverId,
+      forcedDeadline,
+      {
+        title: `[Từ chối] Văn bản #${doc.documentNumber}`,
+        message: `Văn bản "${doc.title}" đã bị từ chối trả lại. Lý do: ${dto.comment || 'Không có lý do cụ thể'}`,
+      },
+    );
+
+    await this.prisma.$transaction(txOps);
+    void this.notificationsService.dispatchPushForUsers([
+      returnApproverId,
+      doc.createdBy,
+    ]);
+    return { message: `Đã gửi lại văn bản về bước "${targetStep.stepName}"` };
+  }
+
+  /**
+   * Ký hộ: chuyển văn bản cho GĐ/TP khác ký thay. Chỉ áp dụng bước có action approve hoặc sign.
+   */
+  async delegate(documentId: number, userId: number, dto: DelegateDocumentDto) {
+    const approval = await this.findApproval(documentId, userId);
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: { include: { WorkflowSteps: STEP_INCLUDE } },
+        DocApprovals: true,
+      },
+    });
+    if (!doc) throw new NotFoundException('Document not found');
+
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const currentStep = steps.find((s) => s.id === approval.stepId);
+    if (!currentStep) throw new BadRequestException('Bước xử lý không tồn tại');
+    const isSignAction = ['approve', 'sign', 'initial_sign'].includes(
+      currentStep.actionType ?? '',
+    );
+
+    // Chỉ cho phép ký hộ đối với các bước Ký duyệt/Ký số/Ký nháy
+    if (!isSignAction) {
+      throw new BadRequestException(
+        'Loại hành động của bước này không hỗ trợ ký hộ (chỉ hỗ trợ Duyệt/Ký)',
+      );
+    }
+
+
+
+    if (dto.toUserId === userId)
+      throw new BadRequestException('Không thể chuyển ký hộ cho chính mình');
+
+    const toUser = await this.prisma.user.findUnique({
+      where: { id: dto.toUserId },
+      include: { Role: { select: { code: true } } },
+    });
+    if (!toUser)
+      throw new NotFoundException('Không tìm thấy người được chuyển');
+    if (toUser.branchId !== doc.branchId)
+      throw new BadRequestException('Chỉ được chuyển cho người cùng đơn vị');
+
+    const delegator = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { Role: { select: { code: true } } },
+    });
+
+    const allowedRoles = [
+      'ROLE_MANAGER',
+      'ROLE_DIRECTOR',
+      'ROLE_ADMIN',
+      'ROLE_SECRETARY',
+    ];
+    const isDelegatorAllowed = allowedRoles.includes(
+      delegator?.Role?.code ?? '',
+    );
+    const isToUserAllowed = allowedRoles.includes(toUser.Role?.code ?? '');
+
+    if (!isDelegatorAllowed || !isToUserAllowed) {
+      throw new BadRequestException(
+        'Chỉ được chuyển ký hộ giữa những người có vai trò Quản lý hoặc Giám đốc',
+      );
+    }
+
+    // Validation: Prevent delegating to someone who has already acted on the document
+    const alreadySigned = (doc as any).DocApprovals?.some(
+      (a) =>
+        a.approverId === dto.toUserId &&
+        ['approved', 'signed'].includes(a.status),
+    );
+    if (alreadySigned) {
+      throw new BadRequestException(
+        'Người được chọn đã thực hiện phê duyệt/ký văn bản này ở bước trước đó. Vui lòng chọn người khác.',
+      );
+    }
+
+    const deadline = approval.deadline;
+    const txOps: any[] = [
+      this.prisma.docApproval.update({
+        where: { id: approval.id },
+        data: {
+          action: 'delegated',
+          status: 'done',
+          actedAt: new Date(),
+          delegatedToUserId: dto.toUserId,
+        },
+      }),
+      this.prisma.docApproval.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          stepId: approval.stepId,
+          approverId: dto.toUserId,
+          action: 'pending',
+          status: 'waiting',
+          deadline,
+          delegatedFromApprovalId: approval.id,
+        },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId,
+          action: 'delegate',
+          description: `Chuyển cho ${toUser.fullName} ký hộ`,
+        },
+      }),
+      this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          userId: dto.toUserId,
+          title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
+          message: `Văn bản "${doc.title}" được chuyển cho bạn ký hộ`,
+          type: NOTIF_TYPE_MAP[currentStep.actionType] ?? 'approval',
+          referenceType: 'document',
+          referenceId: documentId,
+        },
+      }),
+    ];
+    await this.prisma.$transaction(txOps);
+    void this.notificationsService.dispatchPushForUsers([dto.toUserId]);
+    return { message: `Đã chuyển cho ${toUser.fullName} ký hộ` };
+  }
+
+  /**
+   * Create a DocApproval + notification for a step.
+   * If the step has sub-assignees, creates for the first one (signOrder=1).
+   */
+  public async createApprovalForStep(
+    txOps: any[],
+    step: any,
+    doc: any,
+    forcedApproverId?: number | null,
+    forcedDeadline?: Date | null,
+    notifOverride?: { title: string; message: string } | null,
+  ) {
+    const subAssignees = step.Assignees ?? [];
+    let assigneeId: number | null = forcedApproverId ?? null;
+    let deadlineHours: number | null = null;
+    let subLabel = '';
+    let deadline: Date | null = forcedDeadline ?? null;
+
+    if (assigneeId == null) {
+      if (subAssignees.length > 0) {
+        const firstSub = subAssignees[0];
+        assigneeId = await this.resolveAssignee(
+          {
+            id: step.id,
+            assigneeType: firstSub.assigneeType,
+            assigneeId: firstSub.assigneeId,
+          },
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees,
+        );
+        deadlineHours = firstSub.deadlineHours;
+        subLabel = ` (1/${subAssignees.length})`;
+      } else {
+        assigneeId = await this.resolveAssignee(
+          step,
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees,
+        );
+        deadlineHours = step.deadlineHours;
+      }
+
+      deadline =
+        deadline == null && deadlineHours
+          ? new Date(Date.now() + deadlineHours * 60 * 60 * 1000)
+          : deadline;
+    }
+
+    if (!assigneeId) {
+      throw new BadRequestException(
+        `Không tìm thấy người xử lý phù hợp cho bước "${step.stepName}". Vui lòng kiểm tra lại sơ đồ tổ chức hoặc cấu hình luồng.`,
+      );
+    }
+
+    const existingWaiting = await this.prisma.docApproval.findFirst({
+      where: {
+        branchId: doc.branchId,
+        documentId: doc.id,
+        stepId: step.id,
+        approverId: assigneeId,
+        status: 'waiting',
+      },
+      select: { id: true },
+    });
+    if (existingWaiting) {
+      return;
+    }
+
+    const stepAction = step.actionType as string;
+    const actionLabelMap: Record<string, string> = {
+      review: 'xét duyệt',
+      approve: 'ký duyệt',
+      sign: 'ký số',
+      publish: 'ban hành',
+      submit: 'trình ký',
+    };
+    const actionLabel =
+      actionLabelMap[stepAction] ?? step.stepName?.toLowerCase?.() ?? 'xử lý';
+    const urgencyRaw = String((doc as any)?.urgency ?? '').toLowerCase();
+    const urgencyIcon =
+      urgencyRaw.includes('hoa_toc') || urgencyRaw.includes('hỏa tốc')
+        ? '🔴'
+        : urgencyRaw.includes('khan')
+          ? '🟠'
+          : '🔵';
+    const needLeaderSign = ['sign', 'approve', 'review', 'initial_sign'].includes(
+      stepAction,
+    );
+    const notifTitle =
+      notifOverride?.title ??
+      (needLeaderSign
+        ? `${urgencyIcon} Thưa anh/chị, có văn bản cần ký${subLabel}`
+        : `${urgencyIcon} Văn bản cần ${step.stepName}${subLabel}`);
+    const notifMessage =
+      notifOverride?.message ??
+      (needLeaderSign
+        ? `Dạ thưa anh/chị, văn bản "${doc.title}" đang chờ anh/chị ký duyệt.`
+        : `Văn bản "${doc.title}" đang chờ bạn ${actionLabel}`);
+
+    const inAppEnabled = await this.notificationsService.isStepArrivalInAppEnabled(
+      assigneeId,
+      doc.branchId,
+    );
+
+    txOps.push(
+      this.prisma.docApproval.create({
+        data: {
+          branchId: doc.branchId,
+          documentId: doc.id,
+          stepId: step.id,
+          approverId: assigneeId,
+          action: 'pending',
+          status: 'waiting',
+          deadline,
+        },
+      }),
+    );
+
+    if (inAppEnabled) {
+      txOps.push(
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: assigneeId,
+            title: notifTitle,
+            message: notifMessage,
+            type: NOTIF_TYPE_MAP[step.actionType] ?? 'info',
+            referenceType: 'document',
+            referenceId: doc.id,
+          },
+        }),
+      );
+    }
+  }
+
+  private async resolveAssignee(
+    step: {
+      id?: number;
+      assigneeType: string;
+      assigneeId: number | null;
+      actionType?: string;
+    },
+    branchId: number,
+    creatorId?: number,
+    receiverDepartmentId?: number | null,
+    specificAssignees?: any,
+  ): Promise<number | null> {
+    // Check specific assignee override (stepId mapping)
+    if (
+      step.id &&
+      specificAssignees &&
+      typeof specificAssignees === 'object' &&
+      specificAssignees[step.id]
+    ) {
+      return Number(specificAssignees[step.id]);
+    }
+
+    if (
+      !step.assigneeId &&
+      !['block_head', 'tgd', 'ptgd', 'department_head'].includes(
+        step.assigneeType,
+      )
+    )
+      return null;
+
+    if (step.assigneeType === 'user') {
+      return step.assigneeId;
+    }
+    if (step.assigneeType === 'role') {
+      // Use receiverDepartmentId if provided, otherwise use creator's department
+      const targetDepartmentId =
+        receiverDepartmentId ??
+        (creatorId
+          ? (
+              await this.prisma.user.findUnique({
+                where: { id: creatorId },
+                select: { departmentId: true },
+              })
+            )?.departmentId
+          : null);
+
+      if (targetDepartmentId) {
+        const sameDeptUser = await this.prisma.user.findFirst({
+          where: {
+            roleId: step.assigneeId!,
+            branchId,
+            departmentId: targetDepartmentId,
+            status: 'active',
+          },
+          select: { id: true },
+        });
+        if (sameDeptUser) return sameDeptUser.id;
+      }
+
+      // Publishing step (Văn thư ban hành) thường được cấu hình theo vai trò,
+      // có thể không gắn rõ theo departmentId lúc resolve.
+      // Nếu không tìm thấy theo phòng ban thì fallback theo role "global" trong chi nhánh.
+      // (Chỉ áp dụng fallback khi step là publish để tránh thay đổi hành vi các bước khác.)
+      if (step?.actionType === 'publish') {
+        const anyBranchRoleUser = await this.prisma.user.findFirst({
+          where: { roleId: step.assigneeId!, branchId, status: 'active' },
+          select: { id: true },
+        });
+        if (anyBranchRoleUser) return anyBranchRoleUser.id;
+      }
+      // Some roles (e.g., director) should be resolved globally within a branch,
+      // not tied to receiverDepartmentId/creator.departmentId.
+      const role = await this.prisma.role.findUnique({
+        where: { id: step.assigneeId! },
+        select: { code: true },
+      });
+      const isGlobalRole = role?.code === 'ROLE_DIRECTOR';
+      if (isGlobalRole) {
+        const anyBranchRoleUser = await this.prisma.user.findFirst({
+          where: { roleId: step.assigneeId!, branchId, status: 'active' },
+          select: { id: true },
+        });
+        return anyBranchRoleUser?.id ?? null;
+      }
+
+      return null;
+    }
+
+    if (step.assigneeType === 'department_head') {
+      const creatorDeptId = creatorId
+        ? (
+            await this.prisma.user.findUnique({
+              where: { id: creatorId },
+              select: { departmentId: true },
+            })
+          )?.departmentId
+        : null;
+      // Ưu tiên "Trưởng phòng cụ thể" được cấu hình trên step (assigneeId = departmentId).
+      const deptId =
+        step.assigneeId ?? receiverDepartmentId ?? creatorDeptId ?? null;
+      if (!deptId) return null;
+      const dept = await this.prisma.department.findUnique({
+        where: { id: deptId },
+        select: { managerId: true, type: true },
+      });
+      // Ban lãnh đạo không áp dụng assignee kiểu "department_head".
+      if (dept?.type === 'board') return null;
+      return dept?.managerId ?? null;
+    }
+
+    if (step.assigneeType === 'block_head') {
+      const creatorDeptId = creatorId
+        ? (
+            await this.prisma.user.findUnique({
+              where: { id: creatorId },
+              select: { departmentId: true },
+            })
+          )?.departmentId
+        : null;
+
+      // If admin configured a specific block head department (step.assigneeId),
+      // prioritize it; otherwise fallback to receiver department, then creator's department.
+      const startDeptId =
+        receiverDepartmentId ?? step.assigneeId ?? creatorDeptId;
+
+      if (!startDeptId) return null;
+
+      let currentDeptId: number | null = startDeptId;
+      while (currentDeptId) {
+        const dept = await this.prisma.department.findUnique({
+          where: { id: currentDeptId },
+          select: { id: true, type: true, managerId: true, parentId: true },
+        });
+        if (!dept) break;
+        if (dept.type === 'block') return dept.managerId;
+        currentDeptId = dept.parentId;
+      }
+      return null;
+    }
+
+    if (step.assigneeType === 'tgd') {
+      const dept = await this.prisma.department.findFirst({
+        where: { branchId, code: 'DEPT_TGD' },
+        select: { managerId: true },
+      });
+      return dept?.managerId ?? null;
+    }
+
+    if (step.assigneeType === 'ptgd') {
+      const deptId = step.assigneeId;
+      if (deptId) {
+        const dept = await this.prisma.department.findUnique({
+          where: { id: deptId },
+          select: { managerId: true },
+        });
+        return dept?.managerId ?? null;
+      }
+      const dept = await this.prisma.department.findFirst({
+        where: { branchId, code: { startsWith: 'DEPT_PTGD' } },
+        select: { managerId: true },
+      });
+      return dept?.managerId ?? null;
+    }
+
+    return null;
+  }
+
+  async reject(documentId: number, approverId: number, dto: RejectDocumentDto) {
+    const approval = await this.findApproval(documentId, approverId);
+
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: {
+          include: { WorkflowSteps: { orderBy: { stepOrder: 'asc' } } },
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException('Document not found');
+
+    const approver = await this.prisma.user.findUnique({
+      where: { id: approverId },
+      select: { fullName: true },
+    });
+
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const currentStep = steps.find((s) => s.id === approval.stepId);
+
+    const previousStep = currentStep
+      ? steps
+          .filter((s) => s.stepOrder < currentStep.stepOrder)
+          .sort((a, b) => b.stepOrder - a.stepOrder)[0]
+      : null;
+
+    let sendBackToUserId = doc.createdBy;
+    if (previousStep) {
+      const prevApproval = await this.prisma.docApproval.findFirst({
+        where: { documentId, stepId: previousStep.id, status: 'done' },
+        orderBy: { actedAt: 'desc' },
+        select: { approverId: true },
+      });
+      if (prevApproval) sendBackToUserId = prevApproval.approverId;
+    }
+
+    const txOps: any[] = [
+      this.prisma.docApproval.update({
+        where: { id: approval.id },
+        data: {
+          action: 'rejected',
+          comment: dto.reason,
+          status: 'done',
+          actedAt: new Date(),
+        },
+      }),
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: { status: 'rejected', rejectionReason: dto.reason },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId: approverId,
+          action: 'reject',
+          description: `Từ chối văn bản tại bước "${currentStep?.stepName ?? ''}": ${dto.reason || 'Không có lý do'}`,
+        },
+      }),
+      this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          userId: sendBackToUserId,
+          title: `Văn bản bị từ chối: ${doc.documentNumber}`,
+          message: `Văn bản "${doc.title}" đã bị ${approver?.fullName ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+          type: 'rejection',
+          referenceType: 'document',
+          referenceId: documentId,
+        },
+      }),
+    ];
+
+    if (sendBackToUserId !== doc.createdBy) {
+      txOps.push(
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: doc.createdBy,
+            title: `Văn bản bị từ chối: ${doc.documentNumber}`,
+            message: `Văn bản "${doc.title}" đã bị từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+            type: 'rejection',
+            referenceType: 'document',
+            referenceId: documentId,
+          },
+        }),
+      );
+    }
+
+    await this.prisma.$transaction(txOps);
+    void this.notificationsService.dispatchPushForUsers([
+      sendBackToUserId,
+      doc.createdBy,
+    ]);
+    return { message: 'Từ chối văn bản thành công' };
+  }
+
+  private async collectPushUsers(
+    documentId: number,
+    extraUserIds: number[] = [],
+  ) {
+    const waiting = await this.prisma.docApproval.findMany({
+      where: { documentId, status: 'waiting' },
+      select: { approverId: true },
+    });
+    return [...new Set([...extraUserIds, ...waiting.map((w) => w.approverId)])];
+  }
+
+  private async findApproval(documentId: number, approverId: number) {
+    const approval = await this.prisma.docApproval.findFirst({
+      where: { documentId, approverId, status: 'waiting' },
+    });
+    if (!approval)
+      throw new NotFoundException('Không tìm thấy phiếu duyệt đang chờ xử lý');
+    return approval;
+  }
+}

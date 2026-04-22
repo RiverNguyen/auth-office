@@ -1,0 +1,326 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
+  Res,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { randomBytes } from 'crypto';
+import { UsersService } from './users.service';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { UserQueryDto } from './dto/user-query.dto';
+import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import { Roles } from '../../core/decorators/roles.decorator';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import type { JwtUser } from '../../core/decorators/current-user.decorator';
+import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+
+const SIGNATURE_UPLOAD_DIR = join(process.cwd(), 'uploads', 'signatures');
+
+async function normalizeSignatureToTransparentPng(
+  absInputPath: string,
+): Promise<{
+  buffer: Buffer;
+}> {
+  // Mục tiêu:
+  // - Chuyển ảnh jpg/webp/png -> png
+  // - Tách nền sáng (thường là trắng) -> nền trong suốt (giữ lại nét chữ ký)
+  //
+  // Dùng ngưỡng động theo độ sáng viền (sample cạnh ảnh).
+  // Trước đây ngưỡng cố định làm nền vẫn còn (alpha vẫn > 0).
+
+  const sharp = require('sharp');
+
+  const { data, info } = await sharp(absInputPath)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({
+      resolveWithObject: true,
+    });
+
+  const lum = (r: number, g: number, b: number) =>
+    0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+  // Sample độ sáng ở viền để ước lượng màu nền.
+  const w = info.width;
+  const h = info.height;
+  const step = Math.max(2, Math.floor(Math.min(w, h) / 80)); // giảm độ nặng CPU
+  const lums: number[] = [];
+
+  const pushSample = (x: number, y: number) => {
+    const i = (y * w + x) * 4;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+    if (a < 20) return;
+    const L = lum(r, g, b);
+    // Chỉ lấy pixel sáng (nền). Tránh lấy pixel tối của chữ ký.
+    if (L > 180) lums.push(L);
+  };
+
+  for (let x = 0; x < w; x += step) {
+    pushSample(x, 0);
+    pushSample(x, h - 1);
+  }
+  for (let y = 0; y < h; y += step) {
+    pushSample(0, y);
+    pushSample(w - 1, y);
+  }
+
+  lums.sort((a, b) => a - b);
+  const bgLum = lums.length ? lums[Math.floor(lums.length * 0.5)] : 245;
+
+  // Hard/Soft threshold để tạo gradient alpha ở rìa nét ký (giảm răng cưa).
+  const hard = Math.max(0, bgLum - 5);
+  const soft = Math.max(0, bgLum - 25);
+
+  // data là Buffer RGBA theo thứ tự [r,g,b,a, r,g,b,a, ...]
+  for (let p = 0; p < info.width * info.height; p++) {
+    const i = p * 4;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+
+    // Nếu input đã có alpha thấp -> coi là trong suốt
+    if (a < 20) {
+      data[i + 3] = 0;
+      continue;
+    }
+
+    const L = lum(r, g, b);
+
+    if (L >= hard) {
+      data[i + 3] = 0;
+      continue;
+    }
+    if (L <= soft) {
+      // Vùng chữ ký (tối hơn nhiều) -> giữ alpha gốc
+      data[i + 3] = a;
+      continue;
+    }
+
+    // Gradient chuyển tiếp: tại L=soft -> alpha=a, tại L=hard -> alpha=0
+    const t = (hard - L) / (hard - soft); // t in (0..1)
+    data[i + 3] = Math.round(t * a);
+  }
+
+  const out = await sharp(data, {
+    raw: { width: info.width, height: info.height, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+
+  return { buffer: out };
+}
+
+@ApiTags('Users')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('users')
+export class UsersController {
+  constructor(private usersService: UsersService) {}
+
+  // ─── Signature Image (Personal) ───
+
+  @Post('me/signature')
+  @ApiOperation({ summary: 'Tải ảnh chữ ký cá nhân (PNG trong suốt)' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req: any, _file: any, cb: any) => {
+          if (!existsSync(SIGNATURE_UPLOAD_DIR)) {
+            mkdirSync(SIGNATURE_UPLOAD_DIR, { recursive: true });
+          }
+          cb(null, SIGNATURE_UPLOAD_DIR);
+        },
+        filename: (_req: any, file: any, cb: any) => {
+          const unique = randomBytes(8).toString('hex');
+          const ext = extname(String(file.originalname)).toLowerCase();
+          cb(null, `sig_${unique}${ext}`);
+        },
+      }),
+      limits: { fileSize: 1024 * 1024 * 1024 }, // 1GB
+      fileFilter: (_req: any, file: any, cb: any) => {
+        const ext = extname(String(file.originalname)).toLowerCase();
+        const allowed = ['.png', '.jpg', '.jpeg', '.webp'];
+        if (!allowed.includes(ext)) {
+          return cb(
+            new BadRequestException(
+              'Chỉ chấp nhận file ảnh PNG/JPG/WebP (sẽ tự tách nền khi lưu)',
+            ),
+            false,
+          );
+        }
+        return cb(null, true);
+      },
+    }),
+  )
+  async uploadSignature(
+    @UploadedFile() file: any,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (!file) throw new BadRequestException('Vui lòng chọn file ảnh chữ ký');
+
+    const absInputPath = join(
+      process.cwd(),
+      'uploads',
+      'signatures',
+      file.filename,
+    );
+    if (!existsSync(absInputPath)) {
+      throw new BadRequestException(
+        'Không tìm thấy file ảnh chữ ký sau khi upload',
+      );
+    }
+
+    // Luôn lưu chữ ký ở dạng PNG trong suốt đã tách nền
+    const outFilename = file.filename.replace(/\.(png|jpe?g|webp)$/i, '.png');
+    const absOutPath = join(
+      process.cwd(),
+      'uploads',
+      'signatures',
+      outFilename,
+    );
+
+    let buffer: Buffer;
+    try {
+      ({ buffer } = await normalizeSignatureToTransparentPng(absInputPath));
+    } catch (e) {
+      throw new BadRequestException(
+        'Không thể xử lý ảnh chữ ký (tách nền thất bại). Vui lòng thử lại với ảnh rõ nét, nền trắng, định dạng JPG/PNG/WEBP.',
+      );
+    }
+    writeFileSync(absOutPath, buffer);
+
+    const filePath = `/uploads/signatures/${outFilename}`;
+    return this.usersService.uploadSignature(user.sub, filePath);
+  }
+
+  @Get('me/signature')
+  @ApiOperation({ summary: 'Lấy ảnh chữ ký cá nhân hiện tại' })
+  getMySignature(@CurrentUser() user: JwtUser) {
+    return this.usersService.getMySignature(user.sub);
+  }
+
+  // ─── Excel Operations ───
+
+  @Get('export')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Xuất danh sách người dùng ra file Excel' })
+  async exportExcel(@CurrentUser() user: JwtUser, @Res() res: any) {
+    const buffer = await this.usersService.exportToExcel(user);
+    res.set({
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename=Danh_sach_nguoi_dung_${Date.now()}.xlsx`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  @Post('import')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Nhập người dùng hàng loạt từ Excel' })
+  @UseInterceptors(FileInterceptor('file'))
+  async importExcel(@UploadedFile() file: any, @CurrentUser() user: JwtUser) {
+    if (!file) throw new BadRequestException('Vui lòng chọn file Excel');
+    return this.usersService.importFromExcel(file.buffer, user);
+  }
+
+  // ─── CRUD Endpoints ───
+
+  @Get()
+  @ApiOperation({ summary: 'Danh sách người dùng — phân trang, tìm kiếm' })
+  findAll(@Query() query: UserQueryDto, @CurrentUser() user: JwtUser) {
+    return this.usersService.findAll(query, user);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Chi tiết người dùng' })
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.findOne(id);
+  }
+
+  @Post()
+  @RequirePermissions('USER_CREATE')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Tạo người dùng mới' })
+  create(@Body() dto: CreateUserDto, @CurrentUser() user: JwtUser) {
+    return this.usersService.create(dto, user);
+  }
+
+  @Put(':id')
+  @RequirePermissions('USER_UPDATE')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Cập nhật thông tin người dùng' })
+  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateUserDto) {
+    return this.usersService.update(id, dto);
+  }
+
+  @Put(':id/lock')
+  @RequirePermissions('USER_UPDATE')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Khóa tài khoản' })
+  lock(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.toggleLock(id, true);
+  }
+
+  @Put(':id/unlock')
+  @RequirePermissions('USER_UPDATE')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Mở khóa tài khoản' })
+  unlock(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.toggleLock(id, false);
+  }
+
+  @Put(':id/reset-password')
+  @RequirePermissions('USER_UPDATE')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Admin đặt lại mật khẩu cho người dùng' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['newPassword'],
+      properties: { newPassword: { type: 'string', minLength: 6 } },
+    },
+  })
+  resetPassword(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('newPassword') newPassword: string,
+  ) {
+    return this.usersService.resetPassword(id, newPassword);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('USER_DELETE')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Xóa người dùng (soft delete)' })
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.remove(id);
+  }
+}

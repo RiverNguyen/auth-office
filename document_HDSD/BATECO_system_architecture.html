@@ -1,0 +1,3672 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hướng dẫn kiến trúc hệ thống E-Office (BATECO)</title>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800;900&display=swap');
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background: #d0d0d0;
+            font-family: 'Be Vietnam Pro', 'Segoe UI', Arial, sans-serif;
+            font-size: 14px;
+            color: #0d1e34;
+            line-height: 1.6;
+        }
+
+        .doc-page {
+            width: 210mm;
+            min-height: 297mm;
+            margin: 10mm auto;
+            background: #fff;
+            box-shadow: 0 2px 12px rgba(0, 0, 0, .25);
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        @media print {
+            body {
+                background: #fff;
+            }
+
+            .doc-page {
+                margin: 0;
+                box-shadow: none;
+                page-break-after: always;
+            }
+        }
+
+        /* ===== COVER PAGE ===== */
+        .doc-page.cover {
+            padding: 0;
+        }
+
+        .doc-page.cover .accent-bar {
+            height: 8px;
+            background: linear-gradient(90deg, #3d7de8, #0ab4d8);
+            flex-shrink: 0;
+        }
+
+        .doc-page.cover .header {
+            padding: 22px 52px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-shrink: 0;
+        }
+
+        .doc-page.cover .header-code {
+            font-size: 9.5px;
+            font-weight: 600;
+            letter-spacing: .8px;
+        }
+
+        .doc-page.cover .header-code span {
+            color: #0d1e34;
+        }
+
+        .doc-page.cover .header-right {
+            font-size: 9.5px;
+            text-align: right;
+            line-height: 1.7;
+        }
+
+        .doc-page.cover .divider {
+            margin: 0 52px;
+            height: 1px;
+            background: #eaeff8;
+            flex-shrink: 0;
+        }
+
+        .doc-page.cover .main {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding-bottom: 80px;
+            text-align: center;
+        }
+
+        .doc-page.cover .logo-wrap {
+            margin-bottom: 44px;
+        }
+
+        .doc-page.cover .logo-wrap img {
+            width: 280px;
+            display: block;
+        }
+
+        .doc-page.cover .sep {
+            width: 52px;
+            height: 3px;
+            background: linear-gradient(90deg, #3d7de8, #0ab4d8);
+            border-radius: 2px;
+            margin: 0 auto 32px;
+        }
+
+        .doc-page.cover .doc-label {
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 3.5px;
+            text-transform: uppercase;
+            margin-bottom: 20px;
+        }
+
+        .doc-page.cover .project-title {
+            font-size: 40px;
+            font-weight: 900;
+            line-height: 1;
+            letter-spacing: 1px;
+            white-space: nowrap;
+        }
+
+        .doc-page.cover .project-title .eo {
+            background: linear-gradient(135deg, #3d7de8, #0ab4d8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .doc-page.cover .project-title .sep-dot {
+            color: #c8d8ec;
+            margin: 0 6px;
+            font-weight: 300;
+        }
+
+        .doc-page.cover .project-title .bateco {
+            color: #0d1e34;
+            letter-spacing: 4px;
+        }
+
+        .doc-page.cover .subtitle {
+            margin-top: 16px;
+            font-size: 12px;
+            font-weight: 400;
+            letter-spacing: .3px;
+        }
+
+        .doc-page.cover .meta-info {
+            margin-top: 36px;
+            font-size: 10.5px;
+            line-height: 1.85;
+            color: #3a4a64;
+        }
+
+        .doc-page.cover .meta-info strong {
+            color: #0d1e34;
+            font-weight: 600;
+        }
+
+        .doc-page.cover .footer {
+            padding: 18px 52px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-top: 1px solid #eaeff8;
+            flex-shrink: 0;
+        }
+
+        .doc-page.cover .footer-l {
+            font-size: 9.5px;
+        }
+
+        .doc-page.cover .footer-r {
+            font-size: 9.5px;
+            text-align: right;
+        }
+
+        /* ===== CONTENT PAGES ===== */
+        .inner-brd-header {
+            padding: 22px 48px 22px 68px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-shrink: 0;
+        }
+
+        .inner-brd-header .inner-brd-code {
+            font-size: 9.5px;
+            font-weight: 600;
+            letter-spacing: .8px;
+        }
+
+        .inner-brd-header .inner-brd-right {
+            font-size: 9.5px;
+            text-align: right;
+            line-height: 1.7;
+        }
+
+        .inner-brd-divider {
+            margin: 0 48px 0 68px;
+            height: 1px;
+            background: #eaeff8;
+            flex-shrink: 0;
+        }
+
+        .inner-brd-footer {
+            padding: 18px 48px 18px 68px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-top: 1px solid #eaeff8;
+            flex-shrink: 0;
+        }
+
+        .inner-brd-footer-l {
+            font-size: 9.5px;
+        }
+
+        .inner-brd-footer-r {
+            font-size: 9.5px;
+            text-align: right;
+            line-height: 1.65;
+        }
+
+        .inner-brd-footer-r .ft-page {
+            display: block;
+            font-weight: 600;
+        }
+
+        .content-area {
+            flex: 1;
+            padding: 20px 48px 60px 68px;
+            font-size: 14px;
+            line-height: 1.6;
+            color: #1a2740;
+        }
+
+        /* ===== TYPOGRAPHY ===== */
+        h1 {
+            font-size: 24px;
+            font-weight: 900;
+            color: #0d1e34;
+            margin: 8px 0 14px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #3d7de8;
+        }
+
+        h2 {
+            font-size: 20px;
+            font-weight: 800;
+            color: #0d1e34;
+            margin: 18px 0 10px;
+            padding: 6px 10px;
+            background: linear-gradient(90deg, #eef4ff, transparent);
+            border-left: 4px solid #3d7de8;
+        }
+
+        h3 {
+            font-size: 16px;
+            font-weight: 700;
+            color: #1e3a5f;
+            margin: 14px 0 6px;
+        }
+
+        h4 {
+            font-size: 14px;
+            font-weight: 600;
+            color: #1e3a5f;
+            margin: 10px 0 4px;
+        }
+
+        p {
+            margin: 6px 0;
+        }
+
+        .section-unit {
+            page-break-inside: avoid;
+            margin-bottom: 20px;
+        }
+
+        /* ===== TABLES ===== */
+        .spec-table,
+        .endpoint-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 11px;
+            margin: 10px 0;
+        }
+
+        .spec-table th,
+        .endpoint-table th {
+            background: #1e3a5f;
+            color: #fff;
+            padding: 8px;
+            text-align: left;
+            font-weight: 600;
+            border: 1px solid #cbd5e0;
+        }
+
+        .spec-table td,
+        .endpoint-table td {
+            border: 1px solid #cbd5e0;
+            padding: 8px;
+            vertical-align: top;
+        }
+
+        .spec-table tr:nth-child(even) td {
+            background: #f7fafc;
+        }
+
+        .step-col {
+            width: 50px;
+            text-align: center !important;
+            font-weight: 700;
+        }
+
+        .actor-col {
+            width: 120px;
+            font-weight: 600;
+            color: #1e3a5f;
+        }
+
+        /* ===== MERMAID & STACK ===== */
+        .mermaid-card {
+            margin: 14px 0;
+            background: #fafbfd;
+            padding: 12px;
+            border-radius: 6px;
+            border: 1px solid #eaeff8;
+        }
+
+        .stack-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin: 15px 0;
+        }
+
+        .stack-card {
+            border: 1px solid #eaeff8;
+            padding: 15px;
+            border-radius: 8px;
+            display: flex;
+            gap: 15px;
+            background: #fff;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+        }
+
+        .stack-icon {
+            font-size: 1.8rem;
+        }
+
+        .stack-card-body h4 {
+            margin: 0 0 5px 0;
+        }
+
+        .stack-card-body p {
+            margin: 0;
+            font-size: 11px;
+            color: #52637d;
+        }
+
+        /* ===== CODE BLOCKS & STRUCTURE ===== */
+        pre {
+            background: #0f172a;
+            color: #e2e8f0;
+            padding: 16px;
+            border-radius: 8px;
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            font-size: 10.5px;
+            line-height: 1.5;
+            overflow-x: auto;
+            border: 1px solid #1e293b;
+            margin: 12px 0;
+            position: relative;
+        }
+
+        pre.mermaid {
+            background: transparent;
+            border: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        code {
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            color: #3d7de8;
+            background: #f1f5f9;
+            padding: 2px 4px;
+            border-radius: 4px;
+        }
+
+        pre code {
+            color: #cbd5e1;
+            background: transparent;
+            padding: 0;
+        }
+
+        .step-card code,
+        .highlight-box code {
+            background: #1e293b;
+            color: #38bdf8;
+            padding: 4px 8px;
+            border-radius: 6px;
+            display: inline-block;
+            margin: 2px 0;
+            font-weight: 500;
+        }
+
+        .code-path {
+            color: #0ea5e9 !important;
+            font-weight: 600;
+        }
+
+        .code-dto {
+            color: #8b5cf6 !important;
+            font-style: italic;
+        }
+
+        /* ===== TOC ===== */
+        .toc-title {
+            font-size: 20px;
+            font-weight: 900;
+            color: #0d1e34;
+            margin: 4px 0 10px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #3d7de8;
+        }
+
+        .toc-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .toc-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            text-decoration: none;
+            color: #1a2740;
+            border: 1px solid #eaeff8;
+            background: #fbfdff;
+        }
+
+        .toc-row:hover {
+            border-color: #3d7de8;
+            background: #f5f9ff;
+        }
+
+        .toc-num {
+            min-width: 22px;
+            font-size: 12px;
+            font-weight: 800;
+            color: #3d7de8;
+        }
+
+        .toc-text {
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .toc-dots {
+            flex: 1;
+            border-bottom: 1px dotted #cbd5e1;
+            margin-bottom: 4px;
+        }
+
+        .toc-category-title {
+            font-size: 12px;
+            font-weight: 800;
+            color: #64748b;
+            margin: 20px 0 6px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- PAGE 1: COVER -->
+    <!-- PAGE 1: COVER PAGE -->
+    <div class="doc-page cover">
+        <div class="accent-bar"></div>
+        <div class="header">
+            <div class="header-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+            <div class="header-right">
+                Phiên bản v2.1 &nbsp;·&nbsp; 04/2026 &nbsp;·&nbsp; Hệ thống E-Office BATECO
+            </div>
+        </div>
+        <div class="divider"></div>
+        <div class="main">
+            <div class="logo-wrap">
+                <img src="./626fafc8-2da6-4cd1-8514-c7730bb23d29.jpg" alt="Unicom Logo">
+            </div>
+            <div class="sep"></div>
+            <div class="doc-label">System Architecture Document (SAD)</div>
+            <div class="project-title">
+                <span class="eo">E-OFFICE</span><span class="sep-dot">/</span><span class="bateco">BATECO</span>
+            </div>
+            <div class="subtitle">Giải pháp Quản lý Văn bản và Điều hành Doanh nghiệp toàn diện</div>
+            <div class="meta-info">
+                <strong>Khách hàng:</strong> Công ty CP Bateco Group<br>
+                <strong>Đơn vị phát triển:</strong> Unicom Technology Solutions Co., Ltd<br>
+                <strong>Tài liệu trình:</strong> Ban Giám đốc & Đội ngũ Kỹ thuật
+            </div>
+        </div>
+        <div class="footer">
+            <div class="footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+            <div class="footer-r">© 2026 — All Rights Reserved</div>
+        </div>
+    </div>
+
+    <!-- PAGE 2: TABLE OF CONTENTS -->
+    <div class="doc-page">
+        <div class="inner-brd-header">
+            <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+            <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+        </div>
+        <div class="inner-brd-divider"></div>
+        <div class="content-area">
+            <h1 class="toc-title">Mục lục</h1>
+            <div class="toc-list">
+
+                <div class="toc-category">
+                    <div class="toc-category-title">I. NỀN TẢNG KIẾN TRÚC</div>
+                    <a href="#overview" class="toc-row">
+                        <span class="toc-num">01</span>
+                        <span class="toc-text">Tổng quan kiến trúc</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#macro-architecture" class="toc-row">
+                        <span class="toc-num">02</span>
+                        <span class="toc-text">Sơ đồ kiến trúc tổng thể (Macro)</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#module-logic" class="toc-row">
+                        <span class="toc-num">03</span>
+                        <span class="toc-text">Biểu đồ Logic các Module trọng yếu</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                </div>
+
+                <div class="toc-category">
+                    <div class="toc-category-title">II. CẤU TRÚC & HẠ TẦNG</div>
+                    <a href="#project-structure" class="toc-row">
+                        <span class="toc-num">04</span>
+                        <span class="toc-text">Cấu trúc thư mục dự án</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#infrastructure" class="toc-row">
+                        <span class="toc-num">05</span>
+                        <span class="toc-text">Kiến trúc Hạ tầng & Triển khai</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#onboarding" class="toc-row">
+                        <span class="toc-num">06</span>
+                        <span class="toc-text">Quy chuẩn Deployment (Onboarding)</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                </div>
+
+                <div class="toc-category">
+                    <div class="toc-category-title">III. PHÁT TRIỂN & API</div>
+                    <a href="#project-mapping" class="toc-row">
+                        <span class="toc-num">07</span>
+                        <span class="toc-text">Ánh xạ tính năng (Backend - App)</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#endpoint-matrix" class="toc-row">
+                        <span class="toc-num">08</span>
+                        <span class="toc-text">Danh sách API Quan trọng</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#data-flow" class="toc-row">
+                        <span class="toc-num">09</span>
+                        <span class="toc-text">Luồng Dữ liệu (State & Data Flow)</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                </div>
+
+                <div class="toc-category">
+                    <div class="toc-category-title">IV. LUỒNG NGHIỆP VỤ CHI TIẾT</div>
+                    <a href="#admin-user-flows" class="toc-row">
+                        <span class="toc-num">11</span>
+                        <span class="toc-text">Sơ đồ Logic Khối Quản trị</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#core-flows" class="toc-row">
+                        <span class="toc-num">12</span>
+                        <span class="toc-text">Sơ đồ Logic Vận hành Văn bản</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#signature-flow" class="toc-row">
+                        <span class="toc-num">13</span>
+                        <span class="toc-text">Cấu trúc Luồng Ký số CA</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#other-flows" class="toc-row">
+                        <span class="toc-num">14</span>
+                        <span class="toc-text">Các tính năng Nâng cao khác</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                </div>
+
+                <div class="toc-category">
+                    <div class="toc-category-title">V. THAM CHIẾU</div>
+                    <a href="#best-practices" class="toc-row">
+                        <span class="toc-num">15</span>
+                        <span class="toc-text">Quy chuẩn & Xử lý sự cố</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                    <a href="#quickstart" class="toc-row">
+                        <span class="toc-num">16</span>
+                        <span class="toc-text">Danh mục Onboarding cho Lập trình viên</span>
+                        <div class="toc-dots"></div>
+                    </a>
+                </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 3: CONTENT 1 & 2 -->
+        <div class="doc-page" id="overview">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <h2>1. Tổng quan kiến trúc</h2>
+                <p>Hệ thống E-Office là nền tảng văn phòng điện tử dùng nội bộ, giúp tạo, duyệt, ký số và ban hành
+                    văn bản.
+                    Hệ thống chia thành 3 lớp chính hoạt động độc lập nhau:</p>
+
+                <div class="stack-grid">
+                    <div class="stack-card">
+                        <div class="stack-icon icon-orange">⚙️</div>
+                        <div class="stack-card-body">
+                            <h4>Backend — NestJS</h4>
+                            <p>Xử lý toàn bộ nghiệp vụ, phân quyền, tích hợp CA ký số. Port <code>4000</code>.</p>
+                        </div>
+                    </div>
+                    <div class="stack-card">
+                        <div class="stack-icon icon-blue">🌐</div>
+                        <div class="stack-card-body">
+                            <h4>Web — React + Vite</h4>
+                            <p>Giao diện trình duyệt cho Admin và nhân viên. Port <code>3000</code>.</p>
+                        </div>
+                    </div>
+                    <div class="stack-card">
+                        <div class="stack-icon icon-purple">📱</div>
+                        <div class="stack-card-body">
+                            <h4>Mobile — Expo RN</h4>
+                            <p>App điện thoại: xem, duyệt, ký số, nhận push notification.</p>
+                        </div>
+                    </div>
+                    <div class="stack-card">
+                        <div class="stack-icon icon-blue">🐘</div>
+                        <div class="stack-card-body">
+                            <h4>PostgreSQL</h4>
+                            <p>Database chính — mọi dữ liệu quan trọng đều ở đây. ORM qua <strong>Prisma</strong>.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="stack-card">
+                        <div class="stack-icon icon-red">⚡</div>
+                        <div class="stack-card-body">
+                            <h4>Redis</h4>
+                            <p>Cache phiên đăng nhập và tăng tốc truy vấn. Port <code>6379</code>.</p>
+                        </div>
+                    </div>
+                    <div class="stack-card">
+                        <div class="stack-icon icon-teal">🐳</div>
+                        <div class="stack-card-body">
+                            <h4>Docker Compose</h4>
+                            <p>Đóng gói toàn bộ services, chạy nhất quán DEV/PROD.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="principles-box">
+                    <div class="principles-box-title">💡 Nguyên tắc cốt lõi cần nhớ</div>
+                    <div class="principle-row">
+                        <div class="principle-dot"></div>
+                        <div><strong>FE (Web/Mobile)</strong> chỉ là nơi nhập và xem dữ liệu — không chứa logic
+                            nghiệp vụ.</div>
+                    </div>
+                    <div class="principle-row">
+                        <div class="principle-dot"></div>
+                        <div><strong>BE (NestJS)</strong> xử lý mọi thứ: xác thực, phân quyền, luồng duyệt, ký số.
+                        </div>
+                    </div>
+                    <div class="principle-row">
+                        <div class="principle-dot"></div>
+                        <div>Mọi thay đổi trạng thái đều phải đi qua Backend và được ghi vào
+                            <strong>PostgreSQL</strong>.
+                        </div>
+                    </div>
+                    <div class="principle-row" style="margin-bottom:0;">
+                        <div class="principle-dot"></div>
+                        <div>Guards (<code>JwtAuthGuard</code>, <code>RolesGuard</code>,
+                            <code>PermissionsGuard</code>) bảo vệ toàn bộ API tự động.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="principles-box"
+                    style="margin-top: 2rem; background: linear-gradient(135deg, #f0fdf4 0%, #f7fee7 100%); border-left-color: #16a34a;">
+                    <div class="principles-box-title" style="color: #16a34a;">🧩 Tại sao 3 lớp lại "Hoạt động độc
+                        lập"?</div>
+                    <p style="font-size: 0.9rem; margin-bottom: 1.25rem; color: #166534; opacity: 0.8;">Kiến trúc
+                        tách rời (Decoupled) giúp hệ thống linh hoạt và cực kỳ ổn định:</p>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
+                        <div
+                            style="background: rgba(255,255,255,0.8); padding: 1.25rem; border-radius: 0.75rem; border: 1px solid rgba(22, 163, 74, 0.1); box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                            <strong style="color: #16a34a; font-size: 0.95rem;">1. Độc lập về Nghiệp vụ</strong><br>
+                            <p style="font-size: 0.85rem; margin: 0.5rem 0 0; color: #374151; line-height: 1.6;">
+                                Backend là "Bộ não" tập trung 100% logic. FE/Mobile chỉ là thiết bị hiển thị. Nếu
+                                thay đổi UI Web, toàn bộ quy trình ký duyệt vẫn giữ nguyên tính đúng đắn.</p>
+                        </div>
+                        <div
+                            style="background: rgba(255,255,255,0.8); padding: 1.25rem; border-radius: 0.75rem; border: 1px solid rgba(22, 163, 74, 0.1); box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                            <strong style="color: #16a34a; font-size: 0.95rem;">2. Độc lập về Kết nối
+                                (API-First)</strong><br>
+                            <p style="font-size: 0.85rem; margin: 0.5rem 0 0; color: #374151; line-height: 1.6;">Các
+                                lớp giao tiếp thuần túy qua <strong>JSON</strong>. Backend không cần biết FE là
+                                React hay Mobile. Nhờ vậy, ta có thể phát triển song song 3 lớp mà không bị nghẽn.
+                            </p>
+                        </div>
+                        <div
+                            style="background: rgba(255,255,255,0.8); padding: 1.25rem; border-radius: 0.75rem; border: 1px solid rgba(22, 163, 74, 0.1); box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                            <strong style="color: #16a34a; font-size: 0.95rem;">3. Độc lập về Triển khai
+                                (CI/CD)</strong><br>
+                            <p style="font-size: 0.85rem; margin: 0.5rem 0 0; color: #374151; line-height: 1.6;">Web
+                                có thể deploy 5 lần/ngày để sửa lỗi UI mà không cần khởi động lại Backend. Hệ thống
+                                luôn đảm bảo tính sẵn sàng cao (High Availability).</p>
+                        </div>
+                    </div>
+                </div>
+                </section>
+
+                <section id="macro-architecture">
+                    <h2>2. Kiến trúc tổng thể (Global Architecture)</h2>
+                    <p>Sơ đồ dưới đây mô tả toàn bộ vòng đời một yêu cầu — từ khi người dùng bấm nút trên Web/Mobile đến
+                        khi dữ liệu được lưu trữ.</p>
+
+                    <!-- MACRO ARCHITECTURE DIAGRAM (TASECO AIR STYLE) -->
+                    <style>
+                        /* Custom Layout cho Sơ đồ Taseco Style */
+                        .taseco-arch {
+                            background: #fff;
+                            padding: 2.5rem 1.5rem;
+                            font-family: 'Inter', sans-serif;
+                            margin: 2rem 0;
+                            border: 1px solid var(--border);
+                            border-radius: 12px;
+                            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+                        }
+
+                        .taseco-header {
+                            text-align: center;
+                            font-size: 1.4rem;
+                            font-weight: 800;
+                            text-transform: uppercase;
+                            color: #111827;
+                            margin-bottom: 3rem;
+                            letter-spacing: 0.05em;
+                        }
+
+                        .arch-row {
+                            display: flex;
+                            margin-bottom: 1.25rem;
+                            align-items: stretch;
+                            gap: 1.5rem;
+                        }
+
+                        .arch-row:last-child {
+                            margin-bottom: 0;
+                        }
+
+                        .row-label {
+                            width: 150px;
+                            flex-shrink: 0;
+                            display: flex;
+                            flex-direction: column;
+                            justify-content: center;
+                            font-size: 0.72rem;
+                            font-weight: 700;
+                            color: #6b7280;
+                            text-transform: uppercase;
+                            line-height: 1.4;
+                            padding-right: 0.5rem;
+                            border-right: 2px solid #e5e7eb;
+                        }
+
+                        .row-label strong {
+                            font-size: 0.82rem;
+                            color: #111827;
+                            margin-bottom: 0.2rem;
+                        }
+
+                        .row-content {
+                            flex-grow: 1;
+                            display: grid;
+                            gap: 0.85rem;
+                        }
+
+                        .grid-2 {
+                            grid-template-columns: repeat(2, 1fr);
+                        }
+
+                        .grid-3 {
+                            grid-template-columns: repeat(3, 1fr);
+                        }
+
+                        .grid-4 {
+                            grid-template-columns: repeat(4, 1fr);
+                        }
+
+                        .grid-5 {
+                            grid-template-columns: repeat(5, 1fr);
+                        }
+
+                        .arch-block {
+                            border-radius: 8px;
+                            padding: 0.85rem;
+                            text-align: center;
+                            display: flex;
+                            flex-direction: column;
+                            justify-content: center;
+                            min-height: 64px;
+                            transition: transform 0.2s, box-shadow 0.2s;
+                        }
+
+                        .arch-block:hover {
+                            transform: translateY(-2px);
+                            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+                        }
+
+                        .arch-block-title {
+                            font-weight: 700;
+                            font-size: 0.85rem;
+                            margin-bottom: 0.2rem;
+                        }
+
+                        .arch-block-sub {
+                            font-size: 0.68rem;
+                            opacity: 0.85;
+                        }
+
+                        /* Block Colors */
+                        .bg-light-blue {
+                            background: #e0f2fe;
+                            color: #0369a1;
+                            border: 1px solid #bae6fd;
+                        }
+
+                        .bg-light-blue .arch-block-title {
+                            color: #082f49;
+                        }
+
+                        .bg-purple {
+                            background: #6366f1;
+                            color: #fff;
+                            border: 1px solid #4f46e5;
+                        }
+
+                        .bg-white-border {
+                            background: #fff;
+                            border: 1px solid #e5e7eb;
+                            color: #111827;
+                            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+                        }
+
+                        .bg-white-border .arch-block-sub {
+                            color: #6b7280;
+                        }
+
+                        .bg-green {
+                            background: #10b981;
+                            color: #fff;
+                            border: 1px solid #059669;
+                        }
+
+                        .bg-grey {
+                            background: #f3f4f6;
+                            color: #374151;
+                            border: 1px solid #e5e7eb;
+                        }
+
+                        .bg-grey .arch-block-sub {
+                            color: #6b7280;
+                        }
+
+                        /* Black Background Wrap */
+                        .core-wrap {
+                            background: #111827;
+                            padding: 1.25rem;
+                            border-radius: 12px;
+                            display: flex;
+                            flex-direction: column;
+                            gap: 1rem;
+                        }
+
+                        .core-title {
+                            text-align: center;
+                            color: #6b7280;
+                            font-size: 0.65rem;
+                            font-weight: 700;
+                            letter-spacing: 0.1em;
+                            text-transform: uppercase;
+                        }
+
+                        /* Flow Arrow */
+                        .flow-arrow {
+                            text-align: center;
+                            color: #d1d5db;
+                            font-size: 1.2rem;
+                            margin: -0.75rem 0 -0.75rem 170px;
+                        }
+                    </style>
+
+                    <div class="taseco-arch">
+                        <div class="taseco-header">KIẾN TRÚC TỔNG THỂ HỆ THỐNG E-OFFICE</div>
+
+                        <!-- Row 1 -->
+                        <div class="arch-row">
+                            <div class="row-label">
+                                <strong>1. NGƯỜI DÙNG &</strong>
+                                <span>KÊNH TIẾP NHẬN</span>
+                            </div>
+                            <div class="row-content grid-2">
+                                <div class="arch-block bg-light-blue">
+                                    <div class="arch-block-title">Web Portal</div>
+                                    <div class="arch-block-sub">Bộ phận chức năng (PC)</div>
+                                </div>
+                                <div class="arch-block bg-light-blue">
+                                    <div class="arch-block-title">Mobile App</div>
+                                    <div class="arch-block-sub">Lãnh đạo &amp; Nhân viên (iOS / Android)</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flow-arrow">▼</div>
+
+                        <!-- Row 2 -->
+                        <div class="arch-row">
+                            <div class="row-label">
+                                <strong>2. CỔNG ĐIỀU PHỐI</strong>
+                                <span>GIAO TIẾP &amp; BẢO MẬT</span>
+                            </div>
+                            <div class="row-content grid-2">
+                                <div class="arch-block bg-purple">
+                                    <div class="arch-block-title">Nginx Proxy</div>
+                                    <div class="arch-block-sub">Load Balancer &amp; Cân bằng tải</div>
+                                </div>
+                                <div class="arch-block bg-purple">
+                                    <div class="arch-block-title">JWT Guard</div>
+                                    <div class="arch-block-sub">Xác thực Token &amp; Phân quyền (RBAC)</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flow-arrow" style="margin-bottom: 0.5rem;">▼</div>
+
+                        <!-- Row 3 -->
+                        <div class="arch-row">
+                            <div class="row-label" style="border-right-color: transparent;">
+                                <strong>3. HỆ THỐNG LÕI</strong>
+                                <span>XỬ LÝ DỮ LIỆU</span>
+                            </div>
+                            <div class="row-content core-wrap">
+                                <div class="core-title">CORE OPERATIONS</div>
+                                <div style="display: grid; gap: 0.85rem;" class="grid-4">
+                                    <div class="arch-block bg-white-border">
+                                        <div class="arch-block-title">Quản lý Văn bản</div>
+                                        <div class="arch-block-sub">Tạo &amp; Trình ký</div>
+                                    </div>
+                                    <div class="arch-block bg-white-border">
+                                        <div class="arch-block-title">Phê duyệt &amp; Workflow</div>
+                                        <div class="arch-block-sub">Luồng ký đa bước</div>
+                                    </div>
+                                    <div class="arch-block bg-white-border">
+                                        <div class="arch-block-title">Tích hợp CA</div>
+                                        <div class="arch-block-sub">Chữ ký số điện tử</div>
+                                    </div>
+                                    <div class="arch-block bg-white-border">
+                                        <div class="arch-block-title">Trợ lý AI (RAG)</div>
+                                        <div class="arch-block-sub">Tóm tắt văn bản</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flow-arrow" style="margin-top: 0.2rem;">▼</div>
+
+                        <!-- Row 4 -->
+                        <div class="arch-row">
+                            <div class="row-label">
+                                <strong>4. LƯU TRỮ DỮ LIỆU</strong>
+                                <span>DATA & Caching</span>
+                            </div>
+                            <div class="row-content grid-3">
+                                <div class="arch-block bg-green">
+                                    <div class="arch-block-title">PostgreSQL</div>
+                                    <div class="arch-block-sub">Cơ sở dữ liệu chính</div>
+                                </div>
+                                <div class="arch-block bg-green">
+                                    <div class="arch-block-title">Redis Cache</div>
+                                    <div class="arch-block-sub">Phiên &amp; Tốc độ cao</div>
+                                </div>
+                                <div class="arch-block bg-green">
+                                    <div class="arch-block-title">Object Storage</div>
+                                    <div class="arch-block-sub">Local / S3 Cloud</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Row 5 -->
+                        <div class="arch-row" style="margin-top: 1.5rem;">
+                            <div class="row-label">
+                                <strong>5. NỀN TẢNG</strong>
+                                <span>CÔNG NGHỆ</span>
+                            </div>
+                            <div class="row-content grid-4">
+                                <div class="arch-block bg-grey">
+                                    <div class="arch-block-title">ReactJS</div>
+                                    <div class="arch-block-sub">Phía Frontend</div>
+                                </div>
+                                <div class="arch-block bg-grey">
+                                    <div class="arch-block-title">React Native</div>
+                                    <div class="arch-block-sub">Phía Mobile App</div>
+                                </div>
+                                <div class="arch-block bg-grey">
+                                    <div class="arch-block-title">NestJS</div>
+                                    <div class="arch-block-sub">Phía Backend REST API</div>
+                                </div>
+                                <div class="arch-block bg-grey">
+                                    <div class="arch-block-title">Docker</div>
+                                    <div class="arch-block-sub">Đóng gói triển khai</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p style="margin-top:2rem;">Dưới đây là chi tiết công nghệ và vai trò của từng tầng trong hệ thống:
+                    </p>
+
+                    <div style="margin-top:1.5rem;">
+                        <table class="endpoint-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:60px;">Tầng</th>
+                                    <th>Vai trò</th>
+                                    <th>Công nghệ chính</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td style="text-align:center;"><span
+                                            style="background:#dbeafe;color:#1e40af;padding:0.2rem 0.5rem;border-radius:0.25rem;font-weight:700;font-size:0.8rem;">1</span>
+                                    </td>
+                                    <td><strong>Người dùng & Client</strong> — Web Admin, Web Nhân viên, Mobile App</td>
+                                    <td><code>React + Vite</code> · <code>Expo React Native</code></td>
+                                </tr>
+                                <tr>
+                                    <td style="text-align:center;"><span
+                                            style="background:#dcfce7;color:#15803d;padding:0.2rem 0.5rem;border-radius:0.25rem;font-weight:700;font-size:0.8rem;">2</span>
+                                    </td>
+                                    <td><strong>API Gateway</strong> — SSL, Rate Limit, JWT Auth, RBAC Permission Guard
+                                    </td>
+                                    <td><code>Nginx</code> · <code>JwtAuthGuard</code> · <code>PermissionsGuard</code>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="text-align:center;"><span
+                                            style="background:#fef9c3;color:#92400e;padding:0.2rem 0.5rem;border-radius:0.25rem;font-weight:700;font-size:0.8rem;">3</span>
+                                    </td>
+                                    <td><strong>Service Layer</strong> — 10 module nghiệp vụ: Auth, Documents,
+                                        Approvals, Signatures, Publishing, Archive, Notifications, AI, Admin, Deadline
+                                    </td>
+                                    <td><code>NestJS</code> · <code>Socket.io</code> · <code>LangChain</code></td>
+                                </tr>
+                                <tr>
+                                    <td style="text-align:center;"><span
+                                            style="background:#ede9fe;color:#5b21b6;padding:0.2rem 0.5rem;border-radius:0.25rem;font-weight:700;font-size:0.8rem;">4</span>
+                                    </td>
+                                    <td><strong>Data Layer</strong> — PostgreSQL (nghiệp vụ), Redis (cache), File
+                                        Storage (PDF), Vector Store (AI)</td>
+                                    <td><code>PostgreSQL + Prisma</code> · <code>Redis</code></td>
+                                </tr>
+                                <tr>
+                                    <td style="text-align:center;"><span
+                                            style="background:#ffedd5;color:#9a3412;padding:0.2rem 0.5rem;border-radius:0.25rem;font-weight:700;font-size:0.8rem;">Ext</span>
+                                    </td>
+                                    <td><strong>Tích hợp ngoài</strong> — Nhà cung cấp CA ký số (VNPT / Viettel / FPT),
+                                        Expo Push Notification</td>
+                                    <td><code>CA REST API</code> · <code>Expo Push API</code></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 4: SECTION 3 (Part 1) -->
+        <div class="doc-page">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <h2>3. Biểu đồ Logic các Module trọng yếu</h2>
+                <p>Phần này chi tiết hóa cách các nghiệp vụ cốt lõi được xử lý trong hệ thống.</p>
+
+                <div class="section-unit">
+                    <h3>3.1 Chu kỳ sống của Văn bản (Document Lifecycle)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+ stateDiagram-v2
+    [*] --> Bản_nháp: Tạo bản nháp
+    Bản_nháp --> Đang_duyệt: Gửi duyệt
+    Đang_duyệt --> Bản_nháp: Từ chối duyệt
+    Đang_duyệt --> Đang_ký: Duyệt thành công
+    Đang_ký --> Bản_nháp: Từ chối ký
+    Đang_ký --> Đang_ban_hành: Ký thành công
+    Đang_ban_hành --> Đã_lưu_trữ: Ban hành
+    Đã_lưu_trữ --> [*]
+    
+    state Đang_ký {
+        direction LR
+        Khởi_tạo_CA --> Liên_kết_App: Chuyển sang App CA
+        Liên_kết_App --> Xác_nhận_ký: Xác nhận ký
+        Xác_nhận_ký --> Phản_hồi: Phản hồi kết quả
+        Phản_hồi --> Xác_thực_chữ_ký: Kiểm tra chữ ký
+        Xác_thực_chữ_ký --> [*]: Hoàn tất xác thực
+    }
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Khởi tạo & Soạn thảo</span>Người dùng tạo mới văn bản,
+                                    nhập thông tin metadata và đính kèm tệp tin gốc.</td>
+                                <td class="actor-col">Người soạn thảo</td>
+                                <td>Văn bản được lưu ở trạng thái "Bản nháp", sẵn sàng để gửi duyệt.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Phê duyệt nội dung</span>Lãnh đạo xem xét nội dung và
+                                    thực hiện phê duyệt qua các bước quy trình.</td>
+                                <td class="actor-col">Lãnh đạo / Quản lý</td>
+                                <td>Văn bản chuyển sang trạng thái "Đang duyệt" hoặc "Đang ký".</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Ký số & Ban hành</span>Thực hiện ký số điện tử (CA) và
+                                    cấp số văn bản chính thức để lưu trữ.</td>
+                                <td class="actor-col">Văn thư / Lãnh đạo</td>
+                                <td>Văn bản có chữ ký số hợp lệ và chuyển vào kho "Đã lưu trữ".</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="section-unit">
+                    <h3>3.2 Cơ chế xử lý Luồng công việc (Workflow Engine)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+flowchart TD
+    Start([Bắt đầu luồng]) --> GetStep[Lấy bước hiện tại 1..N]
+    GetStep --> CheckAssignee{Xác định người xử lý}
+    CheckAssignee -->|Cá nhân| One[Người dùng được gán]
+    CheckAssignee -->|Nhóm/Phòng| Group[Quản lý phòng ban]
+    
+    One & Group --> Action{Thao tác}
+    Action -->|Duyệt| NextStep[Chuyển sang Bước kế tiếp]
+    Action -->|Từ chối| Reject[Quay về Bản nháp hoặc Bước trước]
+    Action -->|Chuyển xử lý| Delegate[Giao cho người khác]
+    
+    NextStep --> IsLast{Bước cuối?}
+    IsLast -->|Không| GetStep
+    IsLast -->|Phải| Finish([Hoàn tất luồng])
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Xác định bước duyệt</span>Hệ thống xác định Bước N trong
+                                    quy trình và lấy danh sách người xử lý (Assignees).</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Xác định được đích danh User hoặc Nhóm Manager có quyền xử lý.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Thao tác nghiệp vụ</span>Lãnh đạo thực hiện các thao
+                                    tác: Duyệt, Từ chối hoặc Chuyển xử lý văn bản.</td>
+                                <td class="actor-col">Lãnh đạo / Quản lý</td>
+                                <td>Trạng thái văn bản được cập nhật và lịch sử xử lý được ghi lại đầy đủ.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Kiểm tra kết thúc</span>Kiểm tra xem đây có phải là bước
+                                    cuối cùng của luồng quy trình hay không.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Nếu cuối: Hoàn tất luồng / Nếu chưa: Chuyển sang bước tiếp theo trong quy trình.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="section-unit">
+                    <h3>3.3 Luồng Ký số (Digital Signature Flow)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    participant U as Người dùng (Web/Mobile)
+    participant BE as Máy chủ (NestJS)
+    participant CA as Nhà cung cấp CA (VNPT/Viettel)
+    participant APP as Ứng dụng CA Mobile
+
+    U->>BE: Khởi tạo ký số (documentId, provider)
+    BE->>BE: Tạo phiên làm việc ký số
+    BE-->>U: Trả về Liên kết/Deep-link
+    U->>APP: Mở App CA qua Deep-link
+    APP->>CA: Xác thực & Ký số
+    CA-->>APP: Kết quả ký
+    APP->>U: Quay lại E-Office (Callback URL)
+    U->>BE: Hoàn tất / Xác nhận thành công
+    BE->>CA: Kiểm tra trạng thái giao dịch
+    BE->>BE: Gắn chữ ký vào PDF & Lưu lịch sử
+    BE-->>U: Thông báo thành công
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Khởi tạo ký số</span>Người dùng chọn văn bản và NCC dịch
+                                    vụ (VNPT/Viettel), hệ thống tạo phiên ký số.</td>
+                                <td class="actor-col">Người dùng / BE</td>
+                                <td>Trả về Deep-link hoặc mã QR để mở ứng dụng ký số chuyên dụng.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Xác thực & Ký số</span>Người dùng thực hiện xác thực
+                                    sinh trắc học và nhấn ký trên thiết bị di động.</td>
+                                <td class="actor-col">Người dùng (App CA)</td>
+                                <td>Nhà cung cấp CA trả về kết quả ký số (Mã băm đã được ký).</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Xác thực & Đóng dấu</span>Hệ thống kiểm tra tính hợp lệ
+                                    của chữ ký và thực hiện đóng dấu PDF chính thức.</td>
+                                <td class="actor-col">Backend (NestJS)</td>
+                                <td>Tệp PDF được nhúng chữ ký số chuẩn PAdES và lưu trữ lịch sử.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 5: SECTION 3 (Part 2) -->
+        <div class="doc-page">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <div class="section-unit">
+                    <h3>3.4 Logic AI Chat & Trích xuất (AI Logic)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+flowchart LR
+    PDF[Văn bản PDF] --> Extract[Trích xuất nội dung văn bản]
+    Extract --> Vector[Chuyển đổi Vector & Đánh chỉ mục]
+    User[Người dùng] --> Query[Đặt câu hỏi]
+    Query --> RAG[Tìm kiếm dữ liệu tăng cường]
+    Vector --> RAG
+    RAG --> LLM[Mô hình ngôn ngữ lớn]
+    LLM --> Ans[Câu trả lời + Trích dẫn văn bản]
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Trích xuất nội dung</span>Hệ thống đọc dữ liệu từ tệp
+                                    PDF và thực hiện cắt nhỏ văn bản (Text Chunking).</td>
+                                <td class="actor-col">AI Engine (BE)</td>
+                                <td>Dữ liệu văn bản thô được chuẩn bị để xử lý ngôn ngữ.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Đánh chỉ mục Vector</span>Chuyển đổi các đoạn văn bản
+                                    thành Vector và lưu trữ vào cơ sở dữ liệu chuyên dụng.</td>
+                                <td class="actor-col">OpenAI / pgvector</td>
+                                <td>Kho dữ liệu tri thức được xây dựng để tìm kiếm ngữ nghĩa nhanh chóng.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Truy vấn & Trả lời</span>Người dùng đặt câu hỏi, AI tìm
+                                    kiếm ngữ cảnh (RAG) và sinh câu trả lời chính xác.</td>
+                                <td class="actor-col">Người dùng & LLM</td>
+                                <td>Câu trả lời kèm theo trích dẫn chính xác từ văn bản gốc.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="section-unit">
+                    <h3>3.5 Luồng Đăng nhập (Authentication Flow)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    participant C as Khách (Trình duyệt)
+    participant AuthC as Bộ xử lý Đăng nhập
+    participant AuthS as Dịch vụ Xác thực
+    participant DB as Cơ sở dữ liệu
+
+    C->>AuthC: Gửi yêu cầu Đăng nhập
+    AuthC->>AuthS: Kiểm tra thông tin User
+    AuthS->>DB: Tìm kiếm tài khoản
+    alt Thông tin sai
+        AuthS-->>AuthC: Từ chối truy cập
+    else Hợp lệ
+        AuthS-->>AuthC: Cấp mã JWT token
+    end
+    AuthC-->>C: Đăng nhập thành công
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Gửi yêu cầu</span>Người dùng nhập thông tin định danh
+                                    (Email/Username) và Mật khẩu.</td>
+                                <td class="actor-col">Người dùng</td>
+                                <td>Yêu cầu đăng nhập được mã hóa và gửi đến Auth Controller.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Xác thực tài khoản</span>Auth Service thực hiện truy vấn
+                                    cơ sở dữ liệu và so khớp Hash mật khẩu (Bcrypt).</td>
+                                <td class="actor-col">Auth Service</td>
+                                <td>Xác nhận danh tính người dùng hoặc từ chối nếu thông tin sai.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Cấp mã truy cập</span>Hệ thống sinh mã JWT Token chứa
+                                    thông tin vai trò và quyền hạn của người dùng.</td>
+                                <td class="actor-col">Backend System</td>
+                                <td>Người dùng đăng nhập thành công, nhận Access Token và Profile.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 6: SECTION 3 (Part 3) -->
+        <div class="doc-page">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <div class="section-unit">
+                    <h3>3.6 Luồng Thông báo & Push (Notification Flow)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    participant Srv as Dịch vụ Backend
+    participant NS as NotificationService
+    participant DB as CSDL Thông báo
+    participant Push as Expo/Firebase
+    participant Device as Thiết bị (Web/App)
+
+    Srv->>NS: notify(userId, nội dung)
+    NS->>DB: Lưu thông báo vào DB
+    par Kênh Web (Realtime)
+        NS->>Device: Gửi qua Socket.io
+    and Kênh Mobile (Push)
+        NS->>Push: Đẩy tin qua Expo/FCM
+        Push-->>Device: Hiện thông báo trên khay tin
+    end
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Kích hoạt sự kiện</span>Nghiệp vụ (Duyệt, Ký, ...) hoàn
+                                    tất và yêu cầu gửi thông báo cho đối tượng liên quan.</td>
+                                <td class="actor-col">Backend Service</td>
+                                <td>Sự kiện thông báo được tạo ra với nội dung và người nhận cụ thể.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Đẩy thông báo</span>Notification Service đẩy tin qua Web
+                                    Socket (Web) hoặc Firebase/Expo (Mobile).</td>
+                                <td class="actor-col">Notification Srv</td>
+                                <td>Thông báo được chuyển đi tới các kênh đăng ký của người dùng.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Hiển thị & Lưu trữ</span>Thông báo hiện lên thiết bị và
+                                    đồng thời được lưu vào cơ sở dữ liệu để tra cứu.</td>
+                                <td class="actor-col">Thiết bị người dùng</td>
+                                <td>Người dùng nhận được tin nhắn tức thì và thấy thông báo trong Inbox.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="section-unit">
+                    <h3>3.7 Luồng Phê duyệt chi tiết (Approval Detail)</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    participant C as Người phê duyệt
+    participant AppC as ApprovalsController
+    participant AppS as ApprovalsService
+    participant DB as PostgreSQL
+
+    C->>AppC: POST /api/v1/approvals/:documentId/approve
+    AppC->>AppS: approveDocument (Duyệt văn bản)
+    AppS->>DB: Cập nhật bản ghi DocApproval
+    AppS->>DB: Kiểm tra bước cuối -> Chuyển trạng thái Văn bản
+    AppC-->>C: 200 OK (Thành công)
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Gửi lệnh duyệt</span>Người phê duyệt xem xét hồ sơ và
+                                    nhấn nút "Phê duyệt" kèm theo ý kiến chỉ đạo.</td>
+                                <td class="actor-col">Người phê duyệt</td>
+                                <td>Lệnh duyệt được gửi kèm ý kiến vào hệ thống.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Kiểm tra quy trình</span>Workflow Service xác định bước
+                                    tiếp theo dựa trên cấu hình luồng công việc.</td>
+                                <td class="actor-col">Workflow Service</td>
+                                <td>Trạng thái phê duyệt được ghi nhận, xác định bước kế tiếp.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Cập nhật văn bản</span>Nếu là bước cuối cùng, trạng thái
+                                    chính của văn bản được chuyển sang "Đang ký".</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Vòng đời văn bản tiến triển sang giai đoạn tiếp theo.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 7: SECTION 4 -->
+        <div class="doc-page" id="project-structure">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <div class="highlight-box">
+                    <strong>💡 Lối tắt cho Developer:</strong> <br>
+                    <ul>
+                        <li><strong>Giao diện (FE):</strong> Tìm Component tại <code>frontend/src/pages/...</code></li>
+                        <li><strong>Xử lý (BE):</strong> Tìm Controller/Service tại <code>backend/src/modules/...</code>
+                        </li>
+                        <li><strong>Cơ sở dữ liệu (DB):</strong> Xem schema tại
+                            <code>backend/prisma/schema.prisma</code>
+                        </li>
+                        <li><strong>API Endpoint:</strong> Tra cứu nhanh tại phần <a href="#endpoint-matrix">Tra cứu
+                                API</a>.</li>
+                    </ul>
+                    <p class="example-note"><em>Ví dụ: Muốn sửa logic "Tạo văn bản", hãy tìm
+                            <code>DocumentCreatePage.tsx</code> (FE) và <code>documents.service.ts</code> (BE).</em></p>
+                </div>
+
+                <section>
+                    <h2>4. Cấu trúc thư mục chi tiết (Source of Truth)</h2>
+                    <p>Tất cả đường dẫn dưới đây đã được xác minh từ mã nguồn thực tế của dự án.</p>
+
+                    <!-- ===== BACKEND ===== -->
+                    <h3>4.1 Backend — <code>backend/src/</code></h3>
+                    <pre><code>backend/
+├── prisma/
+│   └── schema.prisma           # Khai báo toàn bộ DB schema (single source of truth)
+└── src/
+    ├── main.ts                 # Entry point: khởi tạo NestJS app, Swagger, CORS, port
+    ├── app.module.ts           # Root module: import tất cả Feature Modules
+    ├── app.controller.ts       # Health-check endpoint
+    ├── app.service.ts          # App-level service
+    │
+    ├── prisma/                 # Prisma wrapper
+    │   ├── prisma.service.ts   # PrismaClient singleton (kết nối DB)
+    │   └── prisma.module.ts    # Export PrismaService cho các module dùng
+    │
+    ├── core/                   # Shared infrastructure (dùng chung toàn app)
+    │   ├── decorators/
+    │   │   ├── current-user.decorator.ts   # @CurrentUser() — lấy user từ JWT payload
+    │   │   ├── permissions.decorator.ts    # @RequirePermissions('CODE') — khai báo quyền cần thiết
+    │   │   ├── public.decorator.ts         # @Public() — bỏ qua JWT auth cho route công khai  
+    │   │   └── roles.decorator.ts          # @Roles('ADMIN') — guard theo role
+    │   ├── guards/
+    │   │   ├── jwt-auth.guard.ts           # Guard kiểm tra JWT token hợp lệ
+    │   │   ├── permissions.guard.ts        # Guard kiểm tra user có permission cần thiết
+    │   │   └── roles.guard.ts              # Guard kiểm tra role của user
+    │   ├── interceptors/
+    │   │   ├── transform.interceptor.ts    # Chuẩn hóa format response { data, message, success }
+    │   │   └── branch-context.interceptor.ts # Inject branchId vào request context (multi-tenant)
+    │   ├── filters/
+    │   │   └── http-exception.filter.ts    # Xử lý lỗi tập trung, trả về format chuẩn
+    │   └── strategies/
+    │       └── jwt.strategy.ts             # Passport JWT strategy: decode & validate token
+    │
+    └── modules/                # Feature modules (26 modules)
+        ├── auth/               # Xác thực & phát JWT
+        │   ├── dto/            # login.dto.ts, change-password.dto.ts, ...
+        │   ├── auth.controller.ts  # POST /login, /profile, /my-permissions...
+        │   ├── auth.service.ts     # validateUser(), login(), đổi mật khẩu
+        │   └── auth.module.ts
+        ├── users/              # Quản lý tài khoản người dùng
+        │   ├── dto/            # create-user.dto.ts, update-user.dto.ts, query...
+        │   ├── users.controller.ts # CRUD /users, filter, phân trang
+        │   ├── users.service.ts    # Hash password, gán role/department
+        │   └── users.module.ts
+        ├── departments/        # Phòng ban (type: department/block/board)
+        ├── department-groups/  # Nhóm phòng ban (Khối)
+        ├── positions/          # Chức danh (Giám đốc, Trưởng phòng...)
+        ├── roles/              # Vai trò hệ thống (ADMIN, MANAGER, DIRECTOR...)
+        ├── permissions/        # Quyền chi tiết (DOC_VIEW, DOC_CREATE...)
+        ├── domains/            # Lĩnh vực/domain của văn bản
+        ├── document-types/     # Loại văn bản (Báo cáo, Tờ trình, Hợp đồng...)
+        ├── document-form-templates/ # Template mẫu soạn thảo văn bản (HTML)
+        ├── documents/          # NGHIỆP VỤ CHÍNH — quản lý vòng đời văn bản
+        │   ├── dto/
+        │   │   ├── create-document.dto.ts  # Payload tạo văn bản mới
+        │   │   ├── update-document.dto.ts  # Payload sửa bản nháp
+        │   │   └── query-document.dto.ts   # Filter danh sách: status, keyword, page...
+        │   ├── documents.controller.ts     # GET/POST/PUT/DELETE /documents, /submit, /attachments
+        │   ├── documents.service.ts        # Tạo draft, submit, upload file, lấy danh sách
+        │   └── documents.module.ts
+        ├── approvals/          # Xét duyệt từng bước theo Workflow
+        │   └── dto/            # approve, reject, send-back, delegate DTOs
+        ├── workflows/          # Cấu hình luồng duyệt (N bước, gán người xử lý)
+        ├── signatures/         # Ký số CA (VNPT / Viettel / FPT)
+        │   ├── dto/            # init-signing, finalize, reject-sign DTOs
+        │   ├── signatures.controller.ts    # /init, /finalize, /sign, /coords...
+        │   └── signatures.service.ts       # Giao tiếp API CA Provider, stamp PDF
+        ├── digital-signature-apps/ # Cấu hình nhà cung cấp CA (credentials, URL...)
+        ├── publishing/         # Ban hành văn bản sau khi ký xong
+        ├── archive/            # Lưu trữ & tìm kiếm văn bản đã ban hành
+        ├── notifications/      # Thông báo realtime (Socket.io) & push (Expo)
+        ├── mailer/             # Gửi email (quên mật khẩu, nhắc hạn...)
+        ├── ai-chat/            # Tích hợp AI: chat hỏi đáp, tóm tắt văn bản (RAG)
+        ├── admin-dashboard/    # Thống kê cho Admin: tổng quan, biểu đồ
+        ├── user-dashboard/     # Thống kê cho User thường (văn bản của tôi...)
+        ├── customers/          # Quản lý khách hàng/đối tác
+        ├── deadline/           # Scheduler kiểm tra & nhắc hạn xử lý văn bản
+        ├── settings/           # Cấu hình hệ thống (tên công ty, logo, SMTP...)
+        └── system-log/         # Ghi log thao tác người dùng (audit trail)</code></pre>
+
+                    <!-- ===== FRONTEND ===== -->
+                    <h3>4.2 Frontend Web — <code>frontend/src/</code></h3>
+                    <pre><code>frontend/src/
+│
+├── main.tsx                    # Entry point: mount React app vào DOM
+├── App.tsx                     # Khai báo toàn bộ Routes (React Router v6)
+│                               # + ProtectedRoute guard (JWT + Permission check)
+├── vite-env.d.ts               # TypeScript type cho Vite env variables
+│
+├── config/                     # Cấu hình ứng dụng
+│   ├── menuConfig.tsx          # Cấu hình menu sidebar với requiredPermissions
+│   ├── theme.ts                # lightTheme / darkTheme cho Ant Design
+│   └── quillEditorSetup.ts     # Đăng ký font, format tùy chỉnh trong Quill editor
+│
+├── pages/                      # Màn hình (Route Components) — phân theo nhóm
+│   ├── auth/
+│   │   ├── LoginPage.tsx           # Màn hình đăng nhập
+│   │   └── ForgotPasswordPage.tsx  # Quên mật khẩu / đặt lại mật khẩu
+│   │
+│   ├── admin/                  # Quản trị hệ thống (yêu cầu ROLE_ADMIN)
+│   │   ├── dashboard/
+│   │   │   └── AdminDashboard.tsx      # Biểu đồ tổng quan: văn bản, user, hoạt động
+│   │   ├── users/
+│   │   │   ├── UserListPage.tsx        # Danh sách & tìm kiếm người dùng
+│   │   │   └── UserFormPage.tsx        # Form tạo mới / chỉnh sửa user
+│   │   ├── departments/
+│   │   │   ├── DepartmentListPage.tsx  # Quản lý phòng ban, khối, ban
+│   │   │   └── DepartmentDiagramPage.tsx # Sơ đồ cơ cấu tổ chức dạng cây
+│   │   ├── positions/          # Quản lý chức danh
+│   │   ├── roles/              # Quản lý vai trò hệ thống
+│   │   ├── permissions/
+│   │   │   └── PermissionMatrixPage.tsx # Bảng gán quyền theo Role
+│   │   ├── workflows/
+│   │   │   ├── WorkflowPages.tsx       # Danh sách + Tạo mới workflow
+│   │   │   └── WorkflowDetailPage.tsx  # Chi tiết & cấu hình các bước workflow
+│   │   ├── document-types/     # Quản lý loại văn bản
+│   │   ├── document-form-templates/ # Quản lý mẫu soạn thảo
+│   │   ├── customers/          # Quản lý khách hàng / đối tác
+│   │   ├── settings/
+│   │   │   └── SettingsPage.tsx # Cấu hình hệ thống, Digital Signature Apps
+│   │   └── logs/
+│   │       └── LogPage.tsx      # Xem nhật ký hệ thống (audit log)
+│   │
+│   ├── employee/               # Nghiệp vụ văn bản (mọi user đã đăng nhập)
+│   │   ├── dashboard/
+│   │   │   └── UserDashboard.tsx       # Thống kê văn bản của tôi theo trạng thái
+│   │   ├── documents/
+│   │   │   ├── DocumentListPage.tsx    # Danh sách văn bản + filter + xuất Excel
+│   │   │   ├── DocumentCreatePage.tsx  # Soạn thảo văn bản mới (Quill editor + PDF upload)
+│   │   │   ├── DocumentEditPage.tsx    # Chỉnh sửa bản nháp / văn bản bị trả về
+│   │   │   └── DocumentDetailPage.tsx  # Chi tiết: nội dung, lịch sử duyệt, chữ ký
+│   │   ├── approvals/
+│   │   │   ├── ApprovalPage.tsx        # Danh sách văn bản chờ tôi duyệt
+│   │   │   └── PublishPendingPage.tsx  # Danh sách chờ ban hành
+│   │   └── signatures/
+│   │       ├── SignaturePendingPage.tsx # Danh sách chờ tôi ký số
+│   │       └── SignatureDetailPage.tsx  # Màn hình ký số (chọn tọa độ, kết nối CA)
+│   │
+│   └── shared/                 # Trang dùng chung mọi role
+│       ├── ai/                 # Trợ lý AI (chat & tóm tắt văn bản)
+│       ├── archive/
+│       │   ├── ArchivePage.tsx  # Tra cứu văn bản đã ban hành
+│       │   └── ReportPage.tsx   # Báo cáo thống kê + xuất Excel
+│       ├── notifications/       # Trang xem tất cả thông báo
+│       ├── profile/
+│       │   └── ProfilePage.tsx  # Hồ sơ cá nhân, đổi mật khẩu
+│       ├── error/
+│       │   └── Error403Page.tsx # Trang báo lỗi không có quyền truy cập
+│       └── PlaceholderPage.tsx  # Trang chờ (building feature)
+│
+├── services/                   # Lớp gọi API (Axios) — 1 file per domain
+│   ├── apiClient.ts            # Axios instance: base URL, timeout, đính JWT tự động
+│   ├── jwtService.ts           # Decode JWT, kiểm tra hạn token
+│   ├── authService.ts          # login, logout, profile, đổi mật khẩu
+│   ├── userService.ts          # CRUD users, filter, phân trang
+│   ├── departmentService.ts    # Lấy danh sách phòng ban, tạo/sửa/xóa
+│   ├── departmentGroupService.ts # Quản lý nhóm phòng ban
+│   ├── positionService.ts      # CRUD chức danh
+│   ├── roleService.ts          # Lấy danh sách vai trò
+│   ├── permissionService.ts    # Lấy ma trận quyền, gán quyền
+│   ├── domainService.ts        # Lấy lĩnh vực/domain
+│   ├── documentTypeService.ts  # CRUD loại văn bản
+│   ├── documentFormTemplateService.ts # Mẫu soạn thảo
+│   ├── workflowService.ts      # CRUD workflow & steps
+│   ├── documentService.ts      # Tạo/sửa/xóa/gửi duyệt văn bản, upload file
+│   ├── reviewService.ts        # Duyệt, từ chối, chuyển ký hộ
+│   ├── publishingService.ts    # Ban hành văn bản
+│   ├── signatureService.ts     # Khởi tạo ký, xác nhận tọa độ, finalize
+│   ├── digitalSignatureAppService.ts # Cấu hình CA provider
+│   ├── archiveService.ts       # Tìm kiếm lưu trữ, xuất báo cáo
+│   ├── notificationService.ts  # Đọc/xóa thông báo, push token
+│   ├── dashboardService.ts     # Thống kê cho admin dashboard
+│   ├── deadlineService.ts      # Kiểm tra hạn, nhắc nhở
+│   ├── settingsService.ts      # Đọc/ghi cấu hình hệ thống
+│   ├── aiService.ts            # Chat AI, tóm tắt, lịch sử hội thoại
+│   ├── customerService.ts      # CRUD khách hàng
+│   └── mock/                   # Mock data dùng khi phát triển offline
+│
+├── store/                      # Global State (Zustand)
+│   ├── authStore.ts            # user info, token, isAuthenticated, logout()
+│   └── uiStore.ts              # darkMode, sidebar collapsed, loading state
+│
+├── layouts/
+│   └── AppLayout.tsx           # Shell ứng dụng: Sidebar, Header, thông báo realtime
+│
+├── components/                 # Reusable UI components
+│   ├── DesktopNotificationSettings.tsx  # Popup cài đặt thông báo desktop
+│   └── pdf-signing/            # Component hiển thị PDF, kéo thả tọa độ chữ ký
+│
+├── hooks/                      # React custom hooks
+│   ├── useMediaQuery.ts        # Detect màn hình mobile/tablet/desktop
+│   ├── usePermissions.ts       # Hook kiểm tra quyền của user hiện tại
+│   └── useWorkflowDesktopNotifications.tsx # Hook nhận sự kiện workflow realtime
+│
+├── utils/                      # Hàm tiện ích
+│   ├── documentTemplateHtml.ts # Xử lý HTML template văn bản (sanitize, finalize)
+│   ├── quillUtils.ts           # Custom Quill handlers: table, align, pagination
+│   ├── imageUtils.ts           # Compress ảnh trước khi upload
+│   ├── notificationNavigation.ts # Điều hướng từ thông báo đến đúng màn hình
+│   ├── notificationSound.ts    # Phát âm thanh khi có thông báo mới
+│   ├── notificationUtils.tsx   # Format nội dung thông báo
+│   └── systemNotifications.ts  # Quản lý browser notification permission
+│
+├── types/                      # TypeScript types/interfaces dùng chung
+├── constants/                  # Hằng số (status codes, enum values...)
+├── assets/                     # Ảnh, icon, SVG tĩnh
+├── styles/                     # CSS/SCSS global
+└── debug/                      # Công cụ debug (chỉ dùng trong development)</code></pre>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 5: SECTION 4 & 5 & 6 -->
+        <div class="doc-page" id="infrastructure">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <h2>5. Hạ tầng & Triển khai</h2>
+                <div class="highlight-box" style="background: #f0fdf4; border-left-color: #22c55e;">
+                    Hệ thống chạy trên nền tảng <strong>Docker</strong>, giúp môi trường DEV và PROD đồng nhất 100%.
+                </div>
+                <ul>
+                    <li><strong>Database:</strong> PostgreSQL 15+.</li>
+                    <li><strong>Cache/Session:</strong> Redis.</li>
+                    <li><strong>Reverse Proxy:</strong> Nginx (Xử lý HTTPS và routing).</li>
+                    <li><strong>Deployment:</strong> Sử dụng file <code>docker-compose.yml</code> và script
+                        <code>fast-deploy.ps1</code>.
+                    </li>
+                </ul>
+                </section>
+
+                <section id="onboarding">
+                    <h2>6. Hướng dẫn cho Developer & Quy chuẩn Triển khai</h2>
+                    <p>Chào mừng bạn gia nhập dự án! Dưới đây là các bước để chạy môi trường Local và quy chuẩn đóng gói
+                        Production dựa theo tài liệu <code>Quy chuẩn Deployment.md</code>.</p>
+
+                    <h3>6.1 Phát triển trực tiếp (Local Machine Development)</h3>
+                    <p>Khởi tạo nhanh cho lập trình viên phát triển tính năng, không dùng Docker để dev nhanh hơn.</p>
+                    <div class="step-card">
+                        <strong>1. Cài đặt cơ bản:</strong> Cài đặt Node.js (v18+), PostgreSQL Client và Docker Desktop.
+                    </div>
+                    <div class="step-card">
+                        <strong>2. Khởi tạo Database:</strong> Chạy <code>docker-compose up -d db redis</code>.
+                    </div>
+                    <div class="step-card">
+                        <strong>3. Chạy Backend:</strong>
+                        <code>cd backend && npm install && npx prisma migrate dev && npm run dev</code>
+                    </div>
+                    <div class="step-card">
+                        <strong>4. Chạy Frontend:</strong> <code>cd frontend && npm install && npm run dev</code>
+                    </div>
+
+                    <h3 style="margin-top: 1.5rem;">6.1.1 Cấu hình Biến môi trường (.env)</h3>
+                    <p>Hệ thống sử dụng cơ chế nạp biến môi trường phân cấp để đảm bảo tính linh hoạt giữa các môi
+                        trường phát triển và vận hành thực tế.</p>
+
+                    <div class="card"
+                        style="margin-bottom: 1.5rem; border: 1px solid #eaeff8; padding: 1.5rem; background: #fdfdfd; border-radius: 8px;">
+                        <h4 style="margin-top: 0;">1. Cấu hình chạy Local (Phát triển trực tiếp)</h4>
+                        <p>Dành cho lập trình viên chạy <code>npm run dev</code> trên máy cá nhân mà không qua Docker
+                            (ngoại trừ DB/Redis).</p>
+                        <table class="spec-table">
+                            <thead>
+                                <tr>
+                                    <th>Thành phần</th>
+                                    <th>File cần sửa</th>
+                                    <th>Biến quan trọng & Giá trị tiêu chuẩn</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>Backend (NestJS)</strong></td>
+                                    <td><code>backend/.env</code></td>
+                                    <td>
+                                        <code>PORT=4000</code><br>
+                                        <code>DATABASE_URL="postgresql://bateco_admin:secret@localhost:5432/eoffice_local"</code><br>
+                                        <code>REDIS_HOST=localhost</code>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Frontend (React)</strong></td>
+                                    <td><code>frontend/.env</code></td>
+                                    <td>
+                                        <code>VITE_API_URL=http://localhost:4000</code><br>
+                                        <code>VITE_PORT=3000</code>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="card"
+                        style="margin-bottom: 1.5rem; border: 1px solid #eaeff8; padding: 1.5rem; background: #fdfdfd; border-radius: 8px;">
+                        <h4 style="margin-top: 0;">2. Cấu hình Docker (Local/Production)</h4>
+                        <p>Khi đóng gói container, các biến được quản lý tập trung tại thư mục gốc để Docker Compose nạp
+                            vào các service.</p>
+                        <table class="spec-table">
+                            <thead>
+                                <tr>
+                                    <th>Loại cấu hình</th>
+                                    <th>File cần sửa</th>
+                                    <th>Cơ chế ánh xạ biến</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>Docker Local</strong></td>
+                                    <td><code>.env.local</code></td>
+                                    <td>Nạp vào qua lệnh: <code>docker compose --env-file .env.local up -d</code></td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Docker Prod</strong></td>
+                                    <td><code>.env</code></td>
+                                    <td>Nạp mặc định khi chạy <code>docker-compose.clean.yml</code> trên Server.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <h4 style="margin-top: 1.5rem;">Chi tiết các nhóm biến hệ thống (Dành cho Production):</h4>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 250px;">Nhóm / Biến</th>
+                                <th>Mô tả chi tiết & Yêu cầu cấu hình</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>DATABASE_URL</strong></td>
+                                <td>
+                                    <strong>Trong Docker:</strong> Phải có dạng
+                                    <code>postgresql://user:pass@postgres:5432/db</code>.<br>
+                                    <em>Lưu ý:</em> <code>postgres</code> là tên service DB khai báo trong file compose.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td><strong>JWT_SECRET</strong></td>
+                                <td>Chuỗi mã hóa Token. Khuyên dùng lệnh để sinh chuỗi ngẫu nhiên:
+                                    <br><code>node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td><strong>OPENROUTER_API_KEY</strong></td>
+                                <td>Key kết nối AI. Hệ thống sử dụng <strong>OpenRouter</strong> làm gateway để kết nối
+                                    linh hoạt với Gemini-2.0.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>REDIS_HOST</strong></td>
+                                <td>Trong môi trường Docker, giá trị này phải là <code>redis</code> (tên service
+                                    container).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="highlight-box"
+                        style="background: #fffbeb; border-left-color: #f59e0b; margin-top: 1rem;">
+                        <strong>⚠️ Lưu ý về bảo mật:</strong> <br>
+                        Tuyệt đối không lưu các giá trị thực tế của môi trường Production vào git. Luôn sử dụng file
+                        <code>.env.example</code> làm mẫu và cấu hình file <code>.env</code> riêng biệt trên server.
+                    </div>
+
+                    <h3>6.2 Kiểm tra Docker Local (Bắt buộc trước triển khai)</h3>
+                    <p>Tuyệt đối không chạy git pull trên Production. Phải chạy thử local Docker trước khi đóng gói.</p>
+                    <div class="step-card" style="border-left-color: #f59e0b;">
+                        <strong>Build & Run:</strong> <br>
+                        <code>docker compose --env-file .env.local -f docker-compose.local.yml up -d --build</code>
+                    </div>
+                    <ul style="font-size: 0.95rem;">
+                        <li>Kiểm tra Backend được build chuẩn theo `production` target và kết nối được Frontend.</li>
+                        <li>Sử dụng <code>docker compose -f docker-compose.local.yml logs -f</code> để xác nhận không
+                            lỗi.</li>
+                    </ul>
+
+                    <h3>6.3 Triển khai Production (Remote Server)</h3>
+                    <p>Dùng script tự động đóng gói <code>.tar</code> và đẩy lên Server (tránh lộ Source Code).</p>
+                    <div class="highlight-box" style="background: #eff6ff; border-left-color: #3b82f6;">
+                        <strong>Cách 1: Triển khai Tự động (Khuyên dùng)</strong><br>
+                        <code>.\fast-deploy.ps1</code><br>
+                        <span style="font-size: 0.85rem; color: #475569;">Script tự động: Build `:latest` &rarr; Lưu
+                            thành tệp `.tar` &rarr; Truyền qua `scp` &rarr; SSH tải Docker Image và chạy.</span>
+                    </div>
+                    <div class="highlight-box" style="background: #f8fafc; border-left-color: #94a3b8;">
+                        <strong>Cách 2: Triển khai Thủ công</strong><br>
+                        <code>docker build -t eoffice-backend:latest ./backend --target production</code><br>
+                        <code>docker save -o backend.tar eoffice-backend:latest</code><br>
+                        <code>scp backend.tar .env docker-compose.clean.yml user@IP:~/E-Office-Bateco/</code><br>
+                        <code>ssh user@IP "docker load -i backend.tar && docker compose up -d"</code>
+                    </div>
+
+                    <h3>6.4 Cấu hình Chữ ký số &amp; Thiết lập Hệ thống</h3>
+                    <div class="step-card" style="border-left-color: #10b981;">
+                        <strong>📄 Không cấu hình qua .env:</strong> <br>
+                        Toàn bộ thông tin cấu hình nhà cung cấp chữ ký số (VNPT, Viettel, FPT) — bao gồm <em>Client ID,
+                            Secret Key, Endpoint API</em> — phải được cấu hình trực tiếp trong giao diện Web tại mục
+                        <strong>Cài đặt hệ thống > Chữ ký số</strong>.<br><br>
+                        <em>Lợi ích:</em> Lãnh đạo hoặc Quản trị viên (Admin) có thể linh hoạt chuyển đổi nhà cung cấp
+                        CA ngay lập tức trên UI mà không cần can thiệp source code hay khởi động lại Server/Docker
+                        container.
+                    </div>
+
+                    <h3 style="margin-top: 2rem;">6.5 Quản lý Lưu trữ Tệp & Docker Volume</h3>
+                    <p>Khi người dùng tải lên hoặc soạn thảo văn bản, tệp PDF sẽ được lưu trữ như sau:</p>
+                    <ul>
+                        <li><strong>Đường dẫn trong Code:</strong> <code>backend/uploads/</code> (chia theo thư mục con
+                            như <code>signed/</code>, <code>attachments/</code>).</li>
+                        <li><strong>Trên Server Production:</strong> Sử dụng file <code>docker-compose.clean.yml</code>
+                            để ánh xạ (mount) dữ liệu.</li>
+                    </ul>
+
+                    <div class="highlight-box" style="background: #f8fafc; border-left-color: #64748b;">
+                        <strong>Cấu hình Volume trong docker-compose.clean.yml:</strong><br>
+                        <code>volumes:</code><br>
+                        <code>&nbsp;&nbsp;- eoffice_uploads_prod:/usr/src/app/uploads</code><br>
+                        <span style="font-size: 0.85rem; color: #64748b;">Tất cả văn bản được lưu vào volume
+                            <code>eoffice_uploads_prod</code> để đảm bảo không mất dữ liệu khi restart container.</span>
+                    </div>
+
+                    <h4 style="margin-top: 1rem;">Cách kiểm tra tệp tin trên Server:</h4>
+                    <p>Để kiểm tra văn bản đã được lưu thành công hay chưa, sử dụng lệnh:</p>
+                    <div class="step-card" style="background: #1e293b; color: #f8fafc; border: none;">
+                        <code># Truy cập vào container backend</code><br>
+                        <code>docker exec -it eoffice-backend-prod ls -R /usr/src/app/uploads</code><br><br>
+                        <code># Copy tệp từ server về máy cá nhân để kiểm tra</code><br>
+                        <code>docker cp eoffice-backend-prod:/usr/src/app/uploads/signed/file_name.pdf ./test.pdf</code>
+                    </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 6: SECTION 7 & 8 -->
+        <div class="doc-page" id="project-mapping">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <h2>7. Chi tiết tính năng & Mapping Code</h2>
+                <div class="highlight-box">
+                    <strong>💡 Lưu ý cho Developer:</strong> <br>
+                    Hệ thống tuân thủ quy tắc đặt tên: <code>[Domain]Controller</code> &rarr;
+                    <code>[Domain]Service</code> &rarr; <code>prisma.[domain]</code>.
+                </div>
+                <p>Phân tích chi tiết từng module nghiệp vụ: Màn hình (FE) &rarr; API &rarr; Backend (BE) &rarr;
+                    Database (DB).</p>
+
+                <h3>7.1 Khối Quản trị (Admin)</h3>
+                <div class="card-grid">
+                    <ul>
+                        <li><strong>Admin Dashboard</strong><br>
+                            FE Path: <code>frontend/src/pages/admin/dashboard/AdminDashboard.tsx</code><br>
+                            BE Path: <code>backend/src/modules/admin-dashboard/</code><br>
+                            DB Tables: Document, User, Department, Role
+                        </li>
+                        <li><strong>Quản lý Người dùng (Users)</strong><br>
+                            FE Path: <code>frontend/src/pages/admin/users/UserListPage.tsx</code><br>
+                            Service: <code>frontend/src/services/userService.ts</code><br>
+                            BE Path: <code>backend/src/modules/users/</code><br>
+                            DB Tables: User, Role, Department, Position
+                        </li>
+                        <li><strong>Cơ cấu Tổ chức (Departments & Positions)</strong><br>
+                            FE Path: <code>frontend/src/pages/admin/departments/</code><br>
+                            BE Path: <code>backend/src/modules/departments/</code>,
+                            <code>modules/positions/</code><br>
+                            DB Tables: Department, Position
+                        </li>
+                        <li><strong>Phân quyền (Roles & Permissions)</strong><br>
+                            FE Path: <code>frontend/src/pages/admin/permissions/PermissionMatrixPage.tsx</code><br>
+                            BE Path: <code>backend/src/modules/roles/</code>, <code>modules/permissions/</code><br>
+                            DB Tables: Role, Permission, RolePermission
+                        </li>
+                        <li><strong>Quy trình (Workflows)</strong><br>
+                            FE Path: <code>frontend/src/pages/admin/workflows/WorkflowCreatePage.tsx</code><br>
+                            BE Path: <code>backend/src/modules/workflows/</code><br>
+                            DB Tables: Workflow, WorkflowStep, WorkflowStepAssignee
+                        </li>
+                    </ul>
+                </div>
+
+                <h3>7.2 Khối Nghiệp vụ (Employee/User)</h3>
+                <div class="card-grid">
+                    <ul>
+                        <li><strong>Quản lý Văn bản (Documents)</strong><br>
+                            FE Path: <code>frontend/src/pages/employee/documents/</code><br>
+                            BE Path: <code>backend/src/modules/documents/</code><br>
+                            DB Tables: Document, DocAttachment, DocHistory
+                        </li>
+                        <li><strong>Hành chính & Phê duyệt (Approvals)</strong><br>
+                            FE Path: <code>frontend/src/pages/employee/approvals/ApprovalPage.tsx</code><br>
+                            BE Path: <code>backend/src/modules/approvals/</code><br>
+                            DB Tables: DocApproval, WorkflowStep
+                        </li>
+                        <li><strong>Ký số (Signatures)</strong><br>
+                            FE Path: <code>frontend/src/pages/employee/signatures/SignatureDetailPage.tsx</code><br>
+                            Service: <code>frontend/src/services/signatureService.ts</code><br>
+                            BE Path: <code>backend/src/modules/signatures/</code><br>
+                            DB Tables: DocSignature, UserCertificate
+                        </li>
+                        <li><strong>Ban hành & Lưu trữ (Publishing & Archive)</strong><br>
+                            FE Path: <code>frontend/src/pages/employee/approvals/PublishPendingPage.tsx</code><br>
+                            BE Path: <code>backend/src/modules/publishing/</code>, <code>modules/archive/</code><br>
+                            DB Tables: DocPublish, DocumentArchive
+                        </li>
+                    </ul>
+                </div>
+
+                <h3>7.3 Trợ lý AI (AI Assistant)</h3>
+                <div class="card-grid">
+                    <ul>
+                        <li><strong>Chat & Tóm tắt</strong><br>
+                            FE Path: <code>frontend/src/pages/shared/ai/AIChatPage.tsx</code><br>
+                            BE Path: <code>backend/src/modules/ai-chat/</code><br>
+                            Logic: RAG (Retrieval Augmented Generation) với LangChain/OpenAI.
+                        </li>
+                    </ul>
+                </div>
+                </section>
+
+                <section id="endpoint-matrix">
+                    <h2>8. Tra cứu API chính (Endpoint Matrix)</h2>
+                    <p>Nếu bạn mới vào dự án: hãy đọc theo thứ tự <strong>Auth → Users/Permissions → Documents →
+                            Approvals/Signatures → Publishing → Archive</strong>. Mỗi dòng là một API cụ thể, dùng để
+                        tra
+                        cứu nhanh khi đọc code.</p>
+
+                    <table class="endpoint-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 120px;">Phương thức</th>
+                                <th>Đường dẫn (Path)</th>
+                                <th>Mục đích</th>
+                                <th style="width: 200px;">Đối tượng DTO</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <!-- AUTH -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">🔐 Auth & Authentication</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/auth/login</code></td>
+                                <td>Đăng nhập, nhận JWT</td>
+                                <td class="code-dto">login.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/auth/forgot-password</code></td>
+                                <td>Gửi OTP quên mật khẩu</td>
+                                <td class="code-dto">forgot-password.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/auth/reset-password</code></td>
+                                <td>Đặt lại mật khẩu</td>
+                                <td class="code-dto">reset-password.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/auth/change-password</code></td>
+                                <td>Đổi mật khẩu</td>
+                                <td class="code-dto">change-password.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/auth/profile</code></td>
+                                <td>Lấy hồ sơ cá nhân</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-put">PUT</span></td>
+                                <td><code class="code-path">/api/v1/auth/profile</code></td>
+                                <td>Cập nhật hồ sơ cá nhân</td>
+                                <td class="code-dto">update-profile.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/auth/my-permissions</code></td>
+                                <td>Lấy danh sách quyền</td>
+                                <td>—</td>
+                            </tr>
+
+                            <!-- USERS & PERMISSIONS -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">👥 Users & Permissions</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/users</code></td>
+                                <td>Danh sách người dùng</td>
+                                <td class="code-dto">user-query.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/users/:id</code></td>
+                                <td>Chi tiết người dùng</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/users</code></td>
+                                <td>Tạo người dùng</td>
+                                <td class="code-dto">create-user.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-put">PUT</span></td>
+                                <td><code class="code-path">/api/v1/users/:id</code></td>
+                                <td>Cập nhật người dùng</td>
+                                <td class="code-dto">update-user.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-delete">DELETE</span></td>
+                                <td><code class="code-path">/api/v1/users/:id</code></td>
+                                <td>Xóa người dùng</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/permissions</code></td>
+                                <td>Danh sách quyền hệ thống</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/permissions/assign</code></td>
+                                <td>Gán quyền cho vai trò</td>
+                                <td class="code-dto">assign-permissions.dto.ts</td>
+                            </tr>
+
+                            <!-- ORG STRUCTURE -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">🏢 Organization & Structure</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/departments</code></td>
+                                <td>Danh sách phòng ban</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/departments</code></td>
+                                <td>Tạo phòng ban mới</td>
+                                <td class="code-dto">create-department.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/positions</code></td>
+                                <td>Danh sách chức danh</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/roles</code></td>
+                                <td>Tạo vai trò mới</td>
+                                <td class="code-dto">create-role.dto.ts</td>
+                            </tr>
+
+                            <!-- WORKFLOWS & DOC TYPES -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">🌊 Workflows & Document Types</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/workflows</code></td>
+                                <td>Danh sách luồng trình ký</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/workflows</code></td>
+                                <td>Tạo/Cập nhật luồng</td>
+                                <td class="code-dto">create-workflow.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/document-types</code></td>
+                                <td>Danh sách loại văn bản</td>
+                                <td>—</td>
+                            </tr>
+
+                            <!-- DOCUMENTS -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">📄 Documents & Drafts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/documents</code></td>
+                                <td>Danh sách văn bản</td>
+                                <td class="code-dto">query-document.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/documents</code></td>
+                                <td>Tạo văn bản (draft)</td>
+                                <td class="code-dto">create-document.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/documents/:id/submit</code></td>
+                                <td>Trình ký văn bản</td>
+                                <td>—</td>
+                            </tr>
+
+                            <!-- APPROVALS & SIGNATURES -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">✍️ Phê duyệt & Ký số điện tử</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/approvals/pending</code></td>
+                                <td>Danh sách chờ trình ký</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/approvals/:id/approve</code></td>
+                                <td>Phê duyệt văn bản</td>
+                                <td class="code-dto">approve.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/signatures/init</code></td>
+                                <td>Khởi tạo phiên ký CA</td>
+                                <td class="code-dto">init-signing.dto.ts</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/signatures/:id/sign</code></td>
+                                <td>Ký số trực tiếp</td>
+                                <td>—</td>
+                            </tr>
+
+                            <!-- PUBLISHING & ARCHIVE -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">🗄️ Ban hành & Lưu trữ</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/publishing/pending</code></td>
+                                <td>Danh sách chờ ban hành</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/publishing/:id/publish</code></td>
+                                <td>Ban hành văn bản</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/archive/search</code></td>
+                                <td>Tìm kiếm văn bản lưu trữ</td>
+                                <td class="code-dto">search-archive.dto.ts</td>
+                            </tr>
+
+                            <!-- SYSTEM SERVICES -->
+                            <tr>
+                                <td colspan="4" class="table-group-header">⚙️ Dịch vụ hệ thống (AI, Thông báo, Cấu hình)
+                                </td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-post">POST</span></td>
+                                <td><code class="code-path">/api/v1/ai/summarize/:id</code></td>
+                                <td>AI tóm tắt văn bản</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/notifications</code></td>
+                                <td>Danh sách thông báo</td>
+                                <td>—</td>
+                            </tr>
+                            <tr>
+                                <td><span class="method-badge method-get">GET</span></td>
+                                <td><code class="code-path">/api/v1/settings</code></td>
+                                <td>Lấy cấu hình hệ thống</td>
+                                <td>—</td>
+                            </tr>
+                        </tbody>
+                    </table>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 7: SECTION 9 & 10 -->
+        <div class="doc-page" id="data-flow">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <h2>9. Luồng dữ liệu thực tế (FE ↔ BE)</h2>
+                <p>Hiểu cách các <strong>file cụ thể</strong> tương tác nhau khi người dùng thực hiện một thao tác.
+                    Ví dụ: <em>"Tạo văn bản mới"</em>.</p>
+
+                <div class="mermaid-card">
+                    <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Page as DocumentCreatePage.tsx
+    participant Svc as documentService.ts
+    participant Axios as apiClient.ts (Axios)
+    participant Ctrl as DocumentsController
+    participant BESrv as DocumentsService
+    participant DB as Prisma / PostgreSQL
+
+    Note over Page: User điền form bấm "Lưu nháp"
+    Page->>Svc: documentService.createDraft(payload)
+    Svc->>Axios: axiosInstance.post('/api/v1/documents', payload)
+    Note right of Axios: Header Authorization: Bearer JWT tự động đính kèm
+    Axios->>Ctrl: HTTP POST /documents
+    Note right of Ctrl: @RequirePermissions('DOC_CREATE') kiểm tra quyền
+    Ctrl->>BESrv: this.service.create(dto, user.sub)
+    BESrv->>DB: prisma.document.create({...})
+    DB-->>BESrv: Document record mới
+    BESrv-->>Ctrl: Dữ liệu văn bản
+    Ctrl-->>Axios: HTTP 201 Created
+    Axios-->>Svc: JSON Response
+    Svc-->>Page: Trả về dữ liệu thành công
+    Note over Page: navigate('/documents/:id')
+                    </pre>
+                </div>
+                <table class="spec-table">
+                    <thead>
+                        <tr>
+                            <th class="step-col">Thành phần</th>
+                            <th>Chi tiết xử lý kỹ thuật</th>
+                            <th>File/Dòng code liên quan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="step-col">Giao diện (UI)</td>
+                            <td>Bắt sự kiện (OnClick), đóng gói dữ liệu từ Form (DTO) và gọi phương thức xử lý tại
+                                Service.</td>
+                            <td><code>DocumentCreatePage.tsx</code></td>
+                        </tr>
+                        <tr>
+                            <td class="step-col">Service Layer</td>
+                            <td>Thực hiện các tiền xử lý dữ liệu (nếu có) và sử dụng <code>apiClient</code> để đẩy yêu
+                                cầu đi.</td>
+                            <td><code>documentService.ts</code></td>
+                        </tr>
+                        <tr>
+                            <td class="step-col">Xử lý API</td>
+                            <td>Nhận yêu cầu, kiểm tra quyền hạn (Guard) và điều phối công việc cho Service phía máy
+                                chủ.</td>
+                            <td><code>DocumentsController</code></td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <div class="highlight-box">
+                    <strong>Map file thực tế theo luồng trên:</strong>
+                    <ul>
+                        <li><code>frontend/src/pages/employee/documents/DocumentCreatePage.tsx</code> — Trang soạn
+                            văn bản</li>
+                        <li><code>frontend/src/services/documentService.ts</code> — Lớp gọi API (createDraft,
+                            submitDoc, uploadAttachments...)</li>
+                        <li><code>frontend/src/services/apiClient.ts</code> — Axios instance, tự gắn JWT token vào
+                            mọi request</li>
+                        <li><code>backend/src/modules/documents/documents.controller.ts</code> — Định nghĩa route
+                            POST /documents</li>
+                        <li><code>backend/src/modules/documents/documents.service.ts</code> — Xử lý logic, gọi
+                            Prisma</li>
+                        <li><code>backend/prisma/schema.prisma</code> — Model Document trong DB</li>
+                    </ul>
+                </div>
+
+                <h3>9.1 Cơ chế bảo mật tại mỗi lớp</h3>
+                <div class="mermaid-card">
+                    <pre class="mermaid">
+flowchart LR
+    Browser["🌐 Trình duyệt"] --> ProtectedRoute["ProtectedRoute\n(App.tsx)"]
+    ProtectedRoute -->|Không có token| LoginPage["Redirect /login"]
+    ProtectedRoute -->|Không có quyền| Page403["Redirect /403"]
+    ProtectedRoute -->|OK| PageComponent["Page Component"]
+    PageComponent --> ServiceLayer["Service Layer\n(gắn JWT)"]
+    ServiceLayer --> Controller["NestJS Controller"]
+    Controller --> PermGuard["@RequirePermissions\nGuard"]
+    PermGuard -->|Thiếu quyền| Return403["HTTP 403"]
+    PermGuard -->|OK| BusinessLogic["Service → Prisma → DB"]
+                    </pre>
+                </div>
+                <table class="spec-table">
+                    <thead>
+                        <tr>
+                            <th>Lớp bảo mật</th>
+                            <th>Cơ chế kiểm soát</th>
+                            <th>Mục tiêu ngăn chặn</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>Frontend Guard</strong></td>
+                            <td>Sử dụng <code>ProtectedRoute</code> bọc ngoài các trang nhạy cảm, kiểm tra trạng thái
+                                Login (Zustand).</td>
+                            <td>Ngăn người dùng chưa đăng nhập truy cập vào URL trực tiếp từ trình duyệt.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>API Transport</strong></td>
+                            <td>Interceptors của Axios tự động đính kèm <code>Authorization: Bearer [JWT]</code> vào
+                                header.</td>
+                            <td>Đảm bảo mọi yêu cầu gửi lên Server đều có bằng chứng xác thực hợp lệ.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Backend Guard</strong></td>
+                            <td>Decorator <code>@RequirePermissions</code> tại Controller thực hiện so khớp quyền của
+                                User.</td>
+                            <td>Ngăn chặn việc gọi API trái phép (ví dụ: Nhân viên gọi API của Admin).</td>
+                        </tr>
+                    </tbody>
+                </table>
+                </section>
+
+                <section id="adding-routes">
+                    <h2>10. Hướng dẫn Router &amp; Thêm Page mới</h2>
+                    <p>Hệ thống dùng <strong>React Router v6</strong>. Toàn bộ route khai báo tập trung tại
+                        <code>App.tsx</code>. Phần này giải thích cấu trúc và hướng dẫn thêm tính năng mới đầu-cuối (FE
+                        → BE).
+                    </p>
+
+                    <div class="highlight-box" style="background:#eff6ff;border-left-color:#2563eb;">
+                        <strong>📄 3 file Router cần quan tâm:</strong>
+                        <ul style="margin:0.5rem 0 0;">
+                            <li><code>frontend/src/App.tsx</code> — Khai báo toàn bộ Routes (Public + Protected).</li>
+                            <li><code>frontend/src/config/menuConfig.tsx</code> — Cấu hình menu Sidebar và quyền hiển
+                                thị.</li>
+                            <li><code>frontend/src/layouts/AppLayout.tsx</code> — Shell ứng dụng: Sidebar + Header +
+                                Outlet.</li>
+                        </ul>
+                    </div>
+
+                    <h3>10.1 Cấu trúc Route trong App.tsx</h3>
+                    <p>Mọi route cần đăng nhập được bảo vệ bằng <code>ProtectedRoute</code> — tự động kiểm tra JWT và
+                        Permission.</p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+flowchart TD
+    Router["BrowserRouter\n(App.tsx)"] --> Public["Routes c&ocirc;ng khai"]
+    Router --> Protected["ProtectedRoute Wrapper"]
+    Public --> Login["/login"]
+    Public --> Forgot["/forgot-password"]
+    Protected --> Check{"JWT + Permission?"}
+    Check -->|"Kh&ocirc;ng token"| RedirectLogin["Redirect /login"]
+    Check -->|"Thiếu quyền"| Redirect403["Redirect /403"]
+    Check -->|"OK"| AppLayout["AppLayout"]
+    AppLayout --> AdminRoutes["/admin/* → Admin Pages"]
+    AppLayout --> EmpRoutes["/documents, /approvals..."]
+    AppLayout --> SharedRoutes["/archive, /ai, /profile..."]
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th>Loại Route</th>
+                                <th>Cấu hình tiêu biểu</th>
+                                <th>Đối tượng sử dụng</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>Public Routes</strong></td>
+                                <td><code>/login</code>, <code>/forgot-password</code>, <code>/reset-password</code>
+                                </td>
+                                <td>Khách chưa đăng nhập.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Admin Routes</strong></td>
+                                <td><code>/admin/users</code>, <code>/admin/roles</code>, <code>/admin/settings</code>
+                                </td>
+                                <td>Người quản trị hệ thống.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Business Routes</strong></td>
+                                <td><code>/documents</code>, <code>/approvals</code>, <code>/signatures</code></td>
+                                <td>Cán bộ, nhân viên nghiệp vụ.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>10.2 ProtectedRoute hoạt động như thế nào?</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    participant U as Trình duyệt
+    participant PR as ProtectedRoute
+    participant Store as authStore (Zustand)
+
+    U->>PR: Đi đến /admin/users
+    PR->>Store: Lấy {token, permissions}
+    alt Không có token
+        PR-->>U: navigate('/login')
+    else Thiếu quyền USER_VIEW
+        PR-->>U: navigate('/403')
+    else Hợp lệ
+        PR-->>U: Render &lt;UserListPage /&gt;
+    end
+                    </pre>
+                    </div>
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th>Kịch bản xử lý</th>
+                                <th>Logic kiểm tra (Pseudocode)</th>
+                                <th>Kết quả xử lý</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Chưa đăng nhập</td>
+                                <td><code>if (!token) return &lt;Navigate to="/login" /&gt;</code></td>
+                                <td>Chuyển hướng về trang Đăng nhập.</td>
+                            </tr>
+                            <tr>
+                                <td>Thiếu quyền hạn</td>
+                                <td><code>if (!hasPermission(required)) return &lt;Navigate to="/403" /&gt;</code></td>
+                                <td>Chuyển hướng về trang báo lỗi 403 (Forbidden).</td>
+                            </tr>
+                            <tr>
+                                <td>Hợp lệ</td>
+                                <td><code>return &lt;Outlet /&gt;</code> (hoặc <code>children</code>)</td>
+                                <td>Cho phép truy cập và hiển thị nội dung trang.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>10.3 Thêm tính năng mới — 5 bước chuẩn</h3>
+                    <p>Muốn thêm một tính năng mới (ví dụ: trang <em>Báo cáo Thống kê</em>), thực hiện đúng thứ tự ở
+                        <strong>5 vị trí</strong> sau:
+                    </p>
+
+                    <div class="step-card">
+                        <span class="step-number">1</span>
+                        <strong>Tạo Component trang mới</strong>
+                        <p>Tạo file tại <code>frontend/src/pages/shared/StatisticsPage.tsx</code> (hoặc trong
+                            <code>admin/</code> / <code>employee/</code> tùy vai trò). Viết UI và gọi Service tại đây.
+                        </p>
+                    </div>
+
+                    <div class="step-card">
+                        <span class="step-number">2</span>
+                        <strong>Khai báo Route trong <code>App.tsx</code></strong>
+                        <pre><code>import StatisticsPage from '@/pages/shared/StatisticsPage';
+
+&lt;Route path="/statistics" element={
+    &lt;ProtectedRoute permissions={['STAT_VIEW']}&gt;
+        &lt;StatisticsPage /&gt;
+    &lt;/ProtectedRoute&gt;
+} /&gt;</code></pre>
+                    </div>
+
+                    <div class="step-card">
+                        <span class="step-number">3</span>
+                        <strong>Thêm menu trong <code>menuConfig.tsx</code></strong>
+                        <pre><code>{
+    key: 'statistics',
+    title: 'Thống kê',
+    path: '/statistics',
+    icon: &lt;BarChartOutlined /&gt;,
+    requiredPermissions: ['STAT_VIEW']   // Tự ẩn nếu user không có quyền này
+}</code></pre>
+                    </div>
+
+                    <div class="step-card">
+                        <span class="step-number">4</span>
+                        <strong>Tạo Service gọi API tại Frontend</strong>
+                        <pre><code>// frontend/src/services/statisticsService.ts
+import apiClient from './apiClient';
+
+const statisticsService = {
+    getStats: (params?: { year?: number }) =&gt;
+        apiClient.get('/api/v1/statistics', { params }).then(r =&gt; r.data),
+};
+export default statisticsService;</code></pre>
+                    </div>
+
+                    <div class="step-card">
+                        <span class="step-number">5</span>
+                        <strong>Tạo Module, Controller &amp; Service tại Backend</strong>
+                        <pre><code># Tạo module
+nest g module modules/statistics
+nest g controller modules/statistics
+nest g service modules/statistics</code></pre>
+                        <pre><code>// Trong Controller, bảo vệ bằng permission:
+@Get()
+@RequirePermissions('STAT_VIEW')
+getStats(@Query() query: StatQueryDto, @CurrentUser() user: JwtUser) {
+    return this.service.getStats(query, user.branchId);
+}</code></pre>
+                    </div>
+
+                    <div class="highlight-box" style="background: #f0fdf4; border-left-color: #22c55e;">
+                        <strong>✅ Tóm tắt — 5 file cần sửa khi thêm tính năng:</strong>
+                        <ol style="margin-top:0.5rem;">
+                            <li><code>frontend/src/pages/.../NewPage.tsx</code> — Giao diện</li>
+                            <li><code>frontend/src/App.tsx</code> — Đăng ký Route</li>
+                            <li><code>frontend/src/config/menuConfig.tsx</code> — Thêm mục menu</li>
+                            <li><code>frontend/src/services/newService.ts</code> — Lớp gọi API</li>
+                            <li><code>backend/src/modules/new-module/</code> — Controller + Service + DTO</li>
+                        </ol>
+                    </div>
+            </div>
+            <div class="inner-brd-footer">
+                <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ thống
+                        v2.1</span></div>
+            </div>
+        </div>
+
+        <!-- PAGE 8: SECTION 11 (Admin Flows) -->
+        <div class="doc-page" id="admin-user-flows">
+            <div class="inner-brd-header">
+                <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+            </div>
+            <div class="inner-brd-divider"></div>
+            <div class="content-area">
+                <h2>11. Luồng Admin/User (Onboarding)</h2>
+                <p>Phần này mô tả luồng thao tác ở mức “người dùng cuối” để bạn hình dung hệ thống vận hành.</p>
+
+                <div class="section-unit">
+                    <h3>11.1 Luồng Admin cấu hình hệ thống</h3>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor A as "Quản trị viên (Admin)"
+    participant FE as "Web Console"
+    participant BE as "Backend Server"
+    participant DB as "Database"
+
+    A->>FE: "Truy cập Quản lý tổ chức"
+    FE->>BE: "GET /departments, /positions"
+    BE->>DB: "Query cấu trúc hiện tại"
+    DB-->>FE: "Hiển thị danh sách"
+    
+    A->>FE: "Cấu hình Người dùng & Vai trò"
+    FE->>BE: "POST /users/roles"
+    BE->>DB: "UPDATE UserRoleMatrix"
+    
+    A->>FE: "Định nghĩa loại văn bản & Workflow"
+    FE->>BE: "POST /doc-types"
+    BE->>DB: "INSERT WorkflowStepConfig"
+    
+    A->>FE: "Cấu hình Phông số (Settings)"
+    FE->>BE: "PATCH /settings/digital-signature"
+    BE-->>A: "Hệ thống sẵn sàng vận hành"
+                </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Thiết lập tổ chức</span>Khai báo cây thư mục phòng ban
+                                    (chi nhánh, trung tâm, phòng) và các chức danh.</td>
+                                <td class="actor-col">Quản trị viên</td>
+                                <td>Cơ sở dữ liệu sẵn sàng cho việc phân bổ nhân sự và định tuyến luồng phê duyệt.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Phân quyền RBAC</span>Khởi tạo hệ thống vai trò (Roles)
+                                    và ma trận quyền hạn (Permissions).</td>
+                                <td class="actor-col">Quản trị viên</td>
+                                <td>Đảm bảo mỗi cá nhân chỉ thao tác và xem tài liệu trong phạm vi được phép.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Cấu hình Workflow</span>Định nghĩa quy trình phê duyệt
+                                    (Ví dụ: Tờ trình, Hợp đồng) cho từng loại văn bản.</td>
+                                <td class="actor-col">Quản trị viên</td>
+                                <td>Văn bản được tự động định tuyến qua các cấp phê duyệt mà không cần chọn thủ công.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">4</td>
+                                <td><span class="usecase-title">Cấu hình tham số</span>Thiết lập cổng ký số CA, thông số
+                                    Email, Template biểu mẫu...</td>
+                                <td class="actor-col">Quản trị viên</td>
+                                <td>Nền tảng kỹ thuật hoàn tất, sẵn sàng phục vụ người dùng cuối.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="inner-brd-footer">
+                    <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                    <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ
+                            thống v2.1</span></div>
+                </div>
+            </div>
+
+            <!-- PAGE 9: SECTION 11.2 (User Flows) -->
+            <div class="doc-page" id="core-flows">
+                <div class="inner-brd-header">
+                    <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                    <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+                </div>
+                <div class="inner-brd-divider"></div>
+                <div class="content-area">
+                    <div class="section-unit">
+                        <h3>11.2 Luồng User xử lý văn bản</h3>
+                        <div class="mermaid-card">
+                            <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as "Nhân viên"
+    actor L as "Lãnh đạo"
+    actor V as "Văn thư"
+    participant Sys as "Hệ thống E-Office"
+    participant CA as "CA Service"
+
+    U->>Sys: "Soạn thảo & Tải PDF (Draft)"
+    U->>Sys: "Bấm Trình ký"
+    Sys-->>L: "Thông báo có văn bản chờ duyệt"
+    
+    L->>Sys: "Xem văn bản & Phê duyệt"
+    L->>CA: "Ký số (Digital Signature)"
+    CA-->>Sys: "Trả về file đã ký (Signed PDF)"
+    
+    V->>Sys: "Kiểm tra & Cấp số ban hành"
+    Sys-->>Sys: "Chuyển vào kho lưu trữ (Archive)"
+    Sys-->>U: "Thông báo văn bản đã ban hành"
+                </pre>
+                        </div>
+
+                        <table class="spec-table">
+                            <thead>
+                                <tr>
+                                    <th class="step-col">Bước</th>
+                                    <th>Nghiệp vụ / Thao tác</th>
+                                    <th class="actor-col">Tác nhân</th>
+                                    <th>Kết quả vận hành mong đợi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td class="step-col">1</td>
+                                    <td><span class="usecase-title">Soạn thảo văn bản</span>Khởi tạo hồ sơ, nhập
+                                        metadata và đính kèm tệp PDF gốc lên hệ thống.</td>
+                                    <td class="actor-col">Nhân viên</td>
+                                    <td>Bản ghi được tạo ở trạng thái <strong>Nháp (DRAFT)</strong>, cho phép chỉnh sửa
+                                        tự do.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">2</td>
+                                    <td colspan="3" class="table-group-header">--- GIAI ĐOẠN PHÊ DUYỆT ---</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">3</td>
+                                    <td><span class="usecase-title">Trình duyệt & Thông báo</span>Kích hoạt luồng
+                                        Workflow. Hệ thống gửi thông báo Push/Socket tới người duyệt.</td>
+                                    <td class="actor-col">Hệ thống</td>
+                                    <td>Văn bản chuyển sang trạng thái <strong>Chờ duyệt (PENDING)</strong> và bị khóa
+                                        nội dung.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">4</td>
+                                    <td><span class="usecase-title">Thẩm định nội dung</span>Lãnh đạo xem xét nội dung,
+                                        tóm tắt AI và đưa ra quyết định Duyệt hoặc Từ chối.</td>
+                                    <td class="actor-col">Lãnh đạo</td>
+                                    <td>Nếu Duyệt: Chuyển bước tiếp theo. Nếu Từ chối: Trả về bản Nháp cho nhân viên.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">5</td>
+                                    <td colspan="3" class="table-group-header">--- GIAI ĐOẠN PHÁP LÝ & BAN HÀNH ---</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">6</td>
+                                    <td><span class="usecase-title">Ký số điện tử (CA)</span>Sử dụng chứng thư số Cloud
+                                        CA để niêm phong pháp lý lên tệp tin PDF.</td>
+                                    <td class="actor-col">Lãnh đạo</td>
+                                    <td>Tệp PDF được gắn chữ ký số hợp lệ, không thể thay đổi nội dung sau khi ký.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">7</td>
+                                    <td><span class="usecase-title">Ban hành văn bản</span>Văn thư kiểm tra lần cuối,
+                                        cấp số/ngày ban hành và phát hành chính thức.</td>
+                                    <td class="actor-col">Văn thư</td>
+                                    <td>Văn bản có hiệu lực thi hành, chuyển sang trạng thái <strong>Đã ban hành
+                                            (PUBLISHED)</strong>.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">8</td>
+                                    <td><span class="usecase-title">Lưu trữ & Tra cứu</span>Hệ thống đưa văn bản vào kho
+                                        lưu trữ, lập chỉ mục nội dung để hỗ trợ tìm kiếm.</td>
+                                    <td class="actor-col">Hệ thống</td>
+                                    <td>Văn bản được bảo tồn vĩnh viễn và có thể tra cứu nhanh qua từ khóa.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    </section>
+
+                    <section id="core-flows">
+                        <h2>12. Luồng vận hành cốt lõi</h2>
+                        <p>Luồng tổng quát dễ nhớ: Admin cấu hình hệ thống &rarr; User tạo văn bản &rarr; Người duyệt
+                            phê
+                            duyệt
+                            &rarr; Văn bản hoàn tất.</p>
+
+                        <div class="mermaid-card">
+                            <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Admin as "Admin (HR/IT)"
+    participant BE as "Backend API"
+    participant DB as "PostgreSQL"
+    participant FE as "Web/Mobile"
+    participant User as "Nhân viên / Lãnh đạo"
+
+    Admin->>BE: "Cấu hình tổ chức & workflow"
+    BE->>DB: "Lưu Departments, Workflows"
+    User->>FE: "Tạo văn bản mới"
+    FE->>BE: "POST /documents"
+    BE->>DB: "Tạo Document + DocApproval"
+    BE-->>FE: "Hiển thị trạng thái"
+                </pre>
+                        </div>
+
+                        <table class="spec-table">
+                            <thead>
+                                <tr>
+                                    <th class="step-col">Bước</th>
+                                    <th>Usecase / Hành động</th>
+                                    <th class="actor-col">Tác nhân</th>
+                                    <th>Kết quả mong đợi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td class="step-col">1</td>
+                                    <td><span class="usecase-title">Thiết lập nền tảng</span>Admin cấu hình cây tổ chức,
+                                        phân quyền vai trò và định nghĩa luồng phê duyệt (Workflow).</td>
+                                    <td class="actor-col">Admin</td>
+                                    <td>Cơ sở dữ liệu sẵn sàng phục vụ người dùng cuối.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">2</td>
+                                    <td><span class="usecase-title">Khởi tạo giao dịch</span>Người dùng tạo yêu cầu (Văn
+                                        bản/Đề xuất) và đẩy vào hệ thống.</td>
+                                    <td class="actor-col">Nhân viên</td>
+                                    <td>ID bản ghi được sinh ra, hệ thống nạp quy trình tương ứng.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">3</td>
+                                    <td><span class="usecase-title">Xử lý nghiệp vụ</span>Hệ thống điều hướng dữ liệu
+                                        qua các lớp logic xử lý (Validate, Approval, Sign).</td>
+                                    <td class="actor-col">Hệ thống</td>
+                                    <td>Dữ liệu được cập nhật trạng thái liên tục và ghi lịch sử (Logs).</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">4</td>
+                                    <td><span class="usecase-title">Lưu trữ kết quả</span>Ghi nhận dữ liệu cuối cùng vào
+                                        CSDL và các kho lưu trữ tệp tin.</td>
+                                    <td class="actor-col">DB / Storage</td>
+                                    <td>Dữ liệu được bảo toàn và có tính cam kết cao.</td>
+                                </tr>
+                                <tr>
+                                    <td class="step-col">5</td>
+                                    <td><span class="usecase-title">Phản hồi người dùng</span>Hiển thị kết quả xử lý và
+                                        gửi thông báo hoàn tất cho các bên liên quan.</td>
+                                    <td class="actor-col">Frontend</td>
+                                    <td>Người dùng nắm bắt được kết quả giao dịch tức thì.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                </div>
+                <div class="inner-brd-footer">
+                    <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                    <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ
+                            thống v2.1</span></div>
+                </div>
+            </div>
+
+            <!-- PAGE 10: SECTION 13 (Signature Flow) -->
+            <div class="doc-page" id="signature-flow">
+                <div class="inner-brd-header">
+                    <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                    <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+                </div>
+                <div class="inner-brd-divider"></div>
+                <div class="content-area">
+                    <h2>13. Luồng ký số (Ký số điện tử)</h2>
+                    <p>Luồng ký số có thêm bước gọi sang hệ thống CA (VNPT/Viettel). Mobile nhận đường dẫn ký, người
+                        dùng ký
+                        trên
+                        ứng dụng CA rồi quay lại hệ thống.</p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant U as "E-Office App (Mobile)"
+    participant C as "Bộ điều phối API"
+    participant S as "Dịch vụ Ký số"
+    participant DB as "CSDL PostgreSQL"
+    participant CA as "Nhà cung cấp CA (Cloud)"
+
+    U->>C: "Khởi tạo phiên ký (POST /signatures/init)"
+    C->>S: "Kiểm tra quyền & yêu cầu ký"
+    S->>DB: "Tải cấu hình chứng thư số"
+    S->>CA: "Gửi yêu cầu tạo phiên ký Cloud CA"
+    CA-->>S: "Trả về URL ký (Signing URL)"
+    S->>DB: "Lưu phiên làm việc (SigningSession)"
+    S-->>C: "Trả về thông tin phiên"
+    C-->>U: "Mở liên kết ký trên trình duyệt/App CA"
+
+    U->>CA: "Xác thực & Ký (MFA / Biometric)"
+    CA-->>U: "Báo kết quả & Chuyển hướng (Callback)"
+
+    U->>C: "Hoàn tất ký (POST /signatures/finalize)"
+    C->>S: "Xác thực chữ ký & Đóng dấu PDF"
+    S->>DB: "Lưu tệp đã ký & Cập nhật trạng thái"
+    C-->>U: "200 Signed (Thành công)"
+                </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Usecase / Hành động</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Initialize Signing Session</span>Hệ thống nội bộ gọi
+                                    giao thức API kết nối gửi tài liệu sang nhà phân phối viễn thông CA (VPNT/Viettel)
+                                    để mở ngòi phiên ký.</td>
+                                <td class="actor-col">Người dùng (Lãnh đạo)</td>
+                                <td>Trả về đường dẫn Web/DeepLink bảo mật (signingUrl) cho phép trỏ ngầm ứng dụng chứng
+                                    thực CA Mobile.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Perform Digital Signature</span>Giám đốc mở Mobile App
+                                    của CA trên điện thoại cá nhân (Cloud CA Auth), thông qua mặt hoặc vân tay chốt ký
+                                    duyệt.</td>
+                                <td class="actor-col">Lãnh đạo / CA App</td>
+                                <td>Hàm băm mộc chữ ký điện tử được đính lên PDF trên Server CA, máy chủ trả về Webhook
+                                    Callback báo kết quả OK.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Verify & Stamp PDF</span>E-Office rà lại ID hợp lệ của
+                                    chứng thư, lưu metadata toàn bộ và thực hiện đính hình ảnh mộc đỏ/chữ ký visualized
+                                    lên tệp PDF.</td>
+                                <td class="actor-col">Hệ thống (Backend)</td>
+                                <td>Văn bản gán thêm metadata chốt chặn trạng thái "Đã ký", hình thành chiếc khóa mã hóa
+                                    bảo toàn hồ sơ gốc không bị giả mạo.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="inner-brd-footer">
+                    <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                    <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ
+                            thống v2.1</span></div>
+                </div>
+            </div>
+
+            <!-- PAGE 11: SECTION 14 (Other Flows) -->
+            <div class="doc-page" id="other-flows">
+                <div class="inner-brd-header">
+                    <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                    <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+                </div>
+                <div class="inner-brd-divider"></div>
+                <div class="content-area">
+                    <h2>14. Luồng nghiệp vụ khác</h2>
+                    <p>Các luồng dưới đây là những thao tác hay gặp nhất khi vận hành hệ thống. Mỗi luồng mô tả sự phối
+                        hợp giữa các <strong>module cụ thể</strong>, giúp developer nắm nhanh file nào cần sửa khi có
+                        lỗi.</p>
+
+                    <h3>14.1 Luồng đăng nhập &amp; Phân quyền (Auth)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>auth/</code> &rarr; <code>AuthService.validateUser()</code> &rarr;
+                        <code>JwtStrategy</code> &rarr; <code>PermissionsGuard</code>
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant C as "Client (Web/App Mobile)"
+    participant AuthC as "Bộ xử lý Đăng nhập"
+    participant AuthS as "Dịch vụ Xác thực"
+    participant Redis as "Bộ nhớ đệm Redis"
+    participant DB as "CSDL PostgreSQL"
+
+    C->>AuthC: "POST /api/v1/auth/login"
+    AuthC->>AuthS: "validateUser(email, mật khẩu)"
+    AuthS->>DB: "Tìm kiếm user theo email"
+    alt Không tìm thấy / sai mật khẩu
+        AuthS-->>AuthC: "401 Unauthorized (Từ chối)"
+    else Hợp lệ
+        AuthS->>AuthS: "So khớp mật khẩu (Bcrypt)"
+        AuthS->>Redis: "Lưu Cache phiên & quyền hạn"
+        AuthS-->>AuthC: "Trả về JWT {id, role, branchId}"
+    end
+    AuthC-->>C: "200 OK {accessToken}"
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Xác thực danh tính</span>Gửi Email/Mật khẩu. Hệ thống sử
+                                    dụng thuật toán <strong>Bcrypt</strong> để so khớp mã băm mật khẩu.</td>
+                                <td class="actor-col">Người dùng</td>
+                                <td>Ngăn chặn lộ mật khẩu gốc, đảm bảo chỉ người dùng chính chủ mới có thể truy cập.
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Lưu đệm quyền hạn</span>Truy vấn vai trò/quyền hạn
+                                    (RBAC) và lưu vào <strong>Redis Memory Cache</strong>.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Tăng tốc độ kiểm tra quyền (Guard) cho các yêu cầu sau, giảm tải cho cơ sở dữ liệu
+                                    chính.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Cấp phát Token</span>Phát hành cặp mã <strong>JWT
+                                        (Access & Refresh Token)</strong> chứa thông tin định danh cơ bản.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Client sử dụng Token để thực hiện các yêu cầu API mà không cần gửi lại mật khẩu.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.2 Luồng Quản lý văn bản (Documents)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>documents/</code> &rarr; <code>DocumentsService.create()</code> &rarr; Upload file lên
+                        Storage &rarr; Lưu Database
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant U as "Người tạo (Nhân viên)"
+    participant FE as "Giao diện (React)"
+    participant BE as "Máy chủ (NestJS)"
+    participant S3 as "Kho lưu trữ (Local/S3)"
+    participant DB as "CSDL PostgreSQL"
+
+    U->>FE: "Nhập thông tin & chọn file"
+    FE->>BE: "POST /api/v1/documents"
+    BE->>S3: "Lưu file đính kèm"
+    S3-->>BE: "Trả về đường dẫn file (path)"
+    BE->>DB: "Lưu Document (trạng thái=DRAFT)"
+    BE-->>FE: "201 Created (Đã tạo nháp)"
+    U->>FE: "Bấm nút 'Trình ký'"
+    FE->>BE: "PATCH /api/v1/documents/:id/submit"
+    BE->>DB: "Cập nhật trạng thái=REVIEWING"
+    BE-->>FE: "200 OK (Đã gửi duyệt)"
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Tạo mới văn bản</span>Khởi tạo thông tin, tải tệp PDF
+                                    lên kho lưu trữ <strong>S3/Local Storage</strong>.</td>
+                                <td class="actor-col">Nhân viên</td>
+                                <td>Dữ liệu được lưu ở trạng thái <strong>Nháp (DRAFT)</strong>, tệp tin được bảo mật
+                                    tại kho lưu.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Trình ký hồ sơ</span>Gửi văn bản vào luồng phê duyệt,
+                                    khóa quyền chỉnh sửa nội dung.</td>
+                                <td class="actor-col">Nhân viên</td>
+                                <td>Bắt đầu tính thời hạn xử lý (SLA), văn bản chuyển sang trạng thái <strong>Chờ
+                                        duyệt</strong>.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.3 Luồng Phê duyệt đa bước (Approvals)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>approvals/</code> &rarr; <code>ApprovalsService</code> &rarr; kiểm tra
+                        <code>WorkflowStep</code> &rarr; cập nhật <code>DocApproval</code>
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Approver as "Người phê duyệt"
+    participant AppC as "Bộ xử lý Phê duyệt"
+    participant AppS as "Dịch vụ Phê duyệt"
+    participant NS as "Dịch vụ Thông báo"
+    participant DB as "CSDL PostgreSQL"
+
+    Approver->>AppC: "POST /approvals/:docId/approve"
+    AppC->>AppS: "approveDocument(docId, user, ý kiến)"
+    AppS->>DB: "Cập nhật DocApproval sang APPROVED"
+    AppS->>DB: "Lấy bước tiếp theo trong quy trình"
+    alt Còn bước tiếp theo
+        AppS->>DB: "Tạo DocApproval cho bước N+1"
+        AppS->>NS: "Gửi thông báo cho người duyệt kế"
+    else Bước cuối cùng
+        AppS->>DB: "Chuyển Document sang trạng thái SIGNING"
+        AppS->>NS: "Thông báo cho người tạo: Đã duyệt xong"
+    end
+    AppC-->>Approver: "200 OK (Thành công)"
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Thực hiện phê duyệt</span>Gửi quyết định (Duyệt/Từ chối)
+                                    kèm ý kiến nhận xét chuyên môn.</td>
+                                <td class="actor-col">Người phê duyệt</td>
+                                <td>Ghi nhận lịch sử xử lý, cập nhật trạng thái bước duyệt hiện tại.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Chuyển cấp tiếp theo</span>Hệ thống tự động tính toán
+                                    người duyệt kế tiếp dựa trên cấu hình Workflow.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Gửi thông báo nhắc việc tức thì cho người duyệt ở cấp độ tiếp theo.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Hoàn tất phê duyệt</span>Xác nhận khi đi qua bước cuối,
+                                    mở khóa giai đoạn ký số pháp lý.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Văn bản sẵn sàng cho việc ký số ban hành.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.4 Luồng Ban hành văn bản (Publishing)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>publishing/</code> &rarr; <code>PublishingService.publish()</code> &rarr; cập nhật
+                        Document status = ARCHIVED
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant U as "Cán bộ văn thư"
+    participant PubC as "Bộ xử lý Ban hành"
+    participant PubS as "Dịch vụ Ban hành"
+    participant DB as "CSDL PostgreSQL"
+    participant NS as "Dịch vụ Thông báo"
+
+    U->>PubC: "POST /publishing/:docId/publish"
+    PubC->>PubS: "publish(docId, dto)"
+    PubS->>DB: "Kiểm tra trạng thái văn bản"
+    PubS->>DB: "Ghi nhận bản ghi ban hành"
+    PubS->>DB: "Cập nhật trạng thái=PUBLISHED"
+    PubS->>NS: "Thông báo toàn bộ người liên quan"
+    PubC-->>U: "200 OK (Đã ban hành)"
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Cấp số ban hành</span>Kiểm soát tính hợp lệ, đóng dấu số
+                                    nhảy và ký hiệu hành chính.</td>
+                                <td class="actor-col">Văn thư</td>
+                                <td>Văn bản được ghi sổ công văn điện tử, có giá trị pháp lý chính thức.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Phát hành rộng rãi</span>Chuyển trạng thái sang
+                                    <strong>Đã ban hành (PUBLISHED)</strong> và gửi thông báo.
+                                </td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Cán bộ nhân viên có thể truy cập đọc văn bản theo phân quyền.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.5 Luồng thông báo realtime (Notifications)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>notifications/</code> &rarr; <code>NotificationService.notify()</code> &rarr; Socket.io
+                        (Web) + Expo Push (Mobile)
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant BE as "Máy chủ Backend"
+    participant NS as "Dịch vụ Thông báo"
+    participant DB as "Bảng thông báo (DB)"
+    participant IO as "Socket.io (Web)"
+    participant Push as "Expo/FCM (Mobile)"
+    participant Web as "Trình duyệt Web"
+    participant App as "Ứng dụng Mobile"
+
+    BE->>NS: "notify(userId, data)"
+    NS->>DB: "Lưu bản ghi thông báo"
+    par Kênh Web (Realtime)
+        NS->>IO: "Gửi sự kiện qua Socket"
+        IO-->>Web: "Hiện badge & popup"
+    and Kênh Mobile (Push)
+        NS->>DB: "Lấy mã token thiết bị"
+        NS->>Push: "Gửi thông báo Push"
+        Push-->>App: "Hiện trên thanh trạng thái"
+    end
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Ghi nhận thông báo</span>Lưu nội dung cảnh báo
+                                    (badge/inbox) vào cơ sở dữ liệu để xem lại sau.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Người dùng không bị bỏ lỡ thông tin ngay cả khi offline lúc gửi.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Truyền tin Realtime</span>Gửi dữ liệu qua
+                                    <strong>Socket.io</strong> tới trình duyệt đang hoạt động.
+                                </td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Hiển thị thông báo tức thì (Popup) mà không cần tải lại trang.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Đẩy tin Mobile (Push)</span>Gửi thông báo qua
+                                    <strong>FCM/Expo</strong> tới thiết bị di động.
+                                </td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Điện thoại rung/hiển thị thông báo ngay cả khi màn hình đang tắt.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.6 Luồng AI Chat &amp; Tóm tắt văn bản</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>ai-chat/</code> &rarr; <code>AIChatService</code> &rarr; LangChain RAG &rarr; OpenAI/LLM
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant U as "Người dùng"
+    participant AIC as "Bộ xử lý AI"
+    participant AIS as "Dịch vụ AI"
+    participant Vec as "Kho Vector (Tri thức)"
+    participant LLM as "Mô hình LLM (OpenAI)"
+    participant DB as "Lịch sử Chat"
+
+    U->>AIC: "POST /api/v1/ai/chat"
+    AIC->>AIS: "chat(userId, message)"
+    AIS->>DB: "Lấy lịch sử hội thoại"
+    AIS->>Vec: "Tìm kiếm ngữ cảnh liên quan (RAG)"
+    Vec-->>AIS: "Các đoạn văn bản phù hợp"
+    AIS->>LLM: "Gửi prompt + ngữ cảnh"
+    LLM-->>AIS: "Câu trả lời"
+    AIS->>DB: "Lưu lịch sử hội thoại"
+    AIC-->>U: "200 OK"
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Tìm kiếm tri thức (RAG)</span>Tìm các khối văn bản liên
+                                    quan dựa trên ngữ nghĩa (Vector Search).</td>
+                                <td class="actor-col">Hệ thống AI</td>
+                                <td>Cung cấp ngữ cảnh chính xác từ tài liệu nội bộ để nạp vào prompt.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Sinh phản hồi bằng AI</span>Kết hợp ngữ cảnh và câu hỏi
+                                    để mô hình <strong>LLM</strong> sinh câu trả lời.</td>
+                                <td class="actor-col">AI (Gemini/OpenAI)</td>
+                                <td>Trả lời thông minh, có trích dẫn nguồn, hạn chế tình trạng "ảo giác" của AI.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">3</td>
+                                <td><span class="usecase-title">Lưu vết hội thoại</span>Lưu lịch sử chat vào CSDL để
+                                    người dùng xem lại mạch trao đổi.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Người dùng có thể tiếp tục mạch hội thoại trong tương lai.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.7 Luồng Lưu trữ &amp; Tra cứu (Archive)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Module:
+                        <code>archive/</code> &rarr; Full-text search qua PostgreSQL &rarr; Xuất báo cáo Excel
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as "Người dùng"
+    participant FE as "Web/Mobile"
+    participant BE as "Máy chủ Backend"
+    participant DB as "CSDL PostgreSQL"
+    participant E as "Dịch vụ Xuất Excel"
+
+    U->>FE: "Nhập từ khóa & Bộ lọc"
+    FE->>BE: "GET /api/v1/archive/search"
+    BE->>DB: "Truy vấn tìm kiếm toàn văn (FTS)"
+    DB-->>FE: "Hiển thị kết quả tra cứu"
+    
+    U->>FE: "Yêu cầu xuất báo cáo Excel"
+    FE->>BE: "GET /api/v1/archive/export"
+    BE->>E: "Khởi tạo luồng sinh file .xlsx"
+    E-->>U: "Trả về tệp để tải về (Download)"
+                </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Tìm kiếm toàn văn (FTS)</span>Truy vấn từ khóa nhắm vào
+                                    nội dung tệp PDF đã được OCR hóa.</td>
+                                <td class="actor-col">Người dùng</td>
+                                <td>Trả về kết quả chính xác dựa trên cả nội dung bên trong văn bản.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Trích xuất báo cáo</span>Đóng gói kết quả tìm kiếm thành
+                                    file <strong>Excel (.xlsx)</strong>.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Cung cấp tệp dữ liệu tổng hợp phục vụ báo cáo, kiểm toán.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>14.8 Luồng Xử lý Hạn xử lý &amp; Cam kết chất lượng (Deadline/SLA)</h3>
+                    <p style="font-size:0.9rem;color:var(--text-muted);margin-bottom:0.75rem;">Mô-đun:
+                        <code>deadline/</code> &rarr; Tiến trình tự động (Cron Job) &rarr; Kiểm tra ngày đến hạn &rarr;
+                        Cảnh báo quá
+                        hạn
+                    </p>
+                    <div class="mermaid-card">
+                        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Cron as "Tiến trình tự động (Cron)"
+    participant DS as "Dịch vụ Hạn xử lý"
+    participant DB as "CSDL PostgreSQL"
+    participant NS as "Dịch vụ Thông báo"
+    participant Mail as "Hệ thống Email"
+
+    Cron->>DS: "Chạy lúc 00:00 hàng ngày"
+    DS->>DB: "Quét văn bản quá hạn (SLA)"
+    loop Từng văn bản
+        DS->>DB: "Đánh dấu cờ quá hạn"
+        DS->>NS: "Gửi thông báo Web/App"
+        DS->>Mail: "Gửi email nhắc nhở"
+    end
+                    </pre>
+                    </div>
+
+                    <table class="spec-table">
+                        <thead>
+                            <tr>
+                                <th class="step-col">Bước</th>
+                                <th>Nghiệp vụ / Thao tác</th>
+                                <th class="actor-col">Tác nhân</th>
+                                <th>Kết quả vận hành mong đợi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="step-col">1</td>
+                                <td><span class="usecase-title">Giám sát thời hạn (SLA)</span>Hệ thống quét định kỳ để
+                                    phát hiện các văn bản sắp hoặc đã quá hạn xử lý.</td>
+                                <td class="actor-col">Hệ thống (Cron)</td>
+                                <td>Phát hiện kịp thời các hồ sơ bị tồn đọng, đánh dấu cảnh báo trên hệ thống.</td>
+                            </tr>
+                            <tr>
+                                <td class="step-col">2</td>
+                                <td><span class="usecase-title">Cảnh báo đa kênh</span>Gửi thông báo hối thúc qua Web,
+                                    Mobile và Email cho người duyệt.</td>
+                                <td class="actor-col">Hệ thống</td>
+                                <td>Tăng tốc độ xử lý công việc, đảm bảo tiến độ cam kết chất lượng.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="inner-brd-footer">
+                    <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                    <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ
+                            thống v2.1</span></div>
+                </div>
+            </div>
+
+            <!-- PAGE 12: SECTION 15 & 16 -->
+            <div class="doc-page" id="best-practices">
+                <div class="inner-brd-header">
+                    <div class="inner-brd-code">Mã tài liệu: <span>UNICOM/ARCH-BATECO-001</span></div>
+                    <div class="inner-brd-right">E-OFFICE BATECO &nbsp;·&nbsp; Tài liệu Kiến trúc Hệ thống v2.1</div>
+                </div>
+                <div class="inner-brd-divider"></div>
+                <div class="content-area">
+                    <h2>15. Best Practices &amp; Troubleshooting</h2>
+
+                    <div class="card-grid"
+                        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem;">
+                        <div class="card"
+                            style="border-top: 3px solid #2563eb; padding: 1.5rem; background: #fff; border-radius: 0.75rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
+                            <h3 style="margin-top: 0; font-size: 1.1rem;">⚙️ Backend (NestJS)</h3>
+                            <ul style="font-size: 0.9rem; padding-left: 1.2rem;">
+                                <li>Controller chỉ nhận request &rarr; gọi Service.</li>
+                                <li>Service chứa toàn bộ business logic.</li>
+                                <li>Dùng <code>prisma.$transaction()</code> cho nhiều liên kết.</li>
+                                <li>Luôn filter theo <code>branchId</code> (Multi-tenant).</li>
+                                <li>Dùng <code>@RequirePermissions()</code> để bảo mật.</li>
+                            </ul>
+                        </div>
+                        <div class="card"
+                            style="border-top: 3px solid #8b5cf6; padding: 1.5rem; background: #fff; border-radius: 0.75rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
+                            <h3 style="margin-top: 0; font-size: 1.1rem;">🌐 Frontend (React)</h3>
+                            <ul style="font-size: 0.9rem; padding-left: 1.2rem;">
+                                <li>Mọi API call đều qua <code>service layer</code>.</li>
+                                <li>Route cần quyền &rarr; dùng <code>ProtectedRoute</code>.</li>
+                                <li>Menu item &rarr; khai báo <code>requiredPermissions</code>.</li>
+                                <li>State toàn cục &rarr; Dùng <strong>Zustand</strong>.</li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <h3 style="margin-top: 3rem;">🛠️ Troubleshooting nhanh</h3>
+                    <div class="highlight-box" style="background: #fff1f2; border-left-color: #ef4444;">
+                        <ul style="margin: 0; padding-left: 1.2rem;">
+                            <li><strong>API 401:</strong> Token hết hạn hoặc thiếu Header Authorization.</li>
+                            <li><strong>API 403:</strong> User thiếu Permission &rarr; Check Admin Permission Matrix.
+                            </li>
+                            <li><strong>CORS/Network:</strong> Check <code>vite.config.ts</code> proxy và port 4000 của
+                                BE.</li>
+                            <li><strong>Prisma P2002:</strong> Vi phạm Unique Constraint (trùng dữ liệu).</li>
+                            <li><strong>Ký số lỗi:</strong> Check
+                                <code>Admin -> Settings -> Digital Signature Apps</code>.
+                            </li>
+                        </ul>
+                    </div>
+                    </section>
+
+                    <section id="quickstart">
+                        <h2>16. Quick Start &amp; Onboarding Checklist</h2>
+                        <div class="highlight-box" style="background: #f0fdf4; border-left-color: #22c55e;">
+                            <strong>🚀 5 Bước chạy nhanh hệ thống:</strong>
+                            <ol style="margin-top: 0.5rem;">
+                                <li><code>docker compose -f docker-compose.local.yml up postgres redis -d</code></li>
+                                <li><code>cd backend && npm i && npx prisma migrate dev && npm run start:dev</code></li>
+                                <li><code>cd frontend && npm i && npm run dev</code></li>
+                                <li><code>cd mobile && npm i && npx expo start</code></li>
+                                <li>Truy nhập <code>localhost:3000</code> và đăng nhập tài khoản Seed.</li>
+                            </ol>
+                        </div>
+
+                        <h3 style="margin-top: 2rem;">📚 Thứ tự đọc code cho người mới</h3>
+                        <ol style="font-size: 1rem; color: var(--text-muted);">
+                            <li><code>backend/prisma/schema.prisma</code> &rarr; Hiểu cấu trúc DB.</li>
+                            <li><code>backend/src/modules/auth/</code> &rarr; Hiểu JWT & Guards.</li>
+                            <li><code>backend/src/modules/documents/</code> &rarr; Hiểu logic cốt lõi.</li>
+                            <li><code>frontend/src/App.tsx</code> &rarr; Hiểu Routing & Protection.</li>
+                            <li><code>mobile/app/_layout.tsx</code> &rarr; Hiểu cấu trúc App Mobile.</li>
+                        </ol>
+                </div>
+                <div class="inner-brd-footer">
+                    <div class="inner-brd-footer-l">UNICOM TECHNOLOGY SOLUTIONS CO., LTD</div>
+                    <div class="inner-brd-footer-r"><span class="ft-page">E-OFFICE BATECO &nbsp;·&nbsp; Kiến trúc Hệ
+                            thống v2.1</span></div>
+                </div>
+            </div>
+
+            <script>
+                mermaid.initialize({
+                    startOnLoad: true,
+                    theme: 'default',
+                    securityLevel: 'loose',
+                    fontFamily: 'Be Vietnam Pro',
+                    fontSize: 14,
+                    sequence: {
+                        showSequenceNumbers: true,
+                        useMaxWidth: true
+                    }
+                });
+            </script>
+</body>
+
+</html>

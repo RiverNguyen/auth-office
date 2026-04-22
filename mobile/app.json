@@ -1,0 +1,113 @@
+{
+    "expo":  {
+                 "name":  "E-Office",
+                 "slug":  "mobile",
+                 "scheme":  [
+                                "eoffice",
+                                "eoffice-bateco"
+                            ],
+                 "version": "1.0.6",
+                 "orientation":  "default",
+                 "icon":  "./assets/icon-mobile.png",
+                 "userInterfaceStyle":  "light",
+                 "newArchEnabled":  true,
+                 "plugins":  [
+                                 "expo-router",
+                                 "expo-secure-store",
+                                 [
+                                     "expo-notifications",
+                                     {
+                                         "icon":  "./assets/notification-icon.png",
+                                         "color":  "#0077EE",
+                                         "importance":  "high"
+                                     }
+                                 ],
+                                 [
+                                     "expo-build-properties",
+                                     {
+                                         "android":  {
+                                                         "usesCleartextTraffic":  true
+                                                     }
+                                     }
+                                 ],
+                                 "expo-font",
+                                 "expo-background-fetch",
+                                 "expo-task-manager",
+                                 "@react-native-community/datetimepicker",
+                                 [
+                                     "expo-image-picker",
+                                     {
+                                         "photosPermission":  "Cho phĂ©p á»©ng dá»¥ng truy cáº­p thÆ° viá»‡n áº£nh Ä‘á»ƒ Ä‘á»•i áº£nh Ä‘áº¡i diá»‡n.",
+                                         "cameraPermission":  "Cho phĂ©p á»©ng dá»¥ng sá»­ dá»¥ng camera Ä‘á»ƒ chá»¥p áº£nh Ä‘áº¡i diá»‡n."
+                                     }
+                                 ]
+                             ],
+                 "splash":  {
+                                "image":  "./assets/logo-app.png",
+                                "resizeMode":  "contain",
+                                "backgroundColor":  "#ffffff"
+                            },
+                 "ios":  {
+                             "supportsTablet":  true,
+                             "bundleIdentifier":  "com.bateco.eoffice",
+                             "infoPlist":  {
+                                               "ITSAppUsesNonExemptEncryption":  false,
+                                               "NSAppTransportSecurity":  {
+                                                                              "NSAllowsArbitraryLoads":  true,
+                                                                              "NSAllowsLocalNetworking":  true,
+                                                                              "NSExceptionDomains":  {
+                                                                                                         "113.20.107.184":  {
+                                                                                                                                "NSIncludesSubdomains":  false,
+                                                                                                                                "NSExceptionAllowsInsecureHTTPLoads":  true,
+                                                                                                                                "NSExceptionMinimumTLSVersion":  "TLSv1.2"
+                                                                                                                            },
+                                                                                                         "192.168.10.3":  {
+                                                                                                                              "NSIncludesSubdomains":  false,
+                                                                                                                              "NSExceptionAllowsInsecureHTTPLoads":  true,
+                                                                                                                              "NSExceptionMinimumTLSVersion":  "TLSv1.2"
+                                                                                                                          }
+                                                                                                     }
+                                                                          }
+                                           }
+                         },
+                 "android":  {
+                                 "versionCode":  6,
+                                 "adaptiveIcon":  {
+                                                      "foregroundImage":  "./assets/icon-mobile.png",
+                                                      "backgroundColor":  "#ffffff"
+                                                  },
+                                 "package":  "com.bateco.eoffice",
+                                 "edgeToEdgeEnabled":  true,
+                                 "predictiveBackGestureEnabled":  true,
+                                 "intentFilters":  [
+                                                       {
+                                                           "action":  "VIEW",
+                                                           "data":  [
+                                                                        {
+                                                                            "scheme":  "eoffice"
+                                                                        },
+                                                                        {
+                                                                            "scheme":  "eoffice-bateco"
+                                                                        }
+                                                                    ],
+                                                           "category":  [
+                                                                            "BROWSABLE",
+                                                                            "DEFAULT"
+                                                                        ]
+                                                       }
+                                                   ]
+                             },
+                 "web":  {
+                             "favicon":  "./assets/favicon.png"
+                         },
+                 "extra":  {
+                               "router":  {
+
+                                          },
+                               "eas":  {
+                                           "projectId":  "8458b8ba-319b-43ef-9a90-188240b319f7"
+                                       }
+                           },
+                 "owner":  "batecooffice"
+             }
+}

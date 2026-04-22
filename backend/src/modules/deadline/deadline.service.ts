@@ -1,0 +1,857 @@
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { PrismaService } from '../../prisma/prisma.service';
+import { MailerService } from '../mailer/mailer.service';
+import { SmsService } from '../mailer/sms.service';
+import { JwtUser } from '../../core/decorators/current-user.decorator';
+
+const USER_SELECT = {
+  id: true,
+  fullName: true,
+  email: true,
+  phone: true,
+  notificationPhone: true,
+  Department: { select: { id: true, name: true } },
+  Role: { select: { code: true, name: true } },
+  Position: { select: { name: true } },
+};
+
+@Injectable()
+export class DeadlineService {
+  private readonly logger = new Logger(DeadlineService.name);
+  private readonly REMINDER_HOURS = 2;
+  private readonly ESCALATION_LOOKAHEAD_HOURS = 24;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mailer: MailerService,
+    private readonly sms: SmsService,
+  ) {}
+
+  @Cron(CronExpression.EVERY_30_MINUTES)
+  async handleDeadlineCheck() {
+    this.logger.log('Checking document deadlines...');
+    await this.sendReminders();
+    await this.markOverdue();
+  }
+
+  /** Manually trigger for testing */
+  async runNow() {
+    this.logger.log('[MANUAL] Running deadline check...');
+    await this.sendReminders();
+    await this.markOverdue();
+    return { message: 'Deadline check completed' };
+  }
+
+  private getPhone(user: {
+    phone?: string | null;
+    notificationPhone?: string | null;
+  }): string | null {
+    return user.notificationPhone || user.phone || null;
+  }
+
+  private async createDedupReminderNotification(params: {
+    branchId: number;
+    userId: number;
+    title: string;
+    message: string;
+    referenceId: number;
+    type?: 'warning' | 'error' | 'info' | 'success';
+  }) {
+    const recent = await this.prisma.notification.findFirst({
+      where: {
+        userId: params.userId,
+        referenceType: 'deadline_reminder',
+        referenceId: params.referenceId,
+        createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+
+    if (recent) return;
+
+    await this.prisma.notification.create({
+      data: {
+        branchId: params.branchId,
+        userId: params.userId,
+        title: params.title,
+        message: params.message,
+        type: params.type ?? 'warning',
+        referenceType: 'deadline_reminder',
+        referenceId: params.referenceId,
+      },
+    });
+  }
+
+  private async getEscalationRecipients(params: {
+    branchId: number;
+    approverId: number;
+    approverRoleCode?: string | null;
+    approverPositionName?: string | null;
+  }) {
+    const roleCode = params.approverRoleCode ?? '';
+    const positionName = params.approverPositionName ?? '';
+
+    if (roleCode === 'ROLE_MANAGER') {
+      return this.prisma.user.findMany({
+        where: {
+          branchId: params.branchId,
+          deletedAt: null,
+          status: 'active',
+          id: { not: params.approverId },
+          OR: [
+            { Role: { code: 'ROLE_SECRETARY' } },
+            { Role: { code: 'ROLE_DIRECTOR' } },
+          ],
+        },
+        select: { id: true, fullName: true },
+      });
+    }
+
+    if (roleCode === 'ROLE_SECRETARY') {
+      return this.prisma.user.findMany({
+        where: {
+          branchId: params.branchId,
+          deletedAt: null,
+          status: 'active',
+          id: { not: params.approverId },
+          Role: { code: 'ROLE_DIRECTOR' },
+        },
+        select: { id: true, fullName: true },
+      });
+    }
+
+    if (
+      roleCode === 'ROLE_DIRECTOR' &&
+      positionName.toLowerCase().includes('phó tổng giám đốc')
+    ) {
+      return this.prisma.user.findMany({
+        where: {
+          branchId: params.branchId,
+          deletedAt: null,
+          status: 'active',
+          id: { not: params.approverId },
+          Role: { code: 'ROLE_DIRECTOR' },
+          Position: {
+            name: {
+              contains: 'Tổng Giám đốc',
+              mode: 'insensitive',
+            },
+          },
+        },
+        select: { id: true, fullName: true },
+      });
+    }
+
+    return [];
+  }
+
+  private resolveApproverLevel(params: {
+    roleCode?: string | null;
+    positionName?: string | null;
+  }): { code: string; name: string } {
+    const roleCode = params.roleCode ?? '';
+    const pos = (params.positionName ?? '').toLowerCase();
+
+    if (roleCode === 'ROLE_MANAGER') {
+      return { code: 'TP', name: 'Trưởng phòng' };
+    }
+    if (roleCode === 'ROLE_SECRETARY') {
+      return { code: 'TK', name: 'Thư ký' };
+    }
+    if (roleCode === 'ROLE_DIRECTOR') {
+      if (pos.includes('phó tổng giám đốc')) {
+        return { code: 'PTGD', name: 'Phó Tổng Giám đốc' };
+      }
+      if (pos.includes('tổng giám đốc')) {
+        return { code: 'TGD', name: 'Tổng Giám đốc' };
+      }
+      return { code: 'LD', name: 'Lãnh đạo' };
+    }
+    if (roleCode === 'ROLE_ADMIN') {
+      return { code: 'ADMIN', name: 'Quản trị' };
+    }
+    return { code: 'NV', name: 'Nhân viên' };
+  }
+
+  private normalizeVietnameseText(value: string): string {
+    return String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[đĐ]/g, 'd')
+      .toLowerCase()
+      .trim();
+  }
+
+  private isTgdPosition(positionName?: string | null): boolean {
+    const normalized = this.normalizeVietnameseText(positionName ?? '');
+    return (
+      normalized.includes('tong giam doc') &&
+      !normalized.includes('pho tong giam doc')
+    );
+  }
+
+  private async getDescendantDepartmentIds(
+    rootIds: number[],
+    branchId?: number | null,
+  ): Promise<number[]> {
+    const visited = new Set<number>();
+    let frontier = Array.from(
+      new Set(
+        rootIds
+          .map((id) => Number(id))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      ),
+    );
+
+    while (frontier.length > 0) {
+      frontier.forEach((id) => visited.add(id));
+
+      const children = await this.prisma.department.findMany({
+        where: {
+          status: 'active',
+          branchId: branchId ?? undefined,
+          parentId: { in: frontier },
+        },
+        select: { id: true },
+      });
+
+      frontier = children
+        .map((c) => c.id)
+        .filter((id) => !visited.has(id));
+    }
+
+    return Array.from(visited);
+  }
+
+  private async resolveNearOverdueScope(
+    user: JwtUser,
+    userDbInput?: any,
+  ): Promise<{
+    roleCode: string;
+    fullAccess: boolean;
+    selfOnly: boolean;
+    departmentIds: number[];
+  }> {
+    const userDb =
+      userDbInput ??
+      (await this.prisma.user.findUnique({
+        where: { id: user.sub },
+        include: {
+          Role: { select: { code: true } },
+          Position: { select: { name: true } },
+        },
+      }));
+
+    const roleCode = String(userDb?.Role?.code ?? '');
+    if (roleCode === 'ROLE_ADMIN') {
+      return {
+        roleCode,
+        fullAccess: true,
+        selfOnly: false,
+        departmentIds: [],
+      };
+    }
+
+    if (roleCode === 'ROLE_DIRECTOR' && this.isTgdPosition(userDb?.Position?.name)) {
+      return {
+        roleCode,
+        fullAccess: true,
+        selfOnly: false,
+        departmentIds: [],
+      };
+    }
+
+    const isLeadership = roleCode === 'ROLE_DIRECTOR' || roleCode === 'ROLE_MANAGER';
+    if (!isLeadership) {
+      return {
+        roleCode,
+        fullAccess: false,
+        selfOnly: true,
+        departmentIds: [],
+      };
+    }
+
+    const branchId = user.branchId ?? userDb?.branchId ?? null;
+    const managedDepartments = await this.prisma.department.findMany({
+      where: {
+        managerId: user.sub,
+        status: 'active',
+        branchId: branchId ?? undefined,
+      },
+      select: { id: true },
+    });
+
+    const rootSet = new Set<number>(managedDepartments.map((d) => d.id));
+    const ownDeptId = Number(userDb?.departmentId ?? 0);
+    if (Number.isFinite(ownDeptId) && ownDeptId > 0) {
+      rootSet.add(ownDeptId);
+    }
+
+    const departmentIds = await this.getDescendantDepartmentIds(
+      Array.from(rootSet),
+      branchId,
+    );
+
+    if (departmentIds.length === 0) {
+      return {
+        roleCode,
+        fullAccess: false,
+        selfOnly: true,
+        departmentIds: [],
+      };
+    }
+
+    return {
+      roleCode,
+      fullAccess: false,
+      selfOnly: false,
+      departmentIds,
+    };
+  }
+
+  private async canCurrentUserRemind(params: {
+    currentUserId: number;
+    currentUserRoleCode?: string | null;
+    branchId: number;
+    approverId: number;
+    approverRoleCode?: string | null;
+    approverPositionName?: string | null;
+  }): Promise<boolean> {
+    if (params.currentUserId === params.approverId) return false;
+    if (params.currentUserRoleCode === 'ROLE_ADMIN') return true;
+
+    const recipients = await this.getEscalationRecipients({
+      branchId: params.branchId,
+      approverId: params.approverId,
+      approverRoleCode: params.approverRoleCode,
+      approverPositionName: params.approverPositionName,
+    });
+
+    return recipients.some((u) => u.id === params.currentUserId);
+  }
+
+  private async sendReminders() {
+    const now = new Date();
+    const reminderThreshold = new Date(
+      now.getTime() + this.REMINDER_HOURS * 60 * 60 * 1000,
+    );
+
+    const approaching = await this.prisma.docApproval.findMany({
+      where: {
+        status: 'waiting',
+        deadline: { not: null, gt: now, lte: reminderThreshold },
+      },
+      include: {
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            branchId: true,
+            createdBy: true,
+            Creator: { select: USER_SELECT },
+          },
+        },
+        Approver: { select: USER_SELECT },
+        WorkflowStep: { select: { stepName: true } },
+      },
+    });
+
+    if (approaching.length === 0) {
+      this.logger.log('No approaching deadlines found.');
+      return;
+    }
+
+    for (const approval of approaching) {
+      const doc = approval.Document;
+      const deadlineStr = approval.deadline!.toLocaleString('vi-VN');
+      const stepName = approval.WorkflowStep.stepName;
+
+      // ── In-app notification ───────────────────────────────────────
+      await this.createDedupReminderNotification({
+        branchId: doc.branchId,
+        userId: approval.approverId,
+        title: `Sắp hết hạn: ${doc.documentNumber}`,
+        message: `Văn bản "${doc.title}" cần ${stepName} trước ${deadlineStr}. Còn chưa đến ${this.REMINDER_HOURS} giờ.`,
+        referenceId: approval.id,
+      });
+
+      if (doc.createdBy !== approval.approverId) {
+        await this.createDedupReminderNotification({
+          branchId: doc.branchId,
+          userId: doc.createdBy,
+          title: `Văn bản sắp hết hạn xử lý: ${doc.documentNumber}`,
+          message: `Văn bản "${doc.title}" đang chờ ${approval.Approver.fullName} ${stepName}, hạn: ${deadlineStr}.`,
+          referenceId: approval.id,
+        });
+      }
+
+      const escalationRecipients = await this.getEscalationRecipients({
+        branchId: doc.branchId,
+        approverId: approval.approverId,
+        approverRoleCode: (approval.Approver as any)?.Role?.code,
+        approverPositionName: (approval.Approver as any)?.Position?.name,
+      });
+
+      for (const recipient of escalationRecipients) {
+        if (recipient.id === approval.approverId || recipient.id === doc.createdBy) {
+          continue;
+        }
+        await this.createDedupReminderNotification({
+          branchId: doc.branchId,
+          userId: recipient.id,
+          title: `Nhắc cấp trên: VB sắp quá hạn (${doc.documentNumber})`,
+          message: `Văn bản "${doc.title}" gần hết hạn tại bước ${stepName} do ${approval.Approver.fullName} phụ trách. Hạn: ${deadlineStr}.`,
+          referenceId: approval.id,
+          type: 'warning',
+        });
+      }
+
+      // ── Email ─────────────────────────────────────────────────────
+      if (approval.Approver.email) {
+        void this.mailer.sendMail(
+          approval.Approver.email,
+          `[Sắp hết hạn] Văn bản ${doc.documentNumber} cần ${stepName}`,
+          `<p>Xin chào <strong>${approval.Approver.fullName}</strong>,</p>
+           <p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đang chờ bạn <strong>${stepName}</strong>.</p>
+           <p>Hạn chót: <strong>${deadlineStr}</strong> (còn chưa đến ${this.REMINDER_HOURS} giờ).</p>
+           <p>Vui lòng truy cập hệ thống để xử lý kịp thời.</p>`,
+          doc.branchId,
+        );
+      }
+      if (doc.Creator?.email && doc.createdBy !== approval.approverId) {
+        void this.mailer.sendMail(
+          doc.Creator.email,
+          `[Thông báo] Văn bản ${doc.documentNumber} sắp hết hạn xử lý`,
+          `<p>Xin chào <strong>${doc.Creator.fullName}</strong>,</p>
+           <p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đang chờ ${approval.Approver.fullName} ${stepName}.</p>
+           <p>Hạn chót: <strong>${deadlineStr}</strong>.</p>`,
+          doc.branchId,
+        );
+      }
+
+      // ── SMS ───────────────────────────────────────────────────────
+      const approverPhone = this.getPhone(approval.Approver);
+      if (approverPhone) {
+        void this.sms.sendSms(
+          approverPhone,
+          `[DMS] Sap het han: VB ${doc.documentNumber} can ${stepName} truoc ${deadlineStr}. Vui long xu ly.`,
+          doc.branchId,
+        );
+      }
+      const creatorPhone = doc.Creator ? this.getPhone(doc.Creator) : null;
+      if (creatorPhone && doc.createdBy !== approval.approverId) {
+        void this.sms.sendSms(
+          creatorPhone,
+          `[DMS] VB ${doc.documentNumber} sap het han. Dang cho ${approval.Approver.fullName} ${stepName}. Han: ${deadlineStr}.`,
+          doc.branchId,
+        );
+      }
+
+      this.logger.log(
+        `Reminder sent for DocApproval #${approval.id} (${doc.documentNumber})`,
+      );
+    }
+  }
+
+  async listNearOverdue(user: JwtUser, hours?: number, limit?: number) {
+    const now = new Date();
+    const lookahead =
+      Number.isFinite(hours) && hours && hours > 0
+        ? Math.min(hours, 72)
+        : this.ESCALATION_LOOKAHEAD_HOURS;
+    const take =
+      Number.isFinite(limit) && limit && limit > 0 ? Math.min(limit, 200) : 50;
+
+    const userDb = await this.prisma.user.findUnique({
+      where: { id: user.sub },
+      include: {
+        Role: { select: { code: true } },
+        Position: { select: { name: true } },
+      },
+    });
+
+    const visibilityScope = await this.resolveNearOverdueScope(user, userDb);
+
+    const where: any = {
+      status: 'waiting',
+      deadline: {
+        not: null,
+        gt: now,
+        lte: new Date(now.getTime() + lookahead * 60 * 60 * 1000),
+      },
+      Document: {
+        deletedAt: null,
+        branchId: user.branchId ?? undefined,
+      },
+    };
+
+    const roleCode = visibilityScope.roleCode;
+    if (!visibilityScope.fullAccess) {
+      if (visibilityScope.selfOnly) {
+        where.approverId = user.sub;
+      } else if (visibilityScope.departmentIds.length > 0) {
+        where.Approver = {
+          departmentId: { in: visibilityScope.departmentIds },
+        };
+      } else {
+        where.approverId = user.sub;
+      }
+    }
+
+    const rows = await this.prisma.docApproval.findMany({
+      where,
+      orderBy: { deadline: 'asc' },
+      take,
+      include: {
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            status: true,
+            currentStep: true,
+            Workflow: {
+              select: {
+                WorkflowSteps: {
+                  where: { stepOrder: { gt: 0 } },
+                  select: { stepOrder: true, stepName: true },
+                },
+              },
+            },
+          },
+        },
+        WorkflowStep: { select: { stepName: true } },
+        Approver: {
+          select: {
+            id: true,
+            fullName: true,
+            Department: { select: { id: true, name: true } },
+            Role: { select: { code: true, name: true } },
+            Position: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    const enriched = await Promise.all(rows.map(async (r) => {
+      const role = r.Approver?.Role?.code ?? '';
+      const pos = r.Approver?.Position?.name ?? '';
+      const level = this.resolveApproverLevel({
+        roleCode: role,
+        positionName: pos,
+      });
+      let escalationTargets: string[] = [];
+      if (role === 'ROLE_MANAGER') escalationTargets = ['TK', 'PTGD', 'TGD'];
+      else if (role === 'ROLE_SECRETARY') escalationTargets = ['PTGD', 'TGD'];
+      else if (
+        role === 'ROLE_DIRECTOR' &&
+        pos.toLowerCase().includes('phó tổng giám đốc')
+      ) {
+        escalationTargets = ['TGD'];
+      }
+
+      const msLeft = (r.deadline?.getTime?.() ?? now.getTime()) - now.getTime();
+      const hoursLeft = Math.max(0, Math.round(msLeft / (1000 * 60 * 60)));
+
+      const canRemind = await this.canCurrentUserRemind({
+        currentUserId: user.sub,
+        currentUserRoleCode: roleCode,
+        branchId: user.branchId ?? 0,
+        approverId: r.approverId,
+        approverRoleCode: role,
+        approverPositionName: pos,
+      });
+
+      const configuredStepName =
+        r.Document?.Workflow?.WorkflowSteps?.find(
+          (s) => s.stepOrder === r.Document?.currentStep,
+        )?.stepName ?? null;
+
+      const effectiveStepName =
+        configuredStepName || r.WorkflowStep?.stepName || 'Chưa xác định';
+
+      return {
+        approvalId: r.id,
+        documentId: r.Document.id,
+        documentNumber: r.Document.documentNumber,
+        title: r.Document.title,
+        documentStatus: r.Document.status,
+        stepName: effectiveStepName,
+        deadline: r.deadline,
+        hoursLeft,
+        approverName: r.Approver?.fullName,
+        approverRoleCode: r.Approver?.Role?.code,
+        approverRoleName: r.Approver?.Role?.name,
+        approverPositionName: r.Approver?.Position?.name,
+        approverDepartmentId: r.Approver?.Department?.id,
+        approverDepartmentName: r.Approver?.Department?.name,
+        approverLevelCode: level.code,
+        approverLevelName: level.name,
+        escalationTargets,
+        canRemind,
+      };
+    }));
+
+    enriched.sort((a, b) => {
+      const deptCmp = (a.approverDepartmentName ?? '').localeCompare(
+        b.approverDepartmentName ?? '',
+        'vi',
+      );
+      if (deptCmp !== 0) return deptCmp;
+      return a.hoursLeft - b.hoursLeft;
+    });
+
+    return enriched;
+  }
+
+  async remindNearOverdue(approvalId: number, user: JwtUser) {
+    const userDb = await this.prisma.user.findUnique({
+      where: { id: user.sub },
+      include: {
+        Role: { select: { code: true } },
+        Position: { select: { name: true } },
+      },
+    });
+
+    const visibilityScope = await this.resolveNearOverdueScope(user, userDb);
+
+    const approval = await this.prisma.docApproval.findUnique({
+      where: { id: approvalId },
+      include: {
+        WorkflowStep: { select: { stepName: true } },
+        Approver: { select: USER_SELECT },
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            branchId: true,
+            createdBy: true,
+          },
+        },
+      },
+    });
+
+    if (!approval || !approval.Document) {
+      throw new NotFoundException('Không tìm thấy mục xử lý gần quá hạn');
+    }
+
+    if (
+      Number.isFinite(user.branchId) &&
+      Number(user.branchId) > 0 &&
+      approval.Document.branchId !== Number(user.branchId)
+    ) {
+      throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
+    }
+
+    if (!visibilityScope.fullAccess) {
+      if (visibilityScope.selfOnly) {
+        if (approval.approverId !== user.sub) {
+          throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
+        }
+      } else {
+        const approverDeptId = Number(approval.Approver?.Department?.id ?? 0);
+        if (
+          !Number.isFinite(approverDeptId) ||
+          approverDeptId <= 0 ||
+          !visibilityScope.departmentIds.includes(approverDeptId)
+        ) {
+          throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
+        }
+      }
+    }
+
+    if (approval.status !== 'waiting') {
+      throw new ForbiddenException('Mục xử lý không còn ở trạng thái chờ');
+    }
+
+    const canRemind = await this.canCurrentUserRemind({
+      currentUserId: user.sub,
+      currentUserRoleCode: userDb?.Role?.code,
+      branchId: approval.Document.branchId,
+      approverId: approval.approverId,
+      approverRoleCode: (approval.Approver as any)?.Role?.code,
+      approverPositionName: (approval.Approver as any)?.Position?.name,
+    });
+
+    if (!canRemind) {
+      throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
+    }
+
+    const recent = await this.prisma.notification.findFirst({
+      where: {
+        userId: approval.approverId,
+        referenceType: 'deadline_reminder_manual',
+        referenceId: approval.id,
+        createdAt: { gt: new Date(Date.now() - 15 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+
+    if (!recent) {
+      await this.prisma.notification.create({
+        data: {
+          branchId: approval.Document.branchId,
+          userId: approval.approverId,
+          title: `Nhắc nhở xử lý: ${approval.Document.documentNumber}`,
+          message: `${user.fullName} đã nhắc bạn xử lý văn bản "${approval.Document.title}" tại bước ${approval.WorkflowStep.stepName}.`,
+          type: 'warning',
+          referenceType: 'deadline_reminder_manual',
+          referenceId: approval.id,
+        },
+      });
+    }
+
+    await this.prisma.docHistory.create({
+      data: {
+        branchId: approval.Document.branchId,
+        documentId: approval.Document.id,
+        userId: user.sub,
+        action: 'remind',
+        description: `${user.fullName} nhắc nhở ${approval.Approver.fullName} xử lý bước ${approval.WorkflowStep.stepName}.`,
+      },
+    });
+
+    const email = approval.Approver.email;
+    if (email) {
+      void this.mailer.sendMail(
+        email,
+        `[NHẮC NHỞ] Văn bản ${approval.Document.documentNumber} cần xử lý`,
+        `<p>Xin chào <strong>${approval.Approver.fullName}</strong>,</p>
+         <p>Bạn vừa được <strong>${user.fullName}</strong> nhắc nhở xử lý văn bản <strong>"${approval.Document.title}"</strong> (${approval.Document.documentNumber}) ở bước <strong>${approval.WorkflowStep.stepName}</strong>.</p>
+         <p>Vui lòng vào hệ thống để xử lý ngay.</p>`,
+        approval.Document.branchId,
+      );
+    }
+
+    const phone = this.getPhone(approval.Approver);
+    if (phone) {
+      void this.sms.sendSms(
+        phone,
+        `[DMS] NHAC NHO: ${user.fullName} vua nhac ban xu ly VB ${approval.Document.documentNumber} (buoc ${approval.WorkflowStep.stepName}).`,
+        approval.Document.branchId,
+      );
+    }
+
+    return {
+      approvalId: approval.id,
+      remindedApproverId: approval.approverId,
+      remindedApproverName: approval.Approver.fullName,
+      channels: ['app', 'email', 'sms'],
+      message: 'Đã gửi nhắc nhở qua app, email và SMS',
+    };
+  }
+
+  private async markOverdue() {
+    const now = new Date();
+
+    const overdue = await this.prisma.docApproval.findMany({
+      where: {
+        status: 'waiting',
+        deadline: { not: null, lt: now },
+      },
+      include: {
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            branchId: true,
+            status: true,
+            createdBy: true,
+            Creator: { select: USER_SELECT },
+          },
+        },
+        Approver: { select: USER_SELECT },
+        WorkflowStep: { select: { stepName: true } },
+      },
+    });
+
+    for (const approval of overdue) {
+      const doc = approval.Document;
+      if (doc.status === 'overdue') continue;
+
+      await this.prisma.$transaction([
+        this.prisma.document.update({
+          where: { id: doc.id },
+          data: { status: 'overdue' },
+        }),
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId: doc.id,
+            userId: approval.approverId,
+            action: 'overdue',
+            description: `Văn bản quá hạn xử lý tại bước "${approval.WorkflowStep.stepName}" (${approval.Approver.fullName})`,
+          },
+        }),
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: approval.approverId,
+            title: `Quá hạn: ${doc.documentNumber}`,
+            message: `Văn bản "${doc.title}" đã quá hạn xử lý tại bước ${approval.WorkflowStep.stepName}.`,
+            type: 'error',
+            referenceType: 'document',
+            referenceId: doc.id,
+          },
+        }),
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: doc.createdBy,
+            title: `Văn bản quá hạn: ${doc.documentNumber}`,
+            message: `Văn bản "${doc.title}" đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approval.Approver.fullName}).`,
+            type: 'error',
+            referenceType: 'document',
+            referenceId: doc.id,
+          },
+        }),
+      ]);
+
+      // ── Email ─────────────────────────────────────────────────────
+      if (approval.Approver.email) {
+        void this.mailer.sendMail(
+          approval.Approver.email,
+          `[QUÁ HẠN] Văn bản ${doc.documentNumber}`,
+          `<p>Xin chào <strong>${approval.Approver.fullName}</strong>,</p>
+           <p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đã <strong>quá hạn</strong> tại bước ${approval.WorkflowStep.stepName}.</p>
+           <p>Vui lòng truy cập hệ thống và xử lý ngay.</p>`,
+          doc.branchId,
+        );
+      }
+      if (doc.Creator?.email && doc.createdBy !== approval.approverId) {
+        void this.mailer.sendMail(
+          doc.Creator.email,
+          `[QUÁ HẠN] Văn bản ${doc.documentNumber}`,
+          `<p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approval.Approver.fullName}).</p>`,
+          doc.branchId,
+        );
+      }
+
+      // ── SMS ───────────────────────────────────────────────────────
+      const approverPhone = this.getPhone(approval.Approver);
+      if (approverPhone) {
+        void this.sms.sendSms(
+          approverPhone,
+          `[DMS] QUA HAN: VB ${doc.documentNumber} da qua han tai buoc ${approval.WorkflowStep.stepName}. Xu ly ngay!`,
+          doc.branchId,
+        );
+      }
+      const creatorPhone = doc.Creator ? this.getPhone(doc.Creator) : null;
+      if (creatorPhone && doc.createdBy !== approval.approverId) {
+        void this.sms.sendSms(
+          creatorPhone,
+          `[DMS] VB ${doc.documentNumber} da qua han tai buoc ${approval.WorkflowStep.stepName} (${approval.Approver.fullName}).`,
+          doc.branchId,
+        );
+      }
+
+      this.logger.warn(
+        `Document #${doc.id} (${doc.documentNumber}) marked as OVERDUE`,
+      );
+    }
+  }
+}

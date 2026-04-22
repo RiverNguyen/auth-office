@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>Tài liệu hướng dẫn sử dụng — BATECO E-Office</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800;900&display=swap');
+
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:#d0d0d0;font-family:'Segoe UI',Arial,sans-serif;font-size:11px;}
+.doc-page{
+  width:210mm;min-height:297mm;
+  margin:10mm auto;background:#fff;
+  box-shadow:0 2px 12px rgba(0,0,0,.25);
+  po
+...

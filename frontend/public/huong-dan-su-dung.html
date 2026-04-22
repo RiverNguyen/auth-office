@@ -1,0 +1,864 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hướng dẫn sử dụng hệ thống E-Office Bateco</title>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #f4f7f5;
+            --surface: #ffffff;
+            --surface-soft: #eef4f0;
+            --text: #183024;
+            --muted: #5f7468;
+            --brand: #0ea27f;
+            --brand-deep: #0a7f63;
+            --line: #d7e3dc;
+            --warn: #f59e0b;
+            --danger: #dc2626;
+            --shadow: 0 12px 36px rgba(6, 24, 16, 0.08);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Be Vietnam Pro', sans-serif;
+            background:
+                radial-gradient(circle at 15% 20%, #d6efe6 0, transparent 35%),
+                radial-gradient(circle at 80% 10%, #e7f7f1 0, transparent 30%),
+                var(--bg);
+            color: var(--text);
+            line-height: 1.65;
+            min-height: 100vh;
+            display: flex;
+        }
+
+        aside {
+            width: 320px;
+            position: fixed;
+            inset: 0 auto 0 0;
+            background: rgba(255, 255, 255, 0.86);
+            backdrop-filter: blur(10px);
+            border-right: 1px solid var(--line);
+            padding: 22px 18px 26px;
+            overflow-y: auto;
+            z-index: 100;
+        }
+
+        .brand {
+            display: grid;
+            grid-template-columns: 42px 1fr;
+            gap: 10px;
+            align-items: center;
+            margin-bottom: 18px;
+            padding: 10px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, #ebfaf4 0%, #f8fcfa 100%);
+            border: 1px solid #d9ece4;
+        }
+
+        .brand .logo {
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, var(--brand), var(--brand-deep));
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: var(--shadow);
+            font-weight: 700;
+            font-family: 'Space Grotesk', sans-serif;
+        }
+
+        .brand h1 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 1.05rem;
+            line-height: 1.25;
+            color: #123226;
+        }
+
+        .toc-search {
+            margin-bottom: 12px;
+        }
+
+        .toc-search input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: #fff;
+            font: inherit;
+            color: var(--text);
+        }
+
+        .toc-search input:focus {
+            outline: 2px solid rgba(14, 162, 127, 0.2);
+            border-color: var(--brand);
+        }
+
+        nav ul {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        nav a {
+            text-decoration: none;
+            color: var(--muted);
+            font-size: 0.92rem;
+            display: block;
+            padding: 8px 10px;
+            border-radius: 9px;
+            border: 1px solid transparent;
+            transition: all 0.18s ease;
+        }
+
+        nav a:hover,
+        nav a.active {
+            color: var(--brand-deep);
+            background: #ebf8f3;
+            border-color: #d4ece3;
+            transform: translateX(2px);
+        }
+
+        main {
+            margin-left: 320px;
+            width: calc(100% - 320px);
+            padding: 28px clamp(18px, 4vw, 56px) 60px;
+        }
+
+        .hero {
+            background: linear-gradient(135deg, #0ea27f, #0b8468 55%, #0d6e58 100%);
+            color: #fff;
+            border-radius: 22px;
+            padding: clamp(22px, 5vw, 36px);
+            box-shadow: var(--shadow);
+            position: relative;
+            overflow: hidden;
+            margin-bottom: 28px;
+        }
+
+        .hero::after {
+            content: '';
+            position: absolute;
+            width: 260px;
+            height: 260px;
+            right: -90px;
+            top: -90px;
+            background: rgba(255, 255, 255, 0.14);
+            border-radius: 999px;
+        }
+
+        .hero h2 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: clamp(1.5rem, 3vw, 2.05rem);
+            margin-bottom: 10px;
+            position: relative;
+            z-index: 1;
+        }
+
+        .hero p {
+            max-width: 860px;
+            font-size: 1rem;
+            color: rgba(255, 255, 255, 0.94);
+            position: relative;
+            z-index: 1;
+        }
+
+        .quick-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 12px;
+            margin-top: 16px;
+            position: relative;
+            z-index: 1;
+        }
+
+        .quick-item {
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.26);
+            border-radius: 12px;
+            padding: 10px 12px;
+            font-size: 0.92rem;
+        }
+
+        section {
+            margin-top: 34px;
+            scroll-margin-top: 20px;
+            animation: rise .35s ease both;
+        }
+
+        @keyframes rise {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .section-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+
+        .section-title .tag {
+            font-size: 0.8rem;
+            color: var(--brand-deep);
+            background: #e8f7f1;
+            border: 1px solid #d3ebe1;
+            border-radius: 999px;
+            padding: 3px 10px;
+            font-weight: 600;
+        }
+
+        h3 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: clamp(1.12rem, 2.2vw, 1.5rem);
+            color: #103024;
+        }
+
+        p {
+            margin: 8px 0;
+            color: #2f4a3d;
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            padding: 14px;
+            box-shadow: 0 1px 0 rgba(24, 48, 36, 0.02);
+        }
+
+        .card + .card {
+            margin-top: 10px;
+        }
+
+        .list {
+            margin: 8px 0 0 18px;
+        }
+
+        .list li {
+            margin: 6px 0;
+            color: #355445;
+        }
+
+        .function-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            overflow: hidden;
+            background: #fff;
+            margin-top: 10px;
+        }
+
+        .function-table th,
+        .function-table td {
+            border-bottom: 1px solid var(--line);
+            padding: 10px;
+            text-align: left;
+            vertical-align: top;
+            font-size: 0.94rem;
+        }
+
+        .function-table th {
+            background: #eef7f3;
+            color: #22463a;
+            font-weight: 700;
+        }
+
+        .chip {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.2px;
+            border: 1px solid transparent;
+        }
+
+        .chip.Bắt buộc { background: #ecfdf3; color: #166534; border-color: #bbf7d0; }
+        .chip.Khuyến nghị { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+        .chip.role { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+
+        .warning {
+            background: #fff7ed;
+            border: 1px solid #fed7aa;
+            border-left: 5px solid var(--warn);
+            border-radius: 12px;
+            padding: 12px;
+            margin-top: 10px;
+        }
+
+        .danger {
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            border-left: 5px solid var(--danger);
+            border-radius: 12px;
+            padding: 12px;
+            margin-top: 10px;
+        }
+
+        .ok {
+            background: #ecfdf3;
+            border: 1px solid #bbf7d0;
+            border-left: 5px solid #16a34a;
+            border-radius: 12px;
+            padding: 12px;
+            margin-top: 10px;
+        }
+
+        .function-guide-layout {
+            display: grid;
+            grid-template-columns: minmax(250px, 340px) 1fr;
+            gap: 14px;
+            margin-top: 12px;
+        }
+
+        .fn-list {
+            max-height: 78vh;
+            overflow-y: auto;
+        }
+
+        .fn-group + .fn-group {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px dashed var(--line);
+        }
+
+        .fn-group-title {
+            font-size: 0.86rem;
+            color: #325547;
+            font-weight: 700;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+        }
+
+        .fn-btn {
+            display: block;
+            width: 100%;
+            text-align: left;
+            border: 1px solid var(--line);
+            background: #fff;
+            border-radius: 10px;
+            padding: 9px 10px;
+            margin-bottom: 6px;
+            text-decoration: none;
+            font: inherit;
+            color: #26473a;
+            cursor: pointer;
+            transition: all 0.16s ease;
+        }
+
+        .fn-btn:hover {
+            border-color: #b8d9cc;
+            background: #f3faf7;
+        }
+
+        .fn-btn.active {
+            border-color: #8ccfb7;
+            background: #e8f7f1;
+            color: #115840;
+            font-weight: 700;
+        }
+
+        .fn-detail h4 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 1.24rem;
+            margin-bottom: 8px;
+            color: #14372a;
+        }
+
+        .fn-detail h5 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 1rem;
+            margin-top: 12px;
+            color: #22463a;
+        }
+
+        .fn-meta {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .fn-meta .meta-item {
+            border: 1px solid var(--line);
+            background: #f8fcfa;
+            border-radius: 10px;
+            padding: 8px;
+            font-size: 0.9rem;
+            color: #2f4c40;
+        }
+
+        .fn-steps {
+            margin: 6px 0 0 18px;
+        }
+
+        .fn-steps li {
+            margin: 5px 0;
+            color: #2f4a3d;
+        }
+
+        footer {
+            margin-top: 32px;
+            border-top: 1px solid var(--line);
+            padding-top: 16px;
+            color: var(--muted);
+            font-size: 0.9rem;
+        }
+
+        @media (max-width: 1024px) {
+            aside {
+                width: 260px;
+            }
+            main {
+                margin-left: 260px;
+                width: calc(100% - 260px);
+            }
+        }
+
+        @media (max-width: 860px) {
+            body {
+                display: block;
+            }
+            aside {
+                position: static;
+                width: 100%;
+                height: auto;
+                border-right: none;
+                border-bottom: 1px solid var(--line);
+            }
+            main {
+                margin-left: 0;
+                width: 100%;
+                padding-top: 18px;
+            }
+
+            .function-guide-layout {
+                grid-template-columns: 1fr;
+            }
+
+            .fn-list {
+                max-height: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <aside>
+        <div class="brand">
+            <div class="logo">EO</div>
+            <h1>Hướng dẫn sử dụng E-Office Bateco</h1>
+        </div>
+
+        <div class="toc-search">
+            <input id="tocFilter" type="text" placeholder="Tìm nhanh mục hướng dẫn...">
+        </div>
+
+        <nav>
+            <ul id="tocList">
+                <li><a href="#tong-quan">Tổng quan</a></li>
+                <li><a href="#dang-nhap">1. Đăng nhập và bảo mật</a></li>
+                <li><a href="#dashboard">2. Dashboard và thông báo</a></li>
+                <li><a href="#nhan-vien">3. Hướng dẫn Nhân viên</a></li>
+                <li><a href="#van-thu">4. Hướng dẫn Văn thư</a></li>
+                <li><a href="#lanh-dao">5. Hướng dẫn Trưởng phòng/Lãnh đạo</a></li>
+                <li><a href="#admin">6. Hướng dẫn Quản trị viên</a></li>
+                <li><a href="#chuc-nang-day-du">7. Danh mục chức năng đầy đủ</a></li>
+                <li><a href="#huong-dan-click">8. Hướng dẫn từng chức năng (bấm để xem)</a></li>
+                <li><a href="#trang-thai">9. Trạng thái văn bản</a></li>
+                <li><a href="#kiem-tra-nhanh">10. Danh sách kiểm tra nhanh</a></li>
+                <li><a href="#loi-thuong-gap">11. Lỗi thường gặp</a></li>
+                <li><a href="#tai-khoan-uat">12. Tài khoản kiểm thử UAT</a></li>
+            </ul>
+        </nav>
+    </aside>
+
+    <main>
+        <section id="tong-quan" class="hero">
+            <h2>Tài liệu hướng dẫn sử dụng đầy đủ chức năng</h2>
+            <p>
+                Tài liệu này hướng dẫn theo vai trò và theo quy trình thực tế để người dùng có thể thao tác đúng ngay từ lần đầu.
+                Nội dung bao phủ toàn bộ nhóm chức năng chính: tạo văn bản, xét duyệt, ký số, ban hành, lưu trữ, tra cứu, quản trị và AI.
+            </p>
+            <div class="quick-grid">
+                <div class="quick-item">Vai trò hỗ trợ: Nhân viên, Văn thư, Trưởng phòng, Lãnh đạo, Admin</div>
+                <div class="quick-item">Quy trình chuẩn: Tạo → Trình ký → Duyệt/Ký → Ban hành → Lưu trữ</div>
+                <div class="quick-item">Mức ưu tiên chức năng: Bắt buộc / Khuyến nghị theo vận hành thực tế</div>
+            </div>
+        </section>
+
+        <section id="dang-nhap">
+            <div class="section-title">
+                <span class="tag">PHẦN 1</span>
+                <h3>Đăng nhập và bảo mật</h3>
+            </div>
+            <div class="card">
+                <p><strong>Bước 1:</strong> Mở địa chỉ hệ thống do đơn vị cung cấp.</p>
+                <p><strong>Bước 2:</strong> Nhập Tên đăng nhập và Mật khẩu.</p>
+                <p><strong>Bước 3:</strong> Bấm Đăng nhập.</p>
+                <p><strong>Bước 4:</strong> Sau khi vào hệ thống, nên kiểm tra thông tin cá nhân và đổi mật khẩu định kỳ.</p>
+            </div>
+            <div class="warning">
+                <p><strong>Lưu ý:</strong> Không chia sẻ tài khoản. Không lưu mật khẩu trên máy dùng chung.</p>
+            </div>
+        </section>
+
+        <section id="dashboard">
+            <div class="section-title">
+                <span class="tag">PHẦN 2</span>
+                <h3>Dashboard và thông báo</h3>
+            </div>
+            <div class="card">
+                <p>Dashboard hiển thị các mục trọng tâm theo vai trò:</p>
+                <ul class="list">
+                    <li>Văn bản chờ tôi xử lý.</li>
+                    <li>Văn bản tôi đã tạo.</li>
+                    <li>Văn bản đã ban hành gần đây.</li>
+                    <li>Hoạt động gần nhất liên quan đến công việc của tôi.</li>
+                </ul>
+            </div>
+            <div class="card">
+                <p>Thông báo được gửi khi có thay đổi trạng thái văn bản. Người dùng cần mở thông báo để vào đúng màn hình xử lý.</p>
+            </div>
+        </section>
+
+        <section id="nhan-vien">
+            <div class="section-title">
+                <span class="tag">PHẦN 3</span>
+                <h3>Hướng dẫn cho Nhân viên (Tạo và gửi văn bản)</h3>
+            </div>
+            <div class="card">
+                <p><strong>Bước A - Thông tin văn bản:</strong> nhập tiêu đề, loại văn bản, độ khẩn, mức độ bảo mật, nơi nhận, ngày hiệu lực (nếu có).</p>
+                <p><strong>Bước B - Nội dung:</strong> soạn thảo nội dung hoặc tải tệp đính kèm.</p>
+                <p><strong>Bước C - Luồng trình ký:</strong> chọn quy trình phù hợp, kiểm tra roadmap trước khi gửi.</p>
+                <p><strong>Bước D - Trình ký hoặc Lưu nháp:</strong></p>
+                <ul class="list">
+                    <li><strong>Trình ký:</strong> gửi văn bản vào luồng chính thức.</li>
+                    <li><strong>Lưu nháp:</strong> lưu để chỉnh sửa sau.</li>
+                </ul>
+            </div>
+            <div class="warning">
+                <p><strong>Quan trọng:</strong> Chọn nơi nhận đúng cấp. Nếu quy trình yêu cầu bước Trưởng phòng trước Lãnh đạo, không chọn nơi nhận sai cấp.</p>
+            </div>
+        </section>
+
+        <section id="van-thu">
+            <div class="section-title">
+                <span class="tag">PHẦN 4</span>
+                <h3>Hướng dẫn cho Văn thư (Xét duyệt và Ban hành)</h3>
+            </div>
+            <div class="card">
+                <p><strong>Xét duyệt:</strong> mở danh sách chờ xét duyệt, kiểm tra tính hợp lệ, chọn Đồng ý hoặc Từ chối.</p>
+                <p><strong>Khi từ chối:</strong> ghi lý do cụ thể để người tạo chỉnh sửa đúng.</p>
+                <p><strong>Ban hành:</strong> sau khi văn bản đã đủ chữ ký, vào danh sách Chờ ban hành để cấp số và ban hành chính thức.</p>
+            </div>
+            <div class="ok">
+                <p><strong>Mẹo vận hành:</strong> ưu tiên xử lý văn bản sắp đến hạn; kiểm tra nơi nhận/email trước khi ban hành.</p>
+            </div>
+        </section>
+
+        <section id="lanh-dao">
+            <div class="section-title">
+                <span class="tag">PHẦN 5</span>
+                <h3>Hướng dẫn cho Trưởng phòng và Lãnh đạo</h3>
+            </div>
+            <div class="card">
+                <p><strong>Bước 1:</strong> vào danh sách chờ ký.</p>
+                <p><strong>Bước 2:</strong> kiểm tra nội dung văn bản và tệp đính kèm.</p>
+                <p><strong>Bước 3:</strong> chọn Ký duyệt/Ký số hoặc Từ chối.</p>
+                <p><strong>Bước 4:</strong> nếu dùng ký hộ, chuyển đúng người được ủy quyền theo quy định.</p>
+            </div>
+            <div class="warning">
+                <p><strong>Lưu ý:</strong> Khi từ chối cần ghi rõ lý do, tránh vòng lặp xử lý nhiều lần.</p>
+            </div>
+        </section>
+
+        <section id="admin">
+            <div class="section-title">
+                <span class="tag">PHẦN 6</span>
+                <h3>Hướng dẫn cho Quản trị viên (Admin)</h3>
+            </div>
+            <div class="card">
+                <p><strong>Nhóm quản trị tổ chức:</strong> quản lý phòng ban, chức danh, vai trò.</p>
+                <p><strong>Nhóm quản trị người dùng:</strong> tạo/sửa/khóa tài khoản, gán vai trò, gán quyền.</p>
+                <p><strong>Nhóm quản trị nghiệp vụ:</strong> quản lý loại văn bản, cấu hình luồng trình ký, điều kiện xử lý.</p>
+                <p><strong>Nhóm cấu hình hệ thống:</strong> thông tin công ty, email SMTP, ký số, thông số chung.</p>
+                <p><strong>Nhóm giám sát:</strong> dashboard quản trị, nhật ký hệ thống, xuất log.</p>
+            </div>
+            <div class="danger">
+                <p><strong>Cảnh báo:</strong> sau khi đổi quyền hoặc đổi người đại diện phòng ban, cần tạo văn bản mẫu để kiểm tra luồng ngay.</p>
+            </div>
+        </section>
+
+        <section id="chuc-nang-day-du">
+            <div class="section-title">
+                <span class="tag">PHẦN 7</span>
+                <h3>Danh mục chức năng đầy đủ</h3>
+            </div>
+            <p>Bảng dưới tổng hợp đầy đủ theo nhóm chức năng đang vận hành trong hệ thống.</p>
+            <table class="function-table">
+                <thead>
+                    <tr>
+                        <th>Nhóm</th>
+                        <th>Chức năng tiêu biểu</th>
+                        <th>Vai trò chính</th>
+                        <th>Mức độ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Đăng nhập & bảo mật</td>
+                        <td>Đăng nhập, đăng xuất, đổi mật khẩu, đặt lại mật khẩu, làm mới phiên</td>
+                        <td><span class="chip role">Tất cả / Admin</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Người dùng & phân quyền</td>
+                        <td>Thêm/sửa/khóa người dùng, quản lý vai trò, gán quyền, quản lý phòng ban/chức danh</td>
+                        <td><span class="chip role">Admin</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Quản lý văn bản</td>
+                        <td>Loại văn bản, tạo/sửa/xóa nháp, gửi trình, thu hồi, tìm kiếm, xem chi tiết</td>
+                        <td><span class="chip role">Nhân viên / Trưởng phòng</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Xét duyệt</td>
+                        <td>Danh sách chờ xét duyệt, đồng ý, từ chối, yêu cầu chỉnh sửa</td>
+                        <td><span class="chip role">Văn thư</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Ký duyệt & ký số</td>
+                        <td>Danh sách chờ ký, ký duyệt, từ chối ký, ký số, xác thực chữ ký, ký hộ</td>
+                        <td><span class="chip role">Trưởng phòng / Lãnh đạo</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Ban hành</td>
+                        <td>Danh sách chờ ban hành, ban hành, phát hành nội bộ, gửi email văn bản</td>
+                        <td><span class="chip role">Văn thư</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Lưu trữ & tra cứu</td>
+                        <td>Kho lưu trữ, tra cứu văn bản, lịch sử xử lý, báo cáo</td>
+                        <td><span class="chip role">Tất cả / Lãnh đạo / Admin</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                    <tr>
+                        <td>Thông báo & dashboard</td>
+                        <td>Thông báo theo trạng thái, dashboard người dùng, dashboard quản trị</td>
+                        <td><span class="chip role">Tất cả / Admin</span></td>
+                        <td><span class="chip Khuyến nghị">Khuyến nghị</span></td>
+                    </tr>
+                    <tr>
+                        <td>AI hỗ trợ tra cứu</td>
+                        <td>Tìm kiếm AI, hỏi đáp AI, gợi ý tài liệu liên quan</td>
+                        <td><span class="chip role">Tất cả</span></td>
+                        <td><span class="chip Khuyến nghị">Khuyến nghị</span></td>
+                    </tr>
+                    <tr>
+                        <td>Nhật ký hệ thống</td>
+                        <td>Xem log, lọc log, xuất log, tra vết thao tác</td>
+                        <td><span class="chip role">Admin</span></td>
+                        <td><span class="chip Bắt buộc">Bắt buộc</span></td>
+                    </tr>
+                </tbody>
+            </table>
+            <div class="card" style="margin-top: 12px;">
+                <p><strong>Tổng số chức năng đối chiếu hiện tại:</strong> 69 chức năng.</p>
+            </div>
+        </section>
+
+        <section id="huong-dan-click">
+            <div class="section-title">
+                <span class="tag">PHẦN 8</span>
+                <h3>Hướng dẫn cụ thể theo từng trang chức năng</h3>
+            </div>
+            <p>Mỗi chức năng đã được tách thành 1 trang HTML riêng để dễ chỉnh sửa và bàn giao đào tạo.</p>
+
+            <div class="card" style="margin-bottom: 12px;">
+                <p><strong>Mở danh mục đầy đủ:</strong> <a href="hdsd/index.html" target="_blank" rel="noopener">Danh mục HDSD theo chức năng</a></p>
+            </div>
+
+            <div class="function-guide-layout">
+                <div class="card fn-list">
+                    <div class="fn-group">
+                        <div class="fn-group-title">Đăng nhập và bảo mật</div>
+                        <a class="fn-btn" href="hdsd/chuc-nang/dang-nhap.html" target="_blank" rel="noopener">Đăng nhập</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/dang-xuat.html" target="_blank" rel="noopener">Đăng xuất</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/doi-mat-khau.html" target="_blank" rel="noopener">Đổi mật khẩu</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/dat-lai-mat-khau.html" target="_blank" rel="noopener">Đặt lại mật khẩu</a>
+                    </div>
+
+                    <div class="fn-group">
+                        <div class="fn-group-title">Văn bản - Nhân viên</div>
+                        <a class="fn-btn" href="hdsd/chuc-nang/tao-van-ban-moi.html" target="_blank" rel="noopener">Tạo văn bản mới</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/luu-nhap.html" target="_blank" rel="noopener">Lưu nháp</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/trinh-ky.html" target="_blank" rel="noopener">Trình ký</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/thu-hoi-van-ban.html" target="_blank" rel="noopener">Thu hồi văn bản</a>
+                    </div>
+
+                    <div class="fn-group">
+                        <div class="fn-group-title">Xét duyệt - Văn thư</div>
+                        <a class="fn-btn" href="hdsd/chuc-nang/dong-y-xet-duyet-van-thu.html" target="_blank" rel="noopener">Đồng ý xét duyệt</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/tu-choi-xet-duyet-van-thu.html" target="_blank" rel="noopener">Từ chối xét duyệt</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/ban-hanh-van-ban.html" target="_blank" rel="noopener">Ban hành văn bản</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/gui-email-ban-hanh.html" target="_blank" rel="noopener">Gửi email ban hành</a>
+                    </div>
+                </div>
+
+                <div class="card fn-list">
+                    <div class="fn-group">
+                        <div class="fn-group-title">Ký duyệt - Lãnh đạo</div>
+                        <a class="fn-btn" href="hdsd/chuc-nang/ky-duyet.html" target="_blank" rel="noopener">Ký duyệt</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/tu-choi-ky.html" target="_blank" rel="noopener">Từ chối ký</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/ky-so.html" target="_blank" rel="noopener">Ký số</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/ky-ho.html" target="_blank" rel="noopener">Ký hộ</a>
+                    </div>
+
+                    <div class="fn-group">
+                        <div class="fn-group-title">Tra cứu và báo cáo</div>
+                        <a class="fn-btn" href="hdsd/chuc-nang/tra-cuu-van-ban.html" target="_blank" rel="noopener">Tra cứu văn bản</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/xem-lich-su-xu-ly.html" target="_blank" rel="noopener">Xem lịch sử xử lý</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/xuat-bao-cao.html" target="_blank" rel="noopener">Xuất báo cáo</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/tim-kiem-ai.html" target="_blank" rel="noopener">Tìm kiếm bằng AI</a>
+                    </div>
+
+                    <div class="fn-group">
+                        <div class="fn-group-title">Quản trị hệ thống</div>
+                        <a class="fn-btn" href="hdsd/chuc-nang/them-nguoi-dung.html" target="_blank" rel="noopener">Thêm người dùng</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/gan-quyen-vai-tro.html" target="_blank" rel="noopener">Gán quyền vai trò</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/cau-hinh-luong-trinh-ky.html" target="_blank" rel="noopener">Cấu hình luồng trình ký</a>
+                        <a class="fn-btn" href="hdsd/chuc-nang/xem-nhat-ky-he-thong.html" target="_blank" rel="noopener">Xem nhật ký hệ thống</a>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="trang-thai">
+            <div class="section-title">
+                <span class="tag">PHẦN 9</span>
+                <h3>Trạng thái văn bản</h3>
+            </div>
+            <table class="function-table">
+                <thead>
+                    <tr>
+                        <th>Trạng thái</th>
+                        <th>Ý nghĩa</th>
+                        <th>Hành động tiếp theo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr><td>Nháp</td><td>Văn bản mới tạo hoặc đang chỉnh sửa.</td><td>Sửa tiếp hoặc gửi trình.</td></tr>
+                    <tr><td>Đang duyệt</td><td>Văn thư/Trưởng phòng đang xét duyệt.</td><td>Đồng ý hoặc từ chối.</td></tr>
+                    <tr><td>Đang ký</td><td>Đang ở bước ký duyệt hoặc ký số.</td><td>Ký hoặc từ chối ký.</td></tr>
+                    <tr><td>Chờ ban hành</td><td>Đã hoàn tất ký, chờ Văn thư ban hành.</td><td>Ban hành chính thức.</td></tr>
+                    <tr><td>Đã ban hành</td><td>Hoàn tất quy trình, văn bản có hiệu lực nội bộ.</td><td>Lưu trữ, tra cứu, báo cáo.</td></tr>
+                    <tr><td>Từ chối</td><td>Bị trả lại ở một bước trong luồng.</td><td>Chỉnh sửa và gửi lại.</td></tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section id="kiem-tra-nhanh">
+            <div class="section-title">
+                <span class="tag">PHẦN 10</span>
+                <h3>Danh sách kiểm tra nhanh trước khi gửi trình</h3>
+            </div>
+            <div class="card">
+                <ul class="list">
+                    <li>Đã chọn đúng loại văn bản.</li>
+                    <li>Đã nhập đủ thông tin bắt buộc.</li>
+                    <li>Đã chọn đúng nơi nhận và luồng trình ký.</li>
+                    <li>Đã xem roadmap để chắc đúng người xử lý.</li>
+                    <li>Tệp đính kèm đúng nội dung và định dạng.</li>
+                </ul>
+            </div>
+        </section>
+
+        <section id="loi-thuong-gap">
+            <div class="section-title">
+                <span class="tag">PHẦN 11</span>
+                <h3>Lỗi thường gặp và cách xử lý</h3>
+            </div>
+            <div class="warning">
+                <p><strong>Lỗi:</strong> Cần chọn đúng cấp nơi nhận (Trưởng phòng trước Lãnh đạo).</p>
+                <p><strong>Cách xử lý:</strong> Quay lại bước Thông tin, chọn nơi nhận là Phòng/Ban phù hợp với luồng.</p>
+            </div>
+            <div class="danger">
+                <p><strong>Lỗi:</strong> Không tìm thấy người xử lý phù hợp.</p>
+                <p><strong>Cách xử lý:</strong> Kiểm tra người đại diện phòng ban, kiểm tra bước lãnh đạo đã chọn đúng người chưa.</p>
+            </div>
+            <div class="warning">
+                <p><strong>Lỗi:</strong> Không có quyền thực hiện hành động này.</p>
+                <p><strong>Cách xử lý:</strong> Liên hệ Admin để kiểm tra lại vai trò và quyền hiện tại.</p>
+            </div>
+        </section>
+
+        <section id="tai-khoan-uat">
+            <div class="section-title">
+                <span class="tag">PHẦN 12</span>
+                <h3>Tài khoản kiểm thử UAT</h3>
+            </div>
+            <div class="card">
+                <p>Danh sách tài khoản kiểm thử và phân vai đã được tách thành trang riêng để dễ theo dõi.</p>
+                <p>
+                    Mở trang: <a href="uat-accounts.html" target="_blank" rel="noopener">Danh sách tài khoản UAT</a>
+                </p>
+            </div>
+        </section>
+
+        <footer>
+            © 2026 E-Office Bateco. Tài liệu hướng dẫn sử dụng chính thức.
+        </footer>
+    </main>
+
+    <script>
+        const tocLinks = Array.from(document.querySelectorAll('#tocList a'));
+        const sections = Array.from(document.querySelectorAll('main section'));
+        const filterInput = document.getElementById('tocFilter');
+
+        function activateCurrent() {
+            let current = sections[0]?.id || '';
+            sections.forEach((sec) => {
+                if (window.scrollY >= sec.offsetTop - 140) {
+                    current = sec.id;
+                }
+            });
+
+            tocLinks.forEach((link) => {
+                link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+            });
+        }
+
+        window.addEventListener('scroll', activateCurrent);
+        activateCurrent();
+
+        filterInput.addEventListener('input', () => {
+            const keyword = filterInput.value.trim().toLowerCase();
+            tocLinks.forEach((link) => {
+                const text = link.textContent.toLowerCase();
+                const match = text.includes(keyword);
+                link.parentElement.style.display = match ? '' : 'none';
+            });
+        });
+    </script>
+</body>
+</html>
+
+
+

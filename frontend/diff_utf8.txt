@@ -1,0 +1,136 @@
+﻿diff --git a/frontend/src/pages/employee/documents/DocumentDetailPage.tsx b/frontend/src/pages/employee/documents/DocumentDetailPage.tsx
+index fe7cff3..337f7d0 100644
+--- a/frontend/src/pages/employee/documents/DocumentDetailPage.tsx
++++ b/frontend/src/pages/employee/documents/DocumentDetailPage.tsx
+@@ -1,5 +1,6 @@
+ import React, { useState, useEffect, useRef } from 'react';
+-import { Button, Tag, Descriptions, Timeline, Steps, Space, Modal, Input, message, Tooltip, Spin, Select, DatePicker } from 'antd';
++import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
++import { Button, Tag, Descriptions, Timeline, Steps, Space, Modal, Input, message, Tooltip, Spin, Select, DatePicker, Drawer } from 'antd';
+ import dayjs from 'dayjs';
+ import {
+     ArrowLeftOutlined,
+@@ -20,6 +21,7 @@ import {
+     SafetyCertificateOutlined,
+     SwapOutlined,
+     FilePdfOutlined,
++    RobotOutlined,
+ } from '@ant-design/icons';
+ import { useNavigate, useParams, useLocation } from 'react-router-dom';
+ import documentService from '@/services/documentService';
+@@ -30,6 +32,7 @@ import { useAuthStore } from '@/store/authStore';
+ import { useUIStore } from '@/store/uiStore';
+ import { useMediaQuery } from '@/hooks/useMediaQuery';
+ import publishingService from '@/services/publishingService';
++import aiService from '@/services/aiService';
+ 
+ type DocStatus = 'draft' | 'submitted' | 'reviewing' | 'approved' | 'initial_signing' | 'signing' | 'signed' | 'publishing' | 'published' | 'rejected' | 'cancelled' | 'withdrawn' | 'overdue';
+ 
+@@ -127,6 +130,10 @@ const DocumentDetailPage: React.FC = () => {
+     const [editPubDate, setEditPubDate] = useState<any>(null);
+     const [updatingPublish, setUpdatingPublish] = useState(false);
+ 
++    const [summaryVisible, setSummaryVisible] = useState(false);
++    const [isSummarizing, setIsSummarizing] = useState(false);
++    const [docSummary, setDocSummary] = useState('');
++
+     const currentUser = useAuthStore(s => s.user);
+ 
+     useEffect(() => {
+@@ -153,6 +160,24 @@ const DocumentDetailPage: React.FC = () => {
+             .finally(() => setLoading(false));
+     }, [id]);
+ 
++    useEffect(() => {
++        if (!id) return;
++        const handler = () => {
++            documentService
++                .getDocumentById(Number(id))
++                .then((docRes: any) => {
++                    const data = docRes.data ?? docRes;
++                    setDoc(data);
++                    if (data?.documentNumber && id) {
++                        useUIStore.getState().setBreadcrumbLabel(id, data.documentNumber);
++                    }
++                })
++                .catch(() => {});
++        };
++        window.addEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
++        return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
++    }, [id]);
++
+     // Náº¿u vÄƒn báº£n Ä‘ang á»Ÿ bÆ°á»›c "publishing" nhÆ°ng DB thiáº¿u docApproval waiting cho bÆ°á»›c publish,
+     // frontend sáº½ khĂ´ng báº­t nĂºt Ban hĂ nh/Tá»« chá»‘i. Endpoint Ä‘áº£m báº£o sáº½ táº¡o láº¡i record cáº§n thiáº¿t.
+     useEffect(() => {
+@@ -462,6 +487,20 @@ const DocumentDetailPage: React.FC = () => {
+         }
+     };
+ 
++    const handleSummarize = async () => {
++        setIsSummarizing(true);
++        setSummaryVisible(true);
++        try {
++            const res = await aiService.summarize(Number(id));
++            setDocSummary(res.summary);
++        } catch (err: any) {
++            setDocSummary('Lá»—i khi táº£i báº£n tĂ³m táº¯t AI. Vui lĂ²ng thá»­ láº¡i sau.');
++            message.error('KhĂ´ng thá»ƒ tĂ³m táº¯t vÄƒn báº£n');
++        } finally {
++            setIsSummarizing(false);
++        }
++    };
++
+     // Build timeline items from DocHistories + DocApprovals + DocSignatures
+     const buildTimeline = () => {
+         const items: { time: string; color: string; title: string; desc: string }[] = [];
+@@ -538,23 +577,7 @@ const DocumentDetailPage: React.FC = () => {
+             >
+                 <div className="flex items-center gap-4">
+                     <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(getBackRoute())} />
+-                    <div>
+-                        <div className="flex items-center gap-3">
+-                            <h1 className="page-title mb-0">{doc.documentNumber}</h1>
+-                            <Tag color={statusInfo.color} style={{ fontSize: 12 }}>
+-                                {statusInfo.label}
+-                            </Tag>
+-                        </div>
+-                        <p className="page-subtitle">{doc.title}</p>
+-                    </div>
+-                </div>
+-                <Space direction={isCompact ? 'vertical' : 'horizontal'} style={isCompact ? { width: '100%' } : undefined}>
+-                    <Tooltip title={'In vÄƒn báº£n'}>
+-                        <Button block={isCompact} icon={<PrinterOutlined />} onClick={() => window.print()}>
+-                            {'In'}
+-                        </Button>
+-                    </Tooltip>
+-                    <Tooltip title={'Táº£i tá»‡p Ä‘Ă­nh kĂ¨m'}>
++                                      <Tooltip title={'Táº£i tá»‡p Ä‘Ă­nh kĂ¨m'}>
+                         <Button
+                             block={isCompact}
+                             icon={<DownloadOutlined />}
+@@ -569,6 +592,25 @@ const DocumentDetailPage: React.FC = () => {
+                             {'Táº£i xuá»‘ng'}
+                         </Button>
+                     </Tooltip>
++‘áº§u tiĂªn)
++                                const mainPdf = attachments.find((a: any) => a.fileName?.toLowerCase().endsWith('.pdf') || a.filePath?.toLowerCase().endsWith('.pdf'));
++                                if (mainPdf) handleDownload(mainPdf.filePath);
++                                else if (attachments.length > 0) handleDownload(attachments[0].filePath);
++                                else message.warning('KhĂ´ng cĂ³ tá»‡p Ä‘Ă­nh kĂ¨m Ä‘á»ƒ táº£i vá»');
++                            }}
++                        >
++                            {'Táº£i xuá»‘ng'}
++                        </Button>
++                    </Tooltip>
++
++                    <Button
++                        block={isCompact}
++                        icon={<RobotOutlined />}
++                        onClick={handleSummarize}
++                        style={{ color: '#4f46e5', borderColor: '#4f46e5' }}
++                    >
++                        TĂ³m táº¯t AI
++                    </Button>
+                     {status === 'draft' && (
+                         <Button
+                             block={isCompact}

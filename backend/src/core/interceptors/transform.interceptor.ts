@@ -1,0 +1,74 @@
+import {
+  Injectable,
+  NestInterceptor,
+  ExecutionContext,
+  CallHandler,
+} from '@nestjs/common';
+import { Observable } from 'rxjs';
+import { map } from 'rxjs/operators';
+
+export interface ApiResponse<T> {
+  statusCode: number;
+  message: string;
+  data: T;
+  metadata?: Record<string, any>;
+}
+
+@Injectable()
+export class TransformInterceptor<T> implements NestInterceptor<
+  T,
+  ApiResponse<T>
+> {
+  intercept(
+    context: ExecutionContext,
+    next: CallHandler,
+  ): Observable<ApiResponse<T>> {
+    const httpCtx = context.switchToHttp();
+    const response = httpCtx.getResponse();
+
+    return next.handle().pipe(
+      map((data) => {
+        // Recursive function to handle BigInt serialization
+        const cleanData = (obj: any): any => {
+          if (obj === null || obj === undefined) return obj;
+          if (typeof obj === 'bigint') return Number(obj);
+          if (obj instanceof Date) return obj;
+          if (Array.isArray(obj)) return obj.map(cleanData);
+          if (typeof obj === 'object') {
+            const newObj: any = {};
+            for (const key in obj) {
+              if (Object.prototype.hasOwnProperty.call(obj, key)) {
+                newObj[key] = cleanData(obj[key]);
+              }
+            }
+            return newObj;
+          }
+          return obj;
+        };
+
+        const processedData = cleanData(data);
+
+        // The service already returns { message, data, metadata? }
+        if (
+          processedData &&
+          typeof processedData === 'object' &&
+          'data' in processedData
+        ) {
+          return {
+            statusCode: response.statusCode,
+            message: processedData.message ?? 'Thành công',
+            data: processedData.data,
+            ...(processedData.metadata
+              ? { metadata: processedData.metadata }
+              : {}),
+          };
+        }
+        return {
+          statusCode: response.statusCode,
+          message: 'Thành công',
+          data: processedData,
+        };
+      }),
+    );
+  }
+}

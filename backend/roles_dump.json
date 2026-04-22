@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Trưởng khối",
+    "code": "Role_TK"
+  },
+  {
+    "name": "Quản trị hệ thống",
+    "code": "ROLE_ADMIN"
+  },
+  {
+    "name": "Nhân viên",
+    "code": "ROLE_EMPLOYEE"
+  },
+  {
+    "name": "Trưởng phòng",
+    "code": "ROLE_MANAGER"
+  },
+  {
+    "name": "Lãnh đạo",
+    "code": "ROLE_DIRECTOR"
+  },
+  {
+    "name": "Văn thư",
+    "code": "ROLE_SECRETARY"
+  },
+  {
+    "name": "Người dùng ngoài",
+    "code": "ROLE_CUSTOMER"
+  }
+]

@@ -1,0 +1,773 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+import { PrismaService } from '../../prisma/prisma.service';
+import { JwtUser } from '../../core/decorators/current-user.decorator';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { UserQueryDto } from './dto/user-query.dto';
+import { SystemLogService } from '../system-log/system-log.service';
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private prisma: PrismaService,
+    private systemLog: SystemLogService,
+  ) {}
+
+  private async validateDepartmentRoleSlot(params: {
+    departmentId?: number;
+    roleId?: number;
+    currentUserId?: number;
+  }) {
+    const { departmentId, roleId, currentUserId } = params;
+    if (!departmentId || !roleId) return;
+
+    const [dept, role] = await Promise.all([
+      this.prisma.department.findUnique({
+        where: { id: departmentId },
+        select: { id: true, name: true, type: true, managerId: true },
+      }),
+      this.prisma.role.findUnique({
+        where: { id: roleId },
+        select: { code: true, name: true },
+      }),
+    ]);
+
+    if (!dept || !role) return;
+    if (!dept.managerId || dept.managerId === currentUserId) return;
+
+    // Department: chỉ 1 người đại diện (ROLE_MANAGER hoặc ROLE_DIRECTOR)
+    if (
+      dept.type === 'department' &&
+      (role.code === 'ROLE_MANAGER' || role.code === 'ROLE_DIRECTOR')
+    ) {
+      throw new BadRequestException(
+        `Phòng "${dept.name}" đã có người đại diện. Vui lòng chọn role khác hoặc đổi người đại diện hiện tại.`,
+      );
+    }
+
+    // Board/Block: chỉ 1 người đại diện (ROLE_DIRECTOR)
+    if (
+      (dept.type === 'board' || dept.type === 'block') &&
+      role.code === 'ROLE_DIRECTOR'
+    ) {
+      throw new BadRequestException(
+        `"${dept.name}" đã có người đại diện. Vui lòng chọn role khác hoặc đổi người đại diện hiện tại.`,
+      );
+    }
+  }
+
+  private async syncDepartmentManager(
+    userId: number,
+    departmentId?: number,
+    roleId?: number,
+  ) {
+    if (!departmentId || !roleId) return;
+
+    const [dept, role] = await Promise.all([
+      this.prisma.department.findUnique({
+        where: { id: departmentId },
+        select: { type: true },
+      }),
+      this.prisma.role.findUnique({
+        where: { id: roleId },
+        select: { code: true },
+      }),
+    ]);
+
+    if (!dept || !role) return;
+
+    const isManager =
+      dept.type === 'department' &&
+      (role.code === 'ROLE_MANAGER' || role.code === 'ROLE_DIRECTOR');
+    const isDirector =
+      (dept.type === 'board' || dept.type === 'block') &&
+      role.code === 'ROLE_DIRECTOR';
+
+    if (isManager || isDirector) {
+      await this.prisma.department.update({
+        where: { id: departmentId },
+        data: { managerId: userId },
+      });
+    }
+  }
+
+  async findAll(query: UserQueryDto, currentUser: JwtUser) {
+    const {
+      page = 1,
+      limit = 20,
+      search,
+      departmentId,
+      roleId,
+      positionId,
+      status,
+    } = query;
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.UserWhereInput = { deletedAt: null };
+    // Branch-level admin/manager only sees their branch's users
+    if (currentUser.branchId) {
+      where.branchId = currentUser.branchId;
+    }
+
+    if (search) {
+      const q = search.trim();
+      where.OR = [
+        { fullName: { contains: q, mode: 'insensitive' } },
+        { username: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { employeeCode: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    if (departmentId) where.departmentId = departmentId;
+    if (roleId) where.roleId = roleId;
+    if (positionId) where.positionId = positionId;
+    if (status) where.status = status;
+
+    const [total, users] = await Promise.all([
+      this.prisma.user.count({ where }),
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take: limit,
+        include: {
+          Role: { select: { id: true, name: true, code: true } },
+          Department: { select: { id: true, name: true } },
+          DepartmentManaged: {
+            where: { status: 'active' },
+            select: { id: true, name: true, code: true, type: true },
+          },
+          Position: {
+            select: { id: true, name: true, code: true, level: true },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const safeUsers = users.map(({ passwordHash, ...u }) => {
+      // JSON cannot serialize BigInt
+      const userObj: any = { ...u };
+      for (const key in userObj) {
+        if (typeof userObj[key] === 'bigint') {
+          userObj[key] = Number(userObj[key]);
+        }
+      }
+      return userObj;
+    });
+
+    return {
+      message: 'Lấy danh sách người dùng thành công',
+      data: safeUsers,
+      metadata: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async findOne(id: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+      include: {
+        Role: true,
+        Department: true,
+        DepartmentManaged: {
+          where: { status: 'active' },
+          select: { id: true, name: true, code: true, type: true },
+        },
+        Position: true,
+        Branch: { select: { id: true, name: true, code: true } },
+      },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash, ...safe } = user;
+    return { message: 'Lấy thông tin người dùng thành công', data: safe };
+  }
+
+  async create(dto: CreateUserDto, currentUser: JwtUser) {
+    const branchId = currentUser.branchId;
+    if (!branchId) {
+      throw new BadRequestException(
+        'Quản trị viên toàn cục vui lòng chỉ định chi nhánh',
+      );
+    }
+
+    // Check for existing username / email / employeeCode
+    const conflict = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { username: dto.username },
+          { email: dto.email },
+          { employeeCode: dto.employeeCode },
+        ],
+        deletedAt: null,
+      },
+    });
+    if (conflict) {
+      throw new BadRequestException(
+        'Tên đăng nhập, email hoặc mã nhân viên đã tồn tại trong hệ thống',
+      );
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+
+    await this.validateDepartmentRoleSlot({
+      departmentId: dto.departmentId,
+      roleId: dto.roleId,
+    });
+
+    const user = await this.prisma.user.create({
+      data: {
+        branchId,
+        employeeCode: dto.employeeCode,
+        fullName: dto.fullName,
+        username: dto.username,
+        email: dto.email,
+        passwordHash,
+        departmentId: dto.departmentId,
+        positionId: dto.positionId,
+        roleId: dto.roleId,
+        phone: dto.phone,
+        status: dto.status ?? 'active',
+        displayName: dto.displayName,
+        birthDate: dto.birthDate ? new Date(dto.birthDate) : undefined,
+        hometown: dto.hometown,
+        joinDate: dto.joinDate ? new Date(dto.joinDate) : undefined,
+        notificationPhone: dto.notificationPhone,
+        usbTokenCode: dto.usbTokenCode,
+        caPhone: dto.caPhone,
+        certActivated: dto.certActivated,
+        mustChangePassword: true, // Force password change on first login
+      },
+      include: {
+        Role: { select: { id: true, name: true, code: true } },
+        Department: { select: { id: true, name: true } },
+      },
+    });
+
+    // Auto-sync manager
+    await this.syncDepartmentManager(user.id, dto.departmentId, dto.roleId);
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash: _ph, ...safe } = user;
+
+    // Log create user
+    void this.systemLog
+      .createLog({
+        userId: currentUser.sub,
+        branchId,
+        action: 'USER_CREATE',
+        module: 'users',
+        description: `Tạo người dùng mới: ${user.fullName} (${user.username})`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: '/api/v1/users',
+      })
+      .catch(() => undefined);
+
+    return { message: 'Tạo người dùng thành công', data: safe };
+  }
+
+  async update(id: number, dto: UpdateUserDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    // Check email uniqueness if changed
+    if (dto.email && dto.email !== user.email) {
+      const emailConflict = await this.prisma.user.findFirst({
+        where: { email: dto.email, deletedAt: null, id: { not: id } },
+      });
+      if (emailConflict) {
+        throw new BadRequestException(
+          'Email đã được sử dụng bởi tài khoản khác',
+        );
+      }
+    }
+
+    const nextDepartmentId =
+      dto.departmentId === null
+        ? undefined
+        : (dto.departmentId ?? user.departmentId ?? undefined);
+    const nextRoleId = dto.roleId ?? user.roleId;
+    await this.validateDepartmentRoleSlot({
+      departmentId: nextDepartmentId ?? undefined,
+      roleId: nextRoleId ?? undefined,
+      currentUserId: id,
+    });
+
+    const updated = await this.prisma.user.update({
+      where: { id },
+      data: {
+        fullName: dto.fullName,
+        email: dto.email,
+        phone: dto.phone,
+        status: dto.status,
+        displayName: dto.displayName,
+        birthDate: dto.birthDate ? new Date(dto.birthDate) : undefined,
+        hometown: dto.hometown,
+        joinDate: dto.joinDate ? new Date(dto.joinDate) : undefined,
+        notificationPhone: dto.notificationPhone,
+        usbTokenCode: dto.usbTokenCode,
+        caPhone: dto.caPhone,
+        certActivated: dto.certActivated,
+        departmentId:
+          dto.departmentId === null ? null : (dto.departmentId ?? undefined),
+        positionId:
+          dto.positionId === null ? null : (dto.positionId ?? undefined),
+        roleId: dto.roleId ?? undefined,
+      },
+      include: {
+        Role: { select: { id: true, name: true, code: true } },
+        Department: { select: { id: true, name: true } },
+        Position: { select: { id: true, name: true } },
+      },
+    });
+
+    // Auto-sync manager
+    await this.syncDepartmentManager(id, dto.departmentId, dto.roleId);
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash, ...safe } = updated;
+
+    void this.systemLog
+      .createLog({
+        userId: undefined,
+        branchId: updated.branchId ?? undefined,
+        action: 'USER_UPDATE',
+        module: 'users',
+        description: `Cập nhật người dùng #${id} (${updated.username})`,
+        severity: 'info',
+        requestMethod: 'PUT',
+        requestUrl: `/api/v1/users/${id}`,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Cập nhật người dùng thành công', data: safe };
+  }
+
+  async toggleLock(id: number, lock: boolean) {
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    await this.prisma.user.update({
+      where: { id },
+      data: {
+        status: lock ? 'inactive' : 'active',
+        lockedUntil: lock ? null : null,
+        failedLoginCount: lock ? user.failedLoginCount : 0,
+      },
+    });
+
+    void this.systemLog
+      .createLog({
+        userId: undefined,
+        branchId: user.branchId ?? undefined,
+        action: lock ? 'USER_LOCK' : 'USER_UNLOCK',
+        module: 'users',
+        description: `${lock ? 'Khóa' : 'Mở khóa'} tài khoản ${user.username}`,
+        severity: 'warning',
+        requestMethod: 'PUT',
+        requestUrl: `/api/v1/users/${id}/${lock ? 'lock' : 'unlock'}`,
+      })
+      .catch(() => undefined);
+
+    return {
+      message: lock ? 'Đã khóa tài khoản' : 'Đã mở khóa tài khoản',
+      data: { id, status: lock ? 'inactive' : 'active' },
+    };
+  }
+
+  async resetPassword(id: number, newPassword: string) {
+    if (!newPassword || newPassword.length < 6) {
+      throw new BadRequestException('Mật khẩu mới phải có ít nhất 6 ký tự');
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    // Save old password to history before reset
+    await this.prisma.passwordHistory.create({
+      data: {
+        branchId: user.branchId,
+        userId: user.id,
+        passwordHash: user.passwordHash,
+      },
+    });
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.prisma.user.update({
+      where: { id },
+      data: {
+        passwordHash,
+        mustChangePassword: true,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        status: 'active',
+      },
+    });
+
+    void this.systemLog
+      .createLog({
+        userId: user.id,
+        branchId: user.branchId ?? undefined,
+        action: 'USER_RESET_PASSWORD',
+        module: 'users',
+        description: `Admin đặt lại mật khẩu cho user ${user.username}`,
+        severity: 'warning',
+        requestMethod: 'PUT',
+        requestUrl: `/api/v1/users/${id}/reset-password`,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Đặt lại mật khẩu thành công', data: null };
+  }
+
+  async remove(id: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+    // Hard delete with constraints (avoid deleting users that are referenced by documents/approvals, etc.)
+    const [docCreated, approvals, signatures, publishes] = await Promise.all([
+      this.prisma.document.count({ where: { createdBy: id, deletedAt: null } }),
+      this.prisma.docApproval.count({ where: { approverId: id } }),
+      this.prisma.docSignature.count({ where: { signerId: id } }),
+      this.prisma.docPublish.count({ where: { publishedBy: id } }),
+    ]);
+    const referenced = docCreated + approvals + signatures + publishes;
+    if (referenced > 0) {
+      throw new BadRequestException(
+        'Không thể xóa người dùng vì đã phát sinh dữ liệu liên quan (văn bản/duyệt/ký/ban hành). Vui lòng khóa hoặc ngừng hoạt động tài khoản.',
+      );
+    }
+
+    // Constraint: Không xóa người dùng đang ở trạng thái hoạt động
+    if (user.status === 'active') {
+      throw new BadRequestException(
+        'Không thể xóa người dùng đang hoạt động. Vui lòng chuyển sang trạng thái "Ngừng hoạt động" hoặc "Khóa" trước khi xóa.',
+      );
+    }
+
+    await this.prisma.user.delete({ where: { id } });
+
+    void this.systemLog
+      .createLog({
+        userId: undefined,
+        branchId: user.branchId ?? undefined,
+        action: 'USER_DELETE',
+        module: 'users',
+        description: `Xóa (hard) người dùng ${user.username}`,
+        severity: 'warning',
+        requestMethod: 'DELETE',
+        requestUrl: `/api/v1/users/${id}`,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Đã xóa người dùng thành công', data: null };
+  }
+
+  // ─── Excel Import/Export Management ───
+
+  async exportToExcel(currentUser: JwtUser) {
+    try {
+      const { data: users } = await this.findAll({ limit: 10000 }, currentUser);
+      const ExcelJS = require('exceljs');
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet('Danh sách người dùng');
+
+      worksheet.columns = [
+        { header: 'Mã NV', key: 'employeeCode', width: 15 },
+        { header: 'Họ và tên', key: 'fullName', width: 25 },
+        { header: 'Tên đăng nhập', key: 'username', width: 20 },
+        { header: 'Email', key: 'email', width: 30 },
+        { header: 'Phòng ban', key: 'department', width: 25 },
+        { header: 'Chức danh', key: 'position', width: 20 },
+        { header: 'Vai trò', key: 'role', width: 15 },
+        { header: 'Số điện thoại', key: 'phone', width: 15 },
+        { header: 'Trạng thái', key: 'status', width: 15 },
+        { header: 'Ngày vào làm', key: 'joinDate', width: 15 },
+      ];
+
+      users.forEach((u: any) => {
+        worksheet.addRow({
+          employeeCode: u.employeeCode,
+          fullName: u.fullName,
+          username: u.username,
+          email: u.email,
+          department: u.Department?.name || '',
+          position: u.Position?.name || '',
+          role: u.Role?.name || '',
+          phone: u.phone || '',
+          status:
+            u.status === 'active'
+              ? 'Hoạt động'
+              : u.status === 'locked'
+                ? 'Đã khóa'
+                : 'Không HD',
+          joinDate: u.joinDate
+            ? new Date(u.joinDate).toLocaleDateString('vi-VN')
+            : '',
+        });
+      });
+
+      worksheet.getRow(1).font = { bold: true };
+      worksheet.getRow(1).fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFE0E0E0' },
+      };
+
+      return workbook.xlsx.writeBuffer();
+    } catch (error) {
+      console.error('Export Excel Error:', error);
+      throw new BadRequestException('Lỗi khi tạo file Excel export');
+    }
+  }
+
+  async importFromExcel(buffer: Buffer, currentUser: JwtUser) {
+    const ExcelJS = require('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    try {
+      await workbook.xlsx.load(buffer);
+    } catch (e) {
+      throw new BadRequestException('File Excel không hợp lệ hoặc bị hỏng');
+    }
+
+    const worksheet = workbook.worksheets[0];
+    if (!worksheet)
+      throw new BadRequestException('Không tìm thấy sheet dữ liệu');
+
+    const results = {
+      success: 0,
+      failed: 0,
+      errors: [] as string[],
+    };
+
+    const usersToProcess: any[] = [];
+    const branchId = currentUser.branchId;
+    if (!branchId)
+      throw new BadRequestException('Tài khoản không thuộc chi nhánh nào');
+
+    const passwordHash = await bcrypt.hash('123456', 10);
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const usernameRegex = /^[a-zA-Z0-9._-]+$/;
+
+    const rows: { row: any; rowNumber: number }[] = [];
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      rows.push({ row, rowNumber });
+    });
+
+    for (const { row, rowNumber } of rows) {
+      const employeeCode = row.getCell(1).text?.trim();
+      const fullName = row.getCell(2).text?.trim();
+      const username = row.getCell(3).text?.trim();
+      const email = row.getCell(4).text?.trim();
+      const departmentId = parseInt(row.getCell(5).text) || undefined;
+      const positionId = parseInt(row.getCell(6).text) || undefined;
+      const roleId = parseInt(row.getCell(7).text);
+      const phone = row.getCell(8).text?.trim();
+
+      // 1. Kiểm tra trường bắt buộc
+      if (!employeeCode || !fullName || !username || !email || isNaN(roleId)) {
+        results.failed++;
+        const missing: string[] = [];
+        if (!employeeCode) missing.push('Mã NV');
+        if (!fullName) missing.push('Họ tên');
+        if (!username) missing.push('Tên đăng nhập');
+        if (!email) missing.push('Email');
+        if (isNaN(roleId)) missing.push('ID Vai trò');
+        results.errors.push(
+          `Dòng ${rowNumber}: Thiếu trường bắt buộc (${missing.join(', ')})`,
+        );
+        continue;
+      }
+
+      // 2. Validate định dạng (giống Form)
+      if (!emailRegex.test(email)) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): Định dạng Email không hợp lệ`,
+        );
+        continue;
+      }
+      if (!usernameRegex.test(username)) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): Tên đăng nhập chỉ chứa chữ, số, dấu chấm, gạch dưới, gạch ngang`,
+        );
+        continue;
+      }
+      if (username.length < 3) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): Tên đăng nhập phải từ 3 ký tự trở lên`,
+        );
+        continue;
+      }
+
+      // 3. Kiểm tra trùng lặp
+      const conflict = await this.prisma.user.findFirst({
+        where: {
+          OR: [{ username }, { email }, { employeeCode }],
+          deletedAt: null,
+        },
+      });
+      if (conflict) {
+        results.failed++;
+        const reason =
+          conflict.username === username
+            ? 'Tên đăng nhập'
+            : conflict.email === email
+              ? 'Email'
+              : 'Mã NV';
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): ${reason} đã tồn tại trên hệ thống`,
+        );
+        continue;
+      }
+
+      // 4. Kiểm tra sự tồn tại của các ID tham chiếu (Foreign Key)
+      if (departmentId) {
+        const dept = await this.prisma.department.findUnique({
+          where: { id: departmentId },
+        });
+        if (!dept) {
+          results.failed++;
+          results.errors.push(
+            `Dòng ${rowNumber} (${username}): ID Phòng ban ${departmentId} không tồn tại`,
+          );
+          continue;
+        }
+      }
+      if (positionId) {
+        const pos = await this.prisma.position.findUnique({
+          where: { id: positionId },
+        });
+        if (!pos) {
+          results.failed++;
+          results.errors.push(
+            `Dòng ${rowNumber} (${username}): ID Chức danh ${positionId} không tồn tại`,
+          );
+          continue;
+        }
+      }
+      const role = await this.prisma.role.findUnique({ where: { id: roleId } });
+      if (!role) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): ID Vai trò ${roleId} không tồn tại`,
+        );
+        continue;
+      }
+
+      // 5. Kiểm tra trùng lặp chức danh Trưởng phòng/Lãnh đạo (Giống Form)
+      try {
+        await this.validateDepartmentRoleSlot({
+          departmentId,
+          roleId,
+        });
+      } catch (checkErr: any) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): ${checkErr.message}`,
+        );
+        continue;
+      }
+
+      // 6. Tạo người dùng
+      try {
+        const newUser = await this.prisma.user.create({
+          data: {
+            employeeCode,
+            fullName,
+            username,
+            email,
+            passwordHash,
+            phone,
+            departmentId,
+            positionId,
+            roleId,
+            branchId,
+            status: 'active',
+            mustChangePassword: true,
+          },
+        });
+
+        // Auto-sync manager
+        await this.syncDepartmentManager(
+          newUser.id,
+          departmentId || undefined,
+          roleId,
+        );
+
+        results.success++;
+      } catch (err: any) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): Lỗi hệ thống - ${err.message}`,
+        );
+      }
+    }
+
+    return {
+      message: `Import hoàn tất. Thành công: ${results.success}, Thất bại: ${results.failed}`,
+      data: results,
+    };
+  }
+
+  // ─── Signature Image Management ───
+
+  /**
+   * Upload or replace the user's personal signature image.
+   * Stores the file path in the `signature_image` column of the `users` table.
+   */
+  async uploadSignature(userId: number, filePath: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { signatureImage: filePath },
+    });
+
+    return {
+      message: 'Tải ảnh chữ ký thành công',
+      data: { signatureImage: filePath },
+    };
+  }
+
+  /**
+   * Get the current user's signature image URL.
+   */
+  async getMySignature(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+      select: { signatureImage: true },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    return {
+      message: 'Lấy ảnh chữ ký thành công',
+      data: { signatureImage: user.signatureImage || null },
+    };
+  }
+}

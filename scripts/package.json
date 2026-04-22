@@ -1,0 +1,35 @@
+{
+  "name": "e-office-doc-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:hdsd-html": "node build_hdsd_md_html.mjs",
+    "preview:hdsd": "npx --yes serve \"../document_HDSD\" -l 5588",
+    "test:hdsd-overflow": "node audit_hdsd_overflow.mjs ../document_HDSD/01_Tai_lieu_thiet_ke_he_thong.html && node audit_hdsd_overflow.mjs ../document_HDSD/02_Tai_lieu_nghiep_vu.html",
+    "test:hdsd-overflow:03": "node audit_hdsd_overflow.mjs ../document_HDSD/03_Danh_sach_chuc_nang_he_thong.html",
+    "test:hdsd-overflow:03hdsd": "node audit_hdsd_overflow.mjs ../document_HDSD/03_huong_dan_su_dung.html",
+    "test:hdsd-overflow:all": "npm run test:hdsd-overflow && npm run test:hdsd-overflow:03",
+    "test:hdsd-overflow:all:with03hdsd": "npm run test:hdsd-overflow && npm run test:hdsd-overflow:03 && npm run test:hdsd-overflow:03hdsd",
+    "test:hdsd-overflow:shots": "set HDSD_SCREENSHOTS=1&& node audit_hdsd_overflow.mjs ../document_HDSD/01_Tai_lieu_thiet_ke_he_thong.html && node audit_hdsd_overflow.mjs ../document_HDSD/02_Tai_lieu_nghiep_vu.html",
+    "test:hdsd-overflow:shots:03": "set HDSD_SCREENSHOTS=1&& node audit_hdsd_overflow.mjs ../document_HDSD/03_Danh_sach_chuc_nang_he_thong.html",
+    "fix:hdsd-measured": "node repaginate_html_measured.mjs ../document_HDSD/01_Tai_lieu_thiet_ke_he_thong.html && node repaginate_html_measured.mjs ../document_HDSD/02_Tai_lieu_nghiep_vu.html",
+    "fix:hdsd-measured:03": "node repaginate_html_measured.mjs ../document_HDSD/03_Danh_sach_chuc_nang_he_thong.html",
+    "fix:hdsd-measured:03hdsd": "node repaginate_html_measured.mjs ../document_HDSD/03_huong_dan_su_dung.html",
+    "patch:hdsd-03-a4": "node patch_03_a4_shell.mjs",
+    "ci:hdsd": "npm run build:hdsd-html && npm run test:hdsd-overflow",
+    "ci:hdsd:shots": "npm run build:hdsd-html && npm run test:hdsd-overflow:shots",
+    "ci:hdsd:measured": "npm run build:hdsd-html && npm run fix:hdsd-measured && npm run test:hdsd-overflow",
+    "ci:hdsd:measured:with03": "npm run build:hdsd-html && npm run fix:hdsd-measured && npm run patch:hdsd-03-a4 && npm run fix:hdsd-measured:03hdsd && npm run audit:hdsd:with03:nobuild",
+    "audit:hdsd:pre03": "node build_hdsd_md_html.mjs && node hdsd_layout_audit_all.mjs pre03-only",
+    "audit:hdsd:pre03:nobuild": "node hdsd_layout_audit_all.mjs pre03-only",
+    "audit:hdsd:with03": "node build_hdsd_md_html.mjs && node hdsd_layout_audit_all.mjs with03",
+    "audit:hdsd:with03:nobuild": "node hdsd_layout_audit_all.mjs with03",
+    "audit:hdsd:with03:flags": "node build_hdsd_md_html.mjs && set HDSD_VISUAL_FLAGS=1&& node hdsd_layout_audit_all.mjs with03",
+    "audit:hdsd:with03:shots": "node build_hdsd_md_html.mjs && set HDSD_SCREENSHOTS=1&& set HDSD_VISUAL_FLAGS=1&& node hdsd_layout_audit_all.mjs with03"
+  },
+  "dependencies": {
+    "github-slugger": "^2.0.0",
+    "marked": "^15.0.0",
+    "playwright": "^1.54.0"
+  }
+}

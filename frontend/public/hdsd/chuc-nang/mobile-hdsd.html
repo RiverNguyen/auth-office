@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cẩm nang App Mobile Toàn Diện - E-Office Bateco</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <style>
+    .mod-section { margin-top: 30px; border-radius: 12px; border: 1px solid #e2e8f0; background: #fff; overflow: hidden; }
+    .mod-header { padding: 15px 20px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 10px; }
+    .header-dashboard { background: #4a5568; }
+    .header-docs { background: #2b6cb0; }
+    .header-supervise { background: #c53030; }
+    .header-report { background: #2d3748; }
+    .header-ai { background: #6b46c1; }
+    .func-item { padding: 15px 20px; border-bottom: 1px solid #edf2f7; }
+    .func-item:last-child { border-bottom: none; }
+    .func-title { font-weight: 700; color: #1a202c; margin-bottom: 5px; }
+    .func-text { font-size: 0.95em; color: #4a5568; line-height: 1.6; }
+    .cmd-box { background: #f7fafc; border: 1px dashed #cbd5e0; padding: 10px; border-radius: 6px; font-family: monospace; font-size: 0.9em; margin-top: 8px; }
+    .warning-note { background: #fffaf0; border-left: 4px solid #ed8936; padding: 12px; margin: 10px 0; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <h1>E-Office Mobile</h1>
+      <p>Hướng dẫn Toàn diện</p>
+    </div>
+    <nav>
+      <ul>
+        <li><a href="#dashboard">1. Trang chủ & Thống kê nhanh</a></li>
+        <li><a href="#documents">2. Quản lý Văn bản</a></li>
+        <li><a href="#supervision">3. Giám sát & Đôn đốc</a></li>
+        <li><a href="#reports">4. Hệ thống Báo cáo</a></li>
+        <li><a href="#ai-assistant">5. Trợ lý ảo AI</a></li>
+        <li><a href="#settings">6. Cài đặt & Tài khoản</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="hero">
+      <h2>Làm chủ E-Office trên di động</h2>
+      <p>Tài liệu hướng dẫn chi tiết dựa trên cấu trúc lập trình thực tế của ứng dụng.</p>
+      <a class="btn" href="../index.html">Về danh mục Web</a>
+    </section>
+
+    <!-- MÔ ĐUN TRANG CHỦ -->
+    <section id="dashboard" class="mod-section">
+      <div class="mod-header header-dashboard">🏠 1. TRANG CHỦ (DASHBOARD)</div>
+      <div class="func-item">
+        <div class="func-title">Tổng quan công việc</div>
+        <div class="func-text">Ngay khi mở app, hệ thống hiển thị biểu đồ và các con số "nóng" trong ngày: Số văn bản cần ký, số văn bản đã xong và số hồ sơ sắp quá hạn. Bạn có thể nhấn trực tiếp vào các khối số này để xử lý ngay.</div>
+      </div>
+    </section>
+
+    <!-- MÔ ĐUN VĂN BẢN -->
+    <section id="documents" class="mod-section">
+      <div class="mod-header header-docs">📂 2. QUẢN LÝ VĂN BẢN (DOCUMENTS)</div>
+      <div class="func-item">
+        <div class="func-title">Danh sách & Bộ lọc</div>
+        <div class="func-text">Quản lý theo 7 trạng thái chuyên sâu (Bản nháp, Đang xử lý, Hoàn thành, Từ chối...). Sử dụng thanh tìm kiếm để tìm theo <strong>Tiêu đề</strong> hoặc <strong>Mã số văn bản</strong>.</div>
+      </div>
+      <div class="func-item">
+        <div class="func-title">Tạo văn bản mới</div>
+        <div class="func-text">Hỗ trợ soạn thảo tờ trình mới: Chọn loại văn bản, đính kèm tệp PDF từ máy, chọn luồng ký và gửi đi ngay.</div>
+      </div>
+      <div class="func-item">
+        <div class="func-title">Ký số CA & Phê duyệt</div>
+        <div class="func-text">Dành cho cấp quản lý xử lý ký duyệt. Hệ thống hỗ trợ Ký SmartCA (VNPT/Viettel) với quy trình tự động chuyển đổi ứng dụng.</div>
+      </div>
+    </section>
+
+    <!-- MÔ ĐUN GIÁM SÁT -->
+    <section id="supervision" class="mod-section">
+      <div class="mod-header header-supervise">⚖️ 3. GIÁM SÁT ĐÔN ĐỐC (SUPERVISION)</div>
+      <div class="func-item">
+        <div class="func-title">Theo dõi văn bản sắp quá hạn</div>
+        <div class="func-text">Hệ thống liệt kê các văn bản có thời hạn xử lý còn lại <strong>dưới 48 giờ</strong>. Bạn sẽ thấy rõ tên nhân sự đang giữ văn bản và số giờ còn lại.</div>
+      </div>
+      <div class="func-item" style="background: #fff5f5;">
+        <div class="func-title">🚀 Tính năng Gửi nhắc nhở (Đôn đốc)</div>
+        <div class="func-text">Đối với vai trò Lãnh đạo/Trưởng phòng, app cung cấp nút <strong>"Gửi nhắc nhở"</strong>. Khi nhấn nút này, hệ thống sẽ gửi một tin báo (Push) khẩn cấp tới điện thoại của nhân sự đang giữ hồ sơ để yêu cầu xử lý ngay.</div>
+      </div>
+    </section>
+
+    <!-- MÔ ĐUN BÁO CÁO -->
+    <section id="reports" class="mod-section">
+      <div class="mod-header header-report">📊 4. HỆ THỐNG BÁO CÁO (REPORTS)</div>
+      <div class="func-item">
+        <div class="func-title">Biểu đồ phân tích</div>
+        <div class="func-text">Xem biểu đồ cột theo từng tháng, biểu đồ tròn về tỷ lệ phê duyệt và thống kê chi tiết theo từng <strong>Phòng ban</strong>.</div>
+        <div class="warning-note">Trưởng phòng chỉ xem được báo cáo trong phòng mình, Lãnh đạo xem được toàn công ty.</div>
+      </div>
+    </section>
+
+    <!-- MÔ ĐUN AI -->
+    <section id="ai-assistant" class="mod-section">
+      <div class="mod-header header-ai">🤖 5. TRỢ LÝ ẢO AI</div>
+      <div class="func-item">
+        <div class="func-title">Hỏi đáp văn bản</div>
+        <div class="func-text">Sử dụng màn hình Chat AI để đặt câu hỏi tự nhiên. Ví dụ: "Tìm các tờ trình của phòng kinh doanh tuần qua" hoặc "Tóm tắt nội dung văn bản này". AI sẽ tìm kiếm và trả lời ngay lập tức.</div>
+      </div>
+    </section>
+
+    <!-- CÀI ĐẶT -->
+    <section id="settings" class="mod-section">
+      <div class="mod-header" style="background: #718096;">⚙️ 6. CÀI ĐẶT & TÀI KHOẢN</div>
+      <div class="func-item">
+        <div class="func-title">Hồ sơ & Chữ ký</div>
+        <div class="func-text">Cập nhật ảnh đại diện và tải lên mẫu chữ ký tay (đã ký trên giấy trắng). Mẫu này sẽ được dùng để đóng dấu vào các văn bản bạn ký duyệt.</div>
+      </div>
+    </section>
+
+    <section id="support" class="card" style="margin-top: 20px;">
+      <h3>Liên hệ Hỗ trợ</h3>
+      <p>Nếu gặp khó khăn trong quá trình ký số CA hoặc tài khoản bị khóa, vui lòng liên hệ <strong>Bộ phận IT - Nhánh 123</strong>.</p>
+    </section>
+  </main>
+
+  <script>
+    const links = Array.from(document.querySelectorAll('aside nav a'));
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+    function activateCurrent() {
+      let current = sections[0]?.id || '';
+      sections.forEach((sec) => {
+        if (window.scrollY >= sec.offsetTop - 130) { current = sec.id; }
+      });
+      links.forEach((link) => {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+      });
+    }
+    window.addEventListener('scroll', activateCurrent);
+    activateCurrent();
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+---
+description: Quy tắc soạn BRD/SRS (MD→HTML A4) và pipeline build_hdsd_md_html.mjs
+globs: "document_HDSD/**/*.{md,html},scripts/build_hdsd_md_html.mjs"
+alwaysApply: false
+---
+
+# E-Office — Tài liệu HDSD / BRD / SRS (HTML kiểu Word A4)
+
+## Khi chỉnh `document_HDSD/01_*.md`, `02_*.md` hoặc `build_hdsd_md_html.mjs`
+
+- Mỗi trang nội dung HTML phải **đúng khung A4 (297mm)**, **không scroll** trong `.content-area`; nội dung thừa → **tách trang** (generator), không ẩn bằng overflow.
+- Tránh **orphan heading**: cụm `###` cuối trang + ít chữ sau tiêu đề cuối → phải **reflow sang trang kế** (`reflowOrphanTails` trong `build_hdsd_md_html.mjs`).
+- Mermaid: **13px** trong `.md-render`; sơ đồ lớn → **trang riêng**; co SVG theo `mdBridgeFitMermaid`.
+- Chi tiết ngưỡng và checklist: **`document_HDSD/RULE_SOAN_TAI_LIEU_MD_HTML.md`**.
+
+Sau thay đổi logic hoặc MD lớn: chạy `node scripts/build_hdsd_md_html.mjs`.
+
+## 📐 CHUẨN VẼ BPMN XML (ARCHITECT AGENT)
+
+Khi sếp yêu cầu vẽ BPMN, Agent phải tự động tuân thủ:
+1. **Khung tọa độ (The Grid):**
+   - Start Event: x=150, y=100 (tâm nút; `dc:Bounds` căn 36×36 quanh tâm).
+   - Khoảng cách giữa các Task kế tiếp theo trục luồng: **Δx = 200** (tâm hoặc cạnh trái task tùy chuỗi, nhất quán trong một sơ đồ).
+   - Chiều cao mỗi Lane (pool ngang): **200** đơn vị.
+   - **Tâm theo trục dọc (y) của từng lane:** Lane 1 Người dùng **100**, Lane 2 Web Client **300**, Lane 3 API Server **500**, Lane 4 Database **700** (bổ sung so với 3 lane cũ).
+2. **Pool & Lanes:** Có thể dùng 3 lane (User / Web / API) hoặc **4 lane** thêm **Database** khi cần tách rõ persistence. **Swimlane dọc (cột):** trên DI đặt `isHorizontal="false"` cho **Participant** và từng **Lane**; các lane xếp **theo trục x** (cột cạnh nhau), luồng nghiệp vụ đi **xuống theo y** và **ngang** khi sang lane kế.
+3. **Thẩm mỹ:** Gateway hình thoi tại điểm rẽ nhánh; nhãn Task dài → `&#10;` xuống dòng trong XML.
+4. **DI (bpmn.io):** Bắt buộc `<bpmndi:BPMNDiagram>`, mỗi phần tử có `<dc:Bounds>`; `<di:waypoint>` chỉ **ngang/dọc** (orthogonal), không đường chéo xuyên khối.
+5. **Tính toàn vẹn:** Đủ schema semantic (`process`, `laneSet`, `sequenceFlow`, …) **và** DI để dán vào bpmn.io hiển thị đúng vị trí.

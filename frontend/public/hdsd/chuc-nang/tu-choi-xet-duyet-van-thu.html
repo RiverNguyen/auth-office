@@ -1,0 +1,97 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Từ chối xét duyệt - HDSD E-Office Bateco</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../step-media.js" defer></script>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <h1>Từ chối xét duyệt</h1>
+      <p>Hướng dẫn theo từng chức năng</p>
+    </div>
+    <nav>
+      <ul>
+        <li><a href="#tong-quan">1. Tổng quan</a></li>
+        <li><a href="#dieu-kien">2. Điều kiện trước khi thao tác</a></li>
+        <li><a href="#cac-buoc">3. Các bước thực hiện</a></li>
+        <li><a href="#ket-qua">4. Kết quả mong đợi</a></li>
+        <li><a href="#luu-y">5. Lưu ý quan trọng</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="hero" style="margin-bottom: 14px;">
+      <h2>Từ chối xét duyệt</h2>
+      <p>Mục đích: thực hiện chức năng &quot;Từ chối xét duyệt&quot; đúng quy trình và đúng phạm vi quyền.</p>
+      <a class="btn" href="../index.html">Quay lại danh mục HDSD</a>
+      <a class="btn" href="../../huong-dan-su-dung.html#huong-dan-click">Quay lại HDSD tổng</a>
+    </section>
+
+    <section id="tong-quan" class="card">
+      <h3>Thông tin tổng quan</h3>
+      <div class="meta">
+        <div class="meta-item"><strong>Vai trò:</strong> Văn thư</div>
+        <div class="meta-item"><strong>Mức độ:</strong> Bắt buộc</div>
+        <div class="meta-item"><strong>Màn hình:</strong> Chi tiết văn bản chờ xét duyệt</div>
+      </div>
+    </section>
+
+    <section id="dieu-kien" class="card">
+      <h3>Điều kiện trước khi thao tác</h3>
+      <p>Có lỗi nội dung/thể thức cần trả lại.</p>
+    </section>
+
+    <section id="cac-buoc" class="card">
+      <h3>Các bước thực hiện</h3>
+      <ol>
+<li>Mở văn bản cần từ chối.</li>
+<li>Chọn Từ chối.</li>
+<li>Nhập lý do từ chối rõ ràng.</li>
+<li>Xác nhận trả lại.</li>
+      </ol>
+    </section>
+
+    <section id="ket-qua" class="card">
+      <h3>Kết quả mong đợi</h3>
+      <p>Văn bản quay về người tạo để chỉnh sửa.</p>
+        <p><strong>Sau khi thao tác:</strong> Hệ thống sẽ tự động quay lại màn hình dashboard hoặc danh sách chờ xét duyệt để tiếp tục xử lý các văn bản khác.</p>
+    </section>
+
+    <section id="luu-y" class="card">
+      <h3>Lưu ý quan trọng</h3>
+      <ul>
+<li>Lý do nên cụ thể theo từng lỗi để người tạo sửa đúng ngay lần sau.</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    const links = Array.from(document.querySelectorAll('aside nav a'));
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+
+    function activateCurrent() {
+      let current = sections[0]?.id || '';
+      sections.forEach((sec) => {
+        if (window.scrollY >= sec.offsetTop - 130) {
+          current = sec.id;
+        }
+      });
+      links.forEach((link) => {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+      });
+    }
+
+    window.addEventListener('scroll', activateCurrent);
+    activateCurrent();
+  </script>
+</body>
+</html>
+
+
+

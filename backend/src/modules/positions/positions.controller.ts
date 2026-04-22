@@ -1,0 +1,63 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { PositionsService } from './positions.service';
+import { CreatePositionDto } from './dto/create-position.dto';
+import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import { Roles } from '../../core/decorators/roles.decorator';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import type { JwtUser } from '../../core/decorators/current-user.decorator';
+
+@ApiTags('Positions')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('positions')
+export class PositionsController {
+  constructor(private positionsService: PositionsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Danh sách chức danh' })
+  findAll(@CurrentUser() user: JwtUser) {
+    return this.positionsService.findAll(user);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Chi tiết chức danh' })
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.positionsService.findOne(id);
+  }
+
+  @Post()
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Tạo chức danh mới' })
+  create(@Body() dto: CreatePositionDto, @CurrentUser() user: JwtUser) {
+    return this.positionsService.create(dto, user);
+  }
+
+  @Put(':id')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Cập nhật chức danh' })
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreatePositionDto,
+  ) {
+    return this.positionsService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Xóa chức danh' })
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.positionsService.remove(id);
+  }
+}

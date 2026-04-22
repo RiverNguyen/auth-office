@@ -1,0 +1,57 @@
+import {
+  Controller,
+  Post,
+  Body,
+  Param,
+  ParseIntPipe,
+  Get,
+  Put,
+  Delete,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { AiChatService } from './ai-chat.service';
+import { ChatMessageDto } from './dto/chat-message.dto';
+import { SaveHistoryDto } from './dto/save-history.dto';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import type { JwtUser } from '../../core/decorators/current-user.decorator';
+
+@ApiTags('AI Chat')
+@ApiBearerAuth()
+@Controller('ai')
+export class AiChatController {
+  constructor(private readonly service: AiChatService) {}
+
+  @Post('chat')
+  @ApiOperation({ summary: 'Chatbot hỏi đáp thông tin văn bản (OpenRouter)' })
+  chat(@Body() dto: ChatMessageDto, @CurrentUser() user: JwtUser) {
+    return this.service.chat(dto, user?.sub, user?.roleCode, user?.branchId);
+  }
+
+  @Post('summarize/:id')
+  @ApiOperation({ summary: 'Tóm tắt nội dung văn bản bằng AI' })
+  summarize(@Param('id', ParseIntPipe) id: number) {
+    return this.service.summarizeDocument(id);
+  }
+
+  @Get('history')
+  @ApiOperation({ summary: 'Lấy lịch sử chat AI của người dùng hiện tại' })
+  getHistory(@CurrentUser() user: JwtUser) {
+    return this.service.getChatHistory(user?.sub);
+  }
+
+  @Put('history')
+  @ApiOperation({ summary: 'Lưu lịch sử chat AI của người dùng hiện tại' })
+  saveHistory(@Body() dto: SaveHistoryDto, @CurrentUser() user: JwtUser) {
+    return this.service.saveChatHistory(
+      user?.sub,
+      user?.branchId,
+      Array.isArray(dto?.sessions) ? dto.sessions : [],
+    );
+  }
+
+  @Delete('history')
+  @ApiOperation({ summary: 'Xóa toàn bộ lịch sử chat AI của người dùng hiện tại' })
+  clearHistory(@CurrentUser() user: JwtUser) {
+    return this.service.clearChatHistory(user?.sub, user?.branchId);
+  }
+}

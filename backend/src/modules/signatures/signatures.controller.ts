@@ -1,0 +1,196 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  ParseIntPipe,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { SignaturesService } from './signatures.service';
+import { SignDocumentDto } from './dto/sign-document.dto';
+import { RejectSignDto } from './dto/reject-sign.dto';
+import { SaveDraftDto } from './dto/save-draft.dto';
+import { InitSigningDto } from './dto/init-signing.dto';
+import { FinalizeSigningDto } from './dto/finalize-signing.dto';
+import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import { Roles } from '../../core/decorators/roles.decorator';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import type { JwtUser } from '../../core/decorators/current-user.decorator';
+import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+
+@ApiTags('Signatures')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('signatures')
+export class SignaturesController {
+  constructor(private readonly service: SignaturesService) {}
+
+  @Get('pending')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({ summary: 'Danh sách văn bản chờ user hiện tại ký số' })
+  findPending(@CurrentUser() user: JwtUser) {
+    return this.service.findPending(user.sub);
+  }
+
+  @Get('signed')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({ summary: 'Danh sách văn bản user hiện tại đã ký' })
+  findSigned(@CurrentUser() user: JwtUser) {
+    return this.service.findSignedByUser(user.sub);
+  }
+
+  @Get('providers')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({ summary: 'Danh sách nhà cung cấp ký số động cho mobile' })
+  getProviders(@CurrentUser() user: JwtUser) {
+    return this.service.getSigningProviders(user.branchId ?? null);
+  }
+
+  @Post('init')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({ summary: 'Khởi tạo deep link ký số theo nhà cung cấp' })
+  initSigning(@Body() dto: InitSigningDto, @CurrentUser() user: JwtUser) {
+    return this.service.initSigning(dto, user.sub, user.branchId ?? 0);
+  }
+
+  // ─── 2-Step Commit Endpoints ───
+
+  @Post(':documentId/save-draft')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Lưu tạm tọa độ chữ ký (Draft)' })
+  saveDraft(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Body() dto: SaveDraftDto,
+    @Req() req: any,
+    @CurrentUser() user: JwtUser,
+  ) {
+    const ipAddress = req.ip || '127.0.0.1';
+    return this.service.saveDraft(
+      documentId,
+      user.sub,
+      user.branchId ?? 0,
+      dto,
+      ipAddress,
+    );
+  }
+
+  @Get(':documentId/coords')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Lấy danh sách tọa độ chữ ký và trạng thái file' })
+  getCoords(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.getCoords(documentId, user.sub);
+  }
+
+  @Post(':documentId/finalize')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({
+    summary: 'Chốt ký số (Final Commit) và chuyển luồng trình ký',
+  })
+  finalize(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Body() dto: FinalizeSigningDto,
+    @Req() req: any,
+    @CurrentUser() user: JwtUser,
+  ) {
+    const ipAddress = req.ip || '127.0.0.1';
+    return this.service.finalize(
+      documentId,
+      user.sub,
+      user.branchId ?? 0,
+      ipAddress,
+      dto,
+    );
+  }
+
+  @Get('sessions/:sessionId')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({ summary: 'Lấy trạng thái phiên ký số CA' })
+  getSigningSession(
+    @Param('sessionId') sessionId: string,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.getSigningSession(sessionId, user.sub, user.branchId ?? 0);
+  }
+
+  @Post('sessions/:sessionId/complete')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({
+    summary: 'Đánh dấu phiên ký CA đã hoàn tất (dùng khi chưa tích hợp callback tự động)',
+  })
+  completeSigningSession(
+    @Param('sessionId') sessionId: string,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.completeSigningSession(sessionId, user.sub, user.branchId ?? 0);
+  }
+
+  @Post(':documentId/confirm/:attachmentId')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Xác nhận tọa độ chữ ký' })
+  confirm(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Param('attachmentId', ParseIntPipe) attachmentId: number,
+    @CurrentUser() user: JwtUser,
+    @Req() req: any,
+  ) {
+    const ipAddress = req.ip || '127.0.0.1';
+    return this.service.confirmSignature(
+      documentId,
+      attachmentId,
+      user.sub,
+      user.branchId ?? 0,
+      ipAddress,
+    );
+  }
+
+  // ─── Legacy Endpoints ───
+
+  @Post(':documentId/sign')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Thực hiện ký số bằng CA / Token' })
+  sign(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Body() dto: SignDocumentDto,
+    @Req() req: any,
+    @CurrentUser() user: JwtUser,
+  ) {
+    const ipAddress = req.ip || '127.0.0.1';
+    return this.service.sign(
+      documentId,
+      user.sub,
+      user.branchId ?? 0,
+      dto,
+      ipAddress,
+    );
+  }
+
+  @Post(':documentId/reject')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Từ chối ký số' })
+  reject(
+    @Param('documentId', ParseIntPipe) id: number,
+    @Body() dto: RejectSignDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.reject(id, user.sub, dto);
+  }
+
+  @Get(':documentId/download-all')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Tải về toàn bộ tệp tin đã ký (ZIP)' })
+  async downloadAll(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @CurrentUser() user: JwtUser,
+    @Req() req: any,
+  ) {
+    const res = req.res;
+    return this.service.downloadAllAttachments(documentId, user.sub, res);
+  }
+}

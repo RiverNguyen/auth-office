@@ -1,0 +1,146 @@
+import apiClient from './apiClient';
+import { unwrapList, unwrapResponse } from './response';
+
+export interface PendingSign {
+  id: number;
+  documentId: number;
+  assignedTo: number;
+  status: string;
+  actionType: string;
+  totalPdfCount?: number;
+  signedCount?: number;
+  allSigned?: boolean;
+  Document: {
+    id: number;
+    title: string;
+    documentNumber: string;
+    status: string;
+    urgency?: string;
+    createdAt: string;
+    Creator?: { id: number; fullName: string };
+    DocumentType?: { id: number; name: string };
+  };
+}
+
+export interface SigningProviderItem {
+  code: string;
+  label?: string;
+  enabled: boolean;
+  urlTemplate?: string;
+}
+
+export interface SaveDraftItem {
+  attachmentId: number;
+  page: number;
+  xPercent: number;
+  yPercent: number;
+  wPercent: number;
+  hPercent: number;
+  signatureType: 'INTERNAL' | 'INITIAL';
+}
+
+const signatureService = {
+  getPendingSigns: (): Promise<PendingSign[]> =>
+    apiClient.get('/api/v1/signatures/pending').then((r) => {
+      const raw = unwrapList<any>(r.data);
+      return raw.map((item: any) => {
+        // API may return either:
+        // 1) approval-like shape with nested Document
+        // 2) document-like shape directly (as in web pending signing list)
+        const directDoc = item?.Document ?? item;
+        const documentId = Number(item?.documentId ?? item?.Document?.id ?? item?.id ?? 0);
+        return {
+          id: Number(item?.id ?? documentId),
+          documentId,
+          assignedTo: Number(item?.assignedTo ?? item?.approverId ?? 0),
+          status: String(item?.status ?? directDoc?.status ?? ''),
+          actionType: String(item?.actionType ?? 'sign'),
+          totalPdfCount: item?.totalPdfCount,
+          signedCount: item?.signedCount,
+          allSigned: item?.allSigned,
+          Document: {
+            id: Number(directDoc?.id ?? documentId),
+            title: String(directDoc?.title ?? ''),
+            documentNumber: String(directDoc?.documentNumber ?? ''),
+            status: String(directDoc?.status ?? ''),
+            urgency: directDoc?.urgency,
+            createdAt: String(directDoc?.createdAt ?? ''),
+            Creator: directDoc?.Creator,
+            DocumentType: directDoc?.DocumentType,
+          },
+        } as PendingSign;
+      });
+    }),
+
+  finalize: (documentId: number) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/finalize`)
+      .then((r) => unwrapResponse(r.data)),
+
+  rejectSign: (documentId: number, reason: string) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/reject`, { reason })
+      .then((r) => unwrapResponse(r.data)),
+
+  getMySignature: () =>
+    apiClient.get('/api/v1/users/me/signature').then((r) => unwrapResponse(r.data)),
+
+  uploadSignature: (file: { uri: string; name: string; type: string }) => {
+    const formData = new FormData();
+    formData.append('file', {
+      uri: file.uri,
+      name: file.name,
+      type: file.type,
+    } as any);
+    return apiClient
+      .post('/api/v1/users/me/signature', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => unwrapResponse(r.data));
+  },
+
+  initSmartCASigning: (documentId: number) =>
+    apiClient
+      .post('/api/v1/signatures/init', { documentId })
+      .then((r) => unwrapResponse<{ signingUrl?: string }>(r.data)),
+
+  initSigning: (documentId: number, provider: string) =>
+    apiClient
+      .post('/api/v1/signatures/init', { documentId, provider })
+      .then((r) => unwrapResponse<{ signingUrl?: string }>(r.data)),
+
+  getProviders: () =>
+    apiClient
+      .get('/api/v1/signatures/providers')
+      .then((r) =>
+        unwrapResponse<{
+          defaultProvider?: string;
+          providers?: SigningProviderItem[];
+        }>(r.data),
+      ),
+
+  getCoords: (documentId: number) =>
+    apiClient
+      .get(`/api/v1/signatures/${documentId}/coords`)
+      .then((r) =>
+        unwrapResponse<{
+          attachments?: { id: number; fileName: string; isConfirmed: boolean }[];
+          signatures?: any[];
+        }>(r.data),
+      ),
+
+  saveDraft: (
+    documentId: number,
+    payload: { clientSource?: 'web' | 'mobile'; attachmentId?: number; signatures: SaveDraftItem[] },
+  ) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/save-draft`, payload)
+      .then((r) => unwrapResponse(r.data)),
+
+  confirmSignature: (documentId: number, attachmentId: number) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/confirm/${attachmentId}`)
+      .then((r) => unwrapResponse(r.data)),
+};
+
+export default signatureService;

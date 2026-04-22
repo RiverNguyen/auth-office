@@ -1,0 +1,2507 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { SignDocumentDto } from './dto/sign-document.dto';
+import { RejectSignDto } from './dto/reject-sign.dto';
+import { SaveDraftDto } from './dto/save-draft.dto';
+import { InitSigningDto } from './dto/init-signing.dto';
+import { FinalizeSigningDto } from './dto/finalize-signing.dto';
+import { SystemLogService } from '../system-log/system-log.service';
+import {
+  ApprovalsService,
+  STATUS_MAP,
+  FINAL_STATUS_MAP,
+  NOTIF_TYPE_MAP,
+} from '../approvals/approvals.service';
+import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
+import { PDFDocument } from 'pdf-lib';
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  copyFileSync,
+} from 'fs';
+import { join, extname } from 'path';
+import archiver from 'archiver';
+
+@Injectable()
+export class SignaturesService {
+  private readonly logger = new Logger(SignaturesService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly systemLog: SystemLogService,
+    private readonly approvalsService: ApprovalsService,
+    private readonly workflowStepMail: WorkflowStepMailService,
+  ) {}
+
+  private readonly defaultProviderMap: Record<string, string> = {
+    VNPT_SMARTCA:
+      'vnptsmartca://sign?documentId={documentId}&callback={callbackUrl}',
+    VIETTEL_CA:
+      'viettelca://sign?documentId={documentId}&callback={callbackUrl}',
+    FPT_CA: 'fptca://sign?documentId={documentId}&callback={callbackUrl}',
+    BKAV_CA: 'bkavca://sign?documentId={documentId}&callback={callbackUrl}',
+    MISA_ESIGN:
+      'misaesign://sign?documentId={documentId}&callback={callbackUrl}',
+  };
+
+  private renderTemplate(
+    template: string,
+    variables: Record<string, string>,
+    fieldName: string,
+  ) {
+    let output = template;
+    for (const [k, v] of Object.entries(variables)) {
+      output = output.replaceAll(`{${k}}`, v);
+    }
+    const unresolved = output.match(/\{[a-zA-Z0-9_]+\}/g) ?? [];
+    if (unresolved.length > 0) {
+      throw new BadRequestException(
+        `${fieldName} còn thiếu biến cấu hình: ${[...new Set(unresolved)].join(', ')}`,
+      );
+    }
+    return output;
+  }
+
+  private isProviderSessionRequired(appConfig: Record<string, unknown>) {
+    return (
+      appConfig.requireFinalizeSession === true ||
+      appConfig.enforceProviderSession === true ||
+      appConfig.requireProviderConfirmation === true
+    );
+  }
+
+  private normalizeSessionStatus(value: unknown) {
+    const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (['success', 'ok', 'completed', 'done', 'verified'].includes(text)) {
+      return 'success';
+    }
+    if (['failed', 'error', 'cancelled', 'canceled', 'timeout'].includes(text)) {
+      return 'failed';
+    }
+    return 'pending';
+  }
+
+  private pickProviderTxId(payload: Record<string, unknown> | null) {
+    if (!payload) return null;
+    const keys = ['tranId', 'transactionId', 'txId', 'requestId', 'sessionId'];
+    for (const key of keys) {
+      const value = payload[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(value);
+      }
+    }
+    return null;
+  }
+
+  private async ensureSessionForFinalize(
+    sessionId: string | undefined,
+    documentId: number,
+    userId: number,
+    branchId: number,
+  ) {
+    if (!sessionId) return null;
+
+    const now = new Date();
+    const session = await (this.prisma as any).signingSession.findFirst({
+      where: {
+        id: sessionId,
+        documentId,
+        userId,
+        branchId,
+      },
+    });
+
+    if (!session) {
+      throw new BadRequestException('Không tìm thấy phiên ký số hợp lệ cho văn bản này');
+    }
+    if (session.consumedAt) {
+      throw new BadRequestException('Phiên ký số đã được sử dụng');
+    }
+    if (new Date(session.expiresAt).getTime() <= now.getTime()) {
+      throw new BadRequestException('Phiên ký số đã hết hạn, vui lòng thực hiện lại thao tác ký');
+    }
+
+    let status = this.normalizeSessionStatus(session.status);
+    if (status === 'failed') {
+      throw new BadRequestException('Phiên ký số bị lỗi hoặc đã bị hủy');
+    }
+
+    if (status !== 'success' && !session.requireFinalizeSession) {
+      const updated = await (this.prisma as any).signingSession.update({
+        where: { id: session.id },
+        data: {
+          status: 'success',
+          callbackPayload: {
+            autoConfirmedByFinalize: true,
+            at: new Date().toISOString(),
+          },
+        },
+      });
+      status = 'success';
+      return updated;
+    }
+
+    if (session.requireFinalizeSession && status !== 'success') {
+      throw new BadRequestException(
+        'Phiên ký số chưa được xác nhận thành công. Vui lòng hoàn tất ký trên phần mềm CA trước khi xác nhận.',
+      );
+    }
+
+    return session;
+  }
+
+  async getSigningSession(sessionId: string, userId: number, branchId: number) {
+    const session = await (this.prisma as any).signingSession.findFirst({
+      where: { id: sessionId, userId, branchId },
+      select: {
+        id: true,
+        documentId: true,
+        provider: true,
+        status: true,
+        requireFinalizeSession: true,
+        providerTxId: true,
+        signingUrl: true,
+        expiresAt: true,
+        createdAt: true,
+        consumedAt: true,
+      },
+    });
+    if (!session) {
+      throw new NotFoundException('Không tìm thấy phiên ký số');
+    }
+    return {
+      message: 'Lấy trạng thái phiên ký số thành công',
+      data: session,
+    };
+  }
+
+  async completeSigningSession(sessionId: string, userId: number, branchId: number) {
+    const session = await (this.prisma as any).signingSession.findFirst({
+      where: { id: sessionId, userId, branchId },
+    });
+    if (!session) {
+      throw new NotFoundException('Không tìm thấy phiên ký số');
+    }
+    if (session.consumedAt) {
+      throw new BadRequestException('Phiên ký số đã được sử dụng');
+    }
+    if (new Date(session.expiresAt).getTime() <= Date.now()) {
+      throw new BadRequestException('Phiên ký số đã hết hạn');
+    }
+
+    const updated = await (this.prisma as any).signingSession.update({
+      where: { id: sessionId },
+      data: {
+        status: 'success',
+        callbackPayload: {
+          confirmedFromWeb: true,
+          confirmedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      message: 'Đã xác nhận phiên ký số thành công',
+      data: {
+        id: updated.id,
+        status: updated.status,
+      },
+    };
+  }
+
+  private async callProviderInitApi(
+    apiConfig: Record<string, unknown>,
+    vars: Record<string, string>,
+  ) {
+    const initApiUrlRaw = apiConfig.initApiUrl;
+    const initApiUrl =
+      typeof initApiUrlRaw === 'string' ? initApiUrlRaw.trim() : '';
+    if (!initApiUrl) return null;
+
+    const timeoutMsRaw = Number(apiConfig.timeoutMs ?? 10000);
+    const timeoutMs = Number.isFinite(timeoutMsRaw)
+      ? Math.max(1000, timeoutMsRaw)
+      : 10000;
+
+    const methodRawInput = apiConfig.initApiMethod;
+    const methodRaw =
+      typeof methodRawInput === 'string' ? methodRawInput : 'POST';
+    const methodNormalized = methodRaw.toUpperCase();
+    const method = ['GET', 'POST', 'PUT', 'PATCH'].includes(methodNormalized)
+      ? methodNormalized
+      : 'POST';
+
+    const headersRaw = apiConfig.initApiHeaders;
+    const headersObj =
+      headersRaw && typeof headersRaw === 'object'
+        ? (headersRaw as Record<string, unknown>)
+        : {};
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(headersObj)) {
+      const raw =
+        typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+          ? String(v)
+          : '';
+      headers[k] = this.renderTemplate(
+        raw,
+        vars,
+        `initApiHeaders.${k}`,
+      );
+    }
+    if (!headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    const bodyRaw = apiConfig.initApiBody;
+    const bodyObj =
+      bodyRaw && typeof bodyRaw === 'object'
+        ? (bodyRaw as Record<string, unknown>)
+        : {
+            documentId: '{documentId}',
+            userId: '{userId}',
+            provider: '{provider}',
+            callbackUrl: '{callbackUrl}',
+          };
+    const body = JSON.parse(
+      this.renderTemplate(JSON.stringify(bodyObj), vars, 'initApiBody'),
+    ) as Record<string, unknown>;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(initApiUrl, {
+        method,
+        headers,
+        body: method === 'GET' ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      const text = await res.text();
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      } catch {
+        // Provider may return plain text.
+      }
+
+      if (!res.ok) {
+        throw new BadRequestException(
+          `Nhà cung cấp CA trả lỗi (${res.status}): ${text || 'Không có nội dung'}`,
+        );
+      }
+
+      return parsed;
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException(
+        `Không gọi được API nhà cung cấp CA: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async getCaSettings(branchId: number | null) {
+    const globalRows = await this.prisma.systemSetting.findMany({
+      where: { group: 'ca', branchId: null },
+    });
+    const branchRows = branchId
+      ? await this.prisma.systemSetting.findMany({
+          where: { group: 'ca', branchId },
+        })
+      : [];
+
+    const out: Record<string, string> = {};
+    for (const row of globalRows) out[row.key] = row.value ?? '';
+    for (const row of branchRows) out[row.key] = row.value ?? '';
+    return out;
+  }
+
+  async getSigningProviders(branchId: number | null) {
+    const apps = await this.prisma.digitalSignatureApp.findMany({
+      where: {
+        OR: [{ branchId: null }, branchId ? { branchId } : { id: -1 }],
+        isEnabled: true,
+      },
+      orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+    });
+
+    if (apps.length === 0) {
+      return {
+        message:
+          'Chưa có phần mềm ký số nào được bật trong cấu hình Admin. Vui lòng cấu hình tại trang Admin > Cài đặt ký số.',
+        data: { defaultProvider: null, providers: [] },
+      };
+    }
+
+    const providers = apps.map((app) => ({
+      name: app.name,
+      code: app.code,
+      label: app.label,
+      enabled: app.isEnabled,
+      urlTemplate: app.urlTemplate,
+    }));
+
+    const defaultApp = apps.find((a) => a.isDefault) || apps[0];
+
+    return {
+      message: 'Lấy danh sách nhà cung cấp ký số thành công',
+      data: { defaultProvider: defaultApp.code, providers },
+    };
+  }
+
+  async initSigning(dto: InitSigningDto, userId: number, branchId: number) {
+    const { documentId } = dto;
+    const initProvider = (dto.provider || 'VNPT_SMARTCA').toUpperCase();
+
+    await this.checkSignPermission(documentId, userId);
+
+    const app = await this.prisma.digitalSignatureApp.findFirst({
+      where: {
+        code: initProvider,
+        OR: [{ branchId: null }, { branchId }],
+        isEnabled: true,
+      },
+      orderBy: [
+        { branchId: 'desc' },
+      ],
+    });
+
+    let urlTemplate = '';
+    let callbackTemplate = '';
+    let appConfig: Record<string, unknown> = {};
+
+    if (app) {
+      urlTemplate = app.urlTemplate;
+      appConfig =
+        app.apiConfig && typeof app.apiConfig === 'object'
+          ? (app.apiConfig as Record<string, unknown>)
+          : {};
+      // Get callback from settings
+      const ca = await this.getCaSettings(branchId || null);
+      const callbackTemplateFromConfig =
+        typeof appConfig.callbackUrlTemplate === 'string'
+          ? appConfig.callbackUrlTemplate
+          : '';
+      callbackTemplate =
+        callbackTemplateFromConfig ||
+        ca.mobile_signing_callback_url ||
+        'eoffice-bateco://signature-success?documentId={documentId}&provider={provider}';
+    } else {
+      throw new BadRequestException(
+        `Nhà cung cấp ${initProvider} chưa được cấu hình hoặc chưa bật trong trang Admin`,
+      );
+    }
+
+    if (!urlTemplate) {
+      throw new BadRequestException(
+        `Chưa cấu hình URL template cho nhà cung cấp ${initProvider}`,
+      );
+    }
+
+    const baseVars: Record<string, string> = {
+      documentId: String(documentId),
+      provider: initProvider,
+      userId: String(userId),
+    };
+    const configVars = Object.fromEntries(
+      Object.entries(appConfig).map(([k, v]) => {
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          return [k, String(v)];
+        }
+        return [k, ''];
+      }),
+    );
+
+    const callbackUrl = this.renderTemplate(
+      callbackTemplate,
+      { ...baseVars, ...configVars },
+      'Callback URL',
+    );
+    const encodedCallbackUrl = encodeURIComponent(callbackUrl);
+    const allVars = {
+      ...baseVars,
+      ...configVars,
+      callbackUrl,
+      encodedCallbackUrl,
+    };
+
+    const initApiRes = await this.callProviderInitApi(appConfig, allVars);
+    const initApiSigningUrl =
+      initApiRes && typeof initApiRes.signingUrl === 'string'
+        ? initApiRes.signingUrl
+        : null;
+
+    const signingUrl = initApiSigningUrl
+      ? initApiSigningUrl
+      : this.renderTemplate(
+          urlTemplate,
+          {
+            ...allVars,
+            callbackUrl: encodedCallbackUrl,
+          },
+          'URL template',
+        );
+
+    const requireFinalizeSession = this.isProviderSessionRequired(appConfig);
+    const sessionStatusFromProvider = this.normalizeSessionStatus(
+      (initApiRes as any)?.status,
+    );
+    const sessionStatus =
+      sessionStatusFromProvider === 'failed'
+        ? 'failed'
+        : sessionStatusFromProvider === 'success'
+          ? 'success'
+          : requireFinalizeSession
+            ? 'pending'
+            : 'success';
+
+    let sessionId: string | null = null;
+    try {
+      const createdSession = await (this.prisma as any).signingSession.create({
+        data: {
+          branchId,
+          documentId,
+          userId,
+          provider: initProvider,
+          status: sessionStatus,
+          signingUrl,
+          callbackUrl,
+          requireFinalizeSession,
+          providerTxId: this.pickProviderTxId(initApiRes),
+          initPayload: (initApiRes as any) ?? null,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        },
+      });
+      sessionId = createdSession.id;
+    } catch (err) {
+      this.logger.warn(
+        `Không thể tạo signing session (có thể chưa migrate DB): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    return {
+      message: 'Khởi tạo ký số thành công',
+      data: {
+        provider: initProvider,
+        signingUrl,
+        callbackUrl,
+        sessionId,
+        sessionStatus,
+        requireFinalizeSession,
+        integrationMode: initApiRes ? 'api+deeplink' : 'deeplink',
+        providerSession: initApiRes,
+      },
+    };
+  }
+
+  async findPending(signerId: number) {
+    // Dùng DocApproval waiting theo người được gán thực tế (approverId),
+    // để hỗ trợ đầy đủ case override specificAssignees (chọn người đích danh).
+    const approvals = await this.prisma.docApproval.findMany({
+      where: {
+        approverId: signerId,
+        status: 'waiting',
+        Document: {
+          status: { not: 'overdue' },
+        },
+      },
+      include: {
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            urgency: true,
+            status: true,
+            currentStep: true,
+            createdAt: true,
+            Creator: { select: { id: true, fullName: true } },
+            DocumentType: { select: { id: true, name: true } },
+            DocAttachments: {
+              where: { fileType: 'pdf', deletedAt: null },
+              select: { id: true },
+            },
+            DocSignatures: {
+              where: { signerId, isConfirmed: true },
+              select: { attachmentId: true },
+            },
+          },
+        },
+        WorkflowStep: {
+          select: { stepOrder: true, actionType: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    // Một số luồng sử dụng module ký số nhưng cấu hình workflow
+    // vẫn lưu `actionType` là `approve/review` (không chỉ riêng `sign`).
+    // Finalize của module ký số cũng cho phép `approve/review`.
+    // Vì vậy khi lên trang "Chờ ký duyệt", cần đưa cả các bước này vào.
+    const SIGN_ACTION_TYPES = ['sign', 'approve', 'review'];
+
+    const docs = approvals
+      .filter((a) =>
+        SIGN_ACTION_TYPES.includes(a.WorkflowStep.actionType as any),
+      )
+      .map((a) => {
+        const doc = a.Document;
+        const totalPdfCount = doc.DocAttachments.length;
+        const signedCount = new Set(
+          doc.DocSignatures.map((s) => s.attachmentId),
+        ).size;
+
+        return {
+          ...doc,
+          totalPdfCount,
+          signedCount,
+          allSigned: totalPdfCount > 0 && signedCount === totalPdfCount,
+        };
+      });
+
+    // Dedupe by document ID
+    const seen = new Set<number>();
+    return docs.filter((d) => {
+      if (seen.has(d.id)) return false;
+      seen.add(d.id);
+      return true;
+    });
+  }
+
+  async findSignedByUser(signerId: number) {
+    const rows = (await this.prisma.docSignature.findMany({
+      where: {
+        signerId,
+        isConfirmed: true,
+        isDraft: false,
+        Document: {
+          deletedAt: null,
+        },
+      },
+      include: {
+        Document: {
+          select: {
+            id: true,
+            title: true,
+            documentNumber: true,
+            urgency: true,
+            status: true,
+            currentStep: true,
+            createdAt: true,
+            Creator: { select: { id: true, fullName: true } },
+            DocumentType: { select: { id: true, name: true, code: true } },
+          },
+        },
+      },
+      orderBy: { signTime: 'desc' },
+      take: 200,
+    })) as Array<{
+      signTime: Date | null;
+      createdAt: Date;
+      Document: {
+        id: number;
+        title: string;
+        documentNumber: string;
+        urgency: string;
+        status: string;
+        currentStep: number | null;
+        createdAt: Date;
+        Creator: { id: number; fullName: string } | null;
+        DocumentType: { id: number; name: string; code: string } | null;
+      } | null;
+    }>;
+
+    const map = new Map<
+      number,
+      {
+        id: number;
+        title: string;
+        documentNumber: string;
+        urgency: string;
+        status: string;
+        currentStep: number | null;
+        createdAt: Date;
+        Creator: { id: number; fullName: string } | null;
+        DocumentType: { id: number; name: string; code: string } | null;
+        signedAt: Date | null;
+      }
+    >();
+    for (const row of rows) {
+      const doc = row.Document;
+      if (!doc || map.has(doc.id)) continue;
+      map.set(doc.id, {
+        ...doc,
+        signedAt: row.signTime ?? row.createdAt,
+      });
+    }
+
+    return Array.from(map.values());
+  }
+
+  async sign(
+    documentId: number,
+    signerId: number,
+    branchId: number,
+    dto: SignDocumentDto,
+    ipAddress: string,
+  ) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: {
+          include: { WorkflowSteps: { orderBy: { stepOrder: 'asc' } } },
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+    if (doc.status !== 'signing') {
+      throw new BadRequestException('Văn bản không ở trạng thái chờ ký số');
+    }
+
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const currentSignStep = steps.find(
+      (s) => s.stepOrder === doc.currentStep && s.actionType === 'sign',
+    );
+    if (!currentSignStep) {
+      throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
+    }
+
+    const currentApproval = await this.prisma.docApproval.findFirst({
+      where: {
+        documentId,
+        stepId: currentSignStep.id,
+        approverId: signerId,
+        status: 'waiting',
+      },
+      select: { id: true },
+    });
+    if (!currentApproval) {
+      throw new BadRequestException(
+        'Bạn không được phân công ký ở bước hiện tại',
+      );
+    }
+
+    const nextStep = currentSignStep
+      ? steps.find((s) => s.stepOrder > currentSignStep.stepOrder)
+      : null;
+
+    const nextStatus = nextStep
+      ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+      : (FINAL_STATUS_MAP[currentSignStep?.actionType ?? ''] ?? 'approved');
+    const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
+
+    const txOps: any[] = [
+      this.prisma.docSignature.create({
+        data: {
+          branchId,
+          documentId,
+          signerId,
+          signMethod: dto.signMethod || 'soft_cert',
+          signatureHash: dto.signatureHash,
+          ipAddress,
+          status: 'success',
+        },
+      }),
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: { status: nextStatus, currentStep: nextStepOrder },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId: signerId,
+          action: 'sign',
+          description: `Ký số văn bản thành công${nextStep ? `, chuyển sang bước "${nextStep.stepName}"` : ''}`,
+        },
+      }),
+      this.prisma.docApproval.update({
+        where: { id: currentApproval.id },
+        data: {
+          action: 'approved',
+          status: 'done',
+          actedAt: new Date(),
+        },
+      }),
+    ];
+
+    if (nextStep) {
+      await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+    }
+
+    txOps.push(
+      this.prisma.notification.create({
+        data: {
+          branchId,
+          userId: doc.createdBy,
+          title: `Văn bản đã được ký số: ${doc.documentNumber}`,
+          message: `Văn bản "${doc.title}" đã được ký số thành công.`,
+          type: 'signature',
+          referenceType: 'document',
+          referenceId: documentId,
+        },
+      }),
+    );
+
+    await this.prisma.$transaction(txOps);
+
+    if (!nextStep && currentSignStep) {
+      void this.workflowStepMail.sendForWorkflowStep({
+        documentId,
+        documentNumber: doc.documentNumber,
+        title: doc.title,
+        branchId: doc.branchId,
+        stepConditions: currentSignStep.conditions,
+        subject: `Văn bản đã hoàn tất bước ký: ${doc.documentNumber}`,
+        template: 'default',
+      });
+    }
+
+    void this.systemLog
+      .createLog({
+        userId: signerId,
+        branchId,
+        action: 'DOC_SIGN',
+        module: 'signatures',
+        description: `Ký số văn bản #${documentId} thành công`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/signatures/${documentId}/sign`,
+        ipAddress,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Ký số văn bản thành công' };
+  }
+
+  async reject(documentId: number, signerId: number, dto: RejectSignDto) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: {
+          include: { WorkflowSteps: { orderBy: { stepOrder: 'asc' } } },
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    const signer = await this.prisma.user.findUnique({
+      where: { id: signerId },
+      select: { fullName: true },
+    });
+
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const activeActions = ['sign', 'approve', 'review'];
+    const currentStep = steps.find(
+      (s) =>
+        s.stepOrder === doc.currentStep && activeActions.includes(s.actionType),
+    );
+    if (!currentStep) {
+      throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
+    }
+
+    const currentApproval = await this.prisma.docApproval.findFirst({
+      where: {
+        documentId,
+        stepId: currentStep.id,
+        approverId: signerId,
+        status: 'waiting',
+      },
+      select: { id: true },
+    });
+    if (!currentApproval) {
+      throw new BadRequestException(
+        'Bạn không được phân công ký ở bước hiện tại',
+      );
+    }
+
+    const previousStep = currentStep
+      ? steps
+          .filter((s) => s.stepOrder < currentStep.stepOrder)
+          .sort((a, b) => b.stepOrder - a.stepOrder)[0]
+      : null;
+
+    let sendBackToUserId = doc.createdBy;
+    if (previousStep) {
+      const prevApproval = await this.prisma.docApproval.findFirst({
+        where: { documentId, stepId: previousStep.id, status: 'done' },
+        orderBy: { actedAt: 'desc' },
+        select: { approverId: true },
+      });
+      if (prevApproval) sendBackToUserId = prevApproval.approverId;
+    }
+
+    const reason = dto.reason || 'Từ chối ký số';
+    if (currentStep.sendBackToStep) {
+      const res = await this.approvalsService.sendBack(documentId, signerId, {
+        comment: reason,
+      });
+
+      void this.systemLog
+        .createLog({
+          userId: signerId,
+          branchId: doc.branchId ?? undefined,
+          action: 'DOC_SIGN_REJECT',
+          module: 'signatures',
+          description: `Từ chối và gửi lại văn bản #${documentId}: ${reason}`,
+          severity: 'warning',
+          requestMethod: 'POST',
+          requestUrl: `/api/v1/signatures/${documentId}/reject`,
+        })
+        .catch(() => undefined);
+
+      return {
+        message: res.message ?? 'Đã từ chối và gửi lại văn bản',
+        sendBackToStep: currentStep.sendBackToStep,
+      };
+    }
+
+    const txOps: any[] = [
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: { status: 'rejected', rejectionReason: reason },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId: signerId,
+          action: 'reject_sign',
+          description: `Từ chối ký số tại bước "${currentStep?.stepName ?? ''}": ${reason}`,
+        },
+      }),
+      this.prisma.docApproval.update({
+        where: { id: currentApproval.id },
+        data: {
+          action: 'rejected',
+          status: 'done',
+          actedAt: new Date(),
+          comment: reason,
+        },
+      }),
+      this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          userId: sendBackToUserId,
+          title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
+          message: `Văn bản "${doc.title}" đã bị ${signer?.fullName ?? ''} từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+          type: 'rejection',
+          referenceType: 'document',
+          referenceId: documentId,
+        },
+      }),
+    ];
+
+    if (sendBackToUserId !== doc.createdBy) {
+      txOps.push(
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: doc.createdBy,
+            title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
+            message: `Văn bản "${doc.title}" đã bị từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+            type: 'rejection',
+            referenceType: 'document',
+            referenceId: documentId,
+          },
+        }),
+      );
+    }
+
+    await this.prisma.$transaction(txOps);
+
+    void this.systemLog
+      .createLog({
+        userId: signerId,
+        branchId: doc.branchId ?? undefined,
+        action: 'DOC_SIGN_REJECT',
+        module: 'signatures',
+        description: `Từ chối ký số văn bản #${documentId}: ${reason}`,
+        severity: 'warning',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/signatures/${documentId}/reject`,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Từ chối ký số thành công' };
+  }
+
+  async downloadAllAttachments(documentId: number, userId: number, res: any) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        DocAttachments: { where: { fileType: 'pdf', deletedAt: null } },
+      },
+    });
+
+    if (!doc)
+      throw new NotFoundException(`Văn bản #${documentId} không tồn tại`);
+
+    const attachments = doc.DocAttachments;
+    if (attachments.length === 0) {
+      throw new BadRequestException('Văn bản không có tệp PDF nào để tải về');
+    }
+
+    const archive = archiver('zip', {
+      zlib: { level: 9 }, // Maximum compression
+    });
+
+    // Set headers
+    const zipFileName = `Bateco_Signed_${doc.documentNumber || documentId}.zip`;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename=${zipFileName}`);
+
+    // Catch errors
+    archive.on('error', (err) => {
+      console.error('[SignaturesService] ZIP Error:', err);
+      throw new BadRequestException('Lỗi trong quá trình nén file ZIP');
+    });
+
+    // Pipe archive data to the response
+    archive.pipe(res);
+
+    for (const att of attachments) {
+      const filePath = join(process.cwd(), att.filePath);
+      if (existsSync(filePath)) {
+        // Add file to zip with its original fileName (which might be the signed version)
+        archive.file(filePath, { name: att.fileName });
+      }
+    }
+
+    await archive.finalize();
+
+    void this.systemLog
+      .createLog({
+        userId,
+        branchId: doc.branchId ?? 0,
+        action: 'DOC_DOWNLOAD_ZIP',
+        module: 'signatures',
+        description: `Tải về toàn bộ tệp tin đã ký (ZIP) cho văn bản #${documentId}`,
+        severity: 'info',
+        requestMethod: 'GET',
+        requestUrl: `/api/v1/signatures/${documentId}/download-all`,
+      })
+      .catch(() => undefined);
+  }
+
+  // ─────────────── 2-Step Commit: Draft & Finalize ───────────────
+
+  private async checkSignPermission(documentId: number, userId: number) {
+    const doc: any = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        DocAttachments: { where: { fileType: 'pdf', deletedAt: null } },
+        Workflow: {
+          include: {
+            WorkflowSteps: {
+              orderBy: { stepOrder: 'asc' },
+              include: { Assignees: true },
+            },
+          },
+        },
+        DocApprovals: {
+          where: { approverId: userId, status: 'waiting' },
+        },
+      },
+    });
+
+    // We need to ensure scalar fields like receiverDepartmentId, specificAssignees, createdBy
+    // are present. findUnique returns them by default if we don't use `select`.
+    // The `include` above adds the relations.
+
+    if (!doc)
+      throw new NotFoundException(`Văn bản #${documentId} không tồn tại`);
+
+    const currentStep = doc.Workflow?.WorkflowSteps.find(
+      (s) => s.stepOrder === doc.currentStep,
+    );
+    const validActions = ['sign', 'approve', 'review'];
+    if (!currentStep || !validActions.includes(currentStep.actionType)) {
+      throw new BadRequestException(
+        `Văn bản hiện không ở bước ký hoặc phê duyệt (Bước hiện tại: ${currentStep?.stepName ?? 'Không xác định'})`,
+      );
+    }
+
+    const activeApproval = doc.DocApprovals.find(
+      (a) => a.stepId === currentStep.id,
+    );
+    if (!activeApproval) {
+      throw new ForbiddenException(
+        'Bạn không có quyền ký số cho văn bản này tại bước hiện tại',
+      );
+    }
+
+    return doc;
+  }
+
+  async saveDraft(
+    documentId: number,
+    signerId: number,
+    branchId: number,
+    dto: SaveDraftDto,
+    ipAddress: string,
+  ) {
+    const doc = await this.checkSignPermission(documentId, signerId);
+
+    const attachments = await this.prisma.docAttachment.findMany({
+      where: { documentId, fileType: 'pdf', deletedAt: null },
+    });
+
+    const validIds = new Set(attachments.map((a) => a.id));
+    for (const sig of dto.signatures) {
+      if (!validIds.has(sig.attachmentId)) {
+        throw new BadRequestException(
+          `Tệp đính kèm #${sig.attachmentId} không thuộc văn bản này hoặc không phải PDF`,
+        );
+      }
+    }
+
+    // Determine target attachmentIds to clear
+    const targetAttachmentIds = new Set<number>();
+    if (dto.attachmentId) targetAttachmentIds.add(dto.attachmentId);
+    dto.signatures.forEach((s) => targetAttachmentIds.add(s.attachmentId));
+
+    const txOps: any[] = [];
+
+    // 1. Clear existing drafts for target attachments
+    if (targetAttachmentIds.size > 0) {
+      txOps.push(
+        this.prisma.docSignature.deleteMany({
+          where: {
+            documentId,
+            signerId,
+            attachmentId: { in: Array.from(targetAttachmentIds) },
+          },
+        }),
+      );
+    }
+
+    // 2. Add new signatures (if any)
+    const signatureOps = dto.signatures.map((sig) => {
+      return this.prisma.docSignature.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          attachmentId: sig.attachmentId,
+          signerId,
+          page: sig.page,
+          xPercent: sig.xPercent,
+          yPercent: sig.yPercent,
+          wPercent: sig.wPercent,
+          hPercent: sig.hPercent,
+          signatureType: sig.signatureType,
+          isDraft: true,
+          isConfirmed: sig.isConfirmed || false,
+          signMethod: 'coordinate',
+          clientSource: dto.clientSource ?? 'web',
+          signatureHash: '',
+          ipAddress,
+        },
+      });
+    });
+
+    await this.prisma.$transaction([...txOps, ...signatureOps]);
+
+    void this.systemLog
+      .createLog({
+        userId: signerId,
+        branchId,
+        action: 'DOC_SIGN_DRAFT',
+        module: 'signatures',
+        description: `Lưu tạm tọa độ chữ ký cho văn bản #${documentId} (${dto.signatures.length} file)`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/signatures/${documentId}/save-draft`,
+        ipAddress,
+      })
+      .catch(() => undefined);
+
+    return {
+      message: `Lưu tạm thành công ${dto.signatures.length} tọa độ chữ ký`,
+      signedCount: dto.signatures.length,
+    };
+  }
+
+  async confirmSignature(
+    documentId: number,
+    attachmentId: number,
+    signerId: number,
+    branchId: number,
+    ipAddress: string,
+  ) {
+    await this.checkSignPermission(documentId, signerId);
+
+    const signatures = await this.prisma.docSignature.findMany({
+      where: {
+        documentId,
+        attachmentId,
+        signerId,
+      },
+      select: { isConfirmed: true, id: true },
+    });
+
+    if (signatures.length === 0) {
+      throw new NotFoundException('Không tìm thấy tọa độ chữ ký cho tệp này');
+    }
+
+    const unconfirmed = signatures.filter((s) => !s.isConfirmed);
+
+    const updated = await this.prisma.docSignature.updateMany({
+      where: {
+        documentId,
+        attachmentId,
+        signerId,
+      },
+      data: { isConfirmed: true, signTime: new Date() },
+    });
+
+    // For "ký hộ": when delegator confirms coordinates, delegate must see it
+    // immediately in history/roadmap. So we create DocHistory on first confirm.
+    if (unconfirmed.length > 0) {
+      await this.prisma.docHistory.create({
+        data: {
+          branchId,
+          documentId,
+          userId: signerId,
+          action: 'confirm_coords',
+          description: `Xác nhận ${unconfirmed.length} tọa độ chữ ký cho file #${attachmentId} của văn bản #${documentId}`,
+        },
+      });
+    }
+
+    void this.systemLog
+      .createLog({
+        userId: signerId,
+        branchId,
+        action: 'DOC_SIGN_CONFIRM',
+        module: 'signatures',
+        description: `Xác nhận tọa độ chữ ký cho file #${attachmentId} của văn bản #${documentId}`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/signatures/${documentId}/confirm/${attachmentId}`,
+        ipAddress,
+      })
+      .catch(() => undefined);
+
+    return {
+      message: 'Xác nhận tọa độ chữ ký thành công',
+      count: updated.count,
+    };
+  }
+
+  /**
+   * Stamp PDF for a signer using their confirmed draft signatures.
+   * Only stamps attachments present in `draftSignatures`.
+   */
+  private async stampDraftSignaturesToPdf(
+    doc: any,
+    signerId: number,
+    draftSignatures: any[],
+  ) {
+    const signer: any = await this.prisma.user.findUnique({
+      where: { id: signerId },
+      select: { signatureImage: true, fullName: true },
+    });
+
+    if (!signer?.signatureImage) {
+      throw new BadRequestException(
+        'Bạn chưa tải ảnh chữ ký lên hệ thống. Vui lòng vào mục "Quản lý chữ ký" để tải ảnh chữ ký trước khi ký số.',
+      );
+    }
+
+    // Normalize paths stored as "/uploads/..." -> "uploads/..." so join() points into /usr/src/app
+    const sigImagePath = join(
+      process.cwd(),
+      (signer.signatureImage ?? '').replace(/^\/+/, ''),
+    );
+    if (!existsSync(sigImagePath)) {
+      throw new BadRequestException(
+        'File ảnh chữ ký không tồn tại trên server. Vui lòng tải lại.',
+      );
+    }
+
+    const sigImageBytes = readFileSync(sigImagePath);
+
+    // Normalize signature image to PNG (and remove background) before embedding into PDF.
+    const sigHeader = sigImageBytes.slice(0, 12);
+    const isPng =
+      sigHeader.length >= 8 &&
+      sigHeader[0] === 0x89 &&
+      sigHeader[1] === 0x50 &&
+      sigHeader[2] === 0x4e &&
+      sigHeader[3] === 0x47 &&
+      sigHeader[4] === 0x0d &&
+      sigHeader[5] === 0x0a &&
+      sigHeader[6] === 0x1a &&
+      sigHeader[7] === 0x0a;
+    const isJpeg =
+      sigHeader.length >= 3 && sigHeader[0] === 0xff && sigHeader[1] === 0xd8;
+    const isWebp =
+      sigHeader.length >= 12 &&
+      sigHeader.toString('ascii', 0, 4) === 'RIFF' &&
+      sigHeader.toString('ascii', 8, 12) === 'WEBP';
+
+    let normalizedSigBytes = sigImageBytes;
+    const sharp = require('sharp');
+    if (!isPng && !isJpeg && !isWebp) {
+      throw new BadRequestException(
+        'File ảnh chữ ký không hợp lệ. Hỗ trợ PNG/JPG/WEBP.',
+      );
+    }
+
+    if (isJpeg || isWebp) {
+      try {
+        normalizedSigBytes = await sharp(sigImageBytes).png().toBuffer();
+      } catch {
+        throw new BadRequestException(
+          'Không thể chuyển đổi ảnh chữ ký sang PNG.',
+        );
+      }
+    }
+
+    // Remove background using dynamic thresholding on pixel luminance.
+    const { data, info } = await sharp(normalizedSigBytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const lum = (r: number, g: number, b: number) =>
+      0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const w = info.width;
+    const h = info.height;
+    const step = Math.max(2, Math.floor(Math.min(w, h) / 80));
+    const lums: number[] = [];
+
+    const pushSample = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+      if (a < 20) return;
+      const L = lum(r, g, b);
+      if (L > 180) lums.push(L);
+    };
+
+    for (let x = 0; x < w; x += step) {
+      pushSample(x, 0);
+      pushSample(x, h - 1);
+    }
+    for (let y = 0; y < h; y += step) {
+      pushSample(0, y);
+      pushSample(w - 1, y);
+    }
+
+    lums.sort((a, b) => a - b);
+    const bgLum = lums.length ? lums[Math.floor(lums.length * 0.5)] : 245;
+    const hard = Math.max(0, bgLum - 5);
+    const soft = Math.max(0, bgLum - 25);
+
+    for (let p = 0; p < w * h; p++) {
+      const i = p * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+
+      if (a < 20) {
+        data[i + 3] = 0;
+        continue;
+      }
+
+      const L = lum(r, g, b);
+      if (L >= hard) {
+        data[i + 3] = 0;
+        continue;
+      }
+      if (L <= soft) {
+        data[i + 3] = a;
+        continue;
+      }
+
+      const t = (hard - L) / (hard - soft); // 0..1
+      data[i + 3] = Math.round(t * a);
+    }
+
+    normalizedSigBytes = await sharp(data, {
+      raw: { width: info.width, height: info.height, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+
+    const signedDir = join(process.cwd(), 'uploads', 'signed');
+    if (!existsSync(signedDir)) {
+      mkdirSync(signedDir, { recursive: true });
+    }
+
+    const signedAttachmentOps: any[] = [];
+    for (const attachment of doc.DocAttachments) {
+      const draftsForAttachment = draftSignatures.filter(
+        (s) => s.attachmentId === attachment.id,
+      );
+      if (draftsForAttachment.length === 0) continue;
+
+      const originalPath = join(
+        process.cwd(),
+        (attachment.filePath ?? '').replace(/^\/+/, ''),
+      );
+      if (!existsSync(originalPath)) continue;
+
+      const pdfBytes = readFileSync(originalPath);
+      const pdfDoc = await PDFDocument.load(pdfBytes);
+      const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
+
+      for (const draft of draftsForAttachment) {
+        const pageIndex = (draft.page ?? 1) - 1;
+        const pages = pdfDoc.getPages();
+        if (pageIndex < 0 || pageIndex >= pages.length) continue;
+
+        const page = pages[pageIndex];
+        const media = page.getSize();
+        const clientSource = String((draft as any).clientSource ?? 'web');
+        const isInitial = draft.signatureType === 'INITIAL';
+
+        let sigWidth: number;
+        let sigHeight: number;
+        let x: number;
+        let y: number;
+
+        if (clientSource === 'mobile') {
+          // MOBILE: uses CropBox and percentage-based sizing to match react-native-pdf
+          let box = { x: 0, y: 0, width: media.width, height: media.height };
+          try {
+            const crop = (page as any).getCropBox?.();
+            if (
+              crop &&
+              typeof crop.width === 'number' &&
+              typeof crop.height === 'number' &&
+              typeof crop.x === 'number' &&
+              typeof crop.y === 'number' &&
+              crop.width > 0 &&
+              crop.height > 0
+            ) {
+              box = { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
+            }
+          } catch {}
+
+          const pageWidth = box.width;
+          const pageHeight = box.height;
+          const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+          const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
+
+          sigWidth = wPercent * pageWidth;
+          sigHeight = hPercent * pageHeight;
+          x = box.x + (draft.xPercent ?? 0) * pageWidth;
+          y = box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+        } else {
+          // WEB: restore legacy behavior (fixed size, MediaBox)
+          // pageWidth/Height are the MediaBox dimensions
+          const pageWidth = media.width;
+          const pageHeight = media.height;
+
+          sigWidth = isInitial ? 100 : 180;
+          sigHeight = isInitial ? 48 : 72;
+
+          x = (draft.xPercent ?? 0) * pageWidth;
+          y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+        }
+
+        page.drawImage(embeddedSig, {
+          x,
+          y,
+          width: sigWidth,
+          height: sigHeight,
+        });
+      }
+
+      const stampedBytes = await pdfDoc.save();
+
+      const currentFileName = attachment.fileName;
+      let newFileName = '';
+      const signedRegex = /^(.*)_signed_(\d+)\.pdf$/i;
+      const match = currentFileName.match(signedRegex);
+
+      if (match) {
+        const baseName = match[1];
+        const currentNum = parseInt(match[2], 10);
+        const nextNum = (currentNum + 1).toString().padStart(2, '0');
+        newFileName = `${baseName}_signed_${nextNum}.pdf`;
+      } else {
+        const baseName = currentFileName.endsWith('.pdf')
+          ? currentFileName.slice(0, -4)
+          : currentFileName;
+        newFileName = `${baseName}_signed_01.pdf`;
+
+        // Save a copy of the original file with the predictable baseName so we can revert to it later
+        const docsDir = join(process.cwd(), 'uploads', 'documents');
+        if (!existsSync(docsDir)) mkdirSync(docsDir, { recursive: true });
+        const originalCopyPath = join(docsDir, `${baseName}.pdf`);
+
+        try {
+          if (!existsSync(originalCopyPath) && existsSync(originalPath)) {
+            copyFileSync(originalPath, originalCopyPath);
+          }
+        } catch (copyErr: any) {
+          // silently ignore copy error
+        }
+      }
+
+      const signedPath = join(signedDir, newFileName);
+      writeFileSync(signedPath, stampedBytes);
+
+      signedAttachmentOps.push(
+        this.prisma.docAttachment.update({
+          where: { id: attachment.id },
+          data: {
+            uploadedBy: signerId,
+            fileName: newFileName,
+            filePath: `/uploads/signed/${newFileName}`,
+            fileSize: BigInt(stampedBytes.length),
+            fileHash: 'signed',
+          },
+        }),
+      );
+    }
+
+    return signedAttachmentOps;
+  }
+
+  async getCoords(documentId: number, currentUserId: number) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        DocAttachments: {
+          where: { fileType: 'pdf', deletedAt: null },
+          select: { id: true, fileName: true },
+        },
+        Workflow: {
+          include: {
+            WorkflowSteps: {
+              where: { stepOrder: { gt: 0 } },
+              orderBy: { stepOrder: 'asc' },
+            },
+          },
+        },
+        DocApprovals: {
+          where: { approverId: currentUserId, status: 'waiting' },
+          select: {
+            stepId: true,
+            action: true,
+            delegatedFromApprovalId: true,
+            delegatedToUserId: true,
+          },
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    const signatures: any[] = await this.prisma.docSignature.findMany({
+      where: { documentId, attachmentId: { not: null } },
+      include: { Signer: { select: { id: true, fullName: true } } },
+      orderBy: { signTime: 'asc' },
+    });
+
+    const totalPdfCount = doc.DocAttachments.length;
+
+    const signatureSignedActions = ['sign', 'approve', 'review'];
+    const signatureCurrentStep = (doc.Workflow?.WorkflowSteps ?? []).find(
+      (s) =>
+        s.stepOrder === doc.currentStep &&
+        signatureSignedActions.includes(s.actionType),
+    );
+
+    const currentApproval = (doc.DocApprovals ?? []).find(
+      (a) => a.stepId === signatureCurrentStep?.id,
+    );
+
+    // Satisfaction set for THIS step:
+    // - normal signer: only their own confirmed
+    // - delegate (ký hộ): confirmed by delegate OR by delegator (delegator's drafts are considered "ready" and will be stamped on delegate_confirm)
+    // - delegate_confirm: confirmed by delegator OR by delegate (delegate stamps already exist; delegator drafts will be stamped now)
+    const satisfactionSignerIds = new Set<number>([currentUserId]);
+
+    if (currentApproval?.action === 'delegate_confirm') {
+      if (signatureCurrentStep?.id) {
+        const delegated = await this.prisma.docApproval.findFirst({
+          where: {
+            documentId,
+            stepId: signatureCurrentStep.id,
+            approverId: currentUserId,
+            delegatedToUserId: { not: null },
+          },
+          select: { delegatedToUserId: true },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        if (delegated?.delegatedToUserId) {
+          satisfactionSignerIds.add(delegated.delegatedToUserId);
+        }
+      }
+    } else if (currentApproval?.delegatedFromApprovalId) {
+      const delegatorApproval = await this.prisma.docApproval.findUnique({
+        where: { id: currentApproval.delegatedFromApprovalId },
+        select: { approverId: true },
+      });
+      if (delegatorApproval?.approverId) {
+        satisfactionSignerIds.add(delegatorApproval.approverId);
+      }
+    }
+
+    // "Sẵn sàng" cho UI/roadmap/ký hộ:
+    // - Trước khi người dùng bấm "finalize", chữ ký đang ở trạng thái isDraft=true
+    // - Nhưng tọa độ đã được xác nhận (isConfirmed=true) phải được tính là đã xử lý để:
+    //   + tránh người tiếp theo phải ký lại file đã được chuẩn bị
+    //   + enable "finalize" sau khi xác nhận đủ các file
+    const satisfiedAttachmentIds = new Set(
+      signatures
+        .filter((s) => s.isConfirmed && satisfactionSignerIds.has(s.signerId))
+        .map((s) => s.attachmentId),
+    );
+
+    const currentUserConfirmedIds = new Set(
+      signatures
+        .filter((s) => s.signerId === currentUserId && s.isConfirmed)
+        .map((s) => s.attachmentId),
+    );
+
+    return {
+      totalPdfCount,
+      signedByCurrentUser: currentUserConfirmedIds.size,
+      allSigned: satisfiedAttachmentIds.size >= totalPdfCount,
+      attachments: doc.DocAttachments.map((att) => ({
+        id: att.id,
+        fileName: att.fileName,
+        isConfirmed: satisfiedAttachmentIds.has(att.id),
+      })),
+      signatures: signatures.map((s) => ({
+        id: s.id,
+        attachmentId: s.attachmentId,
+        page: s.page,
+        xPercent: s.xPercent,
+        yPercent: s.yPercent,
+        wPercent: s.wPercent,
+        hPercent: s.hPercent,
+        signatureType: s.signatureType,
+        isDraft: s.isDraft,
+        isConfirmed: s.isConfirmed,
+        signerId: s.signerId,
+        signerName: s.Signer?.fullName ?? '',
+        isCurrentUser: s.signerId === currentUserId,
+        signedAt: s.signTime,
+      })),
+    };
+  }
+
+  async finalize(
+    documentId: number,
+    signerId: number,
+    branchId: number,
+    ipAddress: string,
+    dto?: FinalizeSigningDto,
+  ) {
+    const doc = await this.checkSignPermission(documentId, signerId);
+
+    const verifiedSession = await this.ensureSessionForFinalize(
+      dto?.sessionId?.trim() || undefined,
+      documentId,
+      signerId,
+      branchId,
+    );
+    const useRealProviderFlow = Boolean(verifiedSession);
+
+    const signatureSteps = doc.Workflow?.WorkflowSteps ?? [];
+    const signatureSignedActions = ['sign', 'approve', 'review'];
+    const signatureCurrentStep = signatureSteps.find(
+      (s) =>
+        s.stepOrder === doc.currentStep &&
+        signatureSignedActions.includes(s.actionType),
+    );
+
+    const stepWaitingApprovals = (doc.DocApprovals ?? []).filter(
+      (a) => a.stepId === signatureCurrentStep?.id && a.status === 'waiting',
+    );
+    // Prefer delegate_confirm over delegate, and delegate over normal signer.
+    const activeSignatureApproval =
+      stepWaitingApprovals.find((a) => a.action === 'delegate_confirm') ??
+      stepWaitingApprovals.find((a) => Boolean(a.delegatedFromApprovalId)) ??
+      stepWaitingApprovals[0];
+
+    if (!activeSignatureApproval) {
+      throw new BadRequestException(
+        'Bản ghi phê duyệt không hợp lệ hoặc đã được xử lý',
+      );
+    }
+
+    const lockResult = await this.prisma.docApproval.updateMany({
+      where: { id: activeSignatureApproval.id, status: 'waiting' },
+      data: { status: 'processing' },
+    });
+
+    if (lockResult.count === 0) {
+      throw new BadRequestException(
+        'Yêu cầu đang được xử lý hoặc đã hoàn tất.',
+      );
+    }
+
+    try {
+      const isDelegatedToUser = Boolean(
+        activeSignatureApproval.delegatedFromApprovalId,
+      );
+      const isDelegatorConfirm =
+        activeSignatureApproval.action === 'delegate_confirm';
+
+      // Confirm stage (người ký chính xác nhận sau khi ký hộ)
+      if (isDelegatorConfirm) {
+        const steps = doc.Workflow?.WorkflowSteps ?? [];
+        const currentSignStep = signatureCurrentStep;
+        if (!currentSignStep) {
+          throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
+        }
+
+        const nextStep = steps.find(
+          (s) => s.stepOrder > currentSignStep.stepOrder,
+        );
+        const isCompleted = !nextStep;
+        const totalPdfCount = doc.DocAttachments.length;
+        const nextStatus = nextStep
+          ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+          : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
+        const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
+
+        const txOps: any[] = [
+          this.prisma.docApproval.updateMany({
+            where: {
+              documentId,
+              stepId: currentSignStep.id,
+              approverId: signerId,
+              status: 'processing',
+            },
+            data: {
+              status: 'done',
+              action:
+                currentSignStep.actionType === 'sign' ? 'signed' : 'approved',
+              actedAt: new Date(),
+            },
+          }),
+          this.prisma.document.update({
+            where: { id: documentId },
+            data: {
+              status: nextStatus,
+              currentStep: nextStepOrder,
+              ...(isCompleted ? { completedAt: new Date() } : {}),
+            },
+          }),
+        ];
+
+        if (nextStep) {
+          await this.approvalsService.createApprovalForStep(
+            txOps,
+            nextStep,
+            doc,
+          );
+        }
+
+        txOps.push(
+          this.prisma.docHistory.create({
+            data: {
+              branchId: doc.branchId,
+              documentId,
+              userId: signerId,
+              action: 'sign',
+              description: isCompleted
+                ? `Xác nhận ký hộ thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
+                : `Xác nhận ký hộ thành công (${totalPdfCount} file PDF), chuyển sang bước "${nextStep.stepName}"`,
+            },
+          }),
+          this.prisma.notification.create({
+            data: {
+              branchId: doc.branchId,
+              userId: doc.createdBy,
+              title: `Văn bản đã được xác nhận ký hộ: ${doc.documentNumber}`,
+              message: `Văn bản "${doc.title}" đã được xác nhận ký hộ thành công (${totalPdfCount} file).`,
+              type: 'signature',
+              referenceType: 'document',
+              referenceId: documentId,
+            },
+          }),
+        );
+
+        if (isCompleted) {
+          txOps.push(
+            this.prisma.notification.create({
+              data: {
+                branchId: doc.branchId,
+                userId: doc.createdBy,
+                title: 'Văn bản đã hoàn tất quá trình ký/phê duyệt',
+                message: `Văn bản "${doc.title}" đã hoàn tất tất cả các bước.`,
+                type: 'success',
+                referenceType: 'document',
+                referenceId: documentId,
+              },
+            }),
+          );
+        }
+
+        await this.prisma.$transaction(txOps);
+
+        if (isCompleted && currentSignStep) {
+          void this.workflowStepMail.sendForWorkflowStep({
+            documentId,
+            documentNumber: doc.documentNumber,
+            title: doc.title,
+            branchId: doc.branchId,
+            stepConditions: currentSignStep.conditions,
+            subject: `Văn bản đã hoàn tất bước ký: ${doc.documentNumber}`,
+            template: 'default',
+          });
+        }
+
+        void this.systemLog
+          .createLog({
+            userId: signerId,
+            branchId: doc.branchId ?? undefined,
+            action: 'DOC_SIGN_FINALIZE',
+            module: 'signatures',
+            description: `Xác nhận ký hộ văn bản #${documentId} (${totalPdfCount} file)`,
+            severity: 'info',
+            requestMethod: 'POST',
+            requestUrl: `/api/v1/signatures/${documentId}/finalize`,
+            ipAddress,
+          })
+          .catch(() => undefined);
+
+        return {
+          message: isCompleted
+            ? `Xác nhận ký hộ thành công ${totalPdfCount} file PDF`
+            : `Xác nhận ký hộ thành công ${totalPdfCount} file PDF, chuyển sang bước "${nextStep.stepName}"`,
+        };
+      }
+
+      if (useRealProviderFlow) {
+        const steps = doc.Workflow?.WorkflowSteps ?? [];
+        const currentSignStep = signatureCurrentStep;
+        if (!currentSignStep) {
+          throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
+        }
+
+        const nextStep = steps.find(
+          (s) => s.stepOrder > currentSignStep.stepOrder,
+        );
+        const isCompleted = !nextStep;
+        const nextStatus = nextStep
+          ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+          : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
+        const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
+
+        const txOps: any[] = [
+          this.prisma.docSignature.create({
+            data: {
+              branchId,
+              documentId,
+              signerId,
+              signMethod: 'provider_ca',
+              signatureHash:
+                verifiedSession.providerTxId || verifiedSession.id || 'provider_ca',
+              ipAddress,
+              status: 'success',
+              signTime: new Date(),
+              isDraft: false,
+              isConfirmed: true,
+            },
+          }),
+          this.prisma.docApproval.updateMany({
+            where: {
+              documentId,
+              stepId: currentSignStep.id,
+              approverId: signerId,
+              status: 'processing',
+            },
+            data: {
+              status: 'done',
+              action:
+                currentSignStep.actionType === 'sign' ? 'signed' : 'approved',
+              actedAt: new Date(),
+            },
+          }),
+          this.prisma.document.update({
+            where: { id: documentId },
+            data: {
+              status: nextStatus,
+              currentStep: nextStepOrder,
+              ...(isCompleted ? { completedAt: new Date() } : {}),
+            },
+          }),
+          this.prisma.docHistory.create({
+            data: {
+              branchId: doc.branchId,
+              documentId,
+              userId: signerId,
+              action: 'sign',
+              description: isCompleted
+                ? 'Ký số bằng phần mềm CA thành công, văn bản đã hoàn tất luồng xử lý.'
+                : `Ký số bằng phần mềm CA thành công, chuyển sang bước "${nextStep?.stepName}"`,
+              newData: {
+                provider: verifiedSession.provider,
+                sessionId: verifiedSession.id,
+                providerTxId: verifiedSession.providerTxId,
+              } as any,
+            },
+          }),
+          this.prisma.notification.create({
+            data: {
+              branchId: doc.branchId,
+              userId: doc.createdBy,
+              title: `Văn bản đã được ký số: ${doc.documentNumber}`,
+              message: `Văn bản "${doc.title}" đã được ký số thành công bằng phần mềm CA.`,
+              type: 'signature',
+              referenceType: 'document',
+              referenceId: documentId,
+            },
+          }),
+        ];
+
+        if (nextStep) {
+          await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+        }
+
+        if (verifiedSession.id) {
+          txOps.push(
+            (this.prisma as any).signingSession.update({
+              where: { id: verifiedSession.id },
+              data: { consumedAt: new Date(), status: 'success' },
+            }),
+          );
+        }
+
+        await this.prisma.$transaction(txOps);
+
+        if (isCompleted && currentSignStep) {
+          void this.workflowStepMail.sendForWorkflowStep({
+            documentId,
+            documentNumber: doc.documentNumber,
+            title: doc.title,
+            branchId: doc.branchId,
+            stepConditions: currentSignStep.conditions,
+            subject: `Văn bản đã hoàn tất bước ký: ${doc.documentNumber}`,
+            template: 'default',
+          });
+        }
+
+        return {
+          message: isCompleted
+            ? 'Ký số bằng phần mềm CA thành công, văn bản đã hoàn tất'
+            : `Ký số bằng phần mềm CA thành công, chuyển sang bước "${nextStep?.stepName}"`,
+          data: {
+            mode: 'provider_ca',
+            sessionId: verifiedSession.id,
+            provider: verifiedSession.provider,
+          },
+        };
+      }
+
+      const totalPdfCount = doc.DocAttachments.length;
+      const draftSignatures: any[] = await this.prisma.docSignature.findMany({
+        where: {
+          documentId,
+          signerId,
+          isDraft: true,
+          isConfirmed: true,
+          attachmentId: { not: null },
+        },
+      });
+
+      const allPdfIds = doc.DocAttachments.map((a) => a.id);
+
+      const signedAttachmentIds = new Set(
+        draftSignatures.map((s) => s.attachmentId),
+      );
+
+      let unsignedFiles: number[] = [];
+
+      if (
+        isDelegatedToUser &&
+        activeSignatureApproval?.delegatedFromApprovalId
+      ) {
+        // Delegate doesn't need to sign files already prepared by the delegator.
+        const delegatorApproval = await this.prisma.docApproval.findUnique({
+          where: { id: activeSignatureApproval.delegatedFromApprovalId },
+          select: { approverId: true },
+        });
+
+        const delegatorId = delegatorApproval?.approverId;
+        const delegatorPreparedIds = new Set<number>();
+        if (delegatorId) {
+          const delegatorPrepared = await this.prisma.docSignature.findMany({
+            where: {
+              documentId,
+              signerId: delegatorId,
+              attachmentId: { not: null },
+              isConfirmed: true,
+            },
+            select: { attachmentId: true },
+          });
+          delegatorPrepared.forEach((s) => {
+            if (typeof s.attachmentId === 'number') {
+              delegatorPreparedIds.add(s.attachmentId);
+            }
+          });
+        }
+
+        const requiredByDelegate = allPdfIds.filter(
+          (id) => !delegatorPreparedIds.has(id),
+        );
+        unsignedFiles = requiredByDelegate.filter(
+          (id) => !signedAttachmentIds.has(id),
+        );
+      } else {
+        // Normal signer: must confirm all attachments for current step.
+        unsignedFiles = allPdfIds.filter((id) => !signedAttachmentIds.has(id));
+      }
+
+      if (unsignedFiles.length > 0) {
+        throw new BadRequestException(
+          `Chưa ký đủ tất cả file PDF. Còn ${unsignedFiles.length}/${totalPdfCount} file chưa được ký.`,
+        );
+      }
+
+      const signer: any = await this.prisma.user.findUnique({
+        where: { id: signerId },
+        select: { signatureImage: true, fullName: true },
+      });
+
+      if (!signer?.signatureImage) {
+        throw new BadRequestException(
+          'Bạn chưa tải ảnh chữ ký lên hệ thống. Vui lòng vào mục "Quản lý chữ ký" để tải ảnh chữ ký trước khi ký số.',
+        );
+      }
+
+      // Normalize paths stored as "/uploads/..." -> "uploads/..." so join() points into /usr/src/app
+      const sigImagePath = join(
+        process.cwd(),
+        (signer.signatureImage ?? '').replace(/^\/+/, ''),
+      );
+      if (!existsSync(sigImagePath)) {
+        throw new BadRequestException(
+          'File ảnh chữ ký không tồn tại trên server. Vui lòng tải lại.',
+        );
+      }
+      const sigImageBytes = readFileSync(sigImagePath);
+
+      // Chuẩn hóa ảnh chữ ký:
+      // - PNG/JPG/WEBP -> chuyển về PNG
+      // - Tách nền (giữ lại phần chữ ký) để không đóng dấu bị “vuông nền”
+      const sigHeader = sigImageBytes.slice(0, 12);
+      const isPng =
+        sigHeader.length >= 8 &&
+        sigHeader[0] === 0x89 &&
+        sigHeader[1] === 0x50 && // P
+        sigHeader[2] === 0x4e && // N
+        sigHeader[3] === 0x47 && // G
+        sigHeader[4] === 0x0d &&
+        sigHeader[5] === 0x0a &&
+        sigHeader[6] === 0x1a &&
+        sigHeader[7] === 0x0a;
+      const isJpeg =
+        sigHeader.length >= 3 && sigHeader[0] === 0xff && sigHeader[1] === 0xd8;
+      const isWebp =
+        sigHeader.length >= 12 &&
+        sigHeader.toString('ascii', 0, 4) === 'RIFF' &&
+        sigHeader.toString('ascii', 8, 12) === 'WEBP';
+
+      let normalizedSigBytes = sigImageBytes;
+
+      const sharp = require('sharp');
+      if (!isPng && !isJpeg && !isWebp) {
+        throw new BadRequestException(
+          'File ảnh chữ ký không hợp lệ. Hỗ trợ PNG/JPG/WEBP.',
+        );
+      }
+
+      if (isJpeg || isWebp) {
+        try {
+          normalizedSigBytes = await sharp(sigImageBytes).png().toBuffer();
+        } catch {
+          throw new BadRequestException(
+            'Không thể chuyển đổi ảnh chữ ký sang PNG.',
+          );
+        }
+      }
+
+      // Tách nền theo ngưỡng động dựa trên độ sáng viền ảnh,
+      // giúp ảnh upload mới (nền hơi xám do nén) vẫn bị xoá nền tốt.
+      const { data, info } = await sharp(normalizedSigBytes)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({
+          resolveWithObject: true,
+        });
+
+      const lum = (r: number, g: number, b: number) =>
+        0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const w = info.width;
+      const h = info.height;
+      const step = Math.max(2, Math.floor(Math.min(w, h) / 80));
+      const lums: number[] = [];
+
+      const pushSample = (x: number, y: number) => {
+        const i = (y * w + x) * 4;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const a = data[i + 3];
+        if (a < 20) return;
+        const L = lum(r, g, b);
+        if (L > 180) lums.push(L);
+      };
+
+      for (let x = 0; x < w; x += step) {
+        pushSample(x, 0);
+        pushSample(x, h - 1);
+      }
+      for (let y = 0; y < h; y += step) {
+        pushSample(0, y);
+        pushSample(w - 1, y);
+      }
+
+      lums.sort((a, b) => a - b);
+      const bgLum = lums.length ? lums[Math.floor(lums.length * 0.5)] : 245;
+      const hard = Math.max(0, bgLum - 5);
+      const soft = Math.max(0, bgLum - 25);
+
+      for (let p = 0; p < w * h; p++) {
+        const i = p * 4;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const a = data[i + 3];
+
+        if (a < 20) {
+          data[i + 3] = 0;
+          continue;
+        }
+
+        const L = lum(r, g, b);
+        if (L >= hard) {
+          data[i + 3] = 0;
+          continue;
+        }
+        if (L <= soft) {
+          data[i + 3] = a;
+          continue;
+        }
+
+        const t = (hard - L) / (hard - soft); // 0..1
+        data[i + 3] = Math.round(t * a);
+      }
+
+      normalizedSigBytes = await sharp(data, {
+        raw: { width: info.width, height: info.height, channels: 4 },
+      })
+        .png()
+        .toBuffer();
+
+      const signedDir = join(process.cwd(), 'uploads', 'signed');
+      if (!existsSync(signedDir)) {
+        mkdirSync(signedDir, { recursive: true });
+      }
+
+      const signedAttachmentOps: any[] = [];
+      for (const attachment of doc.DocAttachments) {
+        const draftsForAttachment = draftSignatures.filter(
+          (s) => s.attachmentId === attachment.id,
+        );
+        if (draftsForAttachment.length === 0) continue;
+
+        const originalPath = join(
+          process.cwd(),
+          (attachment.filePath ?? '').replace(/^\/+/, ''),
+        );
+        if (!existsSync(originalPath)) continue;
+
+        const pdfBytes = readFileSync(originalPath);
+        const pdfDoc = await PDFDocument.load(pdfBytes);
+        const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
+
+        for (const draft of draftsForAttachment) {
+          const pageIndex = (draft.page ?? 1) - 1;
+          const pages = pdfDoc.getPages();
+          if (pageIndex < 0 || pageIndex >= pages.length) continue;
+
+          const page = pages[pageIndex];
+          const media = page.getSize();
+          const clientSource = String((draft as any).clientSource ?? 'web');
+          const isInitial = draft.signatureType === 'INITIAL';
+
+          let sigWidth: number;
+          let sigHeight: number;
+          let x: number;
+          let y: number;
+
+          if (clientSource === 'mobile') {
+            // MOBILE: uses CropBox and percentage-based sizing to match react-native-pdf
+            let box = { x: 0, y: 0, width: media.width, height: media.height };
+            try {
+              const crop = (page as any).getCropBox?.();
+              if (
+                crop &&
+                typeof crop.width === 'number' &&
+                typeof crop.height === 'number' &&
+                typeof crop.x === 'number' &&
+                typeof crop.y === 'number' &&
+                crop.width > 0 &&
+                crop.height > 0
+              ) {
+                box = { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
+              }
+            } catch {}
+
+            const pageWidth = box.width;
+            const pageHeight = box.height;
+            const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+            const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
+
+            sigWidth = wPercent * pageWidth;
+            sigHeight = hPercent * pageHeight;
+            x = box.x + (draft.xPercent ?? 0) * pageWidth;
+            y = box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+          } else {
+            // WEB: restore legacy behavior (fixed size, MediaBox)
+            const pageWidth = media.width;
+            const pageHeight = media.height;
+
+            sigWidth = isInitial ? 100 : 180;
+            sigHeight = isInitial ? 48 : 72;
+
+            x = (draft.xPercent ?? 0) * pageWidth;
+            y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+          }
+
+          page.drawImage(embeddedSig, {
+            x,
+            y,
+            width: sigWidth,
+            height: sigHeight,
+          });
+        }
+
+        const stampedBytes = await pdfDoc.save();
+        const currentFileName = attachment.fileName;
+
+        let newFileName = '';
+        const signedRegex = /^(.*)_signed_(\d+)\.pdf$/i;
+        const match = currentFileName.match(signedRegex);
+
+        if (match) {
+          const baseName = match[1];
+          const currentNum = parseInt(match[2], 10);
+          const nextNum = (currentNum + 1).toString().padStart(2, '0');
+          newFileName = `${baseName}_signed_${nextNum}.pdf`;
+        } else {
+          const baseName = currentFileName.endsWith('.pdf')
+            ? currentFileName.slice(0, -4)
+            : currentFileName;
+          newFileName = `${baseName}_signed_01.pdf`;
+
+          // Save a copy of the original file with the predictable baseName so we can revert to it later
+          const docsDir = join(process.cwd(), 'uploads', 'documents');
+          if (!existsSync(docsDir)) mkdirSync(docsDir, { recursive: true });
+          const originalCopyPath = join(docsDir, `${baseName}.pdf`);
+
+          try {
+            if (!existsSync(originalCopyPath) && existsSync(originalPath)) {
+              copyFileSync(originalPath, originalCopyPath);
+            }
+          } catch (copyErr: any) {
+            // silently ignore copy error
+          }
+        }
+
+        const signedPath = join(signedDir, newFileName);
+        writeFileSync(signedPath, stampedBytes);
+
+        signedAttachmentOps.push(
+          this.prisma.docAttachment.update({
+            where: { id: attachment.id },
+            data: {
+              uploadedBy: signerId,
+              fileName: newFileName,
+              filePath: `/uploads/signed/${newFileName}`,
+              // Prisma model `fileSize` là BigInt (file_size).
+              // `stampedBytes.length` là number -> cần cast để tránh lỗi chuyển đổi kiểu.
+              fileSize: BigInt(stampedBytes.length),
+              fileHash: 'signed',
+            },
+          }),
+        );
+      }
+
+      // If this is a delegation flow, the delegator may have confirmed drafts already
+      // (e.g. đã xác nhận tọa độ cho file 1) but didn't finalize.
+      // When delegate finalizes, stamp those delegator-confirmed drafts too, so files
+      // are fully signed and show up in history, then advance workflow.
+      let delegatorIdToFinalize: number | null = null;
+      if (
+        isDelegatedToUser &&
+        activeSignatureApproval?.delegatedFromApprovalId
+      ) {
+        const delegatorApprovalId =
+          activeSignatureApproval.delegatedFromApprovalId;
+        const delegatorApproval = await this.prisma.docApproval.findUnique({
+          where: { id: delegatorApprovalId },
+          select: { approverId: true },
+        });
+        delegatorIdToFinalize = delegatorApproval?.approverId ?? null;
+
+        if (delegatorIdToFinalize) {
+          const delegatorDraftSignatures: any[] =
+            await this.prisma.docSignature.findMany({
+              where: {
+                documentId,
+                signerId: delegatorIdToFinalize,
+                isDraft: true,
+                isConfirmed: true,
+                attachmentId: { not: null },
+              },
+            });
+
+          if (delegatorDraftSignatures.length) {
+            const delegatorSignedAttachmentOps =
+              await this.stampDraftSignaturesToPdf(
+                doc,
+                delegatorIdToFinalize,
+                delegatorDraftSignatures,
+              );
+            signedAttachmentOps.push(...delegatorSignedAttachmentOps);
+          }
+        }
+      }
+
+      const steps = doc.Workflow?.WorkflowSteps ?? [];
+      const currentSignStep = steps.find(
+        (s) => s.stepOrder === doc.currentStep,
+      );
+
+      const signedActions = ['sign', 'approve', 'review'];
+      if (
+        !currentSignStep ||
+        !signedActions.includes(currentSignStep.actionType)
+      ) {
+        throw new BadRequestException(
+          'Bước hiện tại không hỗ trợ chốt kết quả qua module ký số',
+        );
+      }
+
+      const nextStep = steps.find(
+        (s) => s.stepOrder > currentSignStep.stepOrder,
+      );
+
+      const isCompleted = !nextStep;
+      const nextStatus = nextStep
+        ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+        : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
+      const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
+
+      // New behavior: delegated signing should advance workflow directly
+      // (no delegator confirmation step).
+      const canAdvanceWorkflow = true;
+
+      const txOps: any[] = [
+        ...signedAttachmentOps,
+        this.prisma.docSignature.updateMany({
+          where: { documentId, signerId, isDraft: true },
+          data: {
+            isDraft: false,
+            signTime: new Date(),
+            signatureHash: 'finalized',
+          },
+        }),
+      ];
+
+      if (delegatorIdToFinalize) {
+        txOps.push(
+          this.prisma.docSignature.updateMany({
+            where: {
+              documentId,
+              signerId: delegatorIdToFinalize,
+              isDraft: true,
+              isConfirmed: true,
+            },
+            data: {
+              isDraft: false,
+              signTime: new Date(),
+              signatureHash: 'finalized',
+            },
+          }),
+        );
+      }
+
+      if (canAdvanceWorkflow) {
+        txOps.push(
+          this.prisma.document.update({
+            where: { id: documentId },
+            data: {
+              status: nextStatus,
+              currentStep: nextStepOrder,
+              ...(isCompleted ? { completedAt: new Date() } : {}),
+            },
+          }),
+        );
+      }
+
+      if (nextStep && canAdvanceWorkflow) {
+        await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+      }
+
+      if (currentSignStep) {
+        txOps.push(
+          this.prisma.docApproval.updateMany({
+            where: {
+              documentId,
+              stepId: currentSignStep.id,
+              approverId: signerId,
+              status: 'processing',
+            },
+            data: {
+              status: 'done',
+              action:
+                currentSignStep.actionType === 'sign' ? 'signed' : 'approved',
+              actedAt: new Date(),
+            },
+          }),
+        );
+      }
+
+      // Note: delegate_confirm is intentionally NOT created anymore.
+      // Delegated signer advances the workflow directly.
+
+      txOps.push(
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId,
+            userId: signerId,
+            action: 'sign',
+            description: isDelegatedToUser
+              ? isCompleted
+                ? `Ký hộ văn bản thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
+                : `Ký hộ văn bản thành công (${totalPdfCount} file PDF), chuyển sang bước "${nextStep?.stepName}"`
+              : canAdvanceWorkflow
+                ? isCompleted
+                  ? `Ký số văn bản thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
+                  : `Ký số văn bản thành công (${totalPdfCount} file PDF), chuyển sang bước "${nextStep?.stepName}"`
+                : `Ký hộ thành công (${totalPdfCount} file PDF).`,
+            newData: {
+              signatures: draftSignatures.map((s) => ({
+                id: s.id,
+                attachmentId: s.attachmentId,
+                page: s.page,
+                xPercent: s.xPercent,
+                yPercent: s.yPercent,
+                signatureType: s.signatureType,
+                signTime: new Date(),
+              })),
+              delegatorSignatures: delegatorIdToFinalize
+                ? (
+                    await this.prisma.docSignature.findMany({
+                      where: {
+                        documentId,
+                        signerId: delegatorIdToFinalize,
+                        isConfirmed: true,
+                      },
+                    })
+                  ).map((s) => ({
+                    id: s.id,
+                    attachmentId: s.attachmentId,
+                    page: s.page,
+                    xPercent: s.xPercent,
+                    yPercent: s.yPercent,
+                    signatureType: s.signatureType,
+                    signTime: s.signTime,
+                  }))
+                : undefined,
+            } as any,
+          },
+        }),
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: doc.createdBy,
+            title: isDelegatedToUser
+              ? `Văn bản đã được ký hộ: ${doc.documentNumber}`
+              : `Văn bản đã được ký số: ${doc.documentNumber}`,
+            message: isDelegatedToUser
+              ? `Văn bản "${doc.title}" đã được ký hộ thành công (${totalPdfCount} file). Chuyển sang bước tiếp theo.`
+              : `Văn bản "${doc.title}" đã được ký số thành công (${totalPdfCount} file).`,
+            type: 'signature',
+            referenceType: 'document',
+            referenceId: documentId,
+          },
+        }),
+      );
+
+      if (canAdvanceWorkflow && isCompleted) {
+        txOps.push(
+          this.prisma.notification.create({
+            data: {
+              branchId: doc.branchId,
+              userId: doc.createdBy,
+              title: 'Văn bản đã hoàn tất quá trình ký/phê duyệt',
+              message: `Văn bản "${doc.title}" đã hoàn tất tất cả các bước.`,
+              type: 'success',
+              referenceType: 'document',
+              referenceId: documentId,
+            },
+          }),
+        );
+      }
+
+      await this.prisma.$transaction(txOps);
+
+      if (canAdvanceWorkflow && isCompleted && currentSignStep) {
+        void this.workflowStepMail.sendForWorkflowStep({
+          documentId,
+          documentNumber: doc.documentNumber,
+          title: doc.title,
+          branchId: doc.branchId,
+          stepConditions: currentSignStep.conditions,
+          subject: `Văn bản đã hoàn tất bước ký: ${doc.documentNumber}`,
+          template: 'default',
+        });
+      }
+
+      void this.systemLog
+        .createLog({
+          userId: signerId,
+          branchId,
+          action: 'DOC_SIGN_FINALIZE',
+          module: 'signatures',
+          description: `Chốt ký số văn bản #${documentId} (${totalPdfCount} file)`,
+          severity: 'info',
+          requestMethod: 'POST',
+          requestUrl: `/api/v1/signatures/${documentId}/finalize`,
+          ipAddress,
+        })
+        .catch(() => undefined);
+
+      return isDelegatedToUser
+        ? { message: `Ký hộ thành công ${totalPdfCount} file PDF` }
+        : { message: `Ký số thành công ${totalPdfCount} file PDF` };
+    } catch (err) {
+      await this.prisma.docApproval.update({
+        where: { id: activeSignatureApproval.id },
+        data: { status: 'waiting' },
+      });
+      throw err;
+    }
+  }
+}

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Xét duyệt văn thư - HDSD E-Office Bateco</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../step-media.js" defer></script>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <h1>Xét duyệt văn thư</h1>
+      <p>Hướng dẫn theo từng chức năng</p>
+    </div>
+    <nav>
+      <ul>
+        <li><a href="#tong-quan">1. Tổng quan</a></li>
+        <li><a href="#dieu-kien">2. Điều kiện trước khi thao tác</a></li>
+        <li><a href="#cac-buoc">3. Các bước thực hiện</a></li>
+        <li><a href="#ket-qua">4. Kết quả mong đợi</a></li>
+        <li><a href="#luu-y">5. Lưu ý quan trọng</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="hero" style="margin-bottom: 14px;">
+      <h2>Xét duyệt văn thư</h2>
+      <p>Mục đích: Thực hiện chức năng xét duyệt (đồng ý hoặc từ chối) đúng quy trình và đúng phạm vi quyền.</p>
+      <a class="btn" href="../index.html">Quay lại danh mục HDSD</a>
+      <a class="btn" href="../../huong-dan-su-dung.html#huong-dan-click">Quay lại HDSD tổng</a>
+    </section>
+
+    <section id="tong-quan" class="card">
+      <h3>Thông tin tổng quan</h3>
+      <div class="meta">
+        <div class="meta-item"><strong>Mức độ:</strong> Bắt buộc</div>
+        <div class="meta-item"><strong>Màn hình:</strong> Danh sách chờ xét duyệt</div>
+      </div>
+    </section>
+
+    <section id="dieu-kien" class="card">
+      <h3>Điều kiện trước khi thao tác</h3>
+      <ul>
+        <li>Văn bản đã được trình ký và đến đúng hàng chờ xét duyệt của Văn thư.</li>
+        <li>Người dùng có quyền xét duyệt.</li>
+      </ul>
+    </section>
+
+    <section id="cac-buoc" class="card">
+      <h3>Các bước thực hiện</h3>
+      <ol>
+        <li>Mở danh sách chờ xét duyệt.</li>
+        <li>Chọn văn bản cần xét duyệt.</li>
+        <li>Kiểm tra nội dung, chữ ký, file đính kèm và các thông tin liên quan.</li>
+        <li>Chọn <b>Đồng ý xét duyệt</b> hoặc <b>Từ chối xét duyệt</b>:
+          <ul>
+            <li>Nếu đồng ý: xác nhận hợp lệ, văn bản chuyển sang bước tiếp theo.</li>
+            <li>Nếu từ chối: nhập lý do, văn bản trả lại cho người soạn thảo để bổ sung/chỉnh sửa.</li>
+          </ul>
+        </li>
+      </ol>
+    </section>
+
+    <section id="ket-qua" class="card">
+      <h3>Kết quả mong đợi</h3>
+      <ul>
+        <li>Văn bản hợp lệ sẽ chuyển sang bước ký duyệt/ký số của lãnh đạo.</li>
+        <li>Văn bản bị từ chối sẽ quay về cho người tạo để chỉnh sửa.</li>
+      </ul>
+      <p><strong>Sau khi thao tác:</strong> Hệ thống sẽ tự động quay lại màn hình dashboard hoặc danh sách chờ xét duyệt để tiếp tục xử lý các văn bản khác.</p>
+    </section>
+
+    <section id="luu-y" class="card">
+      <h3>Lưu ý quan trọng</h3>
+      <ul>
+        <li>Kiểm tra kỹ nội dung, chữ ký, file đính kèm trước khi đồng ý hoặc từ chối.</li>
+        <li>Lý do từ chối nên cụ thể để người tạo sửa đúng ngay lần sau.</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    const links = Array.from(document.querySelectorAll('aside nav a'));
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+
+    function activateCurrent() {
+      let current = sections[0]?.id || '';
+      sections.forEach((sec) => {
+        if (window.scrollY >= sec.offsetTop - 130) {
+          current = sec.id;
+        }
+      });
+      links.forEach((link) => {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+      });
+    }
+
+    window.addEventListener('scroll', activateCurrent);
+    activateCurrent();
+  </script>
+</body>
+</html>

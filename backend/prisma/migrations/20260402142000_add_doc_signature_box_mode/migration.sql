@@ -1,0 +1,2 @@
+-- Empty migration to satisfy Prisma check because the folder was already recorded in some environments
+-- but the logic now uses client_source instead of box_mode column.

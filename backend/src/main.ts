@@ -1,0 +1,64 @@
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { join } from 'path';
+import { AppModule } from './app.module';
+import { HttpExceptionFilter } from './core/filters/http-exception.filter';
+import { TransformInterceptor } from './core/interceptors/transform.interceptor';
+import { BranchContextInterceptor } from './core/interceptors/branch-context.interceptor';
+
+// Fix BigInt serialization
+(BigInt.prototype as any).toJSON = function () {
+  return Number(this);
+};
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Serve uploaded files statically
+  app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
+
+  // Global prefix
+  app.setGlobalPrefix('api/v1');
+
+  // CORS
+  app.enableCors();
+
+  // Global exception filter — uniform error response
+  app.useGlobalFilters(new HttpExceptionFilter());
+
+  // Global interceptors (order matters: BranchContext wraps outer, Transform wraps inner)
+  app.useGlobalInterceptors(
+    new BranchContextInterceptor(),
+    new TransformInterceptor(),
+  );
+
+  // Global ValidationPipe
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    }),
+  );
+
+  // Swagger
+  const config = new DocumentBuilder()
+    .setTitle('E-Office Bateco API')
+    .setDescription('Hệ thống Quản lý và Ký số Văn bản Doanh nghiệp')
+    .setVersion('1.0')
+    .addBearerAuth(
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      'access-token',
+    )
+    .build();
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup('api-docs', app, document);
+
+  const port = process.env.PORT ?? 4000;
+  await app.listen(port);
+  console.log(`🚀 Server running at http://localhost:${port}/api/v1`);
+  console.log(`📖 Swagger Docs: http://localhost:${port}/api-docs`);
+}
+bootstrap();

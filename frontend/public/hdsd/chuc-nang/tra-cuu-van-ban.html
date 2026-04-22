@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tra cứu văn bản - HDSD E-Office Bateco</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../step-media.js" defer></script>
+  <style>
+    .role-logic { display: flex; flex-direction: column; gap: 50px; margin: 40px 0; }
+    .role-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 20px; padding: 40px; display: flex; flex-direction: column; gap: 30px; }
+    .role-visual { width: 100%; }
+    .role-content { width: 100%; }
+    .role-card h4 { color: #1e40af; margin-top: 0; font-size: 1.6em; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 20px; }
+    .scope-tag { display: inline-block; background: #dbeafe; color: #1e40af; padding: 8px 20px; border-radius: 20px; font-size: 1.1em; font-weight: 700; margin-bottom: 20px; }
+    .step-img { width: 100%; border-radius: 12px; border: 1px solid #cbd5e0; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1); }
+    .note { margin-top: 15px; font-style: italic; color: #64748b; }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <h1>Tra cứu văn bản</h1>
+      <p>Phân quyền & Hiệu quả</p>
+    </div>
+    <nav>
+      <ul>
+        <li><a href="#tong-quan">1. Tổng quan & Phạm vi</a></li>
+        <li><a href="#cac-buoc">2. Các bước thực hiện</a></li>
+        <li><a href="#phan-quyen">3. Phân quyền theo vai trò</a></li>
+        <li><a href="#luu-y">4. Lưu ý quan trọng</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="hero">
+      <h2>Tra cứu văn bản thông minh</h2>
+      <p>Mục đích: Giúp người dùng nhanh chóng tìm kiếm, truy xuất dữ liệu văn bản trong phạm vi quyền hạn được giao.</p>
+      <a class="btn" href="../index.html">Quay lại danh mục</a>
+    </section>
+
+    <section id="tong-quan" class="card">
+      <h3>1. Tổng quan & Phạm vi dữ liệu</h3>
+      <p>Chức năng "Tra cứu văn bản" cho phép bạn tìm kiếm lại tất cả các văn bản đã từng xử lý hoặc được phân phối tới bộ phận của bạn. Phạm vi dữ liệu hiển thị sẽ phụ thuộc hoàn toàn vào <strong>Vai trò (Role)</strong> của bạn trong hệ thống.</p>
+      <div class="meta">
+        <div class="meta-item"><strong>Vai trò:</strong> Nhân viên, TP, TK, PTGD, TGD</div>
+        <div class="meta-item"><strong>Màn hình:</strong> Tra cứu văn bản</div>
+      </div>
+    </section>
+
+    <section id="cac-buoc" class="card">
+      <h3>2. Các bước thực hiện</h3>
+      
+      <div class="step">
+        <h4>Bước 1: Truy cập menu Tra cứu văn bản</h4>
+        <p>Từ thanh menu bên trái, chọn mục <strong>"Tra cứu văn bản"</strong> bên dưới mục Văn bản của tôi.</p>
+        <img src="../../media/tracuu/anh1.png" alt="Truy cập menu" class="step-img">
+      </div>
+
+      <div class="step">
+        <h4>Bước 2: Thiết lập bộ lọc</h4>
+        <p>Bạn có thể tìm kiếm theo nhiều tiêu chí kết hợp để có kết quả chính xác nhất:</p>
+        <ul>
+          <li><strong>Từ khóa:</strong> Nhập Số hiệu văn bản hoặc Tiêu đề.</li>
+          <li><strong>Loại văn bản:</strong> Lọc theo Công văn, Tờ trình, Quyết định...</li>
+          <li><strong>Trạng thái:</strong> Tìm văn bản Đang xử lý, Đã ban hành hoặc Bị từ chối.</li>
+          <li><strong>Thời gian:</strong> Chọn khoảng ngày tạo văn bản.</li>
+        </ul>
+        <img src="../../media/tracuu/anh2.png" alt="Bộ lọc tra cứu" class="step-img">
+      </div>
+    </section>
+
+    <section id="phan-quyen" class="card">
+      <h3>3. Phân quyền dữ liệu theo vai trò</h3>
+      <p>Hệ thống tự động phân tách phạm vi dữ liệu để đảm bảo tính bảo mật và đúng thẩm quyền:</p>
+
+      <div class="role-logic">
+        <!-- CARD 1: NHÂN VIÊN -->
+        <div class="role-card">
+          <div class="role-header">
+            <span class="scope-tag">Cá nhân</span>
+            <h4>Vai trò: Nhân viên</h4>
+          </div>
+          <div class="role-visual">
+            <img src="../../media/tracuu/rolenv.png" alt="Giao diện nhân viên" class="step-img">
+          </div>
+          <div class="role-content">
+            <p><strong>Phạm vi:</strong> Chỉ thấy văn bản do mình tạo ra, được mời tham gia xử lý hoặc được nhận từ đơn vị khác.</p>
+            <p class="note">Giao diện đơn giản, không có bộ lọc Phòng ban mở rộng.</p>
+          </div>
+        </div>
+
+        <!-- CARD 2: QUẢN LÝ & LÃNH ĐẠO -->
+        <div class="role-card">
+          <div class="role-header">
+            <span class="scope-tag">Đơn vị & Toàn công ty</span>
+            <h4>Vai trò: TP, TK, PTGD & TGD</h4>
+          </div>
+          <div class="role-visual">
+            <img src="../../media/tracuu/rolelanhdao.png" alt="Giao diện quản lý" class="step-img">
+          </div>
+          <div class="role-content">
+            <p>Màn hình tra cứu mở rộng với khả năng lọc theo từng đơn vị. Dữ liệu được phân cấp như sau:</p>
+            <ul>
+              <li><strong>Trưởng phòng (TP):</strong> Thấy văn bản của toàn bộ phòng mình quản lý.</li>
+              <li><strong>Trưởng khối (TK):</strong> Thấy văn bản của tất cả các phòng thuộc Khối mình phụ trách.</li>
+              <li><strong>Phó TGĐ (PTGD):</strong> Thấy toàn bộ văn bản của các Khối/Phòng ban nằm trong <strong>phạm vi phân công quản lý</strong>.</li>
+              <li><strong>Tổng Giám Đốc (TGD):</strong> Quyền hạn cao nhất, tra cứu được <strong>toàn bộ văn bản</strong> của toàn công ty/chi nhánh.</li>
+            </ul>
+            <p class="note">Hỗ trợ bộ lọc "Phòng ban" để truy xuất nhanh dữ liệu của cấp dưới.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="luu-y" class="card">
+      <h3>4. Lưu ý quan trọng</h3>
+      <blockquote>
+        <p><strong>Bảo mật dữ liệu:</strong> Người dùng cấp dưới tuyệt đối không tìm thấy văn bản của cấp trên hoặc phòng ban khác nếu không được phân phối (Distribution List).</p>
+      </blockquote>
+      <ul>
+        <li>Kết quả tìm kiếm hiển thị mặc định theo thứ tự <strong>mới nhất</strong> ở trên đầu.</li>
+        <li>Bạn có thể xuất kết quả tra cứu ra file Excel (nếu được cấp quyền).</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    const links = Array.from(document.querySelectorAll('aside nav a'));
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+    function activateCurrent() {
+      let current = sections[0]?.id || '';
+      sections.forEach((sec) => {
+        if (window.scrollY >= sec.offsetTop - 130) { current = sec.id; }
+      });
+      links.forEach((link) => {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+      });
+    }
+    window.addEventListener('scroll', activateCurrent);
+    activateCurrent();
+  </script>
+</body>
+</html>

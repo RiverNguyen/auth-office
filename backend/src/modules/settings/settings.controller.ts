@@ -1,0 +1,64 @@
+import {
+  Controller,
+  Get,
+  Put,
+  Body,
+  Param,
+  UseGuards,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { SettingsService } from './settings.service';
+import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import { Roles } from '../../core/decorators/roles.decorator';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import type { JwtUser } from '../../core/decorators/current-user.decorator';
+
+@ApiTags('Settings')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('settings')
+export class SettingsController {
+  constructor(private settingsService: SettingsService) {}
+
+  @Get('branches')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Danh sách chi nhánh (cho màn Cài đặt)' })
+  getBranches(@CurrentUser() user: JwtUser) {
+    return this.settingsService.getBranches(user);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Lấy toàn bộ cài đặt hệ thống' })
+  getAll(
+    @CurrentUser() user: JwtUser,
+    @Query('branchId') branchId?: number | string,
+  ) {
+    return this.settingsService.getAll(user, branchId);
+  }
+
+  @Get(':group')
+  @ApiOperation({
+    summary: 'Lấy cài đặt theo nhóm (company, smtp, sms, ca, general)',
+  })
+  getByGroup(
+    @Param('group') group: string,
+    @CurrentUser() user: JwtUser,
+    @Query('branchId') branchId?: number | string,
+  ) {
+    return this.settingsService.getByGroup(group, user, branchId);
+  }
+
+  @Put(':group')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Cập nhật cài đặt theo nhóm' })
+  updateGroup(
+    @Param('group') group: string,
+    @Body() body: Record<string, string>,
+    @CurrentUser() user: JwtUser,
+    @Query('branchId') branchId?: number | string,
+  ) {
+    return this.settingsService.upsertGroup(group, body, user, branchId);
+  }
+}

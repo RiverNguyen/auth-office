@@ -1,0 +1,88 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Testing
+coverage/
+
+# Production
+build/
+dist/
+
+# Misc
+.DS_Store
+*.pem
+
+# Debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Custom: Exclude large files and uploads
+backend/uploads/
+documents/
+*.pdf
+*.PDF
+*.png
+*.PNG
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+*.gif
+*.bmp
+*.svg
+*.webp
+
+# Expo / EAS (mobile): cần giữ icon + splash + adaptive icon
+!mobile/assets/*.png
+!mobile/assets/*.PNG
+!mobile/assets/*.jpg
+!mobile/assets/*.JPG
+
+# Large/binary build artifacts
+*.tar
+*.apk
+*.zip
+*.exe
+*.bin
+*.dll
+*.so
+*.dmg
+*.pkg
+*.img
+*.iso
+*.7z
+*.rar
+*.mp4
+*.mov
+*.avi
+*.mkv
+
+# Local env files
+.env
+.env.local
+.env.*.local
+.env.development
+.env.test
+.env.production
+.env.staging
+
+# OS/Debug
+vite.config.ts.timestamp-*
+
+# OS/Debug
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Project specific
+tmp/
+.gemini/

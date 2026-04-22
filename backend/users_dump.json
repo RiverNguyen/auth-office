@@ -1,0 +1,286 @@
+[
+  {
+    "username": "tn_muahang_01",
+    "fullName": "Trưởng nhóm Mua hàng 01",
+    "position": "Trưởng nhóm",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Mua hàng"
+  },
+  {
+    "username": "nhanvien",
+    "fullName": "Lê Thị Nhân Viên",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Hành chính - Văn phòng"
+  },
+  {
+    "username": "cv_dauthau_01",
+    "fullName": "CV Đấu thầu 01",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Đấu thầu"
+  },
+  {
+    "username": "cv_ketoan_02",
+    "fullName": "CV Kế toán 02",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Kế toán"
+  },
+  {
+    "username": "thuyht",
+    "fullName": "Hoàng Thị Thủy",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "Quản trị Nguồn nhân lực"
+  },
+  {
+    "username": "laixe_dau",
+    "fullName": "Nguyễn Đình Dậu",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Quản trị Nguồn nhân lực"
+  },
+  {
+    "username": "admin",
+    "fullName": "Nguyễn Văn Admin",
+    "position": "Quản trị viên hệ thống",
+    "role": "ROLE_ADMIN",
+    "dept": "Công nghệ TT"
+  },
+  {
+    "username": "cv_dauthau_02",
+    "fullName": "CV Đấu thầu 02",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Đấu thầu"
+  },
+  {
+    "username": "thuht",
+    "fullName": "Hoàng Thị Thu",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "QL Nghiệp vụ Tài chính"
+  },
+  {
+    "username": "laixe_the",
+    "fullName": "Lưu Hữu Thế",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Quản trị Nguồn nhân lực"
+  },
+  {
+    "username": "tn_muahang_02",
+    "fullName": "Trưởng nhóm Mua hàng 02",
+    "position": "Trưởng nhóm",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Mua hàng"
+  },
+  {
+    "username": "cv_muahang_01",
+    "fullName": "CV Mua hàng 01",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Mua hàng"
+  },
+  {
+    "username": "cv_muahang_02",
+    "fullName": "CV Mua hàng 02",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Mua hàng"
+  },
+  {
+    "username": "nv_logistics",
+    "fullName": "Nhân viên Logistics",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Mua hàng"
+  },
+  {
+    "username": "tn_ketoan",
+    "fullName": "Trưởng nhóm Kế toán",
+    "position": "Trưởng nhóm",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Kế toán"
+  },
+  {
+    "username": "cv_ketoan_01",
+    "fullName": "CV Kế toán 01",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Kế toán"
+  },
+  {
+    "username": "cv_taichinh",
+    "fullName": "CV Tài chính",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "QL Nghiệp vụ Tài chính"
+  },
+  {
+    "username": "tn_dieuphoi",
+    "fullName": "Trưởng nhóm Điều phối",
+    "position": "Trưởng nhóm",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Quản trị Nguồn nhân lực"
+  },
+  {
+    "username": "cv_nhansu",
+    "fullName": "CV Nhân sự",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Quản trị Nguồn nhân lực"
+  },
+  {
+    "username": "laixe_hung",
+    "fullName": "Nguyễn Đình Hưng",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Quản trị Nguồn nhân lực"
+  },
+  {
+    "username": "cv_hanhchinh",
+    "fullName": "CV Hành chính",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Hành chính - Văn phòng"
+  },
+  {
+    "username": "nv_hanhchinh",
+    "fullName": "Nhân viên Hành chính",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Hành chính - Văn phòng"
+  },
+  {
+    "username": "ks_cntt",
+    "fullName": "Kỹ sư CNTT",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Công nghệ TT"
+  },
+  {
+    "username": "cv_kythuat_01",
+    "fullName": "CV Kỹ thuật 01",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Công nghệ TT"
+  },
+  {
+    "username": "cv_kythuat_02",
+    "fullName": "CV Kỹ thuật 02",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Công nghệ TT"
+  },
+  {
+    "username": "it_helpdesk",
+    "fullName": "IT Helpdesk",
+    "position": "Nhân viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Công nghệ TT"
+  },
+  {
+    "username": "cv_phapche_02",
+    "fullName": "CV Pháp chế 02",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Pháp chế"
+  },
+  {
+    "username": "toanvm",
+    "fullName": "Vũ Minh Toàn",
+    "position": "Phó Tổng Giám đốc",
+    "role": "ROLE_DIRECTOR",
+    "dept": "Phó Tổng Giám đốc (Nhân sự)"
+  },
+  {
+    "username": "nhatnv",
+    "fullName": "Nguyễn Văn Nhật",
+    "position": "Trưởng khối",
+    "role": "ROLE_MANAGER",
+    "dept": "Khối Nhân sự & Dịch vụ TH"
+  },
+  {
+    "username": "huynq",
+    "fullName": "Nguyễn Quang Huy",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "QL Nghiệp vụ Đấu thầu"
+  },
+  {
+    "username": "namnt",
+    "fullName": "Nguyễn Thành Nam",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "QL Nghiệp vụ Kế toán"
+  },
+  {
+    "username": "trangnth",
+    "fullName": "Nguyễn T. Huyền Trang",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "QL Nghiệp vụ Mua hàng"
+  },
+  {
+    "username": "external",
+    "fullName": "Người dùng ngoài",
+    "role": "ROLE_CUSTOMER"
+  },
+  {
+    "username": "vanthu",
+    "fullName": "Bùi Văn Văn Thư",
+    "position": "Văn thư",
+    "role": "ROLE_SECRETARY",
+    "dept": "Hành chính - Văn phòng"
+  },
+  {
+    "username": "tuandh",
+    "fullName": "Đinh Huy Tuân",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "Công nghệ TT"
+  },
+  {
+    "username": "lannt",
+    "fullName": "Nguyễn Thị Lan",
+    "position": "Trưởng phòng",
+    "role": "ROLE_MANAGER",
+    "dept": "Phòng Marketing"
+  },
+  {
+    "username": "nghiagt",
+    "fullName": "Giang Văn Nghĩa",
+    "position": "Phó Tổng Giám đốc",
+    "role": "ROLE_DIRECTOR",
+    "dept": "Khối Cung ứng - Đấu thầu"
+  },
+  {
+    "username": "thanlv",
+    "fullName": "Lưu Văn Thân",
+    "position": "Quản lý nghiệp vụ",
+    "role": "ROLE_MANAGER",
+    "dept": "Hành chính - Văn phòng"
+  },
+  {
+    "username": "giangnh",
+    "fullName": "Giang Nguyen",
+    "position": "Trưởng khối",
+    "role": "Role_TK"
+  },
+  {
+    "username": "cv_phapche_01",
+    "fullName": "CV Pháp chế 01",
+    "position": "Chuyên viên",
+    "role": "ROLE_EMPLOYEE",
+    "dept": "Pháp chế"
+  },
+  {
+    "username": "tuanpa",
+    "fullName": "Phạm Anh Tuấn",
+    "position": "Tổng Giám đốc",
+    "role": "ROLE_DIRECTOR",
+    "dept": "Tổng Giám đốc"
+  }
+]

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Xem lịch sử xử lý - HDSD E-Office Bateco</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../step-media.js" defer></script>
+  <style>
+    .step-img { width: 100%; border-radius: 12px; border: 1px solid #cbd5e0; margin: 20px 0; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <h1>Lịch sử xử lý</h1>
+      <p>Tra vết & Minh bạch</p>
+    </div>
+    <nav>
+      <ul>
+        <li><a href="#tong-quan">1. Tổng quan</a></li>
+        <li><a href="#dieu-kien">2. Điều kiện</a></li>
+        <li><a href="#cac-buoc">3. Các bước thực hiện</a></li>
+        <li><a href="#ket-qua">4. Kết quả</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <section class="hero">
+      <h2>Xem lịch sử & Luồng xử lý</h2>
+      <p>Mục đích: Giúp người dùng nắm bắt được toàn bộ vòng đời của văn bản và tiến độ xử lý tại từng bước của quy trình.</p>
+      <a class="btn" href="../index.html">Quay lại danh mục</a>
+    </section>
+
+    <section id="tong-quan" class="card">
+      <h3>1. Thông tin tổng quan</h3>
+      <div class="meta">
+        <div class="meta-item"><strong>Vai trò:</strong> Mọi người dùng có quyền xem văn bản</div>
+        <div class="meta-item"><strong>Mức độ:</strong> Quan trọng</div>
+        <div class="meta-item"><strong>Màn hình:</strong> Chi tiết văn bản</div>
+      </div>
+    </section>
+
+    <section id="dieu-kien" class="card">
+      <h3>2. Điều kiện thực hiện</h3>
+      <p>Bạn cần truy cập vào màn hình chi tiết của một văn bản cụ thể để xem thông tin này.</p>
+    </section>
+
+    <section id="cac-buoc" class="card">
+      <h3>3. Các bước thực hiện</h3>
+      
+      <div class="step">
+        <h4>Bước 1: Mở chi tiết văn bản</h4>
+        <p>Tại danh sách văn bản, bấm vào <strong>Tiêu đề</strong> hoặc biểu tượng <strong>Xem</strong> để mở nội dung chi tiết. Tại đây, bạn sẽ thấy ngay sơ đồ luồng xử lý tổng quát.</p>
+        <img src="../../media/roadmap/anh1.png" alt="Chi tiết văn bản" class="step-img">
+      </div>
+
+      <div class="step">
+        <h4>Bước 2: Xem chi tiết Roadmap & Nhật ký</h4>
+        <p>Chuyển sang tab <strong>"Lịch sử xử lý"</strong> để xem bảng chi tiết từng bước, bao gồm: người xử lý, hành động (Ký duyệt, Từ chối, Tham ý kiến) và thời gian thực hiện cụ thể.</p>
+        <img src="../../media/roadmap/anh2.png" alt="Roadmap chi tiết" class="step-img">
+      </div>
+    </section>
+
+    <section id="ket-qua" class="card">
+      <h3>4. Kết quả đạt được</h3>
+      <ul>
+        <li>Biết chính xác văn bản đang ở bước nào trong quy trình.</li>
+        <li>Xác định được ai là người đang giữ văn bản và thời gian xử lý của từng cá nhân.</li>
+        <li>Tra vết được các ý kiến phản hồi hoặc lý do từ chối (nếu có).</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    const links = Array.from(document.querySelectorAll('aside nav a'));
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+    function activateCurrent() {
+      let current = sections[0]?.id || '';
+      sections.forEach((sec) => {
+        if (window.scrollY >= sec.offsetTop - 130) { current = sec.id; }
+      });
+      links.forEach((link) => {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + current);
+      });
+    }
+    window.addEventListener('scroll', activateCurrent);
+    activateCurrent();
+  </script>
+</body>
+</html>
