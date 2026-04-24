@@ -23,7 +23,9 @@ yarn-error.log*
 backend/uploads/
 # documents/  <-- REMOVED because it ignores src/modules/documents and pages/documents
 frontend/public/media/
-frontend/src/assets/
+frontend/src/assets/  <-- Handled by exception below
+
+# Global binary/image ignore
 *.pdf
 *.PDF
 *.png
@@ -36,6 +38,13 @@ frontend/src/assets/
 *.bmp
 *.svg
 *.webp
+
+# EXCEPTION: Allow source code assets
+!frontend/src/assets/**
+!mobile/assets/**
+!backend/src/**/*.png
+!backend/src/**/*.jpg
+!backend/src/**/*.svg
 
 # Expo / EAS (mobile): cần giữ icon + splash + adaptive icon
 !mobile/assets/*.png
