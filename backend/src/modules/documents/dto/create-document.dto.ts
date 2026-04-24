@@ -1,0 +1,73 @@
+import { Type } from 'class-transformer';
+import {
+  IsString,
+  IsInt,
+  IsOptional,
+  IsEnum,
+  IsNumber,
+  Min,
+  IsObject,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export class CreateDocumentDto {
+  @ApiProperty({
+    description: 'Tiêu đề văn bản',
+    example: 'Quyết định tăng lương Q1/2026',
+  })
+  @IsString()
+  title: string;
+
+  @ApiProperty({ description: 'ID loại văn bản' })
+  @IsInt()
+  documentTypeId: number;
+
+  @ApiProperty({ description: 'ID luồng trình ký' })
+  @IsInt()
+  workflowId: number;
+
+  @ApiPropertyOptional({ description: 'Nội dung HTML' })
+  @IsOptional()
+  @IsString()
+  content?: string;
+
+  @ApiPropertyOptional({
+    enum: ['thuong', 'khan', 'hoa_toc'],
+    default: 'thuong',
+  })
+  @IsOptional()
+  @IsEnum(['thuong', 'khan', 'hoa_toc'])
+  urgency?: string;
+
+  @ApiPropertyOptional({
+    enum: ['cong_khai', 'mat', 'toi_mat'],
+    default: 'cong_khai',
+  })
+  @IsOptional()
+  @IsEnum(['cong_khai', 'mat', 'toi_mat'])
+  confidentiality?: string;
+
+  @ApiPropertyOptional({
+    description: 'ID phòng ban / đơn vị nhận đơn (Nơi nhận)',
+  })
+  @IsOptional()
+  @IsInt()
+  receiverDepartmentId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Giá trị hợp đồng (VNĐ), dùng cho điều kiện bước luồng',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  contractValue?: number;
+
+  @ApiPropertyOptional({
+    description: 'Ghi đè người xử lý theo từng bước, dạng map stepId -> userId',
+    type: Object,
+  })
+  @IsOptional()
+  @IsObject()
+  specificAssignees?: Record<string, number>;
+}

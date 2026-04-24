@@ -21,7 +21,7 @@ yarn-error.log*
 
 # Custom: Exclude large files and uploads
 backend/uploads/
-documents/
+# documents/  <-- REMOVED because it ignores src/modules/documents and pages/documents
 frontend/public/media/
 frontend/src/assets/
 *.pdf

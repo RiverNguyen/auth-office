@@ -1,0 +1,1347 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Button, Tag, Descriptions, Timeline, Steps, Space, Modal, Input, message, Tooltip, Spin, Select, DatePicker, Drawer } from 'antd';
+import dayjs from 'dayjs';
+import {
+    ArrowLeftOutlined,
+    EditOutlined,
+    SendOutlined,
+    CloseCircleOutlined,
+    DownloadOutlined,
+    CheckCircleOutlined,
+    ClockCircleOutlined,
+    UserOutlined,
+    FileTextOutlined,
+    LockOutlined,
+    ExclamationCircleOutlined,
+    CheckOutlined,
+    StopOutlined,
+    SafetyCertificateOutlined,
+    SwapOutlined,
+    FilePdfOutlined,
+    RobotOutlined,
+} from '@ant-design/icons';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import documentService from '@/services/documentService';
+import roleService, { Role } from '@/services/roleService';
+import departmentService, { Department } from '@/services/departmentService';
+import userService, { BackendUser } from '@/services/userService';
+import { useAuthStore } from '@/store/authStore';
+import { useUIStore } from '@/store/uiStore';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import publishingService from '@/services/publishingService';
+import aiService from '@/services/aiService';
+import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
+
+type DocStatus = 'draft' | 'submitted' | 'reviewing' | 'approved' | 'initial_signing' | 'signing' | 'signed' | 'publishing' | 'published' | 'rejected' | 'cancelled' | 'withdrawn' | 'overdue';
+
+const STATUS_MAP: Record<string, { color: string; label: string }> = {
+    draft: { color: 'default', label: 'Nháp' },
+    submitted: { color: 'blue', label: 'Đã trình' },
+    reviewing: { color: 'orange', label: 'Đang duyệt' },
+    approved: { color: 'geekblue', label: 'Đã duyệt' },
+    initial_signing: { color: 'gold', label: 'Đang ký nháy' },
+    signing: { color: 'purple', label: 'Đang ký' },
+    signed: { color: 'cyan', label: 'Đã ký' },
+    publishing: { color: 'volcano', label: 'Đang ban hành' },
+    published: { color: 'green', label: 'Đã ban hành' },
+    rejected: { color: 'red', label: 'Từ chối' },
+    cancelled: { color: 'default', label: 'Đã hủy' },
+    withdrawn: { color: 'default', label: 'Đã thu hồi' },
+    overdue: { color: 'magenta', label: 'Quá hạn' },
+};
+
+const getActionLabel = (action: string, role?: string) => {
+    if (action === 'approve' && role === 'MANAGER') return 'Ký duyệt';
+    const labels: Record<string, string> = {
+        submit: 'Trình ký',
+        review: 'Xét duyệt',
+        approve: 'Phê duyệt',
+        initial_sign: 'Ký nháy',
+        sign: 'Ký số',
+        publish: 'Ban hành',
+        reject: 'Từ chối',
+        reject_review: 'Từ chối xét duyệt',
+        reject_approve: 'Từ chối phê duyệt',
+        reject_sign: 'Từ chối ký số',
+        recall: 'Thu hồi',
+        update: 'Cập nhật',
+    };
+    return labels[action] || action;
+};
+
+const URGENCY_LABEL: Record<string, { text: string; color: string }> = {
+    thuong: { text: 'Thường', color: 'default' },
+    khan: { text: 'Khẩn', color: 'orange' },
+    hoa_toc: { text: 'Hỏa tốc', color: 'red' },
+};
+
+const CONFIDENTIALITY_LABEL: Record<string, string> = {
+    cong_khai: 'Công khai', mat: 'Mật', toi_mat: 'Tối mật',
+};
+
+const formatDate = (dateStr?: string | null) => {
+    if (!dateStr) return '';
+    const d = new Date(dateStr);
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+const DocumentDetailPage: React.FC = () => {
+    const navigate = useNavigate();
+    const { id } = useParams();
+    const location = useLocation();
+    const isMobile = useMediaQuery('(max-width: 768px)');
+    const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
+    const isCompact = isMobile || isTablet;
+
+    const getBackRoute = () => {
+        const path = location.pathname;
+        if (path.startsWith('/archive/all')) return '/archive?tab=all';
+        if (path.startsWith('/archive/incoming')) return '/archive?tab=incoming';
+        if (path.startsWith('/archive/outgoing')) return '/archive?tab=outgoing';
+        if (path.startsWith('/approvals/reviewing')) return '/approvals/reviewing';
+        if (path.startsWith('/signatures/pending')) return '/signatures/pending';
+        if (path.startsWith('/publishing/pending')) return '/publishing/pending';
+        return '/documents';
+    };
+
+    const [recallModal, setRecallModal] = useState(false);
+    const [recallReason, setRecallReason] = useState('');
+    const [doc, setDoc] = useState<any>(null);
+    const [roles, setRoles] = useState<Role[]>([]);
+    const [departments, setDepartments] = useState<Department[]>([]);
+    const [users, setUsers] = useState<BackendUser[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [submitting, setSubmitting] = useState(false);
+    const [submitCompleted, setSubmitCompleted] = useState(false);
+    const [approveModal, setApproveModal] = useState(false);
+    const [rejectModal, setRejectModal] = useState(false);
+    const [approveComment, setApproveComment] = useState('');
+    const [publishNumber, setPublishNumber] = useState('');
+    const [publishDate, setPublishDate] = useState<any>(dayjs());
+    const [rejectReason, setRejectReason] = useState('');
+    const [acting, setActing] = useState(false);
+    const [actionCompleted, setActionCompleted] = useState(false);
+    const [delegateModal, setDelegateModal] = useState(false);
+    const [delegateUserId, setDelegateUserId] = useState<number | null>(null);
+    const [ensuringPublishPending, setEnsuringPublishPending] = useState(false);
+    const ensurePublishAttemptedRef = useRef<Set<string>>(new Set());
+
+    const [editPublishModal, setEditPublishModal] = useState(false);
+    const [editPubNumber, setEditPubNumber] = useState('');
+    const [editPubDate, setEditPubDate] = useState<any>(null);
+    const [updatingPublish, setUpdatingPublish] = useState(false);
+    const [summaryVisible, setSummaryVisible] = useState(false);
+    const [isSummarizing, setIsSummarizing] = useState(false);
+    const [docSummary, setDocSummary] = useState('');
+
+    const currentUser = useAuthStore(s => s.user);
+
+    useEffect(() => {
+        if (!id) return;
+        setLoading(true);
+        Promise.all([
+            documentService.getDocumentById(Number(id)),
+            roleService.getRoles().catch(() => []),
+            departmentService.getDepartments().catch(() => []),
+            userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
+        ])
+            .then(([docRes, roleRes, deptRes, userRes]: any) => {
+                const data = docRes.data ?? docRes;
+                setDoc(data);
+                setRoles(Array.isArray(roleRes) ? roleRes : []);
+                setDepartments(Array.isArray(deptRes) ? deptRes : []);
+                setUsers(userRes.data || []);
+                // Set breadcrumb label to document number
+                if (data.documentNumber && id) {
+                    useUIStore.getState().setBreadcrumbLabel(id, data.documentNumber);
+                }
+            })
+            .catch(() => message.error('Không thể tải thông tin văn bản'))
+            .finally(() => setLoading(false));
+    }, [id]);
+
+    // Nếu văn bản đang ở bước "publishing" nhưng DB thiếu docApproval waiting cho bước publish,
+    // frontend sẽ không bật nút Ban hành/Từ chối. Endpoint đảm bảo sẽ tạo lại record cần thiết.
+    useEffect(() => {
+        if (!doc || !doc.id) return;
+        if (doc.status !== 'publishing') return;
+        const uId = currentUser?.id ? Number(currentUser.id) : null;
+        if (!uId) return;
+
+        const attemptKey = `${doc.id}:${uId}:${doc.status}`;
+        if (ensurePublishAttemptedRef.current.has(attemptKey)) return;
+
+        const hasWaiting = Array.isArray(doc.DocApprovals) && doc.DocApprovals.some((a: any) => a.approverId === uId && a.status === 'waiting');
+        if (hasWaiting) return;
+        if (ensuringPublishPending) return;
+
+        // Chỉ self-heal cho người xử lý publish hiện tại (nếu có specific assignee).
+        const publishStep = (doc.Workflow?.WorkflowSteps ?? []).find((s: any) => s.actionType === 'publish');
+        const specificAssignee = publishStep ? Number((doc as any)?.specificAssignees?.[String(publishStep.id)] ?? 0) : 0;
+        if (specificAssignee && specificAssignee !== uId) return;
+
+        ensurePublishAttemptedRef.current.add(attemptKey);
+        setEnsuringPublishPending(true);
+        documentService
+            .ensurePublishPending(Number(doc.id))
+            .then(async (resp: any) => {
+                const ensured = Boolean(resp?.data?.ensured ?? resp?.ensured);
+                // Chỉ reload khi backend thực sự có thay đổi, tránh loop GET/POST vô hạn.
+                if (!ensured) return;
+                try {
+                    const res: any = await documentService.getDocumentById(Number(doc.id));
+                    setDoc(res.data ?? res);
+                } catch {
+                    // ignore; sẽ reload lại ở các thao tác tiếp theo
+                }
+            })
+            .catch(() => undefined)
+            .finally(() => {
+                setEnsuringPublishPending(false);
+            });
+    }, [doc?.id, doc?.status, currentUser?.id, ensuringPublishPending]);
+
+    const status: DocStatus = doc?.status;
+
+    const getAssigneeLabel = React.useCallback((aType: string, aId?: number, stepId?: number): string => {
+        const pickedId = stepId != null ? (doc as any)?.specificAssignees?.[String(stepId)] : null;
+        if (pickedId) {
+            const picked = users.find(u => u.id === Number(pickedId));
+            if (picked?.fullName) return picked.fullName;
+        }
+        if (aType === 'tgd') return 'Tổng Giám đốc';
+        if (aType === 'ptgd') return 'Phó Tổng Giám đốc';
+        if (aType === 'block_head') return 'Trưởng khối';
+        if (!aId) return 'Chưa chọn';
+        if (aType === 'department_head') {
+            const dept = departments.find(d => d.id === aId);
+            return dept ? `TP. ${dept.name}` : `Phòng #${aId}`;
+        }
+        if (aType === 'role') {
+            const role = roles.find(r => r.id === aId);
+            return role?.name ?? `Vai trò #${aId}`;
+        }
+        if (aType === 'user') {
+            const user = users.find(u => u.id === aId);
+            return user?.fullName ?? `Người dùng #${aId}`;
+        }
+        return `#${aId}`;
+    }, [doc, roles, departments, users]);
+
+    const reloadDoc = async () => {
+        const res: any = await documentService.getDocumentById(Number(id));
+        setDoc(res.data ?? res);
+    };
+
+    useEffect(() => {
+        if (!id) return;
+        const handler = () => {
+            void reloadDoc();
+        };
+        window.addEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
+        return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
+    }, [id]);
+
+    if (loading) {
+        return (
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 400 }}>
+                <Spin size="large" />
+            </div>
+        );
+    }
+
+    if (!doc) {
+        return (
+            <div style={{ textAlign: 'center', padding: 80 }}>
+                <ExclamationCircleOutlined style={{ fontSize: 48, color: '#ff4d4f' }} />
+                <p style={{ marginTop: 16, fontSize: 16 }}>Không tìm thấy văn bản</p>
+                <Button onClick={() => navigate(getBackRoute())}>Quay lại</Button>
+            </div>
+        );
+    }
+
+    const canRecall = ['submitted', 'reviewing'].includes(status) && doc.createdBy === currentUser?.id;
+    const workflowSteps: any[] = doc.Workflow?.WorkflowSteps ?? [];
+    const docApprovals: any[] = doc.DocApprovals ?? [];
+    const docSignatures: any[] = doc.DocSignatures ?? [];
+    const docHistories: any[] = doc.DocHistories ?? [];
+    const attachments: any[] = doc.DocAttachments ?? [];
+
+    const getApprovalsForStep = (stepId: number) =>
+        docApprovals.filter((a: any) => a.stepId === stepId);
+
+    const publishStep = workflowSteps.find((s: any) => s.actionType === 'publish');
+    const hasPublishStep = !!publishStep;
+    const publishStepApprovals = publishStep ? getApprovalsForStep(publishStep.id) : [];
+    const hasPublishCompletionRecord = publishStepApprovals.some((a: any) =>
+        a.status === 'done' && ['approved', 'published'].includes(String(a.action)),
+    );
+
+    const displayStatus: DocStatus = (() => {
+        if (status === 'approved' && hasPublishStep) {
+            return doc.DocPublish || hasPublishCompletionRecord ? 'published' : 'publishing';
+        }
+        return status;
+    })();
+
+    const statusInfo = displayStatus
+        ? (STATUS_MAP[displayStatus] ?? { color: 'default', label: displayStatus })
+        : { color: 'default', label: '' };
+
+    const COMPLETED_STATUSES: DocStatus[] = hasPublishStep
+        ? ['signed', 'published']
+        : ['approved', 'signed', 'published'];
+
+    const getStepStatus = (step: any, _idx: number): 'done' | 'current' | 'pending' | 'rejected' => {
+        if (COMPLETED_STATUSES.includes(displayStatus)) return 'done';
+
+        // Nếu văn bản bị từ chối, reset toàn bộ roadmap về trạng thái chờ (pending)
+        // để tạo cảm giác quy trình được làm mới từ đầu.
+        if (displayStatus === 'rejected') return 'pending';
+
+        const docCurrentStep = doc.currentStep ?? 1;
+        const stepApprovals = getApprovalsForStep(step.id);
+
+        // Steps beyond the current step are 'pending'
+        if (step.stepOrder > docCurrentStep) return 'pending';
+
+        // Check approval records for this step
+        if (stepApprovals.length > 0) {
+            const hasDone = stepApprovals.some((a: any) => a.status === 'done' && a.action !== 'reset');
+            if (hasDone) return 'done';
+            const hasWaiting = stepApprovals.some((a: any) => a.status === 'waiting');
+            if (hasWaiting) return 'current';
+        }
+
+        // Fallback to currentStep
+        if (step.stepOrder < docCurrentStep) return 'done';
+        if (step.stepOrder === docCurrentStep) return 'current';
+        return 'pending';
+    };
+
+    const currentStepIdx = COMPLETED_STATUSES.includes(displayStatus)
+        ? workflowSteps.length
+        : (displayStatus === 'rejected' ? 0 : workflowSteps.findIndex((s, i) => {
+            const st = getStepStatus(s, i);
+            return st === 'current' || st === 'rejected';
+        }));
+
+
+
+
+    const getSignatureForStep = (_stepId: number) =>
+        docSignatures.length > 0 ? docSignatures[0] : null;
+
+    const handleSubmit = async () => {
+        setSubmitting(true);
+        try {
+            await documentService.submitDoc(Number(id));
+            message.success('Đã trình ký văn bản');
+            setSubmitCompleted(true);
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            // Reload document
+            const res: any = await documentService.getDocumentById(Number(id));
+            setDoc(res.data ?? res);
+            window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+            window.dispatchEvent(new Event('notification-updated'));
+        } catch (err: any) {
+            message.error(err?.response?.data?.message ?? 'Trình ký thất bại');
+        } finally {
+            setSubmitting(false);
+            setSubmitCompleted(false);
+        }
+    };
+
+    const handleRecall = () => {
+        if (!recallReason.trim()) {
+            message.error('Vui lòng nhập lý do thu hồi');
+            return;
+        }
+        message.success('Thu hồi văn bản thành công');
+        setRecallModal(false);
+        navigate(getBackRoute());
+    };
+
+    // Check if current user is the pending approver (chỉ cho phép khi văn bản đang ở bước xử lý hợp lệ)
+    const userId = currentUser?.id ? Number(currentUser.id) : null;
+    const pendingApproval = userId && docApprovals.find(
+        (a: any) => a.approverId === userId && a.status === 'waiting'
+    );
+    const currentStepData = (pendingApproval && workflowSteps) ? workflowSteps.find((s: any) => s.id === pendingApproval.stepId) : null;
+    const currentActionType = currentStepData?.actionType || 'approve';
+
+    const ALLOW_ACTION_STATUSES: DocStatus[] = ['reviewing', 'initial_signing', 'signing', 'publishing'];
+    const isPendingApprover = Boolean(pendingApproval && ALLOW_ACTION_STATUSES.includes(status));
+
+    const allowDelegateAction = ['approve', 'sign', 'review', 'initial_sign'].includes(currentActionType);
+    const allowDelegateRole = currentUser?.role === 'MANAGER' || currentUser?.role === 'DIRECTOR';
+    const canDelegate = isPendingApprover && allowDelegateAction && allowDelegateRole;
+    const delegateCandidates: BackendUser[] = (users || []).filter(
+        (u: BackendUser) => u.id !== Number(currentUser?.id) && u.Role?.code === 'ROLE_' + currentUser?.role
+    );
+
+    const handleApprove = async () => {
+        if (currentActionType === 'publish' && !publishNumber.trim()) {
+            message.warning('Vui lòng nhập số ban hành');
+            return;
+        }
+        setActing(true);
+        try {
+            const res: any = await documentService.approveDoc(Number(id), approveComment || undefined);
+
+            let successMsg = '';
+            const docName = doc?.documentNumber || 'văn bản';
+
+            if (currentActionType === 'publish') {
+                successMsg = `Đã ban hành ${docName} thành công`;
+                if (res?.email?.sent && Array.isArray(res.email.recipients) && res.email.recipients.length) {
+                    successMsg += ` — Đã gửi email tới: ${res.email.recipients.join(', ')}`;
+                }
+            } else if (currentActionType === 'sign') {
+                successMsg = `Ký duyệt ${docName} thành công`;
+            } else if (currentActionType === 'review') {
+                successMsg = `Xét duyệt ${docName} thành công`;
+            } else {
+                successMsg = `Phê duyệt ${docName} thành công`;
+            }
+
+            message.success(successMsg);
+            if (currentActionType === 'publish' && res?.email?.hint) {
+                message.warning(res.email.hint);
+            }
+            setApproveModal(false);
+            setApproveComment('');
+            setActionCompleted(true);
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            await reloadDoc();
+            window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+            window.dispatchEvent(new Event('notification-updated'));
+        } catch (err: any) {
+            message.error(err?.response?.data?.message ?? 'Thao tác thất bại');
+        } finally {
+            setActing(false);
+            setActionCompleted(false);
+        }
+    };
+
+    const handleReject = async () => {
+        if (!rejectReason.trim()) {
+            message.error('Vui lòng nhập lý do từ chối');
+            return;
+        }
+        setActing(true);
+        try {
+            await documentService.rejectDoc(Number(id), rejectReason);
+            const docName = doc?.documentNumber || 'văn bản';
+            const actionText = currentActionType === 'publish' ? 'từ chối ban hành' :
+                currentActionType === 'sign' ? 'từ chối ký duyệt' :
+                    currentActionType === 'review' ? 'từ chối xét duyệt' : 'từ chối';
+
+            message.success(`Đã ${actionText} ${docName}`);
+            setRejectModal(false);
+            setRejectReason('');
+            await reloadDoc();
+            window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+            window.dispatchEvent(new Event('notification-updated'));
+        } catch (err: any) {
+            message.error(err?.response?.data?.message ?? 'Thao tác thất bại');
+        } finally {
+            setActing(false);
+        }
+    };
+
+    const handleDelegate = async () => {
+        if (!delegateUserId) {
+            message.error('Vui lòng chọn người nhận ký hộ');
+            return;
+        }
+        setActing(true);
+        try {
+            await documentService.delegateDoc(Number(id), delegateUserId);
+            message.success('Đã chuyển văn bản cho người khác ký hộ');
+            setDelegateModal(false);
+            setDelegateUserId(null);
+            await reloadDoc();
+            window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+            window.dispatchEvent(new Event('notification-updated'));
+        } catch (err: any) {
+            message.error(err?.response?.data?.message ?? 'Chuyển ký hộ thất bại');
+        } finally {
+            setActing(false);
+        }
+    };
+
+    const handleDownload = (path: string) => {
+        if (!path) return;
+        // Nếu path không bắt đầu bằng / hoặc http, thêm /
+        const url = (path.startsWith('/') || path.startsWith('http')) ? path : `/${path}`;
+        window.open(url, '_blank');
+    };
+
+    const openEditPublishModal = () => {
+        if (!doc?.DocPublish) return;
+        setEditPubNumber(doc.DocPublish.publishNumber || '');
+        setEditPubDate(doc.DocPublish.publishDate ? dayjs(doc.DocPublish.publishDate) : null);
+        setEditPublishModal(true);
+    };
+
+    const handleUpdatePublishInfo = async () => {
+        if (!editPubNumber.trim() || editPubNumber.trim().length < 2) {
+            message.error('Vui lòng nhập số ban hành hợp lệ (ít nhất 2 ký tự)');
+            return;
+        }
+        if (!editPubDate || !editPubDate.isValid()) {
+            message.error('Vui lòng chọn ngày ban hành đúng định dạng (VD: 31/03/2026)');
+            return;
+        }
+
+        setUpdatingPublish(true);
+        try {
+            await publishingService.updatePublishInfo(Number(id), {
+                publishNumber: editPubNumber,
+                publishDate: editPubDate.format('YYYY-MM-DD'),
+            });
+            message.success('Cập nhật thông tin ban hành thành công');
+            setEditPublishModal(false);
+            await reloadDoc();
+            window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+            window.dispatchEvent(new Event('notification-updated'));
+        } catch (err: any) {
+            message.error(err?.response?.data?.message ?? 'Cập nhật thất bại');
+        } finally {
+            setUpdatingPublish(false);
+        }
+    };
+
+    // Build timeline items from DocHistories + DocApprovals + DocSignatures
+    const handleSummarize = async () => {
+        setIsSummarizing(true);
+        setSummaryVisible(true);
+        try {
+            const res = await aiService.summarize(Number(id));
+            setDocSummary(res.summary);
+        } catch (err: any) {
+            setDocSummary('Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.');
+            message.error('Không thể tóm tắt văn bản');
+        } finally {
+            setIsSummarizing(false);
+        }
+    };
+
+    const buildTimeline = () => {
+        const items: { time: string; color: string; title: string; desc: string }[] = [];
+
+        docHistories.forEach((h: any) => {
+            const actionMap: Record<string, string> = {
+                submit: 'Trình ký',
+                approve: currentUser?.role === 'MANAGER' ? 'Ký duyệt' : 'Phê duyệt',
+                review: 'Xét duyệt',
+                reject: 'Từ chối',
+                reject_review: 'Từ chối xét duyệt',
+                reject_approve: 'Từ chối phê duyệt',
+                reject_sign: 'Từ chối ký số',
+                sign: 'Ký số',
+                publish: 'Ban hành',
+                create: 'Tạo văn bản',
+                recall: 'Thu hồi',
+                update: 'Cập nhật',
+                delegate: 'Chuyển ký hộ',
+                send_back: 'Trả lại/Từ chối',
+                overdue: 'Quá hạn',
+                confirm_coords: 'Xác nhận tọa độ',
+                delegate_confirm: 'Xác nhận ký hộ',
+                update_publish_info: 'Cập nhật thông tin ban hành',
+            };
+            const colorMap: Record<string, string> = {
+                submit: 'blue',
+                approve: 'green',
+                review: 'blue',
+                reject: 'red',
+                reject_review: 'red',
+                reject_approve: 'red',
+                reject_sign: 'red',
+                sign: 'purple',
+                publish: 'green',
+                create: 'gray',
+                recall: 'orange',
+                update: 'blue',
+                delegate: 'orange',
+                send_back: 'orange',
+                overdue: 'red',
+                confirm_coords: 'blue',
+                delegate_confirm: 'green',
+            };
+            items.push({
+                time: h.createdAt,
+                color: colorMap[h.action] ?? 'gray',
+                title: actionMap[h.action] ?? h.action,
+                desc: `${h.User?.fullName ?? ''} — ${h.description ?? ''}`,
+            });
+        });
+
+        // If no histories, show at least the creation event
+        if (items.length === 0) {
+            items.push({
+                time: doc.createdAt,
+                color: 'gray',
+                title: 'Tạo văn bản',
+                desc: `${doc.Creator?.fullName ?? ''} — Tạo bản nháp`,
+            });
+        }
+
+        return items;
+    };
+
+    const timelineItems = buildTimeline();
+    const isSearchView = location.pathname.startsWith('/archive');
+
+    return (
+        <div>
+            <div
+                className="page-header"
+                style={isCompact ? { flexDirection: 'column', alignItems: 'stretch', gap: 12 } : undefined}
+            >
+                <div className="flex items-center gap-4">
+                    <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(getBackRoute())} />
+                    <div>
+                        <div className="flex items-center gap-3">
+                            <h1 className="page-title mb-0">{doc.documentNumber}</h1>
+                            <Tag color={statusInfo.color} style={{ fontSize: 12 }}>
+                                {statusInfo.label}
+                            </Tag>
+                        </div>
+                        <p className="page-subtitle">{doc.title}</p>
+                    </div>
+                </div>
+                <Space direction={isCompact ? 'vertical' : 'horizontal'} style={isCompact ? { width: '100%' } : undefined}>
+                    <Tooltip title={'Tải tệp đính kèm'}>
+                        <Button
+                            block={isCompact}
+                            icon={<DownloadOutlined />}
+                            onClick={() => {
+                                // Tải file PDF chính (thường là file đầu tiên)
+                                const mainPdf = attachments.find((a: any) => a.fileName?.toLowerCase().endsWith('.pdf') || a.filePath?.toLowerCase().endsWith('.pdf'));
+                                if (mainPdf) handleDownload(mainPdf.filePath);
+                                else if (attachments.length > 0) handleDownload(attachments[0].filePath);
+                                else message.warning('Không có tệp đính kèm để tải về');
+                            }}
+                        >
+                            {'Tải xuống'}
+                        </Button>
+                    </Tooltip>
+                    <Button
+                        block={isCompact}
+                        icon={<RobotOutlined />}
+                        onClick={handleSummarize}
+                        style={{ color: '#4f46e5', borderColor: '#4f46e5' }}
+                    >
+                        Tóm tắt AI
+                    </Button>
+                    {status === 'draft' && (
+                        <Button
+                            block={isCompact}
+                            type="primary"
+                            icon={submitCompleted ? <CheckCircleOutlined /> : <SendOutlined />}
+                            loading={submitting}
+                            disabled={submitCompleted}
+                            onClick={handleSubmit}
+                        >
+                            {submitCompleted ? 'Hoàn thành' : 'Trình ký'}
+                        </Button>
+                    )}
+                    {isPendingApprover && !isSearchView && (
+                        <>
+                            <Button
+                                block={isCompact}
+                                type="primary"
+                                icon={
+                                    actionCompleted
+                                        ? <CheckCircleOutlined />
+                                        : (currentActionType === 'sign' ? <SafetyCertificateOutlined /> : (currentActionType === 'publish' ? <SendOutlined /> : <CheckOutlined />))
+                                }
+                                style={{ backgroundColor: currentActionType === 'sign' ? '#4f46e5' : '#10b981' }}
+                                disabled={actionCompleted}
+                                onClick={() => setApproveModal(true)}
+                            >
+                                {actionCompleted ? 'Hoàn thành' : getActionLabel(currentActionType, currentUser?.role)}
+                            </Button>
+                            <Button
+                                block={isCompact}
+                                danger
+                                icon={<StopOutlined />}
+                                onClick={() => setRejectModal(true)}
+                            >
+                                {currentActionType === 'publish' ? 'Từ chối ban hành' : 'Từ chối'}
+                            </Button>
+                            {canDelegate && (
+                                <Button
+                                    block={isCompact}
+                                    icon={<SwapOutlined />}
+                                    onClick={() => setDelegateModal(true)}
+                                >
+                                    Ký hộ
+                                </Button>
+                            )}
+                        </>
+                    )}
+                    {canRecall && !isSearchView && (
+                        <Button danger block={isCompact} icon={<CloseCircleOutlined />} onClick={() => setRecallModal(true)}>
+                            {'Thu hồi'}
+                        </Button>
+                    )}
+                    {((status === 'draft') || (status === 'rejected' && doc.createdBy === currentUser?.id && doc.currentStep === 0)) && (
+                        <Button block={isCompact} icon={<EditOutlined />} onClick={() => navigate(`/documents/${doc.id}/edit`)}>
+                            {'Chỉnh sửa'}
+                        </Button>
+                    )}
+                </Space>
+            </div>
+
+            {/* Workflow Roadmap */}
+            {workflowSteps.length > 0 && (
+                <div className="content-card" style={{ padding: '24px 32px', margin: '0 0 24px 0' }}>
+                    <style>{`
+                        .roadmap-steps .ant-steps-item-tail::after {
+                            height: 3px !important;
+                            background: #d1d5db !important;
+                            border-radius: 2px;
+                        }
+                        .roadmap-steps .ant-steps-item-finish .ant-steps-item-tail::after {
+                            background: #10b981 !important;
+                        }
+                        .roadmap-steps .ant-steps-item-error .ant-steps-item-tail::after {
+                            background: #ff4d4f !important;
+                        }
+                    `}</style>
+                    <div className="flex items-center gap-2 mb-6">
+                        <div style={{ width: 4, height: 18, background: '#10b981', borderRadius: 4 }} />
+                        <span
+                            className="font-bold text-gray-800"
+                            style={{ color: 'var(--gray-800)' }}
+                        >
+                            {'Tiến trình luồng ký'}
+                        </span>
+                    </div>
+
+                    {status === 'rejected' && (
+                        <div style={{
+                            marginBottom: 20,
+                            padding: '12px 16px',
+                            backgroundColor: '#fff1f0',
+                            border: '1px solid #ffccc7',
+                            borderRadius: 8,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12
+                        }}>
+                            <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 20 }} />
+                            <div>
+                                <div style={{ color: '#ff4d4f', fontWeight: 600, fontSize: 14 }}>
+                                    Văn bản bị từ chối bởi: {(() => {
+                                        const lastRej = docApprovals.find((a: any) => a.action === 'sent_back' && a.status === 'done' && a.comment === doc.rejectionReason);
+                                        return lastRej?.Approver?.fullName || 'Người duyệt';
+                                    })()}
+                                </div>
+                                <div style={{ color: '#4b5563', fontSize: 13, marginTop: 2 }}>
+                                    Lý do: <em>{doc.rejectionReason || 'Không rõ lý do'}</em>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <Steps
+                        className="roadmap-steps"
+                        direction={isCompact ? 'vertical' : 'horizontal'}
+                        current={currentStepIdx >= 0 ? currentStepIdx : (COMPLETED_STATUSES.includes(displayStatus) ? workflowSteps.length : 0)}
+                        size="small"
+                        items={workflowSteps.map((step: any, idx: number) => {
+                            const stepStatus = getStepStatus(step, idx);
+                            const stepApprovals = getApprovalsForStep(step.id);
+                            const doneApproval = stepApprovals.find((a: any) => a.status === 'done');
+                            const waitingApproval = stepApprovals.find((a: any) => a.status === 'waiting');
+                            const signature = step.actionType === 'sign' ? getSignatureForStep(step.id) : null;
+                            const subAssignees: any[] = step.Assignees ?? [];
+                            const hasSubAssignees = subAssignees.length > 0;
+
+                            // Ưu tiên hiển thị người đang "waiting" (đặc biệt sau case reject & send back),
+                            // tránh việc roadmap còn hiển thị tên cũ từ bản ghi "done" trước đó.
+                            const actorName =
+                                waitingApproval?.Approver?.fullName ??
+                                doneApproval?.Approver?.fullName ??
+                                signature?.Signer?.fullName ??
+                                // Với bước `submit` (thường liên quan "Văn thư/Trình ký"),
+                                // không nên fallback luôn theo người tạo nếu admin cấu hình người xử lý khác.
+                                getAssigneeLabel(step.assigneeType, step.assigneeId, step.id);
+                            const completedTime = doneApproval?.actedAt ?? signature?.signTime ?? '';
+                            const approvalComment = waitingApproval?.comment ?? doneApproval?.comment;
+
+                            const doneApprovals = stepApprovals.filter((a: any) => a.status === 'done');
+
+                            return {
+                                status: stepStatus === 'rejected' ? 'error' : (stepStatus === 'done' ? 'finish' : (stepStatus === 'current' ? 'process' : 'wait')),
+                                title: (
+                                    <span
+                                        className="font-semibold text-sm"
+                                        style={{ color: 'var(--gray-800)' }}
+                                    >
+                                        {step.stepName || getActionLabel(step.actionType, currentUser?.role) || step.actionType}
+                                    </span>
+                                ),
+                                description: (
+                                    <div
+                                        className="text-xs mt-2"
+                                        style={{ color: 'var(--gray-500)', maxWidth: 220, fontFamily: 'var(--font)' }}
+                                    >
+                                        <div style={{ color: 'var(--gray-600)', fontSize: 11 }}>
+                                            {getActionLabel(step.actionType, currentUser?.role) || step.actionType}
+                                        </div>
+
+                                        {hasSubAssignees && stepStatus !== 'pending' ? (
+                                            <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                {subAssignees
+                                                    .sort((a: any, b: any) => a.signOrder - b.signOrder)
+                                                    .map((sa: any, si: number) => {
+                                                        const isLast = si === subAssignees.length - 1;
+                                                        const doneRecord = doneApprovals[si];
+                                                        const isWaiting = !doneRecord && waitingApproval && si === doneApprovals.length;
+                                                        const isDone = !!doneRecord;
+                                                        const subLabel = getAssigneeLabel(sa.assigneeType, sa.assigneeId, step.id);
+                                                        return (
+                                                            <div key={si} style={{
+                                                                display: 'flex', alignItems: 'center', gap: 4,
+                                                                padding: '2px 0',
+                                                                opacity: !isDone && !isWaiting ? 0.5 : 1,
+                                                            }}>
+                                                                {isDone ? (
+                                                                    <CheckCircleOutlined style={{ color: '#10b981', fontSize: 11 }} />
+                                                                ) : isWaiting ? (
+                                                                    <ClockCircleOutlined style={{ color: '#f59e0b', fontSize: 11 }} />
+                                                                ) : (
+                                                                    <UserOutlined style={{ color: '#9ca3af', fontSize: 11 }} />
+                                                                )}
+                                                                <span style={{
+                                                                    fontWeight: isLast ? 600 : 400,
+                                                                    color: isDone ? '#10b981' : isWaiting ? '#f59e0b' : 'var(--gray-500)',
+                                                                    fontSize: 11,
+                                                                }}>
+                                                                    {doneRecord?.Approver?.fullName || subLabel}
+                                                                    {isLast ? (
+                                                                        <span style={{ color: '#4f46e5', marginLeft: 4 }}>
+                                                                            ({(getActionLabel(step.actionType, currentUser?.role) || step.actionType).toLowerCase()})
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span style={{ color: 'var(--gray-500)', marginLeft: 4, fontWeight: 'normal' }}>
+                                                                            (ký duyệt)
+                                                                        </span>
+                                                                    )}
+                                                                </span>
+                                                                {isDone && doneRecord?.actedAt && (
+                                                                    <span style={{ color: '#10b981', fontSize: 10, marginLeft: 'auto' }}>
+                                                                        {formatDate(doneRecord.actedAt)}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                {stepStatus === 'current' && (
+                                                    <div style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }}>
+                                                        Tiến độ: {doneApprovals.length}/{subAssignees.length}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <div
+                                                    className="font-medium"
+                                                    style={{ color: 'var(--gray-700)' }}
+                                                >
+                                                    {actorName || getAssigneeLabel(step.assigneeType, step.assigneeId, step.id)}
+                                                </div>
+                                                {stepStatus === 'done' && completedTime && (
+                                                    <div style={{ color: '#10b981' }}>
+                                                        {formatDate(completedTime)}
+                                                    </div>
+                                                )}
+                                                {stepStatus === 'done' && approvalComment && (
+                                                    <div style={{ color: 'var(--gray-500)', fontStyle: 'italic', marginTop: 2, fontFamily: 'var(--font)' }}>
+                                                        &ldquo;{approvalComment}&rdquo;
+                                                    </div>
+                                                )}
+                                                {/* Luồng ký hộ */}
+                                                {(() => {
+                                                    const delegatedRecord = stepApprovals.find((a: any) => a.action === 'delegated');
+                                                    const signedOnBehalfRecord = stepApprovals.find((a: any) => a.delegatedFromApprovalId && a.status === 'done');
+                                                    const waitingConfirmRecord = stepApprovals.find((a: any) => a.status === 'waiting');
+                                                    const hasDelegation = delegatedRecord || signedOnBehalfRecord || (waitingConfirmRecord && (delegatedRecord || stepApprovals.some((a: any) => a.delegatedFromApprovalId)));
+                                                    if (!hasDelegation) return null;
+                                                    return (
+                                                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, color: 'var(--gray-600)' }}>
+                                                            {delegatedRecord?.DelegatedToUser && (
+                                                                <div><SwapOutlined style={{ marginRight: 4 }} />Đã chuyển cho <strong>{delegatedRecord.DelegatedToUser.fullName}</strong> ký hộ</div>
+                                                            )}
+                                                            {signedOnBehalfRecord && (
+                                                                <div><CheckCircleOutlined style={{ marginRight: 4, color: '#10b981' }} /><strong>{signedOnBehalfRecord.Approver?.fullName}</strong> đã ký hộ{signedOnBehalfRecord.actedAt ? ` — ${formatDate(signedOnBehalfRecord.actedAt)}` : ''}</div>
+                                                            )}
+                                                            {waitingConfirmRecord && (delegatedRecord || stepApprovals.some((a: any) => a.delegatedFromApprovalId)) && (
+                                                                <div><ClockCircleOutlined style={{ marginRight: 4, color: '#f59e0b' }} />Chờ <strong>{waitingConfirmRecord.Approver?.fullName}</strong> xác nhận</div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
+                                            </>
+                                        )}
+                                    </div>
+                                ),
+                                icon:
+                                    stepStatus === 'done' ? (
+                                        <CheckCircleOutlined style={{ color: '#10b981' }} />
+                                    ) : stepStatus === 'rejected' ? (
+                                        <ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />
+                                    ) : stepStatus === 'current' ? (
+                                        <ClockCircleOutlined style={{ color: '#f59e0b' }} />
+                                    ) : undefined,
+                            };
+                        })}
+                    />
+                </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : '1fr 340px', gap: 20 }}>
+                {/* Main */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                    {/* Metadata */}
+                    <div className="content-card" style={{ padding: '24px' }}>
+                        <div className="flex items-center gap-2 mb-4">
+                            <div style={{ width: 4, height: 18, background: '#4f46e5', borderRadius: 4 }} />
+                            <span className="font-bold text-gray-800">
+                                {'Thông tin chung'}
+                            </span>
+                        </div>
+                        <Descriptions column={isCompact ? 1 : 3} size="small" bordered>
+                            <Descriptions.Item label={'Số/Ký hiệu'} span={1}>
+                                <strong>{doc.documentNumber}</strong>
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Loại văn bản'}>
+                                {doc.DocumentType?.name ?? ''}
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Ngày tạo'}>
+                                {formatDate(doc.createdAt)}
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Tiêu đề'} span={isCompact ? 1 : 3}>
+                                <strong>{doc.title}</strong>
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Người tạo'}>
+                                <span className="flex items-center gap-1">
+                                    <UserOutlined />
+                                    {doc.Creator?.fullName ?? ''}
+                                </span>
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Phòng ban gửi'}>
+                                {doc.Creator?.Department?.name ?? '—'}
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Độ khẩn'}>
+                                <Tag color={URGENCY_LABEL[doc.urgency]?.color ?? 'default'}>
+                                    {URGENCY_LABEL[doc.urgency]?.text ?? doc.urgency}
+                                </Tag>
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Độ mật'}>
+                                <span className="flex items-center gap-1">
+                                    <LockOutlined />
+                                    {CONFIDENTIALITY_LABEL[doc.confidentiality] ?? doc.confidentiality}
+                                </span>
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Luồng duyệt'}>
+                                {doc.Workflow?.name ?? ''}
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Nơi nhận / Lưu trữ'} span={isCompact ? 1 : 2}>
+                                <strong>{doc.ReceiverDepartment?.name ?? '—'}</strong>
+                            </Descriptions.Item>
+                            <Descriptions.Item label={'Cập nhật lần cuối'} span={isCompact ? 1 : 2}>
+                                {formatDate(doc.updatedAt)}
+                            </Descriptions.Item>
+                            {doc.status === 'published' && doc.DocPublish && (
+                                <>
+                                    <Descriptions.Item label={'Số ban hành'} span={1}>
+                                        <div className="flex items-center justify-between" style={{ width: '100%' }}>
+                                            <strong>{doc.DocPublish.publishNumber}</strong>
+                                            {(['ADMIN', 'ROLE_ADMIN'].includes(currentUser?.role as any) || Number(doc.DocPublish.publishedBy) === Number(currentUser?.id)) && (
+                                                <Tooltip title="Chỉnh sửa thông tin ban hành">
+                                                    <Button
+                                                        type="default"
+                                                        size="small"
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            marginLeft: 8,
+                                                            borderColor: '#0d9488',
+                                                            color: '#0d9488',
+                                                            backgroundColor: '#f0fdfa'
+                                                        }}
+                                                        icon={<EditOutlined style={{ fontSize: 13 }} />}
+                                                        onClick={openEditPublishModal}
+                                                    />
+                                                </Tooltip>
+                                            )}
+                                        </div>
+                                    </Descriptions.Item>
+                                    <Descriptions.Item label={'Ngày ban hành'} span={isCompact ? 1 : 2}>
+                                        <div className="flex items-center justify-between">
+                                            <span>{dayjs(doc.DocPublish.publishDate).format('DD/MM/YYYY')}</span>
+                                            {/* (Cùng nút Edit ở trên) */}
+                                        </div>
+                                    </Descriptions.Item>
+                                    <Descriptions.Item label={'Trạng thái gửi Email'} span={1}>
+                                        {doc.DocPublish.emailSent ? (
+                                            <Tag color="success">{'Đã gửi'}</Tag>
+                                        ) : (
+                                            <Tag color="warning">{'Chưa gửi'}</Tag>
+                                        )}
+                                    </Descriptions.Item>
+                                    <Descriptions.Item label={'Người nhận Email'} span={isCompact ? 1 : 2}>
+                                        {Array.isArray(doc.DocPublish.emailRecipients) && doc.DocPublish.emailRecipients.length
+                                            ? (doc.DocPublish.emailRecipients as string[]).join(', ')
+                                            : '—'}
+                                    </Descriptions.Item>
+                                    {doc.DocPublish.emailSentAt && (
+                                        <Descriptions.Item label={'Thời gian gửi'} span={isCompact ? 1 : 3}>
+                                            {formatDate(doc.DocPublish.emailSentAt)}
+                                        </Descriptions.Item>
+                                    )}
+                                </>
+                            )}
+                        </Descriptions>
+                    </div>
+
+                    {/* Attachments (Bây giờ là phần chính yếu) */}
+                    {attachments.length > 0 && (
+                        <div className="content-card" style={{ padding: '24px' }}>
+                            <div className="flex items-center gap-2 mb-4">
+                                <div style={{ width: 4, height: 18, background: '#8b5cf6', borderRadius: 4 }} />
+                                <span className="font-bold text-gray-800">
+                                    {`Tệp đính kèm (${attachments.length})`}
+                                </span>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {attachments.map((f: any, i: number) => {
+                                    const isPdf = (f.fileName || f.name)?.toLowerCase().endsWith('.pdf');
+                                    return (
+                                        <div
+                                            key={i}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                padding: '12px 16px',
+                                                background: isPdf ? 'rgba(59, 130, 246, 0.05)' : 'var(--bg-body)',
+                                                borderRadius: 10,
+                                                border: isPdf ? '1px solid rgba(59, 130, 246, 0.2)' : '1px solid var(--border-color)',
+                                            }}
+                                        >
+                                            <div className="flex items-center gap-3">
+                                                {isPdf ? (
+                                                    <FilePdfOutlined style={{ color: '#ef4444', fontSize: 18 }} />
+                                                ) : (
+                                                    <FileTextOutlined style={{ color: '#64748b', fontSize: 18 }} />
+                                                )}
+                                                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                                    <span className="font-bold text-sm text-gray-800">
+                                                        {f.fileName ?? f.name}
+                                                    </span>
+                                                    <span className="text-xs text-gray-400">
+                                                        {f.fileSize ? `${Math.round(f.fileSize / 1024)} KB` : ''}
+                                                        {isPdf && <Tag color="blue" style={{ marginLeft: 8, fontSize: 9 }}>FILE TRÌNH KÝ</Tag>}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <Button
+                                                size="middle"
+                                                icon={<DownloadOutlined />}
+                                                type={isPdf ? 'primary' : 'default'}
+                                                ghost={isPdf}
+                                                onClick={() => handleDownload(f.filePath)}
+                                            >
+                                                {'Tải xuống'}
+                                            </Button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Content (Mô tả văn bản) */}
+                    <div className="content-card" style={{ padding: '24px' }}>
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-2">
+                                <div style={{ width: 4, height: 18, background: '#3b82f6', borderRadius: 4 }} />
+                                <span className="font-bold text-gray-800">
+                                    {'Nội dung chi tiết'}
+                                </span>
+                            </div>
+                        </div>
+                        <div
+                            style={{
+                                background: 'rgba(248, 250, 252, 0.5)',
+                                borderRadius: 8,
+                                border: '1px solid var(--border-color)',
+                                padding: '20px 24px',
+                                fontSize: 14,
+                                lineHeight: 1.8,
+                                color: 'var(--gray-800)',
+                                minHeight: 120,
+                                maxHeight: 500,
+                                overflowY: 'auto',
+                                overflowX: 'hidden',
+                                overflowWrap: 'anywhere',
+                                wordBreak: 'break-word',
+                            }}
+                            dangerouslySetInnerHTML={{ __html: doc.content || '<i style="color: #94a3b8">Không có mô tả chi tiết</i>' }}
+                        />
+                    </div>
+                </div>
+
+                {/* Sidebar */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {/* Activity timeline */}
+                    <div className="content-card" style={{ padding: '20px' }}>
+                        <div
+                            className="font-bold text-gray-800 mb-4 text-sm"
+                            style={{ color: 'var(--gray-800)' }}
+                        >
+                            📋 {'Lịch sử thao tác'}
+                        </div>
+                        <Timeline
+                            items={timelineItems.map((item) => ({
+                                color: item.color,
+                                children: (
+                                    <div className="text-xs" style={{ fontFamily: 'var(--font)' }}>
+                                        <div className="font-medium">{item.title}</div>
+                                        <div className="text-gray-400" style={{ fontFamily: 'var(--font)' }}>{item.desc}</div>
+                                        <div style={{ color: 'var(--gray-400)', fontSize: 10, marginTop: 2 }}>
+                                            {formatDate(item.time)}
+                                        </div>
+                                    </div>
+                                ),
+                            }))}
+                        />
+                    </div>
+                </div>
+            </div>
+
+            {/* Recall Modal */}
+            <Modal
+                title={
+                    <span className="font-bold text-red-600">
+                        {'Xác nhận thu hồi'}
+                    </span>
+                }
+                open={recallModal}
+                onOk={handleRecall}
+                onCancel={() => setRecallModal(false)}
+                okText={'Đồng ý'}
+                cancelText={'Hủy'}
+                okButtonProps={{ danger: true }}
+            >
+                <div className="mt-4">
+                    <p className="text-sm text-gray-600 mb-3">
+                        {'Vui lòng nhập lý do thu hồi văn bản:'}
+                    </p>
+                    <Input.TextArea
+                        rows={3}
+                        placeholder={'Lý do thu hồi (Bắt buộc)'}
+                        value={recallReason}
+                        onChange={(e: any) => setRecallReason(e.target.value)}
+                    />
+                </div>
+            </Modal>
+
+            <Modal
+                title={
+                    <span className="font-bold" style={{ color: currentActionType === 'sign' ? '#4f46e5' : '#10b981' }}>
+                        {currentActionType === 'publish' ? 'Xác nhận ban hành văn bản' :
+                            currentActionType === 'sign' ? 'Ký duyệt văn bản' :
+                                currentActionType === 'review' ? 'Xét duyệt văn bản' : 'Phê duyệt văn bản'}
+                    </span>
+                }
+                open={approveModal}
+                onOk={handleApprove}
+                onCancel={() => setApproveModal(false)}
+                okText={currentActionType === 'publish' ? 'Ban hành' : getActionLabel(currentActionType, currentUser?.role)}
+                cancelText="Hủy"
+                confirmLoading={acting}
+            >
+                <div className="mt-4">
+                    <p className="text-sm text-gray-600 mb-3">
+                        {currentActionType === 'publish' ? 'Bạn có chắc chắn muốn ban hành văn bản này?' :
+                            currentActionType === 'sign' ? 'Bạn có chắc muốn ký duyệt văn bản này?' :
+                                'Bạn có chắc chắn với quyết định phê duyệt này?'}
+                    </p>
+                    {currentActionType === 'publish' && (
+                        <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                            <div>
+                                <label style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, display: 'block' }}>Số ban hành <span style={{ color: '#ff4d4f' }}>*</span></label>
+                                <Input
+                                    placeholder="VD: 01/2026/QĐ-BGĐ"
+                                    value={publishNumber}
+                                    onChange={(e: any) => setPublishNumber(e.target.value)}
+                                />
+                            </div>
+                            <div>
+                                <label style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, display: 'block' }}>Ngày ban hành <span style={{ color: '#ff4d4f' }}>*</span></label>
+                                <DatePicker
+                                    style={{ width: '100%' }}
+                                    format="DD/MM/YYYY"
+                                    value={publishDate}
+                                    onChange={(date: any) => setPublishDate(date)}
+                                />
+                            </div>
+                        </div>
+                    )}
+                    <Input.TextArea
+                        rows={3}
+                        placeholder="Nhận xét (không bắt buộc)"
+                        value={approveComment}
+                        onChange={(e: any) => setApproveComment(e.target.value)}
+                    />
+                </div>
+            </Modal>
+
+            {/* Reject Modal */}
+            <Modal
+                title={
+                    <span className="font-bold" style={{ color: '#ff4d4f' }}>
+                        {currentActionType === 'publish' ? 'Từ chối ban hành văn bản' :
+                            currentActionType === 'sign' ? 'Từ chối ký duyệt văn bản' :
+                                currentActionType === 'review' ? 'Từ chối xét duyệt văn bản' : 'Từ chối văn bản'}
+                    </span>
+                }
+                open={rejectModal}
+                onOk={handleReject}
+                onCancel={() => setRejectModal(false)}
+                okText="Từ chối"
+                cancelText="Hủy"
+                okButtonProps={{ danger: true }}
+                confirmLoading={acting}
+            >
+                <div className="mt-4">
+                    <p className="text-sm text-gray-600 mb-3">Vui lòng nhập lý do từ chối:</p>
+                    <Input.TextArea
+                        rows={3}
+                        placeholder="Nhập lý do từ chối..."
+                        value={rejectReason}
+                        onChange={(e: any) => setRejectReason(e.target.value)}
+                    />
+                </div>
+            </Modal>
+
+            {/* Delegate (Ký hộ) Modal */}
+            <Modal
+                title={<span className="font-bold">Chuyển ký hộ</span>}
+                open={delegateModal}
+                onOk={handleDelegate}
+                onCancel={() => { setDelegateModal(false); setDelegateUserId(null); }}
+                okText="Chuyển"
+                cancelText="Hủy"
+                confirmLoading={acting}
+            >
+                <p className="text-sm text-gray-600 mb-3">
+                    Chọn Trưởng phòng / Giám đốc khác để ký hộ. Sau khi người đó ký xong, văn bản sẽ quay lại để bạn xác nhận.
+                </p>
+                <Select
+                    className="w-full"
+                    placeholder="Chọn người nhận ký hộ"
+                    value={delegateUserId ?? undefined}
+                    onChange={(v) => setDelegateUserId(v ?? null)}
+                    showSearch
+                    optionFilterProp="label"
+                    options={delegateCandidates.map((u: BackendUser) => ({
+                        value: u.id,
+                        label: `${u.fullName}${u.Department?.name ? ` (${u.Department.name})` : ''}`,
+                    }))}
+                />
+            </Modal>
+
+            {/* Edit Publish Info Modal */}
+            <Modal
+                title={<span className="font-bold text-teal-700">Chỉnh sửa thông tin ban hành</span>}
+                open={editPublishModal}
+                onOk={handleUpdatePublishInfo}
+                onCancel={() => setEditPublishModal(false)}
+                okText="Cập nhật"
+                cancelText="Hủy"
+                confirmLoading={updatingPublish}
+                okButtonProps={{ style: { background: '#0d9488', borderColor: '#0d9488' } }}
+            >
+                <div className="mt-4" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div>
+                        <label style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, display: 'block' }}>Số ban hành <span style={{ color: '#ff4d4f' }}>*</span></label>
+                        <Input
+                            placeholder="VD: 01/2026/QĐ-BGĐ"
+                            value={editPubNumber}
+                            onChange={(e: any) => setEditPubNumber(e.target.value)}
+                            status={(!editPubNumber.trim() && updatingPublish) ? 'error' : undefined}
+                        />
+                    </div>
+                    <div>
+                        <label style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, display: 'block' }}>Ngày ban hành <span style={{ color: '#ff4d4f' }}>*</span></label>
+                        <DatePicker
+                            style={{ width: '100%' }}
+                            format="DD/MM/YYYY"
+                            placeholder="Chọn ngày ban hành (VD: 31/03/2026)"
+                            value={editPubDate}
+                            onChange={(date: any) => setEditPubDate(date)}
+                            status={(!editPubDate && updatingPublish) ? 'error' : undefined}
+                        />
+                    </div>
+                </div>
+            </Modal>
+
+            <Drawer
+                title={
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <RobotOutlined style={{ color: '#4f46e5', fontSize: 20 }} />
+                        <span>Tóm tắt văn bản bằng AI</span>
+                    </div>
+                }
+                placement="right"
+                onClose={() => setSummaryVisible(false)}
+                open={summaryVisible}
+                width={isCompact ? '90%' : 400}
+                styles={{
+                    header: {
+                        background: 'linear-gradient(130deg, #eef2ff 0%, #dbeafe 48%, #e0f2fe 100%)',
+                        borderBottom: '1px solid #dbeafe',
+                    },
+                    body: {
+                        padding: 20,
+                        background: 'linear-gradient(180deg, #f8fbff 0%, #ffffff 80%)',
+                    },
+                }}
+            >
+                {isSummarizing ? (
+                    <div style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
+                        <Spin size="large" style={{ marginBottom: 16 }} />
+                        <div>AI đang đọc và tổng hợp nội dung...</div>
+                    </div>
+                ) : (
+                    <div style={{
+                        fontSize: 14,
+                        lineHeight: 1.75,
+                        color: '#334155',
+                        background: '#ffffff',
+                        padding: 16,
+                        borderRadius: 12,
+                        boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)',
+                        border: '1px solid #dbeafe',
+                        whiteSpace: 'pre-wrap'
+                    }}>
+                        {docSummary}
+                    </div>
+                )}
+            </Drawer>
+        </div>
+    );
+};
+
+export default DocumentDetailPage;
