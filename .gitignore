@@ -22,6 +22,8 @@ yarn-error.log*
 # Custom: Exclude large files and uploads
 backend/uploads/
 documents/
+frontend/public/media/
+frontend/src/assets/
 *.pdf
 *.PDF
 *.png
