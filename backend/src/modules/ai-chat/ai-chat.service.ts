@@ -58,6 +58,7 @@ type HelpTopic =
 export class AiChatService {
   private openai: OpenAI;
   private readonly hasOpenRouterApiKey: boolean;
+  private recentDocumentCandidates: Map<number, { ts: number; docs: any[] }> = new Map();
 
   private normalizeEnvValue(value?: string | null): string {
     if (typeof value !== 'string') return '';
@@ -248,6 +249,139 @@ export class AiChatService {
       /(van\s*ban|vb).*(toi).*(da\s*xu\s*ly|xu\s*ly\s*roi)/i,
       /toi\s*da\s*xu\s*ly/i,
       /cac\s*(van\s*ban|vb).*(da\s*xu\s*ly)/i,
+    ];
+    return patterns.some((p) => p.test(q));
+  }
+
+  private isRecentOutgoingDocumentsIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const patterns = [
+      /(van\s*ban|vb|tai\s*lieu).*(hom\s*nay|vua\s*gui|moi\s*gui)/i,
+      /(hom\s*nay|vua\s*gui|moi\s*gui).*(van\s*ban|vb|tai\s*lieu)/i,
+      /toi\s*vua\s*gui/i,
+      /toi\s*moi\s*gui/i,
+      /van\s*ban\s*hom\s*nay\s*toi\s*vua\s*gui/i,
+    ];
+    return patterns.some((p) => p.test(q));
+  }
+
+  private dedupeDocumentsById(docs: any[]): any[] {
+    const seen = new Set<number>();
+    return (Array.isArray(docs) ? docs : []).filter((doc: any) => {
+      const id = Number(doc?.id);
+      if (!Number.isFinite(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }
+
+  private async buildDocumentProgressAnswer(detail: any): Promise<string> {
+    const docRef = detail?.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail?.title;
+    const statusLabel = this.getStatusLabel(detail?.status);
+    const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps) ? detail.Workflow.WorkflowSteps : [];
+    const currentStepOrder = Number(detail?.currentStep);
+    const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+    const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+    const waitingApprovals = approvals.filter((a: any) => String(a?.status ?? '').toLowerCase() === 'waiting');
+    const actorNames = Array.from(
+      new Set(
+        waitingApprovals
+          .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
+          .filter((v: any) => typeof v === 'string' && v.trim().length > 0),
+      ),
+    );
+
+    if (String(detail?.status ?? '').toLowerCase() === 'signed') {
+      if (currentStep) {
+        return `Văn bản ${docRef} đã được ký. Hiện đã chuyển sang bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).`;
+      }
+      return `Văn bản ${docRef} đã được ký. Trạng thái hiện tại: ${statusLabel}.`;
+    }
+
+    if (currentStep && actorNames.length > 0) {
+      return `Văn bản ${docRef} hiện chưa được ký. Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), người đang xử lý: ${actorNames.join(', ')}.`;
+    }
+
+    if (currentStep) {
+      return `Văn bản ${docRef} hiện chưa được ký. Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), trạng thái: ${statusLabel}.`;
+    }
+
+    return `Văn bản ${docRef} hiện chưa được ký. Trạng thái hiện tại: ${statusLabel}.`;
+  }
+
+  private async lookupRecentOutgoingDocuments(
+    question: string,
+    userId: number,
+    roleCode?: string,
+    branchId?: number | null,
+  ): Promise<{ answer: string; documents: any[] }> {
+    const queryResult: any = await this.documentsService.findAll(
+      { page: 1, limit: 100, filterType: 'outgoing' },
+      userId,
+      roleCode,
+      branchId,
+    );
+
+    const docs = Array.isArray(queryResult?.data) ? queryResult.data : [];
+    const ownOutgoingDocs = docs.filter((doc: any) => {
+      const createdBy = Number(doc?.createdBy ?? doc?.Creator?.id);
+      return Number.isFinite(createdBy) && createdBy === userId;
+    });
+
+    const dtFilter = this.parseDateTimeFilter(question);
+    const filtered = ownOutgoingDocs.filter((doc: any) => {
+      if (!dtFilter.hasDate && !dtFilter.hasTime) return true;
+      const pivot = doc?.submittedAt ? new Date(doc.submittedAt) : (doc?.createdAt ? new Date(doc.createdAt) : null);
+      if (!pivot || Number.isNaN(pivot.getTime())) return false;
+
+      if (dtFilter.from && dtFilter.to) {
+        return pivot >= dtFilter.from && pivot <= dtFilter.to;
+      }
+      return true;
+    });
+
+    const docsOut = this.dedupeDocumentsById(filtered.length > 0 ? filtered : ownOutgoingDocs).slice(0, 10);
+    if (docsOut.length === 0) {
+      return {
+        answer: 'Hiện mình chưa thấy văn bản nào phù hợp với phạm vi “văn bản hôm nay tôi vừa gửi”.',
+        documents: [],
+      };
+    }
+
+    if (docsOut.length === 1) {
+      const detail = await this.documentsService.findOne(Number(docsOut[0].id));
+      return {
+        answer: await this.buildDocumentProgressAnswer(detail),
+        documents: [detail],
+      };
+    }
+
+    try {
+      this.recentDocumentCandidates.set(userId, { ts: Date.now(), docs: docsOut });
+    } catch {
+      // ignore storage errors
+    }
+
+    return {
+      answer:
+        `Hôm nay bạn vừa gửi ${docsOut.length} văn bản. Bạn hỏi văn bản nào?\n` +
+        docsOut.map((doc: any, idx: number) => `${idx + 1}) [${doc.documentNumber ?? '—'}] ${doc.title}`).join('\n'),
+      documents: docsOut,
+    };
+  }
+
+  private isSignedStatusIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const patterns = [
+      /da\s*duoc\s*ky/i,
+      /da\s*ky/i,
+      /ky\s*chua/i,
+      /chua\s*duoc\s*ky/i,
+      /da\s*duoc\s*ky\s*chua/i,
+      /da\s*ky\s*chua/i,
+      /da\s*duoc\s*ky\s*chua/i,
+      /da\s*ky\s*chua/i,
+      /da\s*duoc\s*ky\s*chua/i,
     ];
     return patterns.some((p) => p.test(q));
   }
@@ -552,6 +686,171 @@ export class AiChatService {
       explicitCode: explicitCodeMatch ? explicitCodeMatch[0].toUpperCase() : undefined,
       keywords: Array.from(new Set(keywords)).slice(0, 8),
     };
+  }
+
+  private extractOrdinalReference(question: string): number | null {
+    const q = this.normalizeVietnameseText(String(question ?? ''));
+    // Patterns: "thứ 2", "thứ hai", "thứ nhất", "văn bản thứ 2", "cái thứ 2"
+    const ordMap: Record<string, number> = {
+      mot: 1,
+      'một': 1,
+      nhat: 1,
+      'nhất': 1,
+      hai: 2,
+      ba: 3,
+      bon: 4,
+      'bốn': 4,
+      nam: 5,
+      'năm': 5,
+    } as any;
+
+    const digitMatch = q.match(/(?:thu|thang|thu\s*|văn\s*bản\s*thu|van\s*ban\s*thu)?\s*(?:thu|th)\s*\.?\s*(\d{1,2})/i);
+    if (digitMatch && digitMatch[1]) {
+      const n = Number(digitMatch[1]);
+      if (Number.isFinite(n) && n >= 1) return n;
+    }
+
+    const wordMatch = q.match(/th[u]?\s*(một|mot|nhất|hai|ba|bốn|bon|nam|năm)/i);
+    if (wordMatch && wordMatch[1]) {
+      const key = wordMatch[1].replace(/[^a-z0-9]+/gi, '').toLowerCase();
+      const mapped = ordMap[key];
+      if (mapped) return mapped;
+    }
+
+    // simpler patterns like "cái 2" or "số 2" or "thứ 2"
+    const simple = q.match(/(?:cai|cái|so|số|thu|thứ)\s*(?:thu|th)?\s*(\d{1,2})/i);
+    if (simple && simple[1]) {
+      const n = Number(simple[1]);
+      if (Number.isFinite(n) && n >= 1) return n;
+    }
+
+    return null;
+  }
+
+  private buildDocumentSearchCandidates(question: string): string[] {
+    const raw = String(question ?? '').trim().replace(/\s+/g, ' ');
+    if (!raw) return [];
+
+    const candidates = new Set<string>();
+    const addCandidate = (value?: string | null) => {
+      const normalized = String(value ?? '').trim().replace(/\s+/g, ' ');
+      if (normalized.length < 3) return;
+      candidates.add(normalized);
+    };
+
+    addCandidate(raw);
+
+    const quotedMatches = raw.match(/["“”'`](.+?)["“”'`]/g) ?? [];
+    quotedMatches.forEach((match) => {
+      const inner = match.slice(1, -1).trim();
+      addCandidate(inner);
+    });
+
+    const numberPatterns = [
+      /\bVB[-\s:/]*\d{2,4}[-/.]\d{1,8}\b/i,
+      /\b\d{4}[-/.]\d{1,8}\b/i,
+      /\b(?:số|so|mã|ma)\s*(?:vb|văn\s*bản|van\s*ban)?\s*[:#-]?\s*[a-z0-9][a-z0-9\-/.]{2,}\b/i,
+    ];
+    for (const pattern of numberPatterns) {
+      const match = raw.match(pattern);
+      if (match?.[0]) addCandidate(match[0]);
+    }
+
+    const prefixPatterns = [
+      /^(.*?)\s+(?:tôi\s+muốn\s+)?(?:tìm|tra\s*cứu|xem|kiểm\s*tra)\b/i,
+      /^(.*?)\s+(?:cần\s+)?(?:tìm|tra\s*cứu|xem)\b/i,
+    ];
+    for (const pattern of prefixPatterns) {
+      const match = raw.match(pattern);
+      if (match?.[1]) addCandidate(match[1]);
+    }
+
+    const suffixPatterns = [
+      /(?:tìm|tra\s*cứu|xem|kiểm\s*tra)\s*(?:văn\s*bản|tài\s*liệu|vb)?\s*(.*)$/i,
+    ];
+    for (const pattern of suffixPatterns) {
+      const match = raw.match(pattern);
+      if (match?.[1]) {
+        const cleaned = match[1]
+          .replace(/^(?:là|này|nào|đó|của\s*tôi|của\s*bạn|của\s*em|có\s*tên|tên|số|mã|văn\s*bản|tài\s*liệu|vb|văn\s*ban|tai\s*lieu|hoặc|hoac|và|va)\b\s*/i, '')
+          .trim();
+        addCandidate(cleaned);
+      }
+    }
+
+    raw.split(/\s+(?:hoặc|hoac|và|va)\s+|,|;/i).forEach((segment) => {
+      const cleaned = segment.trim();
+      if (cleaned.length >= 4) addCandidate(cleaned);
+    });
+
+    const signals = this.extractWorkflowLookupSignals(question);
+    if (signals.explicitCode) addCandidate(signals.explicitCode);
+    if (signals.explicitId) addCandidate(String(signals.explicitId));
+
+    if (signals.keywords.length > 0) {
+      addCandidate(signals.keywords.slice(0, 5).join(' '));
+      signals.keywords.forEach((kw) => addCandidate(kw));
+    }
+
+    return Array.from(candidates).slice(0, 8);
+  }
+
+  private async lookupDocumentsByCandidates(params: {
+    question: string;
+    userId?: number;
+    roleCode?: string;
+    branchId?: number | null;
+  }) {
+    const { question, userId, roleCode, branchId } = params;
+    const candidates = this.buildDocumentSearchCandidates(question);
+
+    if (userId && candidates.length > 0) {
+      for (const candidate of candidates) {
+        const res = await this.documentsService.findAll(
+          { keyword: candidate, limit: 5, page: 1 },
+          userId,
+          roleCode,
+          branchId,
+        );
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          // store recent candidates for follow-up reference (10 minutes)
+          try {
+            this.recentDocumentCandidates.set(userId, { ts: Date.now(), docs: res.data });
+          } catch {
+            // ignore storage errors
+          }
+          return { documents: res.data, matchedKeyword: candidate };
+        }
+      }
+    }
+
+    const fallbackKeyword = candidates[0] || question;
+    const docs = await this.prisma.document.findMany({
+      where: {
+        status: 'published',
+        deletedAt: null,
+        OR: [
+          { title: { contains: fallbackKeyword, mode: 'insensitive' } },
+          { documentNumber: { contains: fallbackKeyword, mode: 'insensitive' } },
+        ],
+      },
+      take: 5,
+      select: {
+        id: true,
+        title: true,
+        documentNumber: true,
+        DocumentType: { select: { name: true } },
+      },
+    });
+    if (userId && Array.isArray(docs) && docs.length > 0) {
+      try {
+        this.recentDocumentCandidates.set(userId, { ts: Date.now(), docs });
+      } catch {
+        // ignore
+      }
+    }
+
+    return { documents: docs, matchedKeyword: fallbackKeyword };
   }
 
   private scoreDocumentMatchForWorkflow(
@@ -1455,6 +1754,141 @@ export class AiChatService {
     };
   }
 
+  private async lookupSignedStatus(
+    question: string,
+    userId: number,
+    roleCode?: string,
+    branchId?: number | null,
+  ): Promise<{ answer: string; documents: any[] }> {
+    const signals = this.extractWorkflowLookupSignals(question);
+    const qNorm = this.normalizeVietnameseText(question);
+
+    const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
+      question,
+      userId,
+      roleCode,
+      branchId,
+    );
+
+    if (visibleDocs.length === 0) {
+      return {
+        answer:
+          'Không tìm thấy văn bản phù hợp để kiểm tra trạng thái ký trong phạm vi quyền hiện tại.\n\n' +
+          this.buildDocumentSearchSyntaxGuide(),
+        documents: [],
+      };
+    }
+
+    const ranked = visibleDocs
+      .map((doc) => ({
+        doc,
+        score: this.scoreDocumentMatchForWorkflow(
+          doc,
+          qNorm,
+          signals.explicitId,
+          signals.explicitCode,
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const best = ranked[0];
+    if (!best?.doc || best.score <= 0) {
+      return {
+        answer:
+          'Tôi chưa xác định rõ văn bản bạn muốn kiểm tra. Vui lòng nêu mã văn bản hoặc tiêu đề ngắn gọn hơn.\n\n' +
+          this.buildDocumentSearchSyntaxGuide(),
+        documents: [],
+      };
+    }
+
+    const detail: any = await this.documentsService.findOne(Number(best.doc.id));
+
+    if (!detail || !detail.id) {
+      return { answer: 'Không thể tải chi tiết văn bản.', documents: [] };
+    }
+
+    const docRef = detail.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail.title;
+
+    // Check digital signatures first
+    const signatures = Array.isArray(detail?.DocSignatures) ? detail.DocSignatures : [];
+    const signedSignatures = signatures.filter((s: any) => String(s?.status ?? '').toLowerCase() === 'signed' || s?.signedAt);
+    if (signedSignatures.length > 0) {
+      const signers = Array.from(new Set(signedSignatures.map((s: any) => s?.signedByName || s?.signedByFullName).filter(Boolean)));
+      const signedAt = signedSignatures[0]?.signedAt ?? signedSignatures[0]?.updatedAt ?? null;
+      const signedAtLabel = signedAt ? ` vào ${this.formatDateTime(signedAt)}` : '';
+
+      // Determine current step
+      const currentStepOrder = Number(detail?.currentStep);
+      const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps) ? detail.Workflow.WorkflowSteps : [];
+      const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+
+      const stepLabel = currentStep ? `Hiện đã chuyển sang bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).` : `Trạng thái hiện tại: ${this.getStatusLabel(detail?.status)}.`;
+
+      const answer = `Văn bản ${docRef} đã được ký${signedAtLabel} bởi ${signers.join(', ')}. ${stepLabel}`;
+      const enriched = {
+        ...detail,
+        actionAt: signedAt ?? detail?.updatedAt ?? detail?.submittedAt ?? null,
+        actionBy: signers.join(', '),
+        actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : `Trạng thái: ${this.getStatusLabel(detail?.status)}`,
+        actionKind: 'signed_status',
+      };
+
+      return { answer, documents: [enriched] };
+    }
+
+    // If no digital signatures, check approvals/steps
+    const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+    const doneApprovals = approvals.filter((a: any) => String(a?.status ?? '').toLowerCase() === 'done');
+
+    const currentStepOrder = Number(detail?.currentStep);
+    const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps) ? detail.Workflow.WorkflowSteps : [];
+    const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+
+    const statusLabel = this.getStatusLabel(detail?.status);
+
+    if (doneApprovals.length > 0) {
+      const last = doneApprovals[0];
+      const actor = last?.Approver?.fullName ?? last?.DelegatedToUser?.fullName ?? null;
+      const actedAt = last?.actedAt ?? last?.createdAt ?? null;
+      const actedAtLabel = actedAt ? ` vào ${this.formatDateTime(actedAt)}` : '';
+
+      const stepLabel = currentStep ? `Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder})` : `Trạng thái: ${statusLabel}`;
+      const answer = `Văn bản ${docRef} vừa được xử lý ${actedAtLabel} bởi ${actor ?? 'người có thẩm quyền'}. ${stepLabel}.`;
+      const enriched = {
+        ...detail,
+        actionAt: actedAt ?? detail?.updatedAt ?? null,
+        actionBy: actor,
+        actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : `Trạng thái: ${statusLabel}`,
+        actionKind: 'approval_status',
+      };
+      return { answer, documents: [enriched] };
+    }
+
+    // Not signed yet
+    const actorNames = Array.from(
+      new Set(
+        approvals
+          .filter((a: any) => String(a?.status ?? '').toLowerCase() === 'waiting')
+          .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
+          .filter(Boolean),
+      ),
+    );
+
+    const waitingLabel = actorNames.length > 0 ? `Người/nhóm đang xử lý: ${actorNames.join(', ')}.` : '';
+    const stepLabel = currentStep ? `Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).` : `Trạng thái hiện tại: ${statusLabel}.`;
+
+    const answer = `Văn bản ${docRef} hiện chưa được ký. ${stepLabel} ${waitingLabel}`.trim();
+    const enriched = {
+      ...detail,
+      actionAt: detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+      actionBy: actorNames.length > 0 ? actorNames.join(', ') : null,
+      actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : `Trạng thái: ${statusLabel}`,
+      actionKind: 'unsigned_status',
+    };
+
+    return { answer, documents: [enriched] };
+  }
+
   private extractJsonBlock(raw: string): any | null {
     const text = String(raw ?? '').trim();
     if (!text) return null;
@@ -2069,6 +2503,69 @@ export class AiChatService {
     roleCode?: string,
     branchId?: number | null,
   ) {
+    // Handle follow-up ordinal references like "văn bản thứ 2" mapped to recent candidates
+    if (userId) {
+      const ord = this.extractOrdinalReference(dto.question);
+      if (typeof ord === 'number' && Number.isFinite(ord)) {
+        const entry = this.recentDocumentCandidates.get(userId);
+        if (entry && Date.now() - entry.ts < 1000 * 60 * 10) {
+          const idx = ord - 1;
+          const chosen = entry.docs[idx];
+          if (chosen && chosen.id) {
+            try {
+              const detail: any = await this.documentsService.findOne(Number(chosen.id));
+              if (detail) {
+                // reuse logic similar to lookupWorkflowProgress to build answer for the specific doc
+                const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps)
+                  ? detail.Workflow.WorkflowSteps
+                  : [];
+                const currentStepOrder = Number(detail?.currentStep);
+                const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+
+                const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+                const waitingApprovals = approvals.filter((a: any) => String(a?.status ?? '').toLowerCase() === 'waiting');
+                const actorNames = Array.from(
+                  new Set(
+                    waitingApprovals
+                      .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
+                      .filter((v: any) => typeof v === 'string' && v.trim().length > 0),
+                  ),
+                );
+
+                const statusLabel = this.getStatusLabel(detail?.status);
+                const docRef = detail?.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail?.title;
+
+                let answer = '';
+                if (currentStep && actorNames.length > 0) {
+                  answer = `Văn bản ${docRef} hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), người đang xử lý: ${actorNames.join(', ')}.`;
+                } else if (currentStep) {
+                  answer = `Văn bản ${docRef} hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), trạng thái: ${statusLabel}.`;
+                } else {
+                  answer = `Văn bản ${docRef} hiện có trạng thái: ${statusLabel}.`;
+                }
+
+                const enrichedDoc = {
+                  ...detail,
+                  actionAt:
+                    waitingApprovals[0]?.createdAt ??
+                    detail?.updatedAt ??
+                    detail?.submittedAt ??
+                    detail?.createdAt ??
+                    null,
+                  actionBy: actorNames.length > 0 ? actorNames.join(', ') : null,
+                  actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : 'Trạng thái xử lý hiện tại',
+                  actionKind: 'workflow_progress',
+                };
+
+                return { answer, documents: [enrichedDoc] };
+              }
+            } catch {
+              // ignore and continue to main flow
+            }
+          }
+        }
+      }
+    }
     if (this.isGreetingQuestion(dto.question)) {
       return {
         answer:
@@ -2108,6 +2605,14 @@ export class AiChatService {
       return this.lookupApprovedBySuperiorDocuments(userId, branchId);
     }
 
+    if (userId && this.isRecentOutgoingDocumentsIntent(dto.question)) {
+      return this.lookupRecentOutgoingDocuments(dto.question, userId, roleCode, branchId);
+    }
+
+    if (userId && this.isSignedStatusIntent(dto.question)) {
+      return this.lookupSignedStatus(dto.question, userId, roleCode, branchId);
+    }
+
     if (userId && this.isWorkflowProgressIntent(dto.question)) {
       return this.lookupWorkflowProgress(
         dto.question,
@@ -2132,29 +2637,20 @@ export class AiChatService {
       );
     }
 
-    // 1. Tìm kiếm văn bản liên quan dựa trên từ khóa
-    const relatedDocs = await this.prisma.document.findMany({
-      where: {
-        status: 'published',
-        deletedAt: null,
-        OR: [
-          { title: { contains: dto.question, mode: 'insensitive' } },
-          { documentNumber: { contains: dto.question, mode: 'insensitive' } },
-        ],
-      },
-      take: 5,
-      select: {
-        id: true,
-        title: true,
-        documentNumber: true,
-        DocumentType: { select: { name: true } },
-      },
+    // 1. Tìm kiếm văn bản liên quan dựa trên các từ khóa tách ra từ câu hỏi
+    const lookup = await this.lookupDocumentsByCandidates({
+      question: dto.question,
+      userId,
+      roleCode,
+      branchId,
     });
+    const relatedDocs = lookup.documents;
+    const matchedKeyword = lookup.matchedKeyword;
 
     if (relatedDocs.length === 0 && this.isSearchLikeIntent(dto.question)) {
       return {
         answer:
-          'Không tìm thấy văn bản phù hợp trong cơ sở dữ liệu với câu hỏi hiện tại.\n\n' +
+          `Mình chưa tìm thấy văn bản phù hợp cho cụm từ “${matchedKeyword}”.\n\n` +
           this.buildDocumentSearchSyntaxGuide(),
         documents: [],
       };

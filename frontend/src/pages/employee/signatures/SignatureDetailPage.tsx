@@ -60,8 +60,6 @@ export default function SignatureDetailPage() {
     const [activeFileToSign, setActiveFileToSign] = useState<PdfAttachmentLite | null>(null);
     const [finalizing, setFinalizing] = useState(false);
     const [finalizedDone, setFinalizedDone] = useState(false);
-    const [confirmingMap, setConfirmingMap] = useState<Record<number, boolean>>({});
-    const confirmingRef = useRef<Record<number, boolean>>({});
     const [signatureError, setSignatureError] = useState(false);
     const [users, setUsers] = useState<BackendUser[]>([]);
     const [providers, setProviders] = useState<SigningProviderItem[]>([]);
@@ -86,8 +84,6 @@ export default function SignatureDetailPage() {
     const [submittingReject, setSubmittingReject] = useState(false);
     const [submittingDelegate, setSubmittingDelegate] = useState(false);
     const [activeRejectAttachmentId, setActiveRejectAttachmentId] = useState<number | undefined>(undefined);
-    const [editedAttachmentIds, setEditedAttachmentIds] = useState<Set<number>>(new Set());
-
     const finalizingRef = useRef(false);
     const uploadingRef = useRef(false);
 
@@ -407,29 +403,11 @@ export default function SignatureDetailPage() {
                 }))
             });
             message.success('Đã lưu tọa độ chữ ký vào hệ thống');
-            setEditedAttachmentIds(prev => new Set(prev).add(attachmentId));
             await refreshCoords();
         } catch {
             showErrorNotification('Lỗi hệ thống. Không thể lưu tọa độ. Vui lòng thử lại.');
         }
     }, [docId, refreshCoords]);
-
-    // ─── confirm & lock ───
-    const handleConfirmSign = async (attachmentId: number) => {
-        if (confirmingRef.current[attachmentId]) return;
-        confirmingRef.current[attachmentId] = true;
-        setConfirmingMap(prev => ({ ...prev, [attachmentId]: true }));
-        try {
-            await signatureService.confirmSignature(docId, attachmentId);
-            message.success('Đã xác nhận ký thành công (Khóa chỉnh sửa)');
-            await refreshCoords();
-        } catch {
-            message.error('Xác nhận ký thất bại, vui lòng thử lại');
-        } finally {
-            confirmingRef.current[attachmentId] = false;
-            setConfirmingMap(prev => ({ ...prev, [attachmentId]: false }));
-        }
-    };
 
     // ─── finalize ───
     const handleFinalize = async () => {
@@ -506,7 +484,7 @@ export default function SignatureDetailPage() {
         try {
             await signatureService.completeSigningSession(providerSessionId);
             setProviderSessionStatus('success');
-            message.success('Đã xác nhận phiên ký số thành công.');
+            await handleFinalize();
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Xác nhận phiên ký số thất bại.';
             showErrorNotification(text);
@@ -567,11 +545,20 @@ export default function SignatureDetailPage() {
     const isSigningAction = ['signing', 'reviewing', 'initial_signing', 'submitted', 'rejected'].includes(doc?.status ?? '');
     const totalPdfCount = coordsData?.totalPdfCount ?? 0;
 
-    // signedCount/allSigned are now based on global confirmed files (not only current user),
-    // so delegate/recipient won't be forced to re-sign files already processed by others.
+    // A file counts as ready when current user already placed a draft signature
+    // (or it has been confirmed after finalize). This keeps the file in draft state
+    // while still allowing the top-level finalize button to work once all files are placed.
     const signedCount = useMemo(() => {
         const atts = (coordsData?.attachments ?? []) as any[];
-        return atts.filter((a) => Boolean(a?.isConfirmed)).length;
+        const sigs = (coordsData?.signatures ?? []) as any[];
+
+        return atts.filter((a) =>
+            Boolean(a?.isConfirmed) || sigs.some((s) =>
+                Number(s?.attachmentId) === Number(a?.id) &&
+                Boolean(s?.isCurrentUser) &&
+                (Boolean(s?.isDraft) || Boolean(s?.isConfirmed))
+            )
+        ).length;
     }, [coordsData]);
 
     const allSigned = totalPdfCount > 0 && signedCount === totalPdfCount;
@@ -1022,39 +1009,28 @@ export default function SignatureDetailPage() {
                                                         gap: 10,
                                                         padding: '10px 12px',
                                                         borderRadius: 12,
-                                                        border: `1px solid ${isConfirmed ? 'rgba(20,184,166,0.30)' : (darkMode ? 'rgba(51,65,85,1)' : 'rgba(226,232,240,0.9)')}`,
-                                                        background: isConfirmed ? 'rgba(20,184,166,1)' : (darkMode ? 'rgba(30,41,59,0.5)' : 'rgba(248,250,252,0.8)'),
+                                                        border: `1px solid ${hasDraft ? 'rgba(79,70,229,0.30)' : (darkMode ? 'rgba(51,65,85,1)' : 'rgba(226,232,240,0.9)')}`,
+                                                        background: hasDraft ? 'rgba(79,70,229,0.08)' : (darkMode ? 'rgba(30,41,59,0.5)' : 'rgba(248,250,252,0.8)'),
                                                     }}
                                                 >
-                                                    <div style={{ width: 36, height: 36, borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', background: isConfirmed ? '#fff' : 'rgba(79,70,229,0.10)', border: '1px solid rgba(79,70,229,0.18)' }}>
-                                                        <FileProtectOutlined style={{ color: isConfirmed ? '#14b8a6' : '#4f46e5' }} />
+                                                    <div style={{ width: 36, height: 36, borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', background: hasDraft ? '#fff' : 'rgba(79,70,229,0.10)', border: '1px solid rgba(79,70,229,0.18)' }}>
+                                                        <FileProtectOutlined style={{ color: hasDraft ? '#4f46e5' : '#4f46e5' }} />
                                                     </div>
                                                     <div className="flex-1" style={{ minWidth: 0 }}>
-                                                        <div className="text-sm font-semibold truncate" style={{ color: isConfirmed ? '#fff' : (darkMode ? '#f8fafc' : 'inherit') }}>{a.fileName}</div>
-                                                        <div className="text-xs" style={{ color: isConfirmed ? 'rgba(255,255,255,0.8)' : (darkMode ? '#94a3b8' : '#64748b') }}>PDF</div>
+                                                        <div className="text-sm font-semibold truncate" style={{ color: hasDraft ? '#0f172a' : (darkMode ? '#f8fafc' : 'inherit') }}>{a.fileName}</div>
+                                                        <div className="text-xs" style={{ color: hasDraft ? '#4f46e5' : (darkMode ? '#94a3b8' : '#64748b') }}>PDF</div>
                                                     </div>
                                                     {isConfirmed && (
                                                         <CheckCircleFilled style={{ color: '#fff', fontSize: 18 }} />
                                                     )}
                                                     {isSigningAction && !isFinalized && pendingApproval && (
                                                         <Space>
-                                                            {!isConfirmed && hasDraft && (doc?.status !== 'rejected' || editedAttachmentIds.has(a.id)) && (
-                                                                <Button
-                                                                    size="small"
-                                                                    type="primary"
-                                                                    loading={confirmingMap[a.id]}
-                                                                    onClick={() => handleConfirmSign(a.id)}
-                                                                    style={{ background: '#14b8a6', borderColor: '#14b8a6' }}
-                                                                >
-                                                                    Xác nhận ký
-                                                                </Button>
-                                                            )}
                                                             <Button
                                                                 size="small"
-                                                                disabled={isConfirmed}
+                                                                disabled={false}
                                                                 style={{
-                                                                    color: isConfirmed ? '#fff' : '#4f46e5',
-                                                                    borderColor: isConfirmed ? 'rgba(255,255,255,0.6)' : '#4f46e5',
+                                                                    color: '#4f46e5',
+                                                                    borderColor: '#4f46e5',
                                                                     fontWeight: 500
                                                                 }}
                                                                 onClick={() => {
@@ -1082,7 +1058,7 @@ export default function SignatureDetailPage() {
                                                                     setActiveFileToSign({ id: a.id, fileName: a.fileName, url: att?.url ?? '' });
                                                                 }}
                                                             >
-                                                                {isConfirmed ? 'Đã chốt' : (doc?.status === 'rejected' || hasDraft ? 'Chỉnh sửa' : 'Xem & Ký')}
+                                                                {hasDraft ? 'Chỉnh sửa' : 'Xem & Ký'}
                                                             </Button>
                                                         </Space>
                                                     )}

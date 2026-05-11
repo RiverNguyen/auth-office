@@ -415,6 +415,7 @@ export class DocumentsService {
       }
 
       if (filterType === 'my_documents') {
+        // Giữ scope cũ: chỉ văn bản do chính người dùng tạo.
         where.createdBy = userId;
       } else if (filterType === 'managed_all') {
         if (roleCode === 'ROLE_CUSTOMER') {

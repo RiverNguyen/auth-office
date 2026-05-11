@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { existsSync } from 'fs';
+import { join } from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -765,9 +767,29 @@ export class UsersService {
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
+    const rawPath = String(user.signatureImage || '').trim();
+    let signatureImage: string | null = rawPath || null;
+
+    if (rawPath && !/^https?:\/\//i.test(rawPath) && !rawPath.startsWith('blob:') && !rawPath.startsWith('data:')) {
+      const normalized = rawPath.replace(/^\/+/, '');
+      const candidates = normalized.startsWith('uploads/')
+        ? [normalized]
+        : [
+            `uploads/signatures/${normalized}`,
+            `uploads/${normalized}`,
+          ];
+
+      const found = candidates.find((rel) => existsSync(join(process.cwd(), rel)));
+      if (found) {
+        signatureImage = `/${found.replace(/^\/+/, '')}`;
+      } else if (!rawPath.startsWith('/')) {
+        signatureImage = `/uploads/signatures/${normalized}`;
+      }
+    }
+
     return {
       message: 'Lấy ảnh chữ ký thành công',
-      data: { signatureImage: user.signatureImage || null },
+      data: { signatureImage },
     };
   }
 }

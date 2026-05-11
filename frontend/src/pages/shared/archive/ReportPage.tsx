@@ -144,6 +144,24 @@ const ReportPage: React.FC = () => {
         return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
     }, [fetchReports]);
 
+    useEffect(() => {
+        const refreshIfVisible = () => {
+            if (document.visibilityState === 'visible') {
+                void fetchReports({ silent: true, includeNearOverdue: false });
+            }
+        };
+
+        const timer = window.setInterval(refreshIfVisible, 15000);
+        window.addEventListener('focus', refreshIfVisible);
+        document.addEventListener('visibilitychange', refreshIfVisible);
+
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener('focus', refreshIfVisible);
+            document.removeEventListener('visibilitychange', refreshIfVisible);
+        };
+    }, [fetchReports]);
+
     const summary = data?.summary || { total: 0, signed: 0, published: 0, pending: 0, rejected: 0 };
     const deptStats = data?.deptStats || [];
     const managedEmployees = data?.managedEmployees || [];

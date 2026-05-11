@@ -242,6 +242,26 @@ const DocumentDetailPage: React.FC = () => {
         return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
     }, [id]);
 
+    useEffect(() => {
+        if (!id) return;
+
+        const refreshIfVisible = () => {
+            if (document.visibilityState === 'visible') {
+                void reloadDoc();
+            }
+        };
+
+        const intervalId = window.setInterval(refreshIfVisible, 15000);
+        window.addEventListener('focus', refreshIfVisible);
+        document.addEventListener('visibilitychange', refreshIfVisible);
+
+        return () => {
+            window.clearInterval(intervalId);
+            window.removeEventListener('focus', refreshIfVisible);
+            document.removeEventListener('visibilitychange', refreshIfVisible);
+        };
+    }, [id]);
+
     if (loading) {
         return (
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 400 }}>

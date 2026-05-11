@@ -80,6 +80,24 @@ const DocumentListPage: React.FC = () => {
         return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
     }, [fetchDocs]);
 
+    useEffect(() => {
+        const refreshIfVisible = () => {
+            if (document.visibilityState === 'visible') {
+                void fetchDocs();
+            }
+        };
+
+        const intervalId = window.setInterval(refreshIfVisible, 15000);
+        window.addEventListener('focus', refreshIfVisible);
+        document.addEventListener('visibilitychange', refreshIfVisible);
+
+        return () => {
+            window.clearInterval(intervalId);
+            window.removeEventListener('focus', refreshIfVisible);
+            document.removeEventListener('visibilitychange', refreshIfVisible);
+        };
+    }, [fetchDocs]);
+
     const handleTabChange = (key: string) => {
         setActiveTab(key);
     };

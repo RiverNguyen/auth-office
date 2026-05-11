@@ -1564,13 +1564,23 @@ export class SignaturesService {
     //   + enable "finalize" sau khi xác nhận đủ các file
     const satisfiedAttachmentIds = new Set(
       signatures
-        .filter((s) => s.isConfirmed && satisfactionSignerIds.has(s.signerId))
+        .filter(
+          (s) =>
+            satisfactionSignerIds.has(s.signerId) &&
+            (s.isConfirmed || s.isDraft),
+        )
+        .map((s) => s.attachmentId),
+    );
+
+    const confirmedAttachmentIds = new Set(
+      signatures
+        .filter((s) => s.isConfirmed)
         .map((s) => s.attachmentId),
     );
 
     const currentUserConfirmedIds = new Set(
       signatures
-        .filter((s) => s.signerId === currentUserId && s.isConfirmed)
+        .filter((s) => s.signerId === currentUserId && (s.isConfirmed || s.isDraft))
         .map((s) => s.attachmentId),
     );
 
@@ -1581,7 +1591,7 @@ export class SignaturesService {
       attachments: doc.DocAttachments.map((att) => ({
         id: att.id,
         fileName: att.fileName,
-        isConfirmed: satisfiedAttachmentIds.has(att.id),
+        isConfirmed: confirmedAttachmentIds.has(att.id),
       })),
       signatures: signatures.map((s) => ({
         id: s.id,
@@ -1915,7 +1925,6 @@ export class SignaturesService {
           documentId,
           signerId,
           isDraft: true,
-          isConfirmed: true,
           attachmentId: { not: null },
         },
       });
@@ -1946,7 +1955,7 @@ export class SignaturesService {
               documentId,
               signerId: delegatorId,
               attachmentId: { not: null },
-              isConfirmed: true,
+              isDraft: true,
             },
             select: { attachmentId: true },
           });
