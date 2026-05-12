@@ -324,6 +324,76 @@ export class AiChatService {
     return patterns.some((p) => p.test(q));
   }
 
+  private isMyPublishedOutgoingIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const hasMine = /(cua\s*toi|toi)/i.test(q);
+    const hasPublish = /(ban\s*hanh|phat\s*hanh)/i.test(q);
+    const isActivePublish = /toi\s*(da\s*)?(ban\s*hanh|phat\s*hanh)/i.test(q);
+    if (!hasMine || !hasPublish || isActivePublish) return false;
+
+    const patterns = [
+      /(van\s*ban|vb).*(cua\s*toi|toi).*(da\s*)?(duoc\s*)?(ban\s*hanh|phat\s*hanh)/i,
+      /(van\s*ban|vb).*(toi\s*gui|toi\s*da\s*gui|gui\s*di).*(da\s*)?(duoc\s*)?(ban\s*hanh|phat\s*hanh)/i,
+    ];
+    return patterns.some((p) => p.test(q));
+  }
+
+  private isPublishedByMeIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    if (/duoc\s*ban\s*hanh/i.test(q)) return false;
+
+    const patterns = [
+      /toi\s*(da\s*)?(ban\s*hanh|phat\s*hanh)/i,
+      /(van\s*ban|vb).*(toi).*(da\s*)?(ban\s*hanh|phat\s*hanh)/i,
+      /ban\s*hanh\s*boi\s*(toi|minh|em)/i,
+    ];
+    return patterns.some((p) => p.test(q));
+  }
+
+  private isPublishDateIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const publishTokens = /(ban\s*hanh|phat\s*hanh)/i;
+    const dateTokens = /(ngay\s*nao|khi\s*nao|luc\s*nao|gio\s*nao|thoi\s*gian|ngay\s*ban\s*hanh)/i;
+    return publishTokens.test(q) && dateTokens.test(q);
+  }
+
+  private isPublisherPersonIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const whoTokens = /(ai|nguoi\s*nao)/i;
+    const publishTokens = /(ban\s*hanh|phat\s*hanh)/i;
+    return whoTokens.test(q) && publishTokens.test(q);
+  }
+
+  private isSignerPersonIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const whoTokens = /(ai|nguoi\s*nao)/i;
+    const signTokens = /(ky\s*so|ky\s*duyet|ky\s*nhay|ky)/i;
+    return whoTokens.test(q) && signTokens.test(q);
+  }
+
+  private isCreatorPersonIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const whoTokens = /(ai|nguoi\s*nao)/i;
+    const createTokens = /(tao|soan\s*thao|lap|gui\s*di|trinh\s*ky)/i;
+    const docTokens = /(van\s*ban|vb)/i;
+    return whoTokens.test(q) && createTokens.test(q) && docTokens.test(q);
+  }
+
+  private isDelegateSignerIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const whoTokens = /(ai|nguoi\s*nao)/i;
+    const delegateTokens = /(ky\s*ho|ky\s*thay|ky\s*ho\s*giup)/i;
+    return whoTokens.test(q) && delegateTokens.test(q);
+  }
+
+  private isRejectedByIntent(question: string): boolean {
+    const q = this.normalizeVietnameseText(question);
+    const rejectTokens = /(tu\s*choi|bi\s*tu\s*choi|send\s*back)/i;
+    const whoTokens = /(ai|nguoi\s*nao)/i;
+    const detailTokens = /(buoc\s*nao|ly\s*do|vi\s*sao|tai\s*sao)/i;
+    return rejectTokens.test(q) && (whoTokens.test(q) || detailTokens.test(q));
+  }
+
   private dedupeDocumentsById(docs: any[]): any[] {
     const seen = new Set<number>();
     return (Array.isArray(docs) ? docs : []).filter((doc: any) => {
@@ -1305,6 +1375,17 @@ export class AiChatService {
     });
   }
 
+  private formatDateOnly(value?: Date | string | null): string {
+    if (!value) return 'không thấy nêu';
+    const dt = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(dt.getTime())) return 'không thấy nêu';
+    return dt.toLocaleDateString('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
   private urgencyLabel(raw?: string | null): string {
     const v = String(raw ?? '').toLowerCase();
     if (v === 'hoa_toc') return 'Hỏa tốc';
@@ -1558,6 +1639,371 @@ export class AiChatService {
         `Đã tra cứu văn bản bạn đã xử lý trong mục văn bản đi của bạn. Tìm thấy ${processedDocs.length} văn bản, hiển thị ${docsOut.length} văn bản phù hợp nhất.`,
       documents: docsOut,
     };
+  }
+
+  private async lookupMyPublishedOutgoingDocuments(
+    question: string,
+    userId: number,
+    roleCode?: string,
+    branchId?: number | null,
+  ): Promise<{ answer: string; documents: any[] }> {
+    const queryResult: any = await this.documentsService.findAll(
+      { page: 1, limit: 400, filterType: 'outgoing' },
+      userId,
+      roleCode,
+      branchId,
+    );
+
+    const docs = Array.isArray(queryResult?.data) ? queryResult.data : [];
+    const ownOutgoingDocs = docs.filter((doc: any) => {
+      const createdBy = Number(doc?.createdBy ?? doc?.Creator?.id);
+      return Number.isFinite(createdBy) && createdBy === userId;
+    });
+
+    const publishedDocs = ownOutgoingDocs.filter((doc: any) => {
+      const status = String(doc?.status ?? '').toLowerCase();
+      return status === 'published' || Boolean(doc?.publishedAt || doc?.publishDate);
+    });
+
+    const dtFilter = this.parseDateTimeFilter(question);
+    const filtered = publishedDocs.filter((doc: any) => {
+      if (!dtFilter.hasDate && !dtFilter.hasTime) return true;
+      const pivotRaw = doc?.publishedAt ?? doc?.publishDate ?? null;
+      if (!pivotRaw) return false;
+      const pivot = new Date(pivotRaw);
+      if (Number.isNaN(pivot.getTime())) return false;
+
+      if (dtFilter.from && dtFilter.to) {
+        return pivot >= dtFilter.from && pivot <= dtFilter.to;
+      }
+      if (dtFilter.hasTime) {
+        let pass = pivot.getHours() === (dtFilter.hour ?? 0);
+        if (pass && dtFilter.minute !== undefined) {
+          pass = pivot.getMinutes() === dtFilter.minute;
+        }
+        return pass;
+      }
+      return true;
+    });
+
+    const docsOut = filtered.slice(0, 20);
+    if (docsOut.length === 0) {
+      const dateLabel = dtFilter.hasDate
+        ? ` (${dtFilter.rangeLabel || 'theo điều kiện ngày'})`
+        : '';
+      return {
+        answer: `Không tìm thấy văn bản do bạn gửi đi đã được ban hành${dateLabel}.`,
+        documents: [],
+      };
+    }
+
+    const dateLabel = dtFilter.hasDate
+      ? ` trong phạm vi ${dtFilter.rangeLabel || 'theo điều kiện ngày'}`
+      : '';
+    return {
+      answer: `Mình tìm thấy ${filtered.length} văn bản do bạn gửi đi đã ban hành${dateLabel} (đang hiển thị ${docsOut.length} văn bản gần nhất).`,
+      documents: docsOut,
+    };
+  }
+
+  private async lookupPublishedByMeDocuments(
+    question: string,
+    userId: number,
+    branchId?: number | null,
+  ): Promise<{ answer: string; documents: any[] }> {
+    const dtFilter = this.parseDateTimeFilter(question);
+    const rows = await this.prisma.docPublish.findMany({
+      where: {
+        publishedBy: userId,
+        branchId: branchId ?? undefined,
+      },
+      include: {
+        Publisher: { select: { fullName: true } },
+        Document: {
+          include: {
+            DocumentType: true,
+            Creator: {
+              select: {
+                id: true,
+                fullName: true,
+                Department: { select: { name: true } },
+              },
+            },
+            ReceiverDepartment: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { publishedAt: 'desc' },
+      take: 200,
+    });
+
+    const mapped = rows
+      .map((row) => {
+        const doc = row.Document;
+        if (!doc) return null;
+        const publishedAt = row.publishedAt ?? null;
+        const publishDate = row.publishDate ?? null;
+        return {
+          ...doc,
+          publishedAt,
+          publishDate,
+          publishNumber: row.publishNumber ?? null,
+          publishedByName: row.Publisher?.fullName ?? null,
+          actionAt: publishedAt ?? publishDate,
+          actionBy: row.Publisher?.fullName ?? null,
+          actionLabel: 'Thời điểm ban hành',
+          actionKind: 'publish',
+        };
+      })
+      .filter((doc): doc is any => Boolean(doc));
+
+    const filtered = mapped.filter((doc: any) => {
+      if (!dtFilter.hasDate && !dtFilter.hasTime) return true;
+      const pivotRaw = doc?.publishedAt ?? doc?.publishDate ?? null;
+      if (!pivotRaw) return false;
+      const pivot = new Date(pivotRaw);
+      if (Number.isNaN(pivot.getTime())) return false;
+
+      if (dtFilter.from && dtFilter.to) {
+        return pivot >= dtFilter.from && pivot <= dtFilter.to;
+      }
+      if (dtFilter.hasTime) {
+        let pass = pivot.getHours() === (dtFilter.hour ?? 0);
+        if (pass && dtFilter.minute !== undefined) {
+          pass = pivot.getMinutes() === dtFilter.minute;
+        }
+        return pass;
+      }
+      return true;
+    });
+
+    const docsOut = filtered.slice(0, 20);
+    if (docsOut.length === 0) {
+      const dateLabel = dtFilter.hasDate
+        ? ` (${dtFilter.rangeLabel || 'theo điều kiện ngày'})`
+        : '';
+      return {
+        answer: `Bạn chưa ban hành văn bản nào${dateLabel}.`,
+        documents: [],
+      };
+    }
+
+    const dateLabel = dtFilter.hasDate
+      ? ` trong phạm vi ${dtFilter.rangeLabel || 'theo điều kiện ngày'}`
+      : '';
+    return {
+      answer: `Bạn đã ban hành ${filtered.length} văn bản${dateLabel} (đang hiển thị ${docsOut.length} văn bản gần nhất).`,
+      documents: docsOut,
+    };
+  }
+
+  private async lookupPublishedDateForDocument(
+    question: string,
+    userId: number,
+    roleCode?: string,
+    branchId?: number | null,
+  ): Promise<{ answer: string; documents: any[] }> {
+    const signals = this.extractWorkflowLookupSignals(question);
+    const qNorm = this.normalizeVietnameseText(question);
+    let detail: any = null;
+
+    const codes = this.extractExplicitDocumentCodes(question);
+    if (codes.length) {
+      try {
+        this.recentDocumentCandidates.delete(userId);
+      } catch {
+        // ignore
+      }
+      const direct = await this.tryFindDocumentByExplicitCodes(
+        codes,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (direct?.id) {
+        detail = await this.documentsService.findOne(Number(direct.id));
+      }
+    }
+
+    if (!detail?.id) {
+      const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
+        question,
+        userId,
+        roleCode,
+        branchId,
+      );
+
+      if (visibleDocs.length === 0) {
+        return {
+          answer:
+            'Không tìm thấy văn bản phù hợp để tra cứu ngày ban hành trong phạm vi quyền hiện tại.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+          documents: [],
+        };
+      }
+
+      const ranked = visibleDocs
+        .map((doc) => ({
+          doc,
+          score: this.scoreDocumentMatchForWorkflow(
+            doc,
+            qNorm,
+            signals.explicitId,
+            signals.explicitCode,
+          ),
+        }))
+        .sort((a, b) => b.score - a.score);
+
+      const best = ranked[0];
+      if (!best?.doc || best.score <= 0) {
+        return {
+          answer:
+            'Tôi chưa xác định rõ văn bản bạn muốn tra cứu ngày ban hành. Vui lòng nêu số hiệu hoặc tiêu đề ngắn gọn hơn.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+          documents: [],
+        };
+      }
+
+      detail = await this.documentsService.findOne(Number(best.doc.id));
+    }
+
+    if (!detail || !detail.id) {
+      return { answer: 'Không thể tải chi tiết văn bản.', documents: [] };
+    }
+
+    const docRef = detail?.documentNumber
+      ? `${detail.documentNumber} - ${detail.title}`
+      : detail?.title;
+
+    const publishInfo = detail?.DocPublish ?? null;
+    const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+    const publishHistory = historyRows.find((h: any) => h?.action === 'publish');
+    const publishedAt =
+      publishInfo?.publishedAt ??
+      detail?.publishedAt ??
+      publishHistory?.createdAt ??
+      null;
+    const publishDate =
+      publishInfo?.publishDate ??
+      detail?.publishDate ??
+      null;
+    const publishNumber = publishInfo?.publishNumber ?? null;
+
+    if (!publishedAt && !publishDate) {
+      const statusLabel = this.getStatusLabel(detail?.status);
+      const isPublished = String(detail?.status ?? '').toLowerCase() === 'published';
+      return {
+        answer: isPublished
+          ? `Văn bản ${docRef} đã ban hành, nhưng chưa ghi nhận ngày ban hành trong dữ liệu. Trạng thái hiện tại: ${statusLabel}.`
+          : `Văn bản ${docRef} chưa được ban hành. Trạng thái hiện tại: ${statusLabel}.`,
+        documents: [detail],
+      };
+    }
+
+    const asksTime = /thoi\s*gian|luc\s*nao|khi\s*nao|gio\s*nao/i.test(qNorm);
+    let dateLine = '';
+    let timeLine = '';
+
+    if (publishDate) {
+      dateLine = `Ngày ban hành: ${this.formatDateOnly(publishDate)}.`;
+    } else if (publishedAt) {
+      dateLine = `Ngày ban hành: ${this.formatDateOnly(publishedAt)}.`;
+    }
+    if (asksTime && publishedAt) {
+      timeLine = `Thời điểm ghi nhận: ${this.formatDateTime(publishedAt)}.`;
+    }
+
+    const pieces = [
+      `Văn bản ${docRef} đã được ban hành.`,
+      publishNumber ? `Số ban hành: ${publishNumber}.` : '',
+      dateLine,
+      timeLine,
+    ].filter((p) => p && p.trim().length > 0);
+
+    return {
+      answer: pieces.join(' '),
+      documents: [detail],
+    };
+  }
+
+  private async resolveDocumentDetailForQuestion(
+    question: string,
+    userId: number,
+    roleCode?: string,
+    branchId?: number | null,
+  ): Promise<{ detail: any | null; answer?: string }> {
+    const signals = this.extractWorkflowLookupSignals(question);
+    const qNorm = this.normalizeVietnameseText(question);
+    let detail: any = null;
+
+    const codes = this.extractExplicitDocumentCodes(question);
+    if (codes.length) {
+      try {
+        this.recentDocumentCandidates.delete(userId);
+      } catch {
+        // ignore
+      }
+      const direct = await this.tryFindDocumentByExplicitCodes(
+        codes,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (direct?.id) {
+        detail = await this.documentsService.findOne(Number(direct.id));
+      }
+    }
+
+    if (!detail?.id) {
+      const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
+        question,
+        userId,
+        roleCode,
+        branchId,
+      );
+
+      if (visibleDocs.length === 0) {
+        return {
+          detail: null,
+          answer:
+            'Không tìm thấy văn bản phù hợp trong phạm vi quyền hiện tại.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+        };
+      }
+
+      const ranked = visibleDocs
+        .map((doc) => ({
+          doc,
+          score: this.scoreDocumentMatchForWorkflow(
+            doc,
+            qNorm,
+            signals.explicitId,
+            signals.explicitCode,
+          ),
+        }))
+        .sort((a, b) => b.score - a.score);
+
+      const best = ranked[0];
+      if (!best?.doc || best.score <= 0) {
+        return {
+          detail: null,
+          answer:
+            'Tôi chưa xác định rõ văn bản bạn muốn tra cứu. Vui lòng nêu số hiệu hoặc tiêu đề ngắn gọn hơn.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+        };
+      }
+
+      detail = await this.documentsService.findOne(Number(best.doc.id));
+    }
+
+    return { detail };
+  }
+
+  private findStepNameFromDescription(text?: string | null): string | null {
+    if (!text) return null;
+    const match = String(text).match(/b\w*\s*"([^"]+)"/i);
+    if (match?.[1]) return match[1].trim();
+    return null;
   }
 
   private async collectVisibleDocumentsForWorkflowLookup(
@@ -2791,6 +3237,308 @@ export class AiChatService {
         answer: this.buildDocumentSearchSyntaxGuide('direct'),
         documents: [],
       };
+    }
+
+    if (userId && this.isDelegateSignerIntent(dto.question)) {
+      const resolved = await this.resolveDocumentDetailForQuestion(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (!resolved.detail) {
+        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+      }
+
+      const detail = resolved.detail;
+      const docRef = detail?.documentNumber
+        ? `${detail.documentNumber} - ${detail.title}`
+        : detail?.title;
+      const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+      const delegateHistory = historyRows.find((h: any) => h?.action === 'delegate');
+
+      const delegateDesc = String(delegateHistory?.description ?? '');
+      const delegateMatch = delegateDesc.match(/Chuy\w*n\s+cho\s+(.+?)\s+ky\s+ho/i);
+      let delegateToName = delegateMatch?.[1]?.trim() ?? null;
+      let delegatedByName = delegateHistory?.User?.fullName ?? null;
+      let delegatedAt = delegateHistory?.createdAt ?? null;
+
+      if (!delegateToName) {
+        const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+        const delegatedApprovals = approvals.filter((a: any) => a?.delegatedToUserId);
+        if (delegatedApprovals.length > 0) {
+          const latest = delegatedApprovals.sort((a: any, b: any) => {
+            const aTime = new Date(a?.actedAt ?? a?.createdAt ?? 0).getTime();
+            const bTime = new Date(b?.actedAt ?? b?.createdAt ?? 0).getTime();
+            return bTime - aTime;
+          })[0];
+          delegateToName = latest?.DelegatedToUser?.fullName ?? null;
+          delegatedByName = latest?.Approver?.fullName ?? delegatedByName;
+          delegatedAt = latest?.actedAt ?? latest?.createdAt ?? delegatedAt;
+        }
+      }
+
+      if (!delegateToName) {
+        return {
+          answer: `Chưa có thông tin ký hộ cho văn bản ${docRef}.`,
+          documents: [detail],
+        };
+      }
+
+      const byLine = delegatedByName ? ` bởi ${delegatedByName}` : '';
+      const timeLine = delegatedAt ? ` Thời điểm chuyển ký hộ: ${this.formatDateTime(delegatedAt)}.` : '';
+      return {
+        answer: `Văn bản ${docRef} được chuyển ký hộ cho ${delegateToName}${byLine}.${timeLine}`.trim(),
+        documents: [detail],
+      };
+    }
+
+    if (userId && this.isRejectedByIntent(dto.question)) {
+      const resolved = await this.resolveDocumentDetailForQuestion(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (!resolved.detail) {
+        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+      }
+
+      const detail = resolved.detail;
+      const docRef = detail?.documentNumber
+        ? `${detail.documentNumber} - ${detail.title}`
+        : detail?.title;
+
+      const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+      const rejectActions = new Set([
+        'reject',
+        'reject_sign',
+        'reject_review',
+        'reject_approve',
+        'send_back',
+      ]);
+      const rejectHistory = historyRows.find((h: any) => rejectActions.has(String(h?.action ?? '')));
+
+      if (!rejectHistory) {
+        const statusLabel = this.getStatusLabel(detail?.status);
+        return {
+          answer: `Văn bản ${docRef} chưa có lịch sử bị từ chối. Trạng thái hiện tại: ${statusLabel}.`,
+          documents: [detail],
+        };
+      }
+
+      const rejectedBy = rejectHistory?.User?.fullName ?? 'không thấy nêu';
+      const rejectStep =
+        this.findStepNameFromDescription(rejectHistory?.description) ??
+        (detail?.Workflow?.WorkflowSteps || []).find(
+          (s: any) => Number(s?.stepOrder) === Number(detail?.currentStep),
+        )?.stepName ??
+        'không thấy nêu';
+      const reason =
+        detail?.rejectionReason ??
+        (rejectHistory?.description
+          ? String(rejectHistory.description).split(':').slice(1).join(':').trim()
+          : '') ??
+        '';
+      const reasonLabel = reason ? `Lý do: ${reason}.` : 'Lý do: không thấy nêu.';
+      const timeLabel = rejectHistory?.createdAt
+        ? ` Thời điểm từ chối: ${this.formatDateTime(rejectHistory.createdAt)}.`
+        : '';
+
+      return {
+        answer: `Văn bản ${docRef} bị từ chối bởi ${rejectedBy} tại bước "${rejectStep}". ${reasonLabel}${timeLabel}`.trim(),
+        documents: [detail],
+      };
+    }
+
+    if (userId && this.isPublisherPersonIntent(dto.question)) {
+      const resolved = await this.resolveDocumentDetailForQuestion(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (!resolved.detail) {
+        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+      }
+
+      const detail = resolved.detail;
+      const docRef = detail?.documentNumber
+        ? `${detail.documentNumber} - ${detail.title}`
+        : detail?.title;
+      const publishInfo = detail?.DocPublish ?? null;
+      const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+      const publishHistory = historyRows.find((h: any) => h?.action === 'publish');
+      const publisherName =
+        publishInfo?.Publisher?.fullName ?? publishHistory?.User?.fullName ?? null;
+      const publishedAt =
+        publishInfo?.publishedAt ?? detail?.publishedAt ?? publishHistory?.createdAt ?? null;
+      const publishDate = publishInfo?.publishDate ?? detail?.publishDate ?? null;
+
+      if (!publisherName) {
+        const statusLabel = this.getStatusLabel(detail?.status);
+        return {
+          answer: `Chưa có thông tin người ban hành cho văn bản ${docRef}. Trạng thái hiện tại: ${statusLabel}.`,
+          documents: [detail],
+        };
+      }
+
+      const dateLabel = publishDate
+        ? this.formatDateOnly(publishDate)
+        : publishedAt
+          ? this.formatDateOnly(publishedAt)
+          : 'không thấy nêu';
+
+      return {
+        answer: `Văn bản ${docRef} được ban hành bởi ${publisherName}. Ngày ban hành: ${dateLabel}.`,
+        documents: [detail],
+      };
+    }
+
+    if (userId && this.isSignerPersonIntent(dto.question)) {
+      const resolved = await this.resolveDocumentDetailForQuestion(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (!resolved.detail) {
+        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+      }
+
+      const detail = resolved.detail;
+      const docRef = detail?.documentNumber
+        ? `${detail.documentNumber} - ${detail.title}`
+        : detail?.title;
+
+      const signatures = Array.isArray(detail?.DocSignatures) ? detail.DocSignatures : [];
+      const signedSignatures = signatures.filter(
+        (s: any) => String(s?.status ?? '').toLowerCase() === 'signed' || s?.signedAt || s?.signTime,
+      );
+
+      const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+      const approvalSigners = approvals.filter(
+        (a: any) =>
+          String(a?.status ?? '').toLowerCase() === 'done' &&
+          ['approve', 'review', 'initial_sign'].includes(String(a?.WorkflowStep?.actionType ?? '').toLowerCase()),
+      );
+
+      const signerEntries = new Map<string, { name: string; kind: string; time?: Date | null }>();
+
+      signedSignatures.forEach((s: any) => {
+        const name = s?.signedByName || s?.signedByFullName || s?.Signer?.fullName;
+        if (!name) return;
+        const time = s?.signedAt ?? s?.signTime ?? s?.createdAt ?? null;
+        signerEntries.set(`${name}-digital`, { name, kind: 'Ký số', time });
+      });
+
+      approvalSigners.forEach((a: any) => {
+        const name = a?.Approver?.fullName || a?.DelegatedToUser?.fullName;
+        if (!name) return;
+        const time = a?.actedAt ?? a?.createdAt ?? null;
+        signerEntries.set(`${name}-approval`, { name, kind: 'Ký duyệt', time });
+      });
+
+      if (signerEntries.size === 0) {
+        const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+        const signHistory = historyRows.filter((h: any) =>
+          ['sign', 'confirm_coords', 'delegate_confirm', 'approve', 'review', 'initial_sign'].includes(String(h?.action ?? '')),
+        );
+        signHistory.forEach((h: any) => {
+          const name = h?.User?.fullName;
+          if (!name) return;
+          const kind = ['sign', 'confirm_coords', 'delegate_confirm'].includes(String(h?.action ?? ''))
+            ? 'Ký số'
+            : 'Ký duyệt';
+          signerEntries.set(`${name}-${kind}`, { name, kind, time: h?.createdAt ?? null });
+        });
+      }
+
+      if (signerEntries.size === 0) {
+        const statusLabel = this.getStatusLabel(detail?.status);
+        return {
+          answer: `Chưa có thông tin người ký cho văn bản ${docRef}. Trạng thái hiện tại: ${statusLabel}.`,
+          documents: [detail],
+        };
+      }
+
+      const list = Array.from(signerEntries.values()).sort((a, b) => {
+        const aTime = a.time ? new Date(a.time).getTime() : 0;
+        const bTime = b.time ? new Date(b.time).getTime() : 0;
+        return bTime - aTime;
+      });
+
+      const lines = list.map((s) => {
+        const timeLabel = s.time ? ` (${this.formatDateTime(s.time)})` : '';
+        return `${s.name} — ${s.kind}${timeLabel}`;
+      });
+
+      return {
+        answer: `Văn bản ${docRef} đã được ký bởi:\n${lines.join('\n')}`,
+        documents: [detail],
+      };
+    }
+
+    if (userId && this.isCreatorPersonIntent(dto.question)) {
+      const resolved = await this.resolveDocumentDetailForQuestion(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (!resolved.detail) {
+        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+      }
+
+      const detail = resolved.detail;
+      const docRef = detail?.documentNumber
+        ? `${detail.documentNumber} - ${detail.title}`
+        : detail?.title;
+
+      const creatorName = detail?.Creator?.fullName ?? null;
+      const creatorDept = detail?.Creator?.Department?.name ?? null;
+      if (!creatorName) {
+        return {
+          answer: `Chưa có thông tin người tạo văn bản ${docRef}.`,
+          documents: [detail],
+        };
+      }
+
+      const deptLabel = creatorDept ? ` (${creatorDept})` : '';
+      return {
+        answer: `Văn bản ${docRef} được tạo bởi ${creatorName}${deptLabel}.`,
+        documents: [detail],
+      };
+    }
+
+    if (userId && this.isPublishDateIntent(dto.question)) {
+      return this.lookupPublishedDateForDocument(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+    }
+
+    if (userId && this.isMyPublishedOutgoingIntent(dto.question)) {
+      return this.lookupMyPublishedOutgoingDocuments(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
+    }
+
+    if (userId && this.isPublishedByMeIntent(dto.question)) {
+      const caps = this.getRoleCapabilities(roleCode);
+      if (!caps.canPublish) {
+        return {
+          answer:
+            'Bạn không có vai trò ban hành văn bản. Bạn có thể hỏi: "Văn bản nào của tôi đã được ban hành" để tra cứu văn bản do bạn gửi đi.',
+          documents: [],
+        };
+      }
+      return this.lookupPublishedByMeDocuments(dto.question, userId, branchId);
     }
 
     const helpTopic = this.detectRoleFeatureHelpTopic(dto.question);

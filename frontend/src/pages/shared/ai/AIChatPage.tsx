@@ -1070,12 +1070,16 @@ const AIChatPage: React.FC = () => {
                 .replace(/[đĐ]/g, 'd')
                 .replace(/\s+/g, ' ')
                 .trim();
-            const asksMySignedDocuments =
+            const asksWhoSigned =
+                /\b(nhung\s+ai|ai|nguoi\s+nao)\b/.test(qNormSigned)
+                && /\b(da\s+ky|ky)\b/.test(qNormSigned);
+            const asksMySignedDocuments = (
                 /(đã ký|ký rồi|signed)/i.test(lower)
                 || /\b(da\s*ky|ky\s*roi)\b/.test(qNormSigned)
                 || /\b(toi|minh|em)\s+da\s+ky\b/.test(qNormSigned)
                 || /\b(van\s*ban|vb)\b.*\bda\s+ky\b/.test(qNormSigned)
-                || /\bda\s+ky\b.*\b(van\s*ban|vb)\b/.test(qNormSigned);
+                || /\bda\s+ky\b.*\b(van\s*ban|vb)\b/.test(qNormSigned)
+            ) && !asksWhoSigned;
 
             if (/^(xin\s*ch[àa]o|chao|hello|hi|hey|alo|ch[àa]o\s*ad|min)(\s|[.!?,]|$)/i.test(lower)) {
                 await waitAssistantDelay();

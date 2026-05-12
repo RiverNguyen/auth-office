@@ -34,15 +34,6 @@ const WORKFLOW_COLORS = ['#3b82f6', '#8b5cf6', '#f59e0b', '#10b981', '#ef4444'];
 const URGENCY_MAP: Record<string, string> = { normal: 'thuong', urgent: 'khan', express: 'hoa_toc' };
 const SECURITY_MAP: Record<string, string> = { public: 'cong_khai', secret: 'mat', top_secret: 'toi_mat' };
 
-// Smart Placeholder Validation: Checks for "..." (3+ dots) or "___" (3+ underscores)
-const checkIncompleteFields = (html: string): string[] => {
-    if (!html) return [];
-    const plain = stripHtmlToPlain(html);
-    // Bắt placeholder dạng ... / . . . / ___ khi đứng độc lập, tránh bắt nhầm từ/chuỗi thông thường.
-    const placeholderRegex = /(?:^|[^0-9A-Za-zÀ-ỹ])((?:\.{3,}|(?:\.\s*){3,}|\u2026{2,}|_{3,}))(?=[^0-9A-Za-zÀ-ỹ]|$)/gm;
-    return Array.from(plain.matchAll(placeholderRegex)).map((m) => m[1].replace(/\s+/g, ''));
-};
-
 const stripHtmlToPlain = (html: string): string => {
     if (!html || typeof html !== 'string') return '';
     let s = html
@@ -694,12 +685,6 @@ const DocumentCreatePage: React.FC = () => {
 
                 if (contentTab === 'template') {
                     const htmlContent = getTemplateContentFromEditor();
-                    const incomplete = checkIncompleteFields(htmlContent);
-                    if (incomplete.length > 0) {
-                        messageApi.warning('Bạn chưa nhập vào các chỗ cần điền, không thể trình ký.');
-                        return;
-                    }
-
                     const plain = stripHtmlToPlain(htmlContent);
                     if (plain.length === 0) {
                         messageApi.warning('Vui lòng nhập nội dung soạn thảo văn bản.');
@@ -1317,11 +1302,9 @@ const DocumentCreatePage: React.FC = () => {
                         onChange={async (nextStepIndex) => {
                             if (nextStepIndex > currentStep) {
                                 try {
-                                    // Rời bước 0: chỉ cần nhập đủ thông tin cơ bản
                                     if (currentStep === 0) {
                                         await form.validateFields(['title', 'docType']);
                                     }
-                                    // Rời bước 1 (Nội dung) sang bước 2 (Luồng ký)
                                     if (currentStep === 1 && nextStepIndex >= 2) {
                                         if (contentTab === 'pdf') {
                                             const hasPdf = fileList.some(
@@ -1331,20 +1314,6 @@ const DocumentCreatePage: React.FC = () => {
                                             );
                                             if (!hasPdf) {
                                                 messageApi.warning('Vui lòng tải lên ít nhất 1 file PDF để tiếp tục.');
-                                                return;
-                                            }
-                                        } else {
-                                                const htmlContent = getTemplateContentFromEditor();
-                                            const incomplete = checkIncompleteFields(htmlContent);
-
-                                            if (incomplete.length > 0) {
-                                                messageApi.warning('Bạn chưa nhập vào các chỗ cần điền, không thể chuyển qua bước tiếp theo.');
-                                                return;
-                                            }
-
-                                            const plain = stripHtmlToPlain(htmlContent);
-                                            if (plain.length === 0) {
-                                                messageApi.warning('Bạn chưa nhập vào các chỗ cần điền, không thể chuyển qua bước tiếp theo.');
                                                 return;
                                             }
                                         }
@@ -2232,16 +2201,9 @@ const DocumentCreatePage: React.FC = () => {
                                         }
                                     } else {
                                         const htmlContent = getTemplateContentFromEditor();
-                                        const incomplete = checkIncompleteFields(htmlContent);
-
-                                        if (incomplete.length > 0) {
-                                            messageApi.warning('Bạn chưa nhập vào các chỗ cần điền, không thể chuyển qua bước tiếp theo.');
-                                            return;
-                                        }
-
                                         const plain = stripHtmlToPlain(htmlContent);
                                         if (plain.length === 0) {
-                                            messageApi.warning('Bạn chưa nhập vào các chỗ cần điền, không thể chuyển qua bước tiếp theo.');
+                                            messageApi.warning('Vui lòng nhập nội dung soạn thảo văn bản.');
                                             return;
                                         }
                                     }
