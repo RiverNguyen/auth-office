@@ -708,10 +708,9 @@ export default function PDFSigningModal({
             console.log('[handleSign] Calling onSaveDraft with:', coordsInfo);
             await onSaveDraft(active.id, coordsInfo as any);
 
-            message.success('Đã lưu chữ ký thành công.');
             onClose();
         } catch {
-            message.error('Lưu chữ ký thất bại, vui lòng thử lại.');
+            message.error('Thao tác hoàn thất ký thất bại, vui lòng thử lại.');
         } finally {
             setProcessing(false);
         }
@@ -1246,11 +1245,127 @@ export default function PDFSigningModal({
                         {!sidebarCollapsed && (
                             <div style={{ width: '100%', maxWidth: '100%', overflowY: 'auto', height: '100%', paddingRight: 4, minWidth: 0 }}>
                                 <Collapse
-                                    defaultActiveKey={isSidebarCompact ? ['signatures'] : ['signatures', 'zoom', 'nav']}
+                                    defaultActiveKey={isSidebarCompact ? ['nav'] : ['nav', 'zoom', 'signatures']}
                                     accordion={isSidebarCompact}
                                     ghost
                                     expandIconPosition="end"
                                     items={[
+                                        {
+                                            key: 'nav',
+                                            label: (
+                                                <Typography.Text style={{ fontSize: isSidebarCompact ? 12 : 13, fontWeight: 700, color: darkMode ? '#cbd5e1' : '#475569' }}>
+                                                    Điều hướng trang
+                                                </Typography.Text>
+                                            ),
+                                            children: (
+                                                <div style={{ paddingTop: 4 }}>
+                                                    <Space.Compact style={{ width: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+                                                        <Button
+                                                            icon={<FastBackwardOutlined />}
+                                                            onClick={() => goToPage(1)}
+                                                            style={{ borderRight: 'none', borderRadius: '8px 0 0 8px' }}
+                                                        />
+                                                        <Button
+                                                            icon={<LeftOutlined />}
+                                                            onClick={() => goToPage(currentPage - 1)}
+                                                            style={{ borderRight: 'none' }}
+                                                        />
+                                                        <div style={{
+                                                            flex: 2,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            borderTop: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
+                                                            borderBottom: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
+                                                            borderLeft: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
+                                                            borderRight: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
+                                                            background: darkMode ? '#1e293b' : '#fff',
+                                                            padding: '0 8px',
+                                                            minWidth: 120
+                                                        }}>
+                                                            <span style={{ fontSize: 13, color: darkMode ? '#94a3b8' : '#64748b', marginRight: 4, fontWeight: 600 }}>Trang</span>
+                                                            <input
+                                                                type="text"
+                                                                value={pageInput}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    if (val === '' || /^\d+$/.test(val)) {
+                                                                        setPageInput(val);
+                                                                    }
+                                                                }}
+                                                                onBlur={() => {
+                                                                    if (pageInput === '') {
+                                                                        setPageInput(String(currentPage));
+                                                                        return;
+                                                                    }
+                                                                    const val = parseInt(pageInput, 10);
+                                                                    if (!isNaN(val)) goToPage(val);
+                                                                    else setPageInput(String(currentPage));
+                                                                }}
+                                                                onKeyDown={(e) => {
+                                                                    if (e.key === 'Enter') {
+                                                                        (e.target as HTMLInputElement).blur();
+                                                                    }
+                                                                }}
+                                                                style={{
+                                                                    width: '100%',
+                                                                    maxWidth: '32px',
+                                                                    border: 'none',
+                                                                    background: 'transparent',
+                                                                    textAlign: 'center',
+                                                                    fontSize: 13,
+                                                                    fontWeight: 800,
+                                                                    color: '#14b8a6',
+                                                                    outline: 'none',
+                                                                    padding: 0,
+                                                                    height: '100%',
+                                                                    fontFamily: 'inherit'
+                                                                }}
+                                                            />
+                                                            <span style={{ fontSize: 13, color: darkMode ? '#475569' : '#94a3b8', margin: '0 2px', fontWeight: 500 }}>/</span>
+                                                            <span style={{
+                                                                fontSize: 13,
+                                                                fontWeight: 700,
+                                                                color: darkMode ? '#cbd5e1' : '#64748b',
+                                                                minWidth: '24px',
+                                                                textAlign: 'center'
+                                                            }}>
+                                                                {numPages}
+                                                            </span>
+                                                        </div>
+                                                        <Button
+                                                            icon={<RightOutlined />}
+                                                            onClick={() => goToPage(currentPage + 1)}
+                                                            style={{ borderLeft: 'none' }}
+                                                        />
+                                                        <Button
+                                                            icon={<FastForwardOutlined />}
+                                                            onClick={() => goToPage(numPages)}
+                                                            style={{ borderLeft: 'none', borderRadius: '0 8px 8px 0' }}
+                                                        />
+                                                    </Space.Compact>
+                                                </div>
+                                            ),
+                                        },
+                                        {
+                                            key: 'zoom',
+                                            label: (
+                                                <Typography.Text style={{ fontSize: isSidebarCompact ? 12 : 13, fontWeight: 700, color: darkMode ? '#cbd5e1' : '#475569' }}>
+                                                    Thu phóng tài liệu
+                                                </Typography.Text>
+                                            ),
+                                            children: (
+                                                <div style={{ paddingTop: 4 }}>
+                                                    <Space size={8} style={{ width: '100%', justifyContent: 'space-between', background: darkMode ? 'rgba(30,41,59,0.7)' : 'rgba(255,255,255,0.7)', padding: '8px 12px', borderRadius: 10, border: darkMode ? '1px solid #334155' : '1px solid #f1f5f9' }}>
+                                                        <Button size="small" icon={<ZoomOutOutlined />} onClick={() => setZoom((z) => clamp(Number((z - 0.1).toFixed(2)), 0.7, 1.6))} />
+                                                        <Typography.Text style={{ minWidth: 40, textAlign: 'center', fontSize: 13, fontWeight: 700, color: darkMode ? '#e2e8f0' : '#111827' }}>
+                                                            {Math.round(zoom * 100)}%
+                                                        </Typography.Text>
+                                                        <Button size="small" icon={<ZoomInOutlined />} onClick={() => setZoom((z) => clamp(Number((z + 0.1).toFixed(2)), 0.7, 1.6))} />
+                                                    </Space>
+                                                </div>
+                                            ),
+                                        },
                                         {
                                             key: 'signatures',
                                             label: (
@@ -1625,122 +1740,6 @@ export default function PDFSigningModal({
 
                                                     {/* Removed Digital Signature and Template buttons as requested */}
                                                 </>
-                                            ),
-                                        },
-                                        {
-                                            key: 'zoom',
-                                            label: (
-                                                <Typography.Text style={{ fontSize: isSidebarCompact ? 12 : 13, fontWeight: 700, color: darkMode ? '#cbd5e1' : '#475569' }}>
-                                                    Thu phóng tài liệu
-                                                </Typography.Text>
-                                            ),
-                                            children: (
-                                                <div style={{ paddingTop: 4 }}>
-                                                    <Space size={8} style={{ width: '100%', justifyContent: 'space-between', background: darkMode ? 'rgba(30,41,59,0.7)' : 'rgba(255,255,255,0.7)', padding: '8px 12px', borderRadius: 10, border: darkMode ? '1px solid #334155' : '1px solid #f1f5f9' }}>
-                                                        <Button size="small" icon={<ZoomOutOutlined />} onClick={() => setZoom((z) => clamp(Number((z - 0.1).toFixed(2)), 0.7, 1.6))} />
-                                                        <Typography.Text style={{ minWidth: 40, textAlign: 'center', fontSize: 13, fontWeight: 700, color: darkMode ? '#e2e8f0' : '#111827' }}>
-                                                            {Math.round(zoom * 100)}%
-                                                        </Typography.Text>
-                                                        <Button size="small" icon={<ZoomInOutlined />} onClick={() => setZoom((z) => clamp(Number((z + 0.1).toFixed(2)), 0.7, 1.6))} />
-                                                    </Space>
-                                                </div>
-                                            ),
-                                        },
-                                        {
-                                            key: 'nav',
-                                            label: (
-                                                <Typography.Text style={{ fontSize: isSidebarCompact ? 12 : 13, fontWeight: 700, color: darkMode ? '#cbd5e1' : '#475569' }}>
-                                                    Điều hướng trang
-                                                </Typography.Text>
-                                            ),
-                                            children: (
-                                                <div style={{ paddingTop: 4 }}>
-                                                    <Space.Compact style={{ width: '100%', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-                                                        <Button
-                                                            icon={<FastBackwardOutlined />}
-                                                            onClick={() => goToPage(1)}
-                                                            style={{ borderRight: 'none', borderRadius: '8px 0 0 8px' }}
-                                                        />
-                                                        <Button
-                                                            icon={<LeftOutlined />}
-                                                            onClick={() => goToPage(currentPage - 1)}
-                                                            style={{ borderRight: 'none' }}
-                                                        />
-                                                        <div style={{
-                                                            flex: 2,
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            borderTop: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
-                                                            borderBottom: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
-                                                            borderLeft: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
-                                                            borderRight: darkMode ? '1px solid #334155' : '1px solid #d9d9d9',
-                                                            background: darkMode ? '#1e293b' : '#fff',
-                                                            padding: '0 8px',
-                                                            minWidth: 120
-                                                        }}>
-                                                            <span style={{ fontSize: 13, color: darkMode ? '#94a3b8' : '#64748b', marginRight: 4, fontWeight: 600 }}>Trang</span>
-                                                            <input
-                                                                type="text"
-                                                                value={pageInput}
-                                                                onChange={(e) => {
-                                                                    const val = e.target.value;
-                                                                    if (val === '' || /^\d+$/.test(val)) {
-                                                                        setPageInput(val);
-                                                                    }
-                                                                }}
-                                                                onBlur={() => {
-                                                                    if (pageInput === '') {
-                                                                        setPageInput(String(currentPage));
-                                                                        return;
-                                                                    }
-                                                                    const val = parseInt(pageInput, 10);
-                                                                    if (!isNaN(val)) goToPage(val);
-                                                                    else setPageInput(String(currentPage));
-                                                                }}
-                                                                onKeyDown={(e) => {
-                                                                    if (e.key === 'Enter') {
-                                                                        (e.target as HTMLInputElement).blur();
-                                                                    }
-                                                                }}
-                                                                style={{
-                                                                    width: '100%',
-                                                                    maxWidth: '32px',
-                                                                    border: 'none',
-                                                                    background: 'transparent',
-                                                                    textAlign: 'center',
-                                                                    fontSize: 13,
-                                                                    fontWeight: 800,
-                                                                    color: '#14b8a6',
-                                                                    outline: 'none',
-                                                                    padding: 0,
-                                                                    height: '100%',
-                                                                    fontFamily: 'inherit'
-                                                                }}
-                                                            />
-                                                            <span style={{ fontSize: 13, color: darkMode ? '#475569' : '#94a3b8', margin: '0 2px', fontWeight: 500 }}>/</span>
-                                                            <span style={{
-                                                                fontSize: 13,
-                                                                fontWeight: 700,
-                                                                color: darkMode ? '#cbd5e1' : '#64748b',
-                                                                minWidth: '24px',
-                                                                textAlign: 'center'
-                                                            }}>
-                                                                {numPages}
-                                                            </span>
-                                                        </div>
-                                                        <Button
-                                                            icon={<RightOutlined />}
-                                                            onClick={() => goToPage(currentPage + 1)}
-                                                            style={{ borderLeft: 'none' }}
-                                                        />
-                                                        <Button
-                                                            icon={<FastForwardOutlined />}
-                                                            onClick={() => goToPage(numPages)}
-                                                            style={{ borderLeft: 'none', borderRadius: '0 8px 8px 0' }}
-                                                        />
-                                                    </Space.Compact>
-                                                </div>
                                             ),
                                         },
                                     ]}

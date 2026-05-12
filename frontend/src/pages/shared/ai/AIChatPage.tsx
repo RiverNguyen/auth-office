@@ -406,6 +406,159 @@ const AIChatPage: React.FC = () => {
             .replace(/[\u0300-\u036f]/g, '')
             .toLowerCase();
 
+    /** Khoảng thời gian trong câu hỏi “đã ký hôm nay / tuần này / …” (chuẩn hóa giống backend). */
+    const parseSignedDocsDateRange = (raw: string): { from: Date; to: Date; label: string } | null => {
+        const q = normalizeVietnamese(String(raw ?? ''))
+            .replace(/[đĐ]/g, 'd')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!q) return null;
+
+        const now = new Date();
+        const atStartOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+        const atEndOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+        const startOfWeekMonday = (d: Date) => {
+            const base = atStartOfDay(d);
+            const day = base.getDay();
+            const diff = day === 0 ? -6 : 1 - day;
+            base.setDate(base.getDate() + diff);
+            return base;
+        };
+        const endOfWeekMonday = (d: Date) => {
+            const start = startOfWeekMonday(d);
+            const end = new Date(start);
+            end.setDate(start.getDate() + 6);
+            end.setHours(23, 59, 59, 999);
+            return end;
+        };
+        const startOfQuarter = (year: number, quarterIndex: number) => new Date(year, quarterIndex * 3, 1, 0, 0, 0, 0);
+        const endOfQuarter = (year: number, quarterIndex: number) =>
+            new Date(year, quarterIndex * 3 + 3, 0, 23, 59, 59, 999);
+
+        if (/\bhom\s*nay\b/.test(q)) return { from: atStartOfDay(now), to: atEndOfDay(now), label: 'hôm nay' };
+        if (/\bhom\s*qua\b/.test(q)) {
+            const y = new Date(now);
+            y.setDate(y.getDate() - 1);
+            return { from: atStartOfDay(y), to: atEndOfDay(y), label: 'hôm qua' };
+        }
+        if (/\btuan\s*nay\b/.test(q)) return { from: startOfWeekMonday(now), to: endOfWeekMonday(now), label: 'tuần này' };
+        if (/\btuan\s*truoc\b/.test(q)) {
+            const prev = new Date(now);
+            prev.setDate(prev.getDate() - 7);
+            return { from: startOfWeekMonday(prev), to: endOfWeekMonday(prev), label: 'tuần trước' };
+        }
+        if (/\bthang\s*nay\b/.test(q)) {
+            return {
+                from: new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0),
+                to: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999),
+                label: 'tháng này',
+            };
+        }
+        if (/\bthang\s*truoc\b/.test(q)) {
+            const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+            return {
+                from: new Date(prevMonth.getFullYear(), prevMonth.getMonth(), 1, 0, 0, 0, 0),
+                to: new Date(prevMonth.getFullYear(), prevMonth.getMonth() + 1, 0, 23, 59, 59, 999),
+                label: 'tháng trước',
+            };
+        }
+        if (/\bnam\s*nay\b/.test(q)) {
+            return {
+                from: new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0),
+                to: new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999),
+                label: 'năm nay',
+            };
+        }
+        if (/\bnam\s*truoc\b/.test(q)) {
+            const y = now.getFullYear() - 1;
+            return {
+                from: new Date(y, 0, 1, 0, 0, 0, 0),
+                to: new Date(y, 11, 31, 23, 59, 59, 999),
+                label: 'năm trước',
+            };
+        }
+        if (/\bquy\s*dau\s*nam(?:\s*nay)?\b/.test(q)) {
+            return {
+                from: startOfQuarter(now.getFullYear(), 0),
+                to: endOfQuarter(now.getFullYear(), 0),
+                label: 'quý đầu năm nay',
+            };
+        }
+        if (/\bquy\s*cuoi\s*nam(?:\s*nay)?\b/.test(q)) {
+            return {
+                from: startOfQuarter(now.getFullYear(), 3),
+                to: endOfQuarter(now.getFullYear(), 3),
+                label: 'quý cuối năm nay',
+            };
+        }
+        if (/\bquy\s*nay\b/.test(q)) {
+            const quarterIdx = Math.floor(now.getMonth() / 3);
+            return {
+                from: startOfQuarter(now.getFullYear(), quarterIdx),
+                to: endOfQuarter(now.getFullYear(), quarterIdx),
+                label: 'quý này',
+            };
+        }
+        if (/\bquy\s*truoc\b/.test(q)) {
+            const quarterIdx = Math.floor(now.getMonth() / 3);
+            const year = quarterIdx === 0 ? now.getFullYear() - 1 : now.getFullYear();
+            const prevQuarterIdx = quarterIdx === 0 ? 3 : quarterIdx - 1;
+            return {
+                from: startOfQuarter(year, prevQuarterIdx),
+                to: endOfQuarter(year, prevQuarterIdx),
+                label: 'quý trước',
+            };
+        }
+        const quarterToken = q.match(/\bquy\s*(1|2|3|4)(?:\s*nam\s*(\d{4}))?\b/);
+        if (quarterToken) {
+            const quarter = Number(quarterToken[1]);
+            const year = quarterToken[2] ? Number(quarterToken[2]) : now.getFullYear();
+            const quarterIndex = quarter - 1;
+            return {
+                from: startOfQuarter(year, quarterIndex),
+                to: endOfQuarter(year, quarterIndex),
+                label: quarterToken[2] ? `quý ${quarter} năm ${year}` : `quý ${quarter}`,
+            };
+        }
+        const yearOnly = q.match(/\bnam\s*(\d{4})\b/);
+        if (yearOnly) {
+            const y = Number(yearOnly[1]);
+            if (y >= 1990 && y <= 2100) {
+                return {
+                    from: new Date(y, 0, 1, 0, 0, 0, 0),
+                    to: new Date(y, 11, 31, 23, 59, 59, 999),
+                    label: `năm ${y}`,
+                };
+            }
+        }
+        const numericDate = q.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+        if (numericDate) {
+            const d = Number(numericDate[1]);
+            const mon = Number(numericDate[2]);
+            let y = Number(numericDate[3]);
+            if (y < 100) y += 2000;
+            if (d >= 1 && d <= 31 && mon >= 1 && mon <= 12 && y >= 1990 && y <= 2100) {
+                const pivot = new Date(y, mon - 1, d, 0, 0, 0, 0);
+                return { from: atStartOfDay(pivot), to: atEndOfDay(pivot), label: `${d}/${mon}/${y}` };
+            }
+        }
+        const textualDate = q.match(/ngay\s*(\d{1,2})\s*thang\s*(\d{1,2})(?:\s*nam\s*(\d{2,4}))?/);
+        if (textualDate) {
+            const d = Number(textualDate[1]);
+            const m = Number(textualDate[2]);
+            let y = textualDate[3] ? Number(textualDate[3]) : now.getFullYear();
+            if (y < 100) y += 2000;
+            if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+                const pivot = new Date(y, m - 1, d, 0, 0, 0, 0);
+                return { from: atStartOfDay(pivot), to: atEndOfDay(pivot), label: pivot.toLocaleDateString('vi-VN') };
+            }
+        }
+        return null;
+    };
+
+    const getDocActionTimeMs = (doc: LookupDocument): number =>
+        new Date(doc.actionAt || doc.signedAt || doc.myWorkflowActedAt || doc.updatedAt || doc.submittedAt || doc.createdAt || 0).getTime();
+
     const formatDocDateTime = (doc: LookupDocument): string => {
         const explicitActionAt = parseDateValue(doc.actionAt);
         if (explicitActionAt) {
@@ -444,8 +597,8 @@ const AIChatPage: React.FC = () => {
 
     const getDocTimeLabel = (doc: LookupDocument): string => {
         if (doc.actionLabel && doc.actionLabel.trim()) return doc.actionLabel;
-        if (doc.actionKind === 'digital_sign') return 'Thời điểm ký số';
-        if (doc.actionKind === 'workflow_sign') return doc.myWorkflowActionLabel || 'Thời điểm ký duyệt';
+        if (doc.actionKind === 'digital_sign') return 'Thời điểm ký';
+        if (doc.actionKind === 'workflow_sign') return doc.myWorkflowActionLabel || 'Thời điểm ký';
         if (doc.actionKind === 'overdue_step') return 'Thời điểm quá hạn';
         const status = String(doc.status ?? '').toLowerCase();
         if (status === 'signed') return 'Thời điểm ký';
@@ -476,7 +629,9 @@ const AIChatPage: React.FC = () => {
         navigate(`/archive/${archiveTab}/${doc.id}`);
     };
 
-    const fetchMySignedDocuments = async (): Promise<{ docs: LookupDocument[]; total: number }> => {
+    const fetchMySignedDocuments = async (
+        range?: { from: Date; to: Date } | null,
+    ): Promise<{ docs: LookupDocument[]; total: number }> => {
         const combined: LookupDocument[] = [];
 
         try {
@@ -492,9 +647,9 @@ const AIChatPage: React.FC = () => {
             const digitalDocs = normalizeDocs(rows)
                 .map((doc) => ({
                     ...doc,
-                    actionKind: 'digital_sign',
+                    actionKind: 'digital_sign' as const,
                     actionAt: doc.signedAt || doc.actionAt,
-                    actionLabel: 'Thời điểm ký số',
+                    actionLabel: 'Thời điểm ký',
                 }));
 
             combined.push(...digitalDocs);
@@ -520,19 +675,9 @@ const AIChatPage: React.FC = () => {
                 .filter((doc) => Boolean(doc.myWorkflowActedAt || doc.myWorkflowStepName || doc.myWorkflowActionType))
                 .map((doc) => ({
                     ...doc,
-                    actionKind: (String(doc.myWorkflowActionKind ?? doc.myWorkflowActionType ?? '').toLowerCase() === 'sign' || String(doc.myWorkflowActionKind ?? '').toLowerCase() === 'digital_sign')
-                        ? 'digital_sign'
-                        : 'workflow_sign',
+                    actionKind: 'digital_sign' as const,
                     actionAt: doc.myWorkflowActedAt || doc.actionAt || doc.updatedAt,
-                    actionLabel: doc.myWorkflowActionLabel || (
-                        (String(doc.myWorkflowActionType ?? '').toLowerCase() === 'sign')
-                            ? (doc.myWorkflowStepName
-                                ? `Thời điểm ký số (${doc.myWorkflowStepName})`
-                                : 'Thời điểm ký số')
-                            : (doc.myWorkflowStepName
-                                ? `Thời điểm ký duyệt (${doc.myWorkflowStepName})`
-                                : 'Thời điểm ký duyệt')
-                    ),
+                    actionLabel: 'Thời điểm ký',
                 }));
 
             combined.push(...workflowDocs);
@@ -540,27 +685,38 @@ const AIChatPage: React.FC = () => {
             // ignore and return what we already have
         }
 
-        const seen = new Set<string>();
-        const deduped = combined
-            .filter((doc) => {
-                const key = `${doc.id}-${doc.actionKind || 'default'}`;
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-            })
-            .sort((a, b) => {
-                const aTime = new Date(a.actionAt || a.signedAt || a.myWorkflowActedAt || a.updatedAt || a.createdAt || 0).getTime();
-                const bTime = new Date(b.actionAt || b.signedAt || b.myWorkflowActedAt || b.updatedAt || b.createdAt || 0).getTime();
-                return bTime - aTime;
+        const byId = new Map<string | number, LookupDocument>();
+        for (const doc of combined) {
+            const id = doc.id as string | number;
+            const next = {
+                ...doc,
+                actionKind: 'digital_sign' as const,
+                actionLabel: 'Thời điểm ký',
+            };
+            const prev = byId.get(id);
+            if (!prev || getDocActionTimeMs(next) > getDocActionTimeMs(prev)) {
+                byId.set(id, next);
+            }
+        }
+
+        let merged = [...byId.values()].sort((a, b) => getDocActionTimeMs(b) - getDocActionTimeMs(a));
+
+        if (range) {
+            const fromMs = range.from.getTime();
+            const toMs = range.to.getTime();
+            merged = merged.filter((doc) => {
+                const t = getDocActionTimeMs(doc);
+                return t >= fromMs && t <= toMs;
             });
+        }
 
         return {
-            docs: deduped.slice(0, 20),
-            total: deduped.length,
+            docs: merged.slice(0, 20),
+            total: merged.length,
         };
     };
 
-    const handleSignedLookup = async () => {
+    const handleSignedLookup = async (userQuestion: string) => {
         if (isEmployeeRole) {
             await waitAssistantDelay();
             const aiMsg: ChatMessage = {
@@ -573,25 +729,30 @@ const AIChatPage: React.FC = () => {
             return;
         }
 
-        const { docs, total } = await fetchMySignedDocuments();
+        const dateRange = parseSignedDocsDateRange(userQuestion);
+        const { docs, total } = await fetchMySignedDocuments(dateRange ?? undefined);
         await waitAssistantDelay();
 
         if (total === 0) {
-            createAssistantDocsMessage('Không tìm thấy văn bản đã ký của bạn.', []);
+            const emptyHint = dateRange
+                ? `Không tìm thấy văn bản bạn đã ký trong khoảng ${dateRange.label}.`
+                : 'Không tìm thấy văn bản đã ký của bạn.';
+            createAssistantDocsMessage(emptyHint, []);
             return;
         }
 
         const signedDocs = docs.map((doc) => ({
             ...doc,
-            actionLabel: doc.actionKind === 'digital_sign' ? 'Thời điểm ký số' : 'Thời điểm ký duyệt',
+            actionKind: 'digital_sign' as const,
+            actionLabel: 'Thời điểm ký',
             actionBy: userDisplayName || doc.actionBy || doc.creatorName || '—',
         }));
 
-        createAssistantDocsMessage(
-            `Có tổng số ${total} văn bản của bạn đã ký cho cả ký duyệt và ký số là:`,
-            signedDocs,
-            'signed-only',
-        );
+        const intro = dateRange
+            ? `Có ${total} văn bản bạn đã ký trong khoảng ${dateRange.label}:`
+            : `Có ${total} văn bản bạn đã ký:`;
+
+        createAssistantDocsMessage(intro, signedDocs, 'signed-only');
     };
 
     const parseStructuredSummary = (raw: string): { metaRows: SummaryMetaRow[]; sections: SummarySection[] } => {
@@ -905,6 +1066,16 @@ const AIChatPage: React.FC = () => {
 
         try {
             const lower = msg.toLowerCase();
+            const qNormSigned = normalizeVietnamese(lower)
+                .replace(/[đĐ]/g, 'd')
+                .replace(/\s+/g, ' ')
+                .trim();
+            const asksMySignedDocuments =
+                /(đã ký|ký rồi|signed)/i.test(lower)
+                || /\b(da\s*ky|ky\s*roi)\b/.test(qNormSigned)
+                || /\b(toi|minh|em)\s+da\s+ky\b/.test(qNormSigned)
+                || /\b(van\s*ban|vb)\b.*\bda\s+ky\b/.test(qNormSigned)
+                || /\bda\s+ky\b.*\b(van\s*ban|vb)\b/.test(qNormSigned);
 
             if (/^(xin\s*ch[àa]o|chao|hello|hi|hey|alo|ch[àa]o\s*ad|min)(\s|[.!?,]|$)/i.test(lower)) {
                 await waitAssistantDelay();
@@ -918,7 +1089,7 @@ const AIChatPage: React.FC = () => {
                 return;
             }
 
-            if (/(đang\s*chờ|chờ\s*duyệt|chờ.*xử\s*lý|chờ.*thực\s*hiện|pending)/i.test(lower)) {
+            if (/(đang\s+chờ(\s|$)|chờ\s+tôi|chờ\s+mình|chờ\s+duyệt|chờ\s+xử\s*lý|chờ\s+thực\s*hiện|pending)/i.test(lower)) {
                 if (isEmployeeRole) {
                     await waitAssistantDelay();
                     const aiMsg: ChatMessage = {
@@ -993,7 +1164,7 @@ const AIChatPage: React.FC = () => {
                 const found = statusMap.find((s) => s.matcher.test(lower));
                 if (found) {
                     if (found.status === 'signed') {
-                        await handleSignedLookup();
+                        await handleSignedLookup(msg);
                         return;
                     }
 
@@ -1004,8 +1175,8 @@ const AIChatPage: React.FC = () => {
                 }
             }
 
-            if (/(đã ký|ký rồi|signed)/i.test(lower)) {
-                await handleSignedLookup();
+            if (asksMySignedDocuments) {
+                await handleSignedLookup(msg);
                 return;
             }
 

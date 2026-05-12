@@ -143,6 +143,62 @@ export class AiChatService {
       .toLowerCase();
   }
 
+  /** Số hiệu dạng DOC-2026-0003 / VB-2026-0001 trong câu hỏi (ưu tiên khớp chính xác, tránh nhầm giữa các văn bản). */
+  private extractExplicitDocumentCodes(question: string): string[] {
+    const raw = String(question ?? '');
+    const seen = new Set<string>();
+    const addCompact = (chunk: string) => {
+      const compact = chunk
+        .replace(/[–—]/g, '-')
+        .replace(/\s+/g, '')
+        .replace(/:+/g, '-')
+        .replace(/\.+/g, '-')
+        .replace(/-+/g, '-')
+        .toUpperCase();
+      if (compact.length >= 8) seen.add(compact);
+    };
+
+    const re = /\b(?:DOC|VB)[-–—\s:.]*\d{4}[-–—\s/.]+\d{2,8}\b/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(raw)) !== null) {
+      addCompact(m[0]);
+    }
+
+    return Array.from(seen).sort((a, b) => b.length - a.length);
+  }
+
+  private async tryFindDocumentByExplicitCodes(
+    codes: string[],
+    userId: number,
+    roleCode?: string,
+    branchId?: number | null,
+  ): Promise<any | null> {
+    if (!codes.length) return null;
+
+    for (const code of codes) {
+      try {
+        const res: any = await this.documentsService.findAll(
+          { page: 1, limit: 20, keyword: code },
+          userId,
+          roleCode,
+          branchId,
+        );
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        const norm = (v: string) =>
+          this.normalizeVietnameseText(String(v ?? '')).replace(/[^a-z0-9]+/g, '');
+        const target = norm(code);
+        const exact = rows.find(
+          (d: any) => norm(d?.documentNumber ?? '') === target && norm(d?.documentNumber ?? ''),
+        );
+        if (exact?.id) return exact;
+        if (rows.length === 1 && rows[0]?.id) return rows[0];
+      } catch {
+        // continue
+      }
+    }
+    return null;
+  }
+
   private detectFlowFilter(question: string): FlowFilterType | null {
     const q = this.normalizeVietnameseText(question);
     const incomingPatterns = [
@@ -255,6 +311,9 @@ export class AiChatService {
 
   private isRecentOutgoingDocumentsIntent(question: string): boolean {
     const q = this.normalizeVietnameseText(question);
+    if (this.isPendingIntent(question)) {
+      return false;
+    }
     const patterns = [
       /(van\s*ban|vb|tai\s*lieu).*(hom\s*nay|vua\s*gui|moi\s*gui)/i,
       /(hom\s*nay|vua\s*gui|moi\s*gui).*(van\s*ban|vb|tai\s*lieu)/i,
@@ -291,9 +350,17 @@ export class AiChatService {
       ),
     );
 
-    if (String(detail?.status ?? '').toLowerCase() === 'signed') {
+    const st = String(detail?.status ?? '').toLowerCase();
+    if (st === 'overdue') {
       if (currentStep) {
-        return `Văn bản ${docRef} đã được ký. Hiện đã chuyển sang bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).`;
+        return `Văn bản ${docRef} theo quy trình đang tại bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), nhưng đã dừng xử lý do quá hạn. Trạng thái hiện tại: ${statusLabel}.`;
+      }
+      return `Văn bản ${docRef} đã dừng xử lý do quá hạn. Trạng thái hiện tại: ${statusLabel}.`;
+    }
+
+    if (['signed', 'approved', 'publishing', 'published'].includes(st)) {
+      if (currentStep) {
+        return `Văn bản ${docRef} đã được ký. Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}); trạng thái: ${statusLabel}.`;
       }
       return `Văn bản ${docRef} đã được ký. Trạng thái hiện tại: ${statusLabel}.`;
     }
@@ -644,6 +711,12 @@ export class AiChatService {
     const qNorm = this.normalizeVietnameseText(question);
     const explicitIdMatch = qNorm.match(/\b(?:vb|van\s*ban|id)\s*[:#-]?\s*(\d{1,9})\b/);
     const explicitCodeMatch = qNorm.match(/\b[a-z0-9]+(?:[\/.\-][a-z0-9]+)+\b/i);
+    const docCodes = this.extractExplicitDocumentCodes(String(question ?? ''));
+    const explicitCode = docCodes[0]
+      ? docCodes[0]
+      : explicitCodeMatch
+        ? explicitCodeMatch[0].toUpperCase()
+        : undefined;
 
     const stopWords = new Set([
       'vb',
@@ -683,7 +756,7 @@ export class AiChatService {
 
     return {
       explicitId: explicitIdMatch ? Number(explicitIdMatch[1]) : undefined,
-      explicitCode: explicitCodeMatch ? explicitCodeMatch[0].toUpperCase() : undefined,
+      explicitCode,
       keywords: Array.from(new Set(keywords)).slice(0, 8),
     };
   }
@@ -888,6 +961,12 @@ export class AiChatService {
     titleTokens.forEach((token) => {
       if (qNorm.includes(token)) score += 12;
     });
+
+    const compactNum = docNumberNorm.replace(/[^a-z0-9]+/g, '');
+    const compactQ = qNorm.replace(/[^a-z0-9]+/g, '');
+    if (compactNum.length >= 8 && compactQ.includes(compactNum)) {
+      score += 200;
+    }
 
     return score;
   }
@@ -1655,45 +1734,65 @@ export class AiChatService {
     const signals = this.extractWorkflowLookupSignals(question);
     const qNorm = this.normalizeVietnameseText(question);
 
-    const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
-      question,
-      userId,
-      roleCode,
-      branchId,
-    );
-
-    if (visibleDocs.length === 0) {
-      return {
-        answer:
-          'Không tìm thấy văn bản phù hợp để tra cứu bước xử lý trong phạm vi quyền hiện tại.\n\n' +
-          this.buildDocumentSearchSyntaxGuide(),
-        documents: [],
-      };
+    let bestDoc: any = null;
+    const codes = this.extractExplicitDocumentCodes(question);
+    if (codes.length) {
+      try {
+        this.recentDocumentCandidates.delete(userId);
+      } catch {
+        // ignore
+      }
+      const direct = await this.tryFindDocumentByExplicitCodes(
+        codes,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (direct?.id) bestDoc = direct;
     }
 
-    const ranked = visibleDocs
-      .map((doc) => ({
-        doc,
-        score: this.scoreDocumentMatchForWorkflow(
+    if (!bestDoc?.id) {
+      const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
+        question,
+        userId,
+        roleCode,
+        branchId,
+      );
+
+      if (visibleDocs.length === 0) {
+        return {
+          answer:
+            'Không tìm thấy văn bản phù hợp để tra cứu bước xử lý trong phạm vi quyền hiện tại.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+          documents: [],
+        };
+      }
+
+      const ranked = visibleDocs
+        .map((doc) => ({
           doc,
-          qNorm,
-          signals.explicitId,
-          signals.explicitCode,
-        ),
-      }))
-      .sort((a, b) => b.score - a.score);
+          score: this.scoreDocumentMatchForWorkflow(
+            doc,
+            qNorm,
+            signals.explicitId,
+            signals.explicitCode,
+          ),
+        }))
+        .sort((a, b) => b.score - a.score);
 
-    const best = ranked[0];
-    if (!best?.doc || best.score <= 0) {
-      return {
-        answer:
-          'Tôi chưa xác định rõ văn bản bạn muốn hỏi. Bạn vui lòng nêu thêm mã văn bản hoặc tiêu đề văn bản.\n\n' +
-          this.buildDocumentSearchSyntaxGuide(),
-        documents: [],
-      };
+      const best = ranked[0];
+      if (!best?.doc || best.score <= 0) {
+        return {
+          answer:
+            'Tôi chưa xác định rõ văn bản bạn muốn hỏi. Bạn vui lòng nêu thêm mã văn bản hoặc tiêu đề văn bản.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+          documents: [],
+        };
+      }
+      bestDoc = best.doc;
     }
 
-    const detail: any = await this.documentsService.findOne(Number(best.doc.id));
+    const detail: any = await this.documentsService.findOne(Number(bestDoc.id));
 
     const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps)
       ? detail.Workflow.WorkflowSteps
@@ -1724,6 +1823,25 @@ export class AiChatService {
       ? `${detail.documentNumber} - ${detail.title}`
       : detail?.title;
 
+    const detailStatus = String(detail?.status ?? '').toLowerCase();
+    if (detailStatus === 'overdue') {
+      const answer =
+        currentStep
+          ? `Văn bản ${docRef} theo quy trình đang tại bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), nhưng xử lý đã dừng do quá hạn. Trạng thái hiện tại: ${statusLabel}.`
+          : `Văn bản ${docRef} đã dừng xử lý do quá hạn. Trạng thái hiện tại: ${statusLabel}.`;
+      const enrichedDoc = {
+        ...bestDoc,
+        actionAt: detail?.overdueAt ?? detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+        actionBy: actorNames.length > 0 ? actorNames.join(', ') : null,
+        actionLabel: currentStep ? `Quá hạn tại: ${currentStep.stepName}` : 'Quá hạn xử lý',
+        actionKind: 'overdue_step',
+      };
+      return {
+        answer,
+        documents: [enrichedDoc],
+      };
+    }
+
     let answer = '';
     if (currentStep && actorNames.length > 0) {
       answer = `Văn bản ${docRef} hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), người đang xử lý: ${actorNames.join(', ')}.`;
@@ -1734,7 +1852,7 @@ export class AiChatService {
     }
 
     const enrichedDoc = {
-      ...best.doc,
+      ...bestDoc,
       actionAt:
         waitingCurrentStep[0]?.createdAt ??
         detail?.updatedAt ??
@@ -1763,51 +1881,126 @@ export class AiChatService {
     const signals = this.extractWorkflowLookupSignals(question);
     const qNorm = this.normalizeVietnameseText(question);
 
-    const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
-      question,
-      userId,
-      roleCode,
-      branchId,
-    );
-
-    if (visibleDocs.length === 0) {
-      return {
-        answer:
-          'Không tìm thấy văn bản phù hợp để kiểm tra trạng thái ký trong phạm vi quyền hiện tại.\n\n' +
-          this.buildDocumentSearchSyntaxGuide(),
-        documents: [],
-      };
+    let detail: any = null;
+    const codes = this.extractExplicitDocumentCodes(question);
+    if (codes.length) {
+      try {
+        this.recentDocumentCandidates.delete(userId);
+      } catch {
+        // ignore
+      }
+      const direct = await this.tryFindDocumentByExplicitCodes(
+        codes,
+        userId,
+        roleCode,
+        branchId,
+      );
+      if (direct?.id) {
+        detail = await this.documentsService.findOne(Number(direct.id));
+      }
     }
 
-    const ranked = visibleDocs
-      .map((doc) => ({
-        doc,
-        score: this.scoreDocumentMatchForWorkflow(
+    if (!detail?.id) {
+      const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
+        question,
+        userId,
+        roleCode,
+        branchId,
+      );
+
+      if (visibleDocs.length === 0) {
+        return {
+          answer:
+            'Không tìm thấy văn bản phù hợp để kiểm tra trạng thái ký trong phạm vi quyền hiện tại.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+          documents: [],
+        };
+      }
+
+      const ranked = visibleDocs
+        .map((doc) => ({
           doc,
-          qNorm,
-          signals.explicitId,
-          signals.explicitCode,
-        ),
-      }))
-      .sort((a, b) => b.score - a.score);
+          score: this.scoreDocumentMatchForWorkflow(
+            doc,
+            qNorm,
+            signals.explicitId,
+            signals.explicitCode,
+          ),
+        }))
+        .sort((a, b) => b.score - a.score);
 
-    const best = ranked[0];
-    if (!best?.doc || best.score <= 0) {
-      return {
-        answer:
-          'Tôi chưa xác định rõ văn bản bạn muốn kiểm tra. Vui lòng nêu mã văn bản hoặc tiêu đề ngắn gọn hơn.\n\n' +
-          this.buildDocumentSearchSyntaxGuide(),
-        documents: [],
-      };
+      const best = ranked[0];
+      if (!best?.doc || best.score <= 0) {
+        return {
+          answer:
+            'Tôi chưa xác định rõ văn bản bạn muốn kiểm tra. Vui lòng nêu mã văn bản hoặc tiêu đề ngắn gọn hơn.\n\n' +
+            this.buildDocumentSearchSyntaxGuide(),
+          documents: [],
+        };
+      }
+
+      detail = await this.documentsService.findOne(Number(best.doc.id));
     }
-
-    const detail: any = await this.documentsService.findOne(Number(best.doc.id));
 
     if (!detail || !detail.id) {
       return { answer: 'Không thể tải chi tiết văn bản.', documents: [] };
     }
 
     const docRef = detail.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail.title;
+
+    if (String(detail?.status ?? '').toLowerCase() === 'overdue') {
+      const currentStepOrderOv = Number(detail?.currentStep);
+      const workflowStepsOv = Array.isArray(detail?.Workflow?.WorkflowSteps)
+        ? detail.Workflow.WorkflowSteps
+        : [];
+      const currentStepOv = workflowStepsOv.find(
+        (s: any) => Number(s?.stepOrder) === currentStepOrderOv,
+      );
+      const statusLabelOv = this.getStatusLabel(detail?.status);
+      const answer = currentStepOv
+        ? `Văn bản ${docRef} theo quy trình đang tại bước "${currentStepOv.stepName}" (bước ${currentStepOv.stepOrder}), nhưng xử lý đã dừng do quá hạn. Trạng thái: ${statusLabelOv}.`
+        : `Văn bản ${docRef} đã dừng xử lý do quá hạn. Trạng thái: ${statusLabelOv}.`;
+      const enrichedOv = {
+        ...detail,
+        actionAt: detail?.overdueAt ?? detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+        actionBy: null,
+        actionLabel: currentStepOv ? `Quá hạn tại: ${currentStepOv.stepName}` : `Trạng thái: ${statusLabelOv}`,
+        actionKind: 'overdue_step',
+      };
+      return { answer, documents: [enrichedOv] };
+    }
+
+    const asksSignedIntent =
+      /ky\s*chua|chua\s*duoc\s*ky|da\s*duoc\s*ky\s*chua|da\s*ky\s*chua|duoc\s*ky\s*chua|da\s*duoc\s*ky(\?|\s|$)/i.test(
+        qNorm,
+      );
+    const stEarly = String(detail?.status ?? '').toLowerCase();
+    if (asksSignedIntent && ['published', 'publishing', 'signed', 'approved'].includes(stEarly)) {
+      const currentStepOrder0 = Number(detail?.currentStep);
+      const workflowSteps0 = Array.isArray(detail?.Workflow?.WorkflowSteps)
+        ? detail.Workflow.WorkflowSteps
+        : [];
+      const currentStep0 = workflowSteps0.find(
+        (s: any) => Number(s?.stepOrder) === currentStepOrder0,
+      );
+      const statusLabel0 = this.getStatusLabel(detail?.status);
+      const stepPart = currentStep0
+        ? ` Hiện đang ở bước "${currentStep0.stepName}" (bước ${currentStep0.stepOrder}).`
+        : '';
+      const answer = `Văn bản ${docRef} đã được ký.${stepPart} Trạng thái hiện tại: ${statusLabel0}.`
+        .replace(/\s+/g, ' ')
+        .trim();
+      const enriched0 = {
+        ...detail,
+        actionAt: detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+        actionBy: null,
+        actionLabel: currentStep0
+          ? `Bước hiện tại: ${currentStep0.stepName}`
+          : `Trạng thái: ${statusLabel0}`,
+        actionKind: 'signed_status',
+      };
+      return { answer, documents: [enriched0] };
+    }
 
     // Check digital signatures first
     const signatures = Array.isArray(detail?.DocSignatures) ? detail.DocSignatures : [];
@@ -2503,6 +2696,17 @@ export class AiChatService {
     roleCode?: string,
     branchId?: number | null,
   ) {
+    if (userId) {
+      const explicitCodes = this.extractExplicitDocumentCodes(dto.question);
+      if (explicitCodes.length > 0) {
+        try {
+          this.recentDocumentCandidates.delete(userId);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
     // Handle follow-up ordinal references like "văn bản thứ 2" mapped to recent candidates
     if (userId) {
       const ord = this.extractOrdinalReference(dto.question);
@@ -2605,6 +2809,12 @@ export class AiChatService {
       return this.lookupApprovedBySuperiorDocuments(userId, branchId);
     }
 
+    // Ưu tiên "chờ tôi / chờ xử lý" trước "văn bản hôm nay tôi vừa gửi" — tránh câu kiểu
+    // "hôm nay có văn bản nào chờ tôi xử lý" bị khớp nhầm recent-outgoing (hom nay … van ban).
+    if (userId && this.isPendingIntent(dto.question)) {
+      return this.lookupPendingDocuments(userId, roleCode, branchId);
+    }
+
     if (userId && this.isRecentOutgoingDocumentsIntent(dto.question)) {
       return this.lookupRecentOutgoingDocuments(dto.question, userId, roleCode, branchId);
     }
@@ -2620,10 +2830,6 @@ export class AiChatService {
         roleCode,
         branchId,
       );
-    }
-
-    if (userId && this.isPendingIntent(dto.question)) {
-      return this.lookupPendingDocuments(userId, roleCode, branchId);
     }
 
     const flowFilter = this.detectFlowFilter(dto.question);
