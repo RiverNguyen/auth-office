@@ -401,22 +401,23 @@ model Document {
 }
 
 model DocAttachment {
-  id            Int            @id @default(autoincrement())
-  branchId      Int            @map("branch_id")
-  documentId    Int            @map("document_id")
-  fileName      String         @map("file_name") @db.VarChar(255)
-  filePath      String         @map("file_path") @db.VarChar(500)
-  fileSize      BigInt         @map("file_size")
-  fileType      String         @map("file_type") @db.VarChar(20)
-  mimeType      String         @map("mime_type") @db.VarChar(100)
-  fileHash      String         @map("file_hash") @db.VarChar(64)
-  uploadedBy    Int            @map("uploaded_by")
-  uploadedAt    DateTime       @default(now()) @map("uploaded_at")
-  deletedAt     DateTime?      @map("deleted_at")
-  Branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Document      Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  Uploader      User           @relation(fields: [uploadedBy], references: [id])
-  DocSignatures DocSignature[]
+  id               Int            @id @default(autoincrement())
+  branchId         Int            @map("branch_id")
+  documentId       Int            @map("document_id")
+  fileName         String         @map("file_name") @db.VarChar(255)
+  filePath         String         @map("file_path") @db.VarChar(500)
+  fileSize         BigInt         @map("file_size")
+  fileType         String         @map("file_type") @db.VarChar(20)
+  mimeType         String         @map("mime_type") @db.VarChar(100)
+  fileHash         String         @map("file_hash") @db.VarChar(64)
+  uploadedBy       Int            @map("uploaded_by")
+  uploadedAt       DateTime       @default(now()) @map("uploaded_at")
+  deletedAt        DateTime?      @map("deleted_at")
+  signatureZones   Json?          @map("signature_zones")
+  Branch           Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  Document         Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  Uploader         User           @relation(fields: [uploadedBy], references: [id])
+  DocSignatures    DocSignature[]
 
   @@map("doc_attachments")
 }

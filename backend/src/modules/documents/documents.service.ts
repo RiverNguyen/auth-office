@@ -52,7 +52,31 @@ export class DocumentsService {
     title?: string | null;
   }) {
     const { documentId, userId, branchId, html, documentNumber, title } = params;
-    const htmlBody = html || '';
+
+    // Some frontend payloads may accidentally contain Quill UI (toolbar/container).
+    // For HTML -> PDF render we only want the document content.
+    const stripQuillUi = (input: string): string => {
+      const raw = input || '';
+
+      // 1) If HTML contains a Quill editor wrapper, always extract only its inner content.
+      // This is the most robust way to remove toolbar/UI markup regardless of where it sits.
+      const editorMatch = raw.match(
+        /<div[^>]*class=(["']).*?ql-editor.*?\1[^>]*>([\s\S]*?)<\/div>/i,
+      );
+      let s = editorMatch ? editorMatch[2] : raw;
+
+      // 2) Remove any remaining Quill UI fragments (best-effort).
+      s = s
+        .replace(/<div[^>]*class=(["']).*?ql-toolbar.*?\1[^>]*>[\s\S]*?<\/div>/gi, '')
+        .replace(/<div[^>]*class=(["']).*?ql-container.*?\1[^>]*>[\s\S]*?<\/div>/gi, '')
+        .replace(/<div[^>]*class=(["']).*?ql-snow.*?\1[^>]*>[\s\S]*?<\/div>/gi, '')
+        // Also remove direct toolbar nodes if they appear as spans/buttons.
+        .replace(/class=(["']).*?ql-toolbar.*?\1/gi, '');
+
+      return s;
+    };
+
+    const htmlBody = stripQuillUi(html || '');
     if (!htmlBody.trim()) {
       throw new BadRequestException(
         'Văn bản HTML đang trống nên không thể tạo PDF để ký số.',
@@ -331,6 +355,80 @@ export class DocumentsService {
         }
       }
     }
+  }
+
+  /**
+   * Dùng cho UI soạn thảo theo template:
+   * - Tạo/đảm bảo có 1 PDF attachment render từ HTML (nếu chưa có)
+   * - Trả về attachment PDF để UI mở màn vẽ vùng ký.
+   */
+  async ensureHtmlPdfAttachment(params: {
+    documentId: number;
+    userId: number;
+    branchId: number;
+    htmlOverride?: string;
+  }) {
+    const { documentId, userId, branchId, htmlOverride } = params;
+
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: { DocAttachments: { where: { deletedAt: null, fileType: 'pdf' } } },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    if (!htmlOverride && doc.DocAttachments?.length && doc.DocAttachments.length > 0) {
+      // Prefer the most recently created attachment.
+      const latest = [...doc.DocAttachments].sort((a, b) =>
+        (b as any).uploadedAt && (a as any).uploadedAt
+          ? Number(new Date((b as any).uploadedAt)) - Number(new Date((a as any).uploadedAt))
+          : b.id - a.id,
+      )[0];
+      return latest;
+    }
+
+    await this.ensurePdfAttachmentFromHtml({
+      documentId,
+      userId,
+      branchId,
+      html: (htmlOverride ?? doc.content ?? '').toString(),
+      documentNumber: (doc as any).documentNumber ?? null,
+      title: (doc as any).title ?? null,
+    });
+
+    const created = await this.prisma.docAttachment.findFirst({
+      where: { documentId, deletedAt: null, fileType: 'pdf' },
+      orderBy: { id: 'desc' },
+    });
+    if (!created) {
+      throw new BadRequestException(
+        'Không thể tạo PDF từ HTML để vẽ vùng ký. Vui lòng kiểm tra nội dung soạn thảo và thử lại.',
+      );
+    }
+    return created;
+  }
+
+  async updateAttachmentSignatureZones(params: {
+    documentId: number;
+    attachmentId: number;
+    userId: number;
+    zones: any[];
+  }) {
+    const { documentId, attachmentId, zones } = params;
+
+    const att = await this.prisma.docAttachment.findFirst({
+      where: { id: attachmentId, documentId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!att) {
+      throw new NotFoundException(
+        `Attachment #${attachmentId} not found for document #${documentId}`,
+      );
+    }
+
+    return this.prisma.docAttachment.update({
+      where: { id: attachmentId },
+      data: { signatureZones: zones ?? [] },
+    });
   }
 
   private toAbsPath(filePath: string): string {
@@ -1566,6 +1664,7 @@ export class DocumentsService {
     files: any[],
     userId: number,
     branchId: number,
+    zonesMap?: Record<string, any[]>,
   ) {
     const doc = await this.prisma.document.findUnique({ where: { id } });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
@@ -1593,6 +1692,7 @@ export class DocumentsService {
       mimeType: file.mimetype,
       fileHash: file.filename, // Using filename as hash for simplicity
       uploadedBy: userId,
+      signatureZones: zonesMap?.[file.originalname] || undefined,
     }));
 
     await this.prisma.docAttachment.createMany({

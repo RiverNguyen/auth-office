@@ -4,10 +4,12 @@ import {
   Post,
   Put,
   Delete,
+  Patch,
   Body,
   Param,
   Query,
   ParseIntPipe,
+  Req,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { DocumentsService } from './documents.service';
@@ -103,16 +105,68 @@ export class DocumentsController {
   uploadAttachments(
     @Param('id', ParseIntPipe) id: number,
     @UploadedFiles() files: any[],
+    @Req() req: any,
     @CurrentUser() user: JwtUser,
   ) {
     if (!files || files.length === 0) {
       throw new BadRequestException('Vui lòng chọn ít nhất 1 file');
     }
+    
+    // Extract zones metadata from form fields (zones_${fileName})
+    const zonesMap: Record<string, any[]> = {};
+    Object.keys(req.body || {}).forEach(key => {
+      if (key.startsWith('zones_')) {
+        const fileName = key.substring(6); // Remove 'zones_' prefix
+        try {
+          zonesMap[fileName] = JSON.parse(req.body[key]);
+        } catch {
+          // Ignore invalid JSON
+        }
+      }
+    });
+    
     return this.service.uploadAttachments(
       id,
       files,
       user.sub,
       user.branchId ?? 0,
+      zonesMap,
     );
+  }
+
+  @Post(':id/ensure-html-pdf')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({
+    summary:
+      'Tạo/đảm bảo PDF attachment từ nội dung HTML (dùng cho soạn thảo theo template)',
+  })
+  ensureHtmlPdfAttachment(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { html?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.ensureHtmlPdfAttachment({
+      documentId: id,
+      userId: user.sub,
+      branchId: user.branchId ?? 0,
+      htmlOverride: body?.html,
+    });
+  }
+
+  @Patch(':id/attachments/:attachmentId/signature-zones')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Cập nhật vùng ký cho 1 file đính kèm PDF' })
+  updateAttachmentSignatureZones(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('attachmentId', ParseIntPipe) attachmentId: number,
+    @Body() body: { zones: any[] },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.updateAttachmentSignatureZones({
+      documentId: id,
+      attachmentId,
+      userId: user.sub,
+      zones: Array.isArray(body?.zones) ? body.zones : [],
+    });
   }
 }

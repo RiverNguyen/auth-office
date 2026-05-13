@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     Form, Input, Select, Button, Upload, Steps, message,
-    Radio, Tooltip, Tag, DatePicker, Spin, InputNumber, Tabs
+    Radio, Tooltip, Tag, DatePicker, Spin, InputNumber, Tabs, Space,
 } from 'antd';
 import { Modal } from 'antd';
 import {
@@ -9,7 +9,7 @@ import {
     SettingOutlined, PaperClipOutlined, UserOutlined,
     CalendarOutlined, InfoCircleOutlined, TeamOutlined, ApartmentOutlined,
     LeftOutlined, RightOutlined, CheckCircleOutlined, SyncOutlined, SafetyCertificateOutlined,
-    PlusOutlined
+    PlusOutlined, EditOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
@@ -25,6 +25,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { finalizeTemplateEditorHtml, prepareTemplateHtmlForSubmit } from '@/utils/documentTemplateHtml';
 import { applyTableAwareAlignment, injectQuillPickerSearch, toggleTableInsertGrid, toggleTableQuickMenu, setupTableKeyboardHandlers, setupAutoPagination } from '@/utils/quillUtils';
 import { registerQuillFormatsOnce, QUILL_FONT_WHITELIST, QUILL_SIZE_WHITELIST, QUILL_LINE_HEIGHT_WHITELIST } from '@/config/quillEditorSetup';
+import PDFZoneEditor, { SignatureZone } from '@/components/pdf-signing/PDFZoneEditor';
 
 const { Option } = Select;
 
@@ -75,7 +76,166 @@ const DocumentCreatePage: React.FC = () => {
     const [fileList, setFileList] = useState<any[]>([]);
     const [contentTab, setContentTab] = useState<'pdf' | 'template'>('template');
     const [showSuccessAnim, setShowSuccessAnim] = useState(false);
+    const [zoneEditorOpen, setZoneEditorOpen] = useState(false);
+    const [selectedAttachmentUrl, setSelectedAttachmentUrl] = useState<string | null>(null);
+    const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+    const [zoneEditorAttachmentId, setZoneEditorAttachmentId] = useState<number | null>(null);
+    const [zoneEditorDocumentId, setZoneEditorDocumentId] = useState<number | null>(null);
+    const [pendingSignatureZones, setPendingSignatureZones] = useState<Record<string, SignatureZone[]>>({});
     const reactQuillRef = useRef<ReactQuill>(null);
+    const [templateZoneDraftId, setTemplateZoneDraftId] = useState<number | null>(null);
+
+    const closeZoneEditorModal = React.useCallback(() => {
+        setZoneEditorOpen(false);
+        setSelectedAttachmentUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+        });
+        setSelectedFileName(null);
+        setZoneEditorAttachmentId(null);
+        setZoneEditorDocumentId(null);
+    }, []);
+
+    const openZoneEditorWithPdfFile = React.useCallback((file: File, fileName: string) => {
+        setSelectedAttachmentUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return URL.createObjectURL(file);
+        });
+        setSelectedFileName(fileName);
+        setZoneEditorAttachmentId(null);
+        setZoneEditorDocumentId(null);
+        setZoneEditorOpen(true);
+    }, []);
+
+    const apiBase = (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_API_URL || '';
+    const uploadBase = apiBase
+        .replace(/\/api\/v1\/?$/i, '')
+        .replace(/\/api\/?$/i, '')
+        .replace(/\/$/, '');
+
+    const [specificAssignees, setSpecificAssignees] = useState<Record<string, number>>({});
+
+    const attachPdfToSignList = React.useCallback((raw: File): boolean => {
+        if (!String(raw.name ?? '').toLowerCase().endsWith('.pdf')) {
+            messageApi.warning('Chỉ chấp nhận file .pdf');
+            return false;
+        }
+        let added = false;
+        setFileList((prev) => {
+            if (prev.length >= 10) return prev;
+            added = true;
+            return [
+                ...prev,
+                {
+                    uid: `pdf-${Date.now()}`,
+                    name: raw.name,
+                    status: 'done' as const,
+                    originFileObj: raw,
+                },
+            ].slice(0, 10);
+        });
+        if (!added) {
+            messageApi.warning('Đã đủ 10 tệp đính kèm. Vào tab «Tải PDF trình ký» để xóa bớt tệp.');
+        }
+        return added;
+    }, [messageApi]);
+
+    /**
+     * Tab soạn thảo (template):
+     * - Không yêu cầu người dùng upload/mở file PDF riêng.
+     * - Hệ thống render nội dung HTML hiện tại -> PDF attachment để vẽ vùng ký đúng theo PDF xuất.
+     */
+    const openPdfSignatureZoneEditor = React.useCallback(async () => {
+        // If user already attached a PDF manually, reuse that file.
+        const firstPdfFile = fileList.find((f) => String(f.name ?? '').toLowerCase().endsWith('.pdf'));
+        if (firstPdfFile?.originFileObj) {
+            openZoneEditorWithPdfFile(firstPdfFile.originFileObj as File, firstPdfFile.name);
+            return;
+        }
+
+        const values = form.getFieldsValue();
+        if (!values.title?.trim()) {
+            messageApi.warning('Vui lòng nhập tiêu đề văn bản trước khi chèn vùng ký.');
+            return;
+        }
+        if (!values.docType) {
+            messageApi.warning('Vui lòng chọn loại văn bản trước khi chèn vùng ký.');
+            return;
+        }
+        if (!values.workflow) {
+            messageApi.warning('Vui lòng chọn luồng trình ký trước khi chèn vùng ký.');
+            return;
+        }
+
+        try {
+            const templateContent = getTemplateContentFromEditor();
+            const submitContent = prepareTemplateHtmlForSubmit(templateContent);
+
+            let docId = templateZoneDraftId;
+            if (!docId) {
+                const draft = await documentService.createDraft({
+                    title: values.title,
+                    documentTypeId: Number(values.docType),
+                    workflowId: Number(values.workflow),
+                    content: submitContent,
+                    urgency: (URGENCY_MAP[values.urgency] ?? 'thuong') as 'thuong' | 'khan' | 'hoa_toc',
+                    confidentiality: (SECURITY_MAP[values.security] ?? 'cong_khai') as 'cong_khai' | 'mat' | 'toi_mat',
+                    notes: values.note,
+                    receiverDepartmentId: values.receiverDepartmentId ? Number(values.receiverDepartmentId) : undefined,
+                    contractValue: values.contractValue ? Number(values.contractValue) : undefined,
+                    specificAssignees: specificAssignees,
+                });
+                docId = (draft as any)?.id ?? (draft as any)?.data?.id ?? null;
+                if (docId) setTemplateZoneDraftId(docId);
+            } else {
+                await documentService.updateDraft(docId, {
+                    title: values.title,
+                    documentTypeId: Number(values.docType),
+                    workflowId: Number(values.workflow),
+                    content: submitContent,
+                    urgency: (URGENCY_MAP[values.urgency] ?? 'thuong') as 'thuong' | 'khan' | 'hoa_toc',
+                    confidentiality: (SECURITY_MAP[values.security] ?? 'cong_khai') as 'cong_khai' | 'mat' | 'toi_mat',
+                    notes: values.note,
+                    receiverDepartmentId: values.receiverDepartmentId ? Number(values.receiverDepartmentId) : undefined,
+                    contractValue: values.contractValue ? Number(values.contractValue) : undefined,
+                    specificAssignees: specificAssignees,
+                });
+            }
+
+            if (!docId) {
+                messageApi.error('Không thể tạo bản nháp để vẽ vùng ký.');
+                return;
+            }
+
+            const attRes = await documentService.ensureHtmlPdfAttachment(docId, submitContent);
+            // Some APIs wrap payload as { data: ... }
+            const att = (attRes as any)?.data ?? (attRes as any)?.attachment ?? attRes;
+            const filePath = (att as any)?.filePath ?? '';
+            const fileName = (att as any)?.fileName ?? 'template.pdf';
+            const attachmentId = Number((att as any)?.id ?? 0) || null;
+
+            if (!filePath || !attachmentId) {
+                messageApi.error('Không thể tạo PDF từ nội dung soạn thảo để vẽ vùng ký.');
+                return;
+            }
+
+            setSelectedAttachmentUrl(`${uploadBase}${filePath}`);
+            setSelectedFileName(fileName);
+            setZoneEditorAttachmentId(attachmentId);
+            setZoneEditorDocumentId(docId);
+            setZoneEditorOpen(true);
+        } catch (err: any) {
+            messageApi.error(err?.response?.data?.message ?? 'Không thể tạo PDF từ nội dung soạn thảo.');
+        }
+    }, [
+        fileList,
+        form,
+        messageApi,
+        openZoneEditorWithPdfFile,
+        specificAssignees,
+        templateZoneDraftId,
+        uploadBase,
+    ]);
 
     // ─── Searchable Font Pickers ────────────────────────────────────────────
     useEffect(() => {
@@ -95,7 +255,6 @@ const DocumentCreatePage: React.FC = () => {
         }
     }, [contentTab]);
 
-    const [specificAssignees, setSpecificAssignees] = useState<Record<string, number>>({});
     const directorRoleId = roles.find(r => r.code === 'ROLE_DIRECTOR')?.id;
     const managerRoleId = roles.find(r => r.code === 'ROLE_MANAGER')?.id;
     const secretaryRoleId = roles.find(r => r.code === 'ROLE_SECRETARY')?.id;
@@ -610,7 +769,7 @@ const DocumentCreatePage: React.FC = () => {
                     const filesToUpload = fileList.map(f => f.originFileObj as File).filter(Boolean);
                     if (filesToUpload.length > 0) {
                         try {
-                            await documentService.uploadAttachments(docId, filesToUpload);
+                            await documentService.uploadAttachments(docId, filesToUpload, pendingSignatureZones);
                         } catch (e: any) {
                             messageApi.error(`Lỗi khi lưu file đính kèm: ${e?.response?.data?.message || e.message}`);
                         }
@@ -712,7 +871,8 @@ const DocumentCreatePage: React.FC = () => {
                 const submitContent = contentTab === 'template'
                     ? prepareTemplateHtmlForSubmit(templateContent)
                     : (values.content ?? '');
-                const draft = await documentService.createDraft({
+                let draft;
+                const draftData = {
                     title: values.title,
                     documentTypeId: Number(values.docType),
                     workflowId: Number(values.workflow),
@@ -723,14 +883,21 @@ const DocumentCreatePage: React.FC = () => {
                     receiverDepartmentId: values.receiverDepartmentId ? Number(values.receiverDepartmentId) : undefined,
                     contractValue: values.contractValue ? Number(values.contractValue) : undefined,
                     specificAssignees: specificAssignees,
-                });
-                createdDraftId = (draft as any)?.id ?? (draft as any)?.data?.id ?? null;
+                };
+
+                if (contentTab === 'template' && templateZoneDraftId) {
+                    draft = await documentService.updateDraft(templateZoneDraftId, draftData);
+                    createdDraftId = templateZoneDraftId;
+                } else {
+                    draft = await documentService.createDraft(draftData);
+                    createdDraftId = (draft as any)?.id ?? (draft as any)?.data?.id ?? null;
+                }
                 if (createdDraftId) {
                     if (contentTab === 'pdf' && fileList.length > 0) {
                         const filesToUpload = fileList.map(f => f.originFileObj as File).filter(Boolean);
                         if (filesToUpload.length > 0) {
                             try {
-                                await documentService.uploadAttachments(createdDraftId, filesToUpload);
+                                await documentService.uploadAttachments(createdDraftId, filesToUpload, pendingSignatureZones);
                             } catch (e: any) {
                                 messageApi.error(`Lỗi khi lưu file đính kèm: ${e?.response?.data?.message || e.message}`);
                             }
@@ -1582,7 +1749,25 @@ const DocumentCreatePage: React.FC = () => {
                                                         badge="Soạn thảo"
                                                         badgeColor="purple"
                                                         mb={12}
+                                                        extra={
+                                                            <div className="doc-create-signature-actions">
+                                                                <Tooltip title="Vẽ vùng ký trên PDF (giống tab «Tải PDF trình ký»). Nếu chưa có file, bạn tải PDF trong cửa sổ này.">
+                                                                    <Button
+                                                                        size="small"
+                                                                        icon={<SafetyCertificateOutlined />}
+                                                                        onClick={openPdfSignatureZoneEditor}
+                                                                        className="doc-create-signature-btn"
+                                                                    >
+                                                                        Chèn vùng ký
+                                                                    </Button>
+                                                                </Tooltip>
+                                                            </div>
+                                                        }
                                                     />
+
+                                                    <div className="doc-create-signature-hint">
+                                                        Đây là phần soạn thảo theo template. Vùng ký là tọa độ trên PDF — bấm «Chèn vùng ký» để vẽ vùng trên file PDF.
+                                                    </div>
 
                                                     <Form.Item
                                                         name="content"
@@ -1614,19 +1799,41 @@ const DocumentCreatePage: React.FC = () => {
                                                         color="#3b82f6" icon={<PaperClipOutlined />}
                                                         title="Tệp đính kèm (Bắt buộc ít nhất 1 file PDF)"
                                                         badge="Tối đa 10" badgeColor="blue" mb={12}
-                                                        extra={fileList.length > 0 && fileList.length < 10 && (
-                                                            <Button
-                                                                type="link"
-                                                                size="small"
-                                                                icon={<PlusOutlined />}
-                                                                style={{ padding: 0, height: 'auto', fontSize: 12, fontWeight: 600 }}
-                                                                onClick={() => {
-                                                                    const input = document.querySelector('.wizard-upload-wrapper input[type="file"]') as HTMLInputElement;
-                                                                    if (input) input.click();
-                                                                }}
-                                                            >
-                                                                Thêm tệp
-                                                            </Button>
+                                                        extra={fileList.length > 0 && (
+                                                            <Space size="small">
+                                                                {fileList.length > 0 && fileList.length < 10 && (
+                                                                    <Button
+                                                                        type="link"
+                                                                        size="small"
+                                                                        icon={<PlusOutlined />}
+                                                                        style={{ padding: 0, height: 'auto', fontSize: 12, fontWeight: 600 }}
+                                                                        onClick={() => {
+                                                                            const input = document.querySelector('.wizard-upload-wrapper input[type="file"]') as HTMLInputElement;
+                                                                            if (input) input.click();
+                                                                        }}
+                                                                    >
+                                                                        Thêm tệp
+                                                                    </Button>
+                                                                )}
+                                                                {fileList.length > 0 && (
+                                                                    <Button
+                                                                        type="link"
+                                                                        size="small"
+                                                                        icon={<EditOutlined />}
+                                                                        style={{ padding: 0, height: 'auto', fontSize: 12, fontWeight: 600, color: '#52c41a' }}
+                                                                        onClick={() => {
+                                                                            const firstPdfFile = fileList.find(f => f.name?.toLowerCase().endsWith('.pdf'));
+                                                                            if (firstPdfFile?.originFileObj) {
+                                                                                openZoneEditorWithPdfFile(firstPdfFile.originFileObj as File, firstPdfFile.name);
+                                                                            } else {
+                                                                                message.warning('Vui lòng chọn file PDF để vẽ vùng ký');
+                                                                            }
+                                                                        }}
+                                                                    >
+                                                                        Vẽ vùng ký
+                                                                    </Button>
+                                                                )}
+                                                            </Space>
                                                         )}
                                                     />
                                                     <Form.Item style={{ marginBottom: 0 }}>
@@ -2206,6 +2413,24 @@ const DocumentCreatePage: React.FC = () => {
                                             messageApi.warning('Vui lòng nhập nội dung soạn thảo văn bản.');
                                             return;
                                         }
+
+                                        // Kiểm tra nếu luồng có bước ký mà chưa chèn vùng ký thì cảnh báo
+                                        const wf = workflows.find(w => w.id === Number(watchedWorkflowId));
+                                        const hasSignStep = wf?.WorkflowSteps?.some(s => ['sign', 'initial_sign', 'approve'].includes(s.actionType));
+                                        if (hasSignStep && !templateZoneDraftId) {
+                                            Modal.confirm({
+                                                title: 'Lưu ý: Chưa chèn vùng ký',
+                                                content: 'Văn bản này có các bước yêu cầu ký/duyệt nhưng bạn chưa thực hiện "Chèn chữ ký" để vẽ vùng ký. Nếu tiếp tục, file PDF sẽ được tạo tự động mà không có vị trí ký. Bạn có chắc chắn muốn tiếp tục?',
+                                                okText: 'Tiếp tục',
+                                                cancelText: 'Quay lại chèn vùng ký',
+                                                centered: true,
+                                                onOk: () => {
+                                                    setCurrentStep(2);
+                                                    scrollToAnchor(stepTopRef.current);
+                                                }
+                                            });
+                                            return;
+                                        }
                                     }
                                     setCurrentStep(2);
                                     scrollToAnchor(stepTopRef.current);
@@ -2240,6 +2465,87 @@ const DocumentCreatePage: React.FC = () => {
                     )}
                 </div>
             </div>
+
+            {/* ─── PDF Zone Editor Modal ───────────────────────────────────── */}
+            <Modal
+                title={selectedAttachmentUrl && selectedFileName ? 'Vẽ vùng ký trên PDF' : 'Tải PDF để vẽ vùng ký'}
+                open={zoneEditorOpen}
+                onCancel={closeZoneEditorModal}
+                width="90vw"
+                style={{ top: 20, maxWidth: 1200 }}
+                footer={null}
+                bodyStyle={
+                    selectedAttachmentUrl && selectedFileName
+                        ? { 
+                            padding: 0, 
+                            height: 'calc(100vh - 140px)', 
+                            overflowY: 'auto',
+                            display: 'flex',
+                            flexDirection: 'column'
+                        }
+                        : { padding: 24 }
+                }
+            >
+                {zoneEditorOpen && (!selectedAttachmentUrl || !selectedFileName) ? (
+                    <div>
+                        <Upload.Dragger
+                            accept=".pdf"
+                            multiple={false}
+                            maxCount={1}
+                            showUploadList={false}
+                            beforeUpload={() => false}
+                            onChange={({ fileList: fl }) => {
+                                const raw = fl[fl.length - 1]?.originFileObj as File | undefined;
+                                if (!raw) return;
+                                if (attachPdfToSignList(raw)) {
+                                    openZoneEditorWithPdfFile(raw, raw.name);
+                                    messageApi.success('Đã tải PDF — chuyển sang màn vẽ vùng ký');
+                                }
+                            }}
+                            style={{
+                                borderRadius: 12,
+                                background: '#fcfcfc',
+                                border: '1px dashed #cbd5e1',
+                            }}
+                        >
+                            <p className="ant-upload-drag-icon" style={{ fontSize: 28, marginBottom: 8 }}>
+                                <PaperClipOutlined style={{ color: 'var(--primary)' }} />
+                            </p>
+                            <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>Kéo thả file PDF vào đây</p>
+                            <p style={{ fontSize: 12, color: '#64748b', margin: 0 }}>
+                                Sau khi tải, màn hình vẽ vùng ký sẽ mở ngay trong cửa sổ này (cùng công cụ với tab «Tải PDF trình ký»).
+                            </p>
+                        </Upload.Dragger>
+                    </div>
+                ) : null}
+                {selectedAttachmentUrl && selectedFileName ? (
+                    <PDFZoneEditor
+                        pdfUrl={selectedAttachmentUrl}
+                        onSaveZones={async (zones) => {
+                            try {
+                                if (zoneEditorDocumentId && zoneEditorAttachmentId) {
+                                    await documentService.saveAttachmentSignatureZones(
+                                        zoneEditorDocumentId,
+                                        zoneEditorAttachmentId,
+                                        zones,
+                                    );
+                                    messageApi.success(`✓ Đã lưu ${zones.length} vùng ký`);
+                                } else {
+                                    setPendingSignatureZones((prev) => ({
+                                        ...prev,
+                                        [selectedFileName]: zones,
+                                    }));
+                                    messageApi.success(`✓ Đã lưu ${zones.length} vùng ký (sẽ được upload cùng tệp PDF)`);
+                                }
+                                closeZoneEditorModal();
+                            } catch {
+                                messageApi.error('Lỗi khi lưu vùng ký');
+                            }
+                        }}
+                        onClose={closeZoneEditorModal}
+                    />
+                ) : null}
+            </Modal>
         </div>
     );
 };

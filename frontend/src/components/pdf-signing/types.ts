@@ -6,10 +6,21 @@ export type SigningCoords = {
     h?: number; // height percent
 };
 
+export type SignatureZone = {
+    id: string;
+    page: number;
+    xPercent: number; // 0..1
+    yPercent: number; // 0..1
+    wPercent: number; // 0..1
+    hPercent: number; // 0..1
+    assigneeName?: string;
+};
+
 export type PdfAttachmentLite = {
     id: number;
     fileName: string;
     url: string;
+    signatureZones?: SignatureZone[]; // Pre-defined zones for signing
 };
 
 export type SignedStampLite = {

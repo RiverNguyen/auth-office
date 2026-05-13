@@ -22,7 +22,7 @@ import apiClient from '../../services/apiClient';
 import Draggable from 'react-draggable';
 // Worker phải trỏ tới file thật trong pdfjs-dist; dùng /pdf.worker.min.mjs tĩnh sẽ 404 (Vite trả index.html → MIME text/html).
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { PdfAttachmentLite, SignedStampLite, SigningCoords } from './types';
+import type { PdfAttachmentLite, SignedStampLite, SigningCoords, SignatureZone } from './types';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -31,6 +31,7 @@ type Props = {
     onClose: () => void;
     attachment: PdfAttachmentLite | null;
     signerName: string;
+    signerSequence?: number;
     /** URL ảnh chữ ký cá nhân thật của user. Dùng để hiển thị trong Sidebar chọn chữ ký. */
     mySignatureUrl?: string | null;
     /** Callback khi user bấm "Hoàn thành" — FE gọi save-draft API với danh sách tọa độ. */
@@ -59,6 +60,41 @@ const SIGNATURE_TEMPLATES = [
 
 function clamp(n: number, min: number, max: number) {
     return Math.min(max, Math.max(min, n));
+}
+
+function isSignatureCenterInsideZone(
+    zone: SignatureZone,
+    sig: { page: number; x: number; y: number; w?: number; h?: number },
+): boolean {
+    if (sig.page !== zone.page) return false;
+    const w = sig.w ?? 0.12;
+    const h = sig.h ?? 0.07;
+    const cx = sig.x + w / 2;
+    const cy = sig.y + h / 2;
+    return (
+        cx >= zone.xPercent
+        && cx <= zone.xPercent + zone.wPercent
+        && cy >= zone.yPercent
+        && cy <= zone.yPercent + zone.hPercent
+    );
+}
+
+function pickFirstUnoccupiedZone(
+    zones: SignatureZone[],
+    signatures: { page: number; x: number; y: number; w?: number; h?: number }[],
+    preferType?: 'INTERNAL' | 'INITIAL'
+): SignatureZone | null {
+    if (!zones.length) return null;
+    const sorted = [...zones].sort((a, b) => a.page - b.page || a.xPercent - b.xPercent);
+    const unoccupied = sorted.filter((z) => !signatures.some((s) => isSignatureCenterInsideZone(z, s)));
+    
+    if (unoccupied.length === 0) return null;
+
+    if (preferType === 'INITIAL') {
+        return unoccupied.find(z => z.assigneeName?.includes('Ký nháy')) ?? unoccupied[0];
+    }
+    
+    return unoccupied.find(z => z.assigneeName?.startsWith('Vùng ký')) ?? unoccupied[0];
 }
 
 const MemoPdfPage = memo(function MemoPdfPage({ pageNumber, width }: { pageNumber: number; width: number }) {
@@ -236,6 +272,7 @@ export default function PDFSigningModal({
     delegateCandidates,
     allowReject = false,
     allowDelegate = false,
+    signerSequence,
 }: Props) {
     const { darkMode } = useUIStore();
     const active = attachment;
@@ -310,6 +347,7 @@ export default function PDFSigningModal({
     const [delegateUserId, setDelegateUserId] = useState<number | undefined>(undefined);
     const [submittingReject, setSubmittingReject] = useState(false);
     const [submittingDelegate, setSubmittingDelegate] = useState(false);
+    const [availableZones, setAvailableZones] = useState<SignatureZone[]>([]);
 
     const pdfObjectUrlRef = useRef<string | null>(null);
     const objectUrlCacheRef = useRef<Map<number, string>>(new Map());
@@ -495,7 +533,79 @@ export default function PDFSigningModal({
         setStamps(initialStamps || []);
         boxPx.current = { x: 0, y: 0 };
         setPdfObjectUrl(null);
-    }, [open, attachment, initialStamps]);
+        
+        // Load signature zones from attachment
+        if (active?.signatureZones) {
+            try {
+                let zonesArray: any[] = [];
+                
+                // Handle both JSON string and array object
+                if (typeof active.signatureZones === 'string') {
+                    zonesArray = JSON.parse(active.signatureZones);
+                } else if (Array.isArray(active.signatureZones)) {
+                    zonesArray = active.signatureZones;
+                }
+                
+                if (Array.isArray(zonesArray) && zonesArray.length > 0) {
+                    let zones = zonesArray.map((zone: any, idx: number) => ({
+                        id: zone.id || `zone-${idx}`,
+                        page: zone.page || 1,
+                        xPercent: zone.xPercent ?? 0,
+                        yPercent: zone.yPercent ?? 0,
+                        wPercent: zone.wPercent ?? 0.2,
+                        hPercent: zone.hPercent ?? 0.1,
+                        assigneeName: zone.assigneeName,
+                    }));
+
+                    // Sequence-based filtering: only show zones matching current signer's sequence
+                    if (signerSequence !== undefined && signerSequence !== null) {
+                        const seqStr = String(signerSequence);
+                        zones = zones.filter(z => {
+                            const name = z.assigneeName || '';
+                            const match = name.match(/\d+/);
+                            
+                            // If it's a "Ký nháy" type zone
+                            if (name.includes('Ký nháy')) {
+                                if (match) {
+                                    return match[0] === seqStr;
+                                } else {
+                                    // "Ký nháy" without number is treated as sequence 1
+                                    return seqStr === '1';
+                                }
+                            }
+                            
+                            // For "Ký nội bộ" or others without numbers, keep them available for now
+                            // as they might be for the final signer or any signer depending on config.
+                            if (!match) return true;
+                            
+                            return match[0] === seqStr;
+                        });
+                    }
+
+                    setAvailableZones(zones);
+                    
+                    // Show info if multiple zones exist
+                    if (zones.length > 1) {
+                        const zonesByPage = zones.reduce((acc, z) => {
+                            acc[z.page] = (acc[z.page] || 0) + 1;
+                            return acc;
+                        }, {} as Record<number, number>);
+                        const pageList = Object.entries(zonesByPage)
+                            .map(([page, count]) => `Trang ${page}: ${count} vùng`)
+                            .join(', ');
+                        message.info(`📌 File có ${zones.length} vùng ký sẵn. ${pageList}. Ấn chữ ký để tự động đặt vào vùng ký.`);
+                    }
+                } else {
+                    setAvailableZones([]);
+                }
+            } catch (err) {
+                console.error('Failed to parse signature zones:', err);
+                setAvailableZones([]);
+            }
+        } else {
+            setAvailableZones([]);
+        }
+    }, [open, attachment, initialStamps, active?.signatureZones]);
 
     useEffect(() => {
         if (!open) return;
@@ -748,79 +858,7 @@ export default function PDFSigningModal({
     };
     const estimatedPageHeight = (width: number) => Math.floor(width * pageAspectRatioRef.current);
 
-    const placeSignatureOnCurrentPage = (src: string) => {
-        setSignatures((prev) => {
-            const pageEl = pageRefs.current[currentPage];
-            const w = pageEl?.clientWidth || 860;
-            const h = pageEl?.clientHeight || 1216;
-            const baseSize = getBoxSize(signatureType);
-            // Use current document zoom for proper relative signature size
-            const sizePx = { w: baseSize.w * zoom, h: baseSize.h * zoom };
-            // Actual rendered signature size in px on the current responsive page.
-            // Signatures are defined relative to a reference page size (860x1216),
-            // then scaled by the current rendered page dimensions.
-            const boxW = sizePx.w * (w / 860);
-            const boxH = sizePx.h * (h / 1216);
-            // Store signature size ratio relative to a fixed reference page size,
-            // so khi responsive (pageFitWidth) thay đổi, chữ ký vẫn scale đúng với file.
-            const wP = boxW / w;
-            const hP = boxH / h;
-            const x = clamp(DEFAULT_COORDS.x - (boxW / 2 / w), 0, 1);
-            const y = clamp(DEFAULT_COORDS.y - (boxH / 2 / h), 0, 1);
-
-            const next = [...prev];
-
-            // Signature Summoning Logic:
-            // - INTERNAL: Enforce one signature per document (move if exists anywhere).
-            // - INITIAL: Allow multiple signatures per document (move if exists on the CURRENT page, otherwise ADD new).
-            const existingIdx = signatureType === 'INTERNAL'
-                ? prev.findIndex(s => s.src === src && s.type === signatureType)
-                : prev.findIndex(s => s.src === src && s.type === signatureType && s.page === currentPage);
-
-            if (existingIdx >= 0) {
-                const sig = next[existingIdx];
-                const isDifferentPage = sig.page !== currentPage;
-
-                next[existingIdx] = {
-                    ...sig,
-                    page: currentPage,
-                    // If it was already on this page, keep its position. 
-                    // If it's being "summoned" from another page, reset to default position to ensure visibility.
-                    x: isDifferentPage ? x : sig.x,
-                    y: isDifferentPage ? y : sig.y,
-                    w: wP,
-                    h: hP,
-                };
-                setSelectedSignatureId(sig.id);
-                setDirty(true);
-                return next;
-            }
-
-            // If not found anywhere, add new signature
-            const newId = `sig-${Date.now()}`;
-            setSelectedSignatureId(newId);
-            setDirty(true);
-            return [...prev, {
-                id: newId,
-                src,
-                x,
-                y,
-                w: wP,
-                h: hP,
-                page: currentPage,
-                type: signatureType,
-            }];
-        });
-        setDirty(true);
-    };
-
-    const removeSignature = (id: string) => {
-        setSignatures((prev) => prev.filter(s => s.id !== id));
-        if (selectedSignatureId === id) setSelectedSignatureId(null);
-        setDirty(true);
-    };
-
-    const goToPage = (targetPage: number) => {
+    function goToPage(targetPage: number) {
         const nextPage = clamp(targetPage, 1, numPages);
         setCurrentPage(nextPage);
         currentPageRef.current = nextPage;
@@ -834,6 +872,74 @@ export default function PDFSigningModal({
         const pageWidth = Math.floor(pageFitWidth * zoom);
         const roughPageHeight = pageHeightMapRef.current.get(nextPage) ?? estimatedPageHeight(pageWidth);
         root.scrollTo({ top: Math.max(0, (nextPage - 1) * (roughPageHeight + 16)), behavior: 'smooth' });
+    }
+
+    const zonePageJumpForAttachmentRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        if (!open) {
+            zonePageJumpForAttachmentRef.current = null;
+            return;
+        }
+        const aid = active?.id;
+        if (aid == null || numPages < 1 || availableZones.length === 0) return;
+        const draftLen = draftSignatures?.length ?? 0;
+        if (draftLen > 0) return;
+        if (zonePageJumpForAttachmentRef.current === aid) return;
+        zonePageJumpForAttachmentRef.current = aid;
+        const p = Math.min(...availableZones.map((z) => z.page));
+        if (p < 1 || p > numPages) return;
+        const t = window.setTimeout(() => goToPage(p), 120);
+        return () => window.clearTimeout(t);
+    }, [open, active?.id, numPages, availableZones, draftSignatures]);
+
+    const placeSignatureOnCurrentPage = (src: string) => {
+        setSignatures((prev) => {
+            const targetZone = pickFirstUnoccupiedZone(availableZones, prev, signatureType);
+            const pageNo = targetZone?.page ?? currentPageRef.current;
+
+            const pageEl = pageRefs.current[pageNo] ?? pageRefs.current[currentPageRef.current];
+            const w = pageEl?.clientWidth || 860;
+            const h = pageEl?.clientHeight || 1216;
+            const baseSize = getBoxSize(signatureType);
+            const sizePx = { w: baseSize.w * zoom, h: baseSize.h * zoom };
+            const boxW = sizePx.w * (w / 860);
+            const boxH = sizePx.h * (h / 1216);
+            const wP = boxW / w;
+            const hP = boxH / h;
+
+            let x = clamp(DEFAULT_COORDS.x - (boxW / 2 / w), 0, 1);
+            let y = clamp(DEFAULT_COORDS.y - (boxH / 2 / h), 0, 1);
+            if (targetZone) {
+                x = clamp(targetZone.xPercent + targetZone.wPercent / 2 - wP / 2, 0, 1);
+                y = clamp(targetZone.yPercent + targetZone.hPercent / 2 - hP / 2, 0, 1);
+            }
+
+            const next = [...prev];
+            const newId = `sig-${Date.now()}`;
+            setSelectedSignatureId(newId);
+            if (targetZone && pageNo !== currentPageRef.current) {
+                queueMicrotask(() => goToPage(pageNo));
+            }
+            setDirty(true);
+            return [...next, {
+                id: newId,
+                src,
+                x,
+                y,
+                w: wP,
+                h: hP,
+                page: pageNo,
+                type: signatureType,
+            }];
+        });
+        setDirty(true);
+    };
+
+    const removeSignature = (id: string) => {
+        setSignatures((prev) => prev.filter(s => s.id !== id));
+        if (selectedSignatureId === id) setSelectedSignatureId(null);
+        setDirty(true);
     };
 
     return (
@@ -1165,6 +1271,45 @@ export default function PDFSigningModal({
                                                                     <MemoPdfPage pageNumber={pageNo} width={pageWidth} />
                                                                 </div>
 
+                                                                {/* Signature Zone Visualization */}
+                                                                {availableZones
+                                                                    .filter((zone) => zone.page === pageNo)
+                                                                    .map((zone) => {
+                                                                        return (
+                                                                            <div
+                                                                                key={`zone-${zone.id}`}
+                                                                                style={{
+                                                                                    position: 'absolute',
+                                                                                    left: `${zone.xPercent * 100}%`,
+                                                                                    top: `${zone.yPercent * 100}%`,
+                                                                                    width: `${zone.wPercent * 100}%`,
+                                                                                    height: `${zone.hPercent * 100}%`,
+                                                                                    border: '2px dashed #f59e0b',
+                                                                                    background: 'rgba(245, 158, 11, 0.05)',
+                                                                                    borderRadius: 6,
+                                                                                    display: 'flex',
+                                                                                    alignItems: 'center',
+                                                                                    justifyContent: 'center',
+                                                                                    zIndex: 3,
+                                                                                    pointerEvents: 'none',
+                                                                                    transition: 'all 0.2s',
+                                                                                }}
+                                                                            >
+                                                                                <span style={{
+                                                                                    fontSize: '10px',
+                                                                                    fontWeight: 600,
+                                                                                    color: '#f59e0b',
+                                                                                    background: '#fff',
+                                                                                    padding: '2px 6px',
+                                                                                    borderRadius: 4,
+                                                                                    whiteSpace: 'nowrap',
+                                                                                }}>
+                                                                                    🔲 Vùng ký {zone.assigneeName ? `(${zone.assigneeName})` : ''}
+                                                                                </span>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+
                                                                 {activeStamps
                                                                     .filter((s) => s.page === pageNo && s.isDraft)
                                                                     .map((s) => {
@@ -1376,11 +1521,29 @@ export default function PDFSigningModal({
                                             children: (
                                                 <>
                                                     <div style={{ display: 'grid', gap: 12 }}>
+                                                        <div style={{ marginBottom: 4 }}>
+                                                            <div style={{ fontSize: 11, color: darkMode ? '#94a3b8' : '#64748b', marginBottom: 6, fontWeight: 600 }}>Loại chữ ký:</div>
+                                                            <Segmented
+                                                                block
+                                                                value={signatureType}
+                                                                onChange={(v) => setSignatureType(v as any)}
+                                                                options={[
+                                                                    { label: 'Ký nội bộ', value: 'INTERNAL' },
+                                                                    { label: 'Ký nháy', value: 'INITIAL' },
+                                                                ]}
+                                                                style={{ 
+                                                                    background: darkMode ? 'rgba(30,41,59,0.5)' : 'rgba(0,0,0,0.05)',
+                                                                    padding: 2,
+                                                                    borderRadius: 8
+                                                                }}
+                                                            />
+                                                        </div>
                                                 {/* Real user signature from backend */}
                                                 {mySignatureSrc ? (
                                                     (() => {
-                                                        const sigOnPage = signatures.find(s => s.page === currentPage && s.src === mySignatureSrc && s.type === signatureType);
-                                                        const isPlaced = !!sigOnPage;
+                                                        const sigsOnPage = signatures.filter(s => s.page === currentPage && s.src === mySignatureSrc && s.type === signatureType);
+                                                        const isPlaced = sigsOnPage.length > 0;
+                                                        const isMainSignature = signatureType === 'INTERNAL';
                                                         return (
                                                             <div
                                                                 key="my-signature"
@@ -1398,8 +1561,8 @@ export default function PDFSigningModal({
                                                                     overflow: 'hidden',
                                                                 }}
                                                                 onClick={() => {
-                                                                    if (isPlaced) {
-                                                                        removeSignature(sigOnPage!.id);
+                                                                    if (isMainSignature && isPlaced) {
+                                                                        removeSignature(sigsOnPage[0].id);
                                                                     } else {
                                                                         placeSignatureOnCurrentPage(mySignatureSrc);
                                                                     }
@@ -1407,7 +1570,7 @@ export default function PDFSigningModal({
                                                             >
                                                                 {isPlaced && (
                                                                     <div style={{ position: 'absolute', top: -1, right: -1, background: '#14b8a6', color: 'white', padding: '2px 8px', fontSize: 9, fontWeight: 800, borderRadius: '0 0 0 8px', textTransform: 'uppercase' }}>
-                                                                        Đang chọn
+                                                                        {isMainSignature ? 'Đã ký' : `Đã ký (${sigsOnPage.length})`}
                                                                     </div>
                                                                 )}
                                                                 <div style={{
@@ -1441,15 +1604,23 @@ export default function PDFSigningModal({
                                                                     <Button size="small" type={isPlaced ? 'primary' : 'default'}
                                                                         onClick={(e) => { 
                                                                             e.stopPropagation(); 
-                                                                            if (isPlaced) {
-                                                                                removeSignature(sigOnPage!.id);
+                                                                            if (isMainSignature && isPlaced) {
+                                                                                removeSignature(sigsOnPage[0].id);
                                                                             } else {
                                                                                 placeSignatureOnCurrentPage(mySignatureSrc);
                                                                             }
                                                                         }}
-                                                                        style={{ flexShrink: 0, fontSize: 11, height: 24, borderRadius: 6, background: isPlaced ? '#ef4444' : '#14b8a6', borderColor: isPlaced ? '#ef4444' : '#14b8a6', color: 'white' }}
+                                                                        style={{ 
+                                                                            flexShrink: 0, 
+                                                                            fontSize: 11, 
+                                                                            height: 24, 
+                                                                            borderRadius: 6, 
+                                                                            background: (isMainSignature && isPlaced) ? '#ef4444' : '#14b8a6', 
+                                                                            borderColor: (isMainSignature && isPlaced) ? '#ef4444' : '#14b8a6', 
+                                                                            color: 'white' 
+                                                                        }}
                                                                     >
-                                                                        {isPlaced ? 'Bỏ chọn' : 'Chọn'}
+                                                                        {(isMainSignature && isPlaced) ? 'Bỏ chọn' : 'Thêm vào'}
                                                                     </Button>
                                                                 </div>
                                                             </div>

@@ -20,6 +20,7 @@ import { useUIStore } from '@/store/uiStore';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
 import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
+import { parseDocAttachmentSignatureZones } from '@/utils/parseDocAttachmentSignatureZones';
 
 const URGENCY: Record<string, { color: string; label: string }> = {
     thuong: { color: 'default', label: 'Thường' },
@@ -170,6 +171,7 @@ export default function SignatureDetailPage() {
                 id: a.id,
                 fileName: a.fileName,
                 url: a.filePath,
+                signatureZones: parseDocAttachmentSignatureZones(a.signatureZones ?? a.signature_zones),
             }));
     }, [doc]);
 
@@ -1055,7 +1057,12 @@ export default function SignatureDetailPage() {
                                                                         return;
                                                                     }
                                                                     const att = attachments.find(x => x.id === a.id);
-                                                                    setActiveFileToSign({ id: a.id, fileName: a.fileName, url: att?.url ?? '' });
+                                                                    if (att) {
+                                                                        setActiveFileToSign({
+                                                                            ...att,
+                                                                            url: att?.url ?? ''
+                                                                        });
+                                                                    }
                                                                 }}
                                                             >
                                                                 {hasDraft ? 'Chỉnh sửa' : 'Xem & Ký'}
@@ -1168,6 +1175,15 @@ export default function SignatureDetailPage() {
                 onClose={() => { setActiveFileToSign(null); }}
                 attachment={activeFileToSign}
                 signerName={signerName}
+                signerSequence={(() => {
+                    if (!currentStepData || !doc?.Workflow?.WorkflowSteps) return undefined;
+                    // Lọc ra các bước thực tế có yêu cầu tác động (ký/duyệt) để đánh số thứ tự vùng ký nháy
+                    const activeSteps = doc.Workflow.WorkflowSteps.filter((s: any) => 
+                        ['sign', 'review', 'initial_sign', 'approve'].includes(s.actionType)
+                    );
+                    const idx = activeSteps.findIndex((s: any) => s.id === currentStepData.id);
+                    return idx >= 0 ? idx + 1 : undefined;
+                })()}
                 mySignatureUrl={mySignatureUrl}
                 initialStamps={initialStamps}
                 draftSignatures={activeDraftSignatures}

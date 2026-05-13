@@ -104,15 +104,35 @@ const documentService = {
     apiClient.get('/api/v1/approvals/pending').then(r => r.data),
 
   /** Tải lên tệp đính kèm văn bản */
-  uploadAttachments: (documentId: number, files: File[]) => {
+  uploadAttachments: (documentId: number, files: File[], zonesMap?: Record<string, any[]>) => {
     const formData = new FormData();
     files.forEach(file => formData.append('files', file));
+    
+    // Add zones metadata if provided
+    if (zonesMap) {
+      Object.entries(zonesMap).forEach(([fileName, zones]) => {
+        formData.append(`zones_${fileName}`, JSON.stringify(zones));
+      });
+    }
+    
     return apiClient.post<{ message: string; count: number }>(`/api/v1/documents/${documentId}/attachments`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
     }).then(r => r.data);
   },
+
+  /** Lưu vùng ký trên file đính kèm PDF */
+  ensureHtmlPdfAttachment: (documentId: number, html?: string) =>
+    apiClient
+      .post(`/api/v1/documents/${documentId}/ensure-html-pdf`, { html })
+      .then((r) => r.data),
+
+  /** Lưu vùng ký cho attachment thuộc document */
+  saveAttachmentSignatureZones: (documentId: number, attachmentId: number, zones: any[]) =>
+    apiClient
+      .patch(`/api/v1/documents/${documentId}/attachments/${attachmentId}/signature-zones`, { zones })
+      .then((r) => r.data),
 };
 
 export default documentService;

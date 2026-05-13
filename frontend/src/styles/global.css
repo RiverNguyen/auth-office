@@ -1494,6 +1494,27 @@ body {
   display: none !important;
 }
 
+.doc-create-signature-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.doc-create-signature-btn {
+  border-radius: 999px !important;
+}
+
+.doc-create-signature-hint {
+  margin-bottom: 10px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+[data-theme='dark'] .doc-create-signature-hint {
+  color: #94a3b8;
+}
+
 /* Document Create — Word-like editor */
 .word-like-editor-shell .ql-toolbar.ql-snow {
   border-radius: 12px 12px 0 0;
@@ -3421,7 +3442,7 @@ button.ql-table::before {
 .word-like-editor-shell .ql-toolbar.ql-snow {
   position: sticky !important;
   top: 0 !important;
-  z-index: 1200 !important;
+  z-index: 100 !important;
   background: rgba(255, 255, 255, 0.97) !important;
   width: min(100%, 210mm);
   margin: 0 auto;

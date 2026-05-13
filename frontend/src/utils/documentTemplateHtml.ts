@@ -277,6 +277,27 @@ function rebuildSignatureTableForEditor(matrix: string[][][], maxCols: number): 
     return `<table data-vn-layout="sig-table" class="vn-signature-table table-border-none" style="width:100%;border-collapse:collapse;margin-top:12px" border="0"><tbody>${rowsHtml}</tbody></table>`;
 }
 
+export function buildSignaturePlaceholderHtml(columnCount: 2 | 3 = 2): string {
+    const count = columnCount === 3 ? 3 : 2;
+    const titles = count === 3
+        ? ['Đặt chữ ký', 'Đặt chữ ký', 'Đặt chữ ký']
+        : ['Đặt chữ ký', 'Đặt chữ ký'];
+
+    const cells = titles.map((title) => {
+        return `
+            <td style="width:${(100 / count).toFixed(2)}%;text-align:center;vertical-align:top;border:none;padding:8px 4px">
+                <div style="min-height:120px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;gap:12px;padding:12px 8px;border:1px dashed #94a3b8;border-radius:12px;background:rgba(148,163,184,0.04)">
+                    <div style="font-size:13px;font-weight:800;color:#475569;letter-spacing:0.02em">${escapeHtml(title)}</div>
+                    <div style="width:100%;min-height:62px;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:12px;line-height:1.45;text-align:center">
+                        Ký, ghi rõ họ tên
+                    </div>
+                </div>
+            </td>`;
+    }).join('');
+
+    return `<table data-vn-layout="sig-table" class="vn-signature-table table-border-none" data-signature-placeholder="1" style="width:100%;border-collapse:collapse;margin-top:18px" border="0"><tbody><tr>${cells}</tr></tbody></table>`;
+}
+
 function tableLooksLikeOrgNationalHeader(table: HTMLTableElement): boolean {
     const txt = plainText(table).toLowerCase();
     if (!txt) return false;
@@ -933,6 +954,17 @@ export function prepareTemplateHtmlForSubmit(html: string | undefined | null): s
 
     const wrapper = document.createElement('div');
     wrapper.innerHTML = source;
+
+    // IMPORTANT: some payloads may accidentally include Quill UI markup
+    // (e.g. toolbar). For PDF generation we only want the actual editor content.
+    const editorEl = wrapper.querySelector('.ql-editor');
+    if (editorEl) {
+        wrapper.innerHTML = editorEl.innerHTML;
+    } else {
+        // Best-effort: remove toolbar-like nodes if present.
+        wrapper.querySelectorAll('.ql-toolbar').forEach((n) => n.remove());
+        wrapper.querySelectorAll('.ql-container').forEach((n) => n.remove());
+    }
 
     const tables = Array.from(wrapper.querySelectorAll('table')) as HTMLTableElement[];
     tables.forEach((table) => {
