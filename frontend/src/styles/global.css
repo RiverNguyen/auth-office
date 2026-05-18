@@ -4966,3 +4966,85 @@ button.ql-table::before {
     padding: 10mm 8mm 10mm 10mm;
   }
 }
+
+/* ============================================
+   Density Theme Overrides
+   ============================================ */
+
+/* Compact Mode */
+[data-density='compact'] {
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 8px;
+  --sp-4: 12px;
+  --sp-5: 14px;
+  --sp-6: 16px;
+  --sp-8: 24px;
+  --sp-10: 30px;
+  --sp-12: 36px;
+  --text-xs: 10px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+}
+
+[data-density='compact'] .content-card {
+  padding: 12px !important;
+}
+
+[data-density='compact'] .ant-btn {
+  height: 32px !important;
+  padding: 4px 12px !important;
+  font-size: 13px !important;
+}
+
+[data-density='compact'] .ant-input,
+[data-density='compact'] .ant-select-selector,
+[data-density='compact'] .ant-picker {
+  height: 32px !important;
+  font-size: 13px !important;
+}
+
+[data-density='compact'] .ant-form-item {
+  margin-bottom: 12px !important;
+}
+
+/* Comfortable Mode */
+[data-density='comfortable'] {
+  --sp-1: 6px;
+  --sp-2: 12px;
+  --sp-3: 18px;
+  --sp-4: 24px;
+  --sp-5: 28px;
+  --sp-6: 32px;
+  --sp-8: 42px;
+  --sp-10: 52px;
+  --sp-12: 60px;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 15px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+}
+
+[data-density='comfortable'] .content-card {
+  padding: 32px !important;
+}
+
+[data-density='comfortable'] .ant-btn {
+  height: 46px !important;
+  padding: 8px 24px !important;
+  font-size: 15px !important;
+}
+
+[data-density='comfortable'] .ant-input,
+[data-density='comfortable'] .ant-select-selector,
+[data-density='comfortable'] .ant-picker {
+  height: 46px !important;
+  font-size: 15px !important;
+}
+
+[data-density='comfortable'] .ant-form-item {
+  margin-bottom: 24px !important;
+}

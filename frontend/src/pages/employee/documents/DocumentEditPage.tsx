@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
     Form, Input, Select, Button, Upload, Steps, message,
     Radio, Tooltip, Tag, DatePicker, Spin, InputNumber, Tabs
@@ -21,6 +21,7 @@ import documentService from '@/services/documentService';
 import departmentService, { Department } from '@/services/departmentService';
 import roleService, { Role } from '@/services/roleService';
 import userService, { BackendUser } from '@/services/userService';
+import settingsService from '@/services/settingsService';
 import dayjs from 'dayjs';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { finalizeTemplateEditorHtml, prepareTemplateHtmlForSubmit } from '@/utils/documentTemplateHtml';
@@ -92,6 +93,18 @@ const DocumentEditPage: React.FC = () => {
     const [contentTab, setContentTab] = useState<'pdf' | 'template'>('template');
     const [showSuccessAnim, setShowSuccessAnim] = useState(false);
     const quillRef = useRef<ReactQuill>(null);
+
+    const [generalSettings, setGeneralSettings] = useState<any>(null);
+    useEffect(() => {
+        settingsService.getByGroup('general').then(setGeneralSettings).catch(() => {});
+    }, []);
+
+    const allowedDocAccept = useMemo(() => {
+        if (!generalSettings?.allowedExts) return '.pdf';
+        const exts = generalSettings.allowedExts.split(',').map((s: string) => s.trim().toLowerCase());
+        const docExts = exts.filter((x: string) => x === '.pdf');
+        return docExts.length > 0 ? docExts.join(',') : '.pdf';
+    }, [generalSettings]);
 
     // ─── Quill configuration ────────────────────────────────────────────────
     const quillModules = React.useMemo(() => ({
@@ -1545,12 +1558,26 @@ const DocumentEditPage: React.FC = () => {
                                                     />
                                                     <Form.Item style={{ marginBottom: 0 }}>
                                                         <Upload.Dragger
-                                                            accept=".pdf"
+                                                            accept={allowedDocAccept}
                                                             maxCount={10}
                                                             multiple
                                                             fileList={fileList}
                                                             onChange={({ fileList }) => setFileList(fileList.slice(0, 10))}
-                                                            beforeUpload={() => false}
+                                                            beforeUpload={(file) => {
+                                                                const allowedExts = generalSettings?.allowedExts 
+                                                                    ? generalSettings.allowedExts.split(',').map((s: string) => s.trim().toLowerCase())
+                                                                    : ['.pdf'];
+                                                                const ext = '.' + String(file.name ?? '').split('.').pop()?.toLowerCase();
+                                                                if (ext !== '.pdf' || !allowedExts.includes('.pdf')) {
+                                                                    message.error(
+                                                                        !allowedExts.includes('.pdf')
+                                                                            ? 'Định dạng .pdf không được cấu hình cho phép tải lên trong cài đặt chung của hệ thống'
+                                                                            : 'Chỉ chấp nhận tệp trình ký có định dạng .pdf'
+                                                                    );
+                                                                    return Upload.LIST_IGNORE;
+                                                                }
+                                                                return false;
+                                                            }}
                                                             style={{ borderRadius: 12, background: '#fcfcfc', border: '1px dashed #d9d9d9' }}
                                                         >
                                                             <p className="ant-upload-drag-icon" style={{ fontSize: 24, marginBottom: 8 }}>

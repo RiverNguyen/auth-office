@@ -26,6 +26,7 @@ import { finalizeTemplateEditorHtml, prepareTemplateHtmlForSubmit } from '@/util
 import { applyTableAwareAlignment, injectQuillPickerSearch, toggleTableInsertGrid, toggleTableQuickMenu, setupTableKeyboardHandlers, setupAutoPagination } from '@/utils/quillUtils';
 import { registerQuillFormatsOnce, QUILL_FONT_WHITELIST, QUILL_SIZE_WHITELIST, QUILL_LINE_HEIGHT_WHITELIST } from '@/config/quillEditorSetup';
 import PDFZoneEditor, { SignatureZone } from '@/components/pdf-signing/PDFZoneEditor';
+import settingsService from '@/services/settingsService';
 
 const { Option } = Select;
 
@@ -85,6 +86,18 @@ const DocumentCreatePage: React.FC = () => {
     const reactQuillRef = useRef<ReactQuill>(null);
     const [templateZoneDraftId, setTemplateZoneDraftId] = useState<number | null>(null);
 
+    const [generalSettings, setGeneralSettings] = useState<any>(null);
+    useEffect(() => {
+        settingsService.getByGroup('general').then(setGeneralSettings).catch(() => {});
+    }, []);
+
+    const allowedDocAccept = useMemo(() => {
+        if (!generalSettings?.allowedExts) return '.pdf';
+        const exts = generalSettings.allowedExts.split(',').map((s: string) => s.trim().toLowerCase());
+        const docExts = exts.filter((x: string) => x === '.pdf');
+        return docExts.length > 0 ? docExts.join(',') : '.pdf';
+    }, [generalSettings]);
+
     const closeZoneEditorModal = React.useCallback(() => {
         setZoneEditorOpen(false);
         setSelectedAttachmentUrl((prev) => {
@@ -116,8 +129,16 @@ const DocumentCreatePage: React.FC = () => {
     const [specificAssignees, setSpecificAssignees] = useState<Record<string, number>>({});
 
     const attachPdfToSignList = React.useCallback((raw: File): boolean => {
-        if (!String(raw.name ?? '').toLowerCase().endsWith('.pdf')) {
-            messageApi.warning('Chỉ chấp nhận file .pdf');
+        const allowedExts = generalSettings?.allowedExts 
+            ? generalSettings.allowedExts.split(',').map((s: string) => s.trim().toLowerCase())
+            : ['.pdf'];
+        const ext = '.' + String(raw.name ?? '').split('.').pop()?.toLowerCase();
+        if (ext !== '.pdf' || !allowedExts.includes('.pdf')) {
+            messageApi.warning(
+                !allowedExts.includes('.pdf')
+                    ? 'Định dạng .pdf không được cấu hình cho phép tải lên trong cài đặt chung của hệ thống'
+                    : 'Hệ thống chỉ chấp nhận tệp trình ký có định dạng .pdf'
+            );
             return false;
         }
         let added = false;
@@ -138,7 +159,7 @@ const DocumentCreatePage: React.FC = () => {
             messageApi.warning('Đã đủ 10 tệp đính kèm. Vào tab «Tải PDF trình ký» để xóa bớt tệp.');
         }
         return added;
-    }, [messageApi]);
+    }, [messageApi, generalSettings]);
 
     /**
      * Tab soạn thảo (template):
@@ -1830,18 +1851,30 @@ const DocumentCreatePage: React.FC = () => {
                                                     <Form.Item style={{ marginBottom: 0 }}>
                                                         <div style={{ position: 'relative' }}>
                                                             <Upload.Dragger
-                                                                accept=".pdf"
+                                                                accept={allowedDocAccept}
                                                                 maxCount={10}
                                                                 multiple
                                                                 fileList={fileList}
                                                                 onChange={({ fileList }) => {
                                                                     setFileList(fileList.slice(0, 10));
                                                                 }}
-                                                                beforeUpload={(_, fl) => {
+                                                                beforeUpload={(file, fl) => {
                                                                     const currentCount = fileList.length;
                                                                     const newCount = fl.length;
                                                                     if (currentCount + newCount > 10) {
                                                                         message.error('Bạn chỉ có thể đính kèm tối đa 10 tệp. Một số tệp đã bị chặn.');
+                                                                    }
+                                                                    const allowedExts = generalSettings?.allowedExts 
+                                                                        ? generalSettings.allowedExts.split(',').map((s: string) => s.trim().toLowerCase())
+                                                                        : ['.pdf'];
+                                                                    const ext = '.' + String(file.name ?? '').split('.').pop()?.toLowerCase();
+                                                                    if (ext !== '.pdf' || !allowedExts.includes('.pdf')) {
+                                                                        message.error(
+                                                                            !allowedExts.includes('.pdf')
+                                                                                ? 'Định dạng .pdf không được cấu hình cho phép tải lên trong cài đặt chung của hệ thống'
+                                                                                : 'Chỉ chấp nhận tệp trình ký có định dạng .pdf'
+                                                                        );
+                                                                        return Upload.LIST_IGNORE;
                                                                     }
                                                                     return false;
                                                                 }}

@@ -6,8 +6,10 @@ import {
     CheckCircleFilled, DeleteOutlined, PlusOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/authStore';
+import { useUIStore } from '@/store/uiStore';
 import authService, { ROLE_CODE_MAP } from '@/services/authService';
 import signatureService from '@/services/signatureService';
+import settingsService from '@/services/settingsService';
 import notificationService, {
     NotificationPreferences,
 } from '@/services/notificationService';
@@ -20,6 +22,11 @@ import {
     requestSystemNotificationPermission,
 } from '@/utils/systemNotifications';
 import { playNotificationSound } from '@/utils/notificationSound';
+import {
+    formatExtList,
+    getAllowedAvatarExtensions,
+    getAllowedSignatureExtensions,
+} from '@/utils/allowedFileExtensions';
 
 const NOTIF_TYPES: Array<{
     key: 'systemNotificationsEnabled' | 'documentStatusNotificationsEnabled' | 'signingApprovalNotificationsEnabled';
@@ -58,6 +65,15 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({ provider 
     const [images, setImages] = useState<Array<{ id: string; name: string; imageBase64: string }>>([]);
     const [loading, setLoading] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const [generalSettings, setGeneralSettings] = useState<any>(null);
+    const allowedSignatureExts = useMemo(
+        () => getAllowedSignatureExtensions(generalSettings?.allowedExts),
+        [generalSettings],
+    );
+
+    useEffect(() => {
+        settingsService.getByGroup('general').then(setGeneralSettings).catch(() => {});
+    }, []);
 
     const loadImages = async () => {
         setLoading(true);
@@ -128,9 +144,14 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({ provider 
                     ))}
                 </div>
                 <Upload
-                    accept="image/png,image/jpeg,image/webp"
+                    accept={allowedSignatureExts.join(',')}
                     showUploadList={false}
                     beforeUpload={async (file) => {
+                        const ext = '.' + String(file.name ?? '').split('.').pop()?.toLowerCase();
+                        if (!allowedSignatureExts.includes(ext)) {
+                            message.error(`Định dạng file ${ext} không nằm trong danh sách định dạng chữ ký được phép (${allowedSignatureExts.join(', ')})`);
+                            return false;
+                        }
                         setUploading(true);
                         try {
                             const processed = await processSignatureBackground(file);
@@ -265,7 +286,21 @@ const ProfilePage: React.FC = () => {
     const [profile, setProfile] = useState<any>(null);
 
     const [mySignatureUrl, setMySignatureUrl] = useState<string | null>(null);
+    const [generalSettings, setGeneralSettings] = useState<any>(null);
+    const allowedAvatarExts = useMemo(
+        () => getAllowedAvatarExtensions(generalSettings?.allowedExts),
+        [generalSettings],
+    );
+    const allowedSignatureExts = useMemo(
+        () => getAllowedSignatureExtensions(generalSettings?.allowedExts),
+        [generalSettings],
+    );
+    const allowedAvatarLabel = useMemo(() => formatExtList(allowedAvatarExts), [allowedAvatarExts]);
+    const allowedSignatureLabel = useMemo(() => formatExtList(allowedSignatureExts), [allowedSignatureExts]);
     const [uploadingSignature, setUploadingSignature] = useState(false);
+    const { theme, setTheme, density, setDensity } = useUIStore();
+    const [localTheme, setLocalTheme] = useState<'light' | 'dark' | 'auto'>(theme || 'light');
+    const [localDensity, setLocalDensity] = useState<'compact' | 'default' | 'comfortable'>(density || 'default');
     const [desktopNotifPerm, setDesktopNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
         isSystemNotificationSupported() ? getSystemNotificationPermission() : 'unsupported'
     );
@@ -359,10 +394,24 @@ const ProfilePage: React.FC = () => {
         void loadProfile();
         void loadSignature();
         void loadNotificationPreferences();
+        settingsService.getByGroup('general').then(setGeneralSettings).catch(() => {});
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    useEffect(() => {
+        if (theme) setLocalTheme(theme);
+    }, [theme]);
+
+    useEffect(() => {
+        if (density) setLocalDensity(density);
+    }, [density]);
+
     const handleUploadSignature = async (file: File) => {
+        const ext = '.' + String(file.name ?? '').split('.').pop()?.toLowerCase();
+        if (!allowedSignatureExts.includes(ext)) {
+            message.error(`Định dạng file ${ext} không nằm trong danh sách định dạng chữ ký được phép (${allowedSignatureExts.join(', ')})`);
+            return false;
+        }
         // eslint-disable-next-line no-console
         console.log(`[Profile] Uploading signature: name=${file.name}, size=${(file.size/1024).toFixed(2)}KB, type=${file.type}`);
         setUploadingSignature(true);
@@ -443,12 +492,19 @@ const ProfilePage: React.FC = () => {
                                 </Avatar>
                                 <Upload
                                     showUploadList={false}
-                                    accept=".jpg,.jpeg,.png,.gif,.svg,.webp"
+                                    accept={allowedAvatarExts.join(',')}
                                     disabled={uploadingAvatar}
                                     customRequest={async ({ file, onSuccess, onError }) => {
                                         try {
                                             setUploadingAvatar(true);
                                             const avatarFile = file as File;
+                                            const ext = '.' + String(avatarFile.name ?? '').split('.').pop()?.toLowerCase();
+                                            if (!allowedAvatarExts.includes(ext)) {
+                                                const err = new Error(`Định dạng file ${ext} không nằm trong danh sách định dạng ảnh được phép (${allowedAvatarExts.join(', ')})`);
+                                                message.error(err.message);
+                                                onError?.(err as any);
+                                                return;
+                                            }
                                             const maxAvatarSize = 5 * 1024 * 1024;
                                             if (avatarFile.size > maxAvatarSize) {
                                                 const err = new Error('Ảnh đại diện vượt quá dung lượng cho phép (tối đa 5MB).');
@@ -508,6 +564,11 @@ const ProfilePage: React.FC = () => {
                             </div>
                             <p className="profile-name">{displayName}</p>
                             <p className="profile-pos">{pos}</p>
+                            {allowedAvatarExts.length > 0 ? (
+                                <p className="profile-avatar-ext-hint" style={{ fontSize: 11, color: 'var(--gray-500)', marginTop: 4, marginBottom: 0 }}>
+                                    Ảnh đại diện: {allowedAvatarLabel} (tối đa 5MB)
+                                </p>
+                            ) : null}
                             <div className="profile-meta">
                                 <div className="profile-meta-row">
                                     <MailOutlined />
@@ -638,7 +699,12 @@ const ProfilePage: React.FC = () => {
                                 </Spin>
 
                                 <div style={{ marginTop: 40, paddingTop: 24, borderTop: '1px solid #f0f0f0' }}>
-                                    <SectionHead color="purple" icon={<CameraOutlined />} title="Chữ ký cá nhân" sub="Ảnh chữ ký (JPG/PNG/WEBP, Tối đa 1GB). Hệ thống tự tách nền để chỉ lấy phần chữ ký khi đóng dấu PDF." />
+                                    <SectionHead
+                                        color="purple"
+                                        icon={<CameraOutlined />}
+                                        title="Chữ ký cá nhân"
+                                        sub={`Ảnh chữ ký (${allowedSignatureLabel || '—'}, tối đa 1GB). Hỗ trợ PNG/JPG/JPEG/WebP — tự tách nền khi đóng dấu PDF.`}
+                                    />
                                     
                                     <div style={{ marginTop: 16 }}>
                                         {mySignatureUrl ? (
@@ -679,7 +745,7 @@ const ProfilePage: React.FC = () => {
                                         )}
                                         
                                         <Upload
-                                            accept=".jpg,.jpeg,.png,.webp"
+                                            accept={allowedSignatureExts.join(',')}
                                             showUploadList={false}
                                             beforeUpload={handleUploadSignature}
                                         >
@@ -907,27 +973,299 @@ const ProfilePage: React.FC = () => {
                         {activeTab === 'settings' && (
                             <div className="profile-tab-content">
                                 <SectionHead color="purple" icon={<SettingOutlined />} title="Cài đặt giao diện" sub="Tuỳ chỉnh hiển thị theo sở thích cá nhân" />
-                                <div className="profile-max-form">
-                                    <Form layout="vertical">
-                                        <Form.Item label={<span className="profile-form-label">🎨 Chủ đề giao diện</span>}>
-                                            <Select size="large" defaultValue="light" options={[
-                                                { value: 'light', label: '☀️ Sáng' },
-                                                { value: 'dark', label: '🌙 Tối' },
-                                                { value: 'auto', label: '🔄 Tự động (theo hệ thống)' },
-                                            ]} />
-                                        </Form.Item>
+                                <div style={{ maxWidth: 800 }}>
+                                    <style dangerouslySetInnerHTML={{ __html: `
+                                        .theme-card-grid {
+                                            display: grid;
+                                            grid-template-columns: repeat(3, 1fr);
+                                            gap: 16px;
+                                            margin-top: 12px;
+                                            margin-bottom: 24px;
+                                        }
+                                        @media (max-width: 600px) {
+                                            .theme-card-grid {
+                                                grid-template-columns: 1fr;
+                                            }
+                                        }
+                                        .theme-card, .density-card {
+                                            border-radius: 12px;
+                                            border: 2px solid #e2e8f0;
+                                            padding: 16px;
+                                            cursor: pointer;
+                                            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+                                            display: flex;
+                                            flex-direction: column;
+                                            align-items: center;
+                                            background: #ffffff;
+                                            position: relative;
+                                            overflow: hidden;
+                                            color: #1e293b;
+                                        }
+                                        .theme-card:hover, .density-card:hover {
+                                            border-color: #cbd5e1;
+                                            transform: translateY(-2px);
+                                            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+                                        }
+                                        .theme-card.active, .density-card.active {
+                                            border-color: #3b82f6;
+                                            background: #f0fdf4;
+                                        }
+                                        .theme-card .card-title, .density-card .card-title {
+                                            font-weight: 600;
+                                            font-size: 13px;
+                                            color: #1e293b;
+                                        }
+                                        .theme-card .card-subtext, .density-card .card-subtext {
+                                            font-size: 11px;
+                                            color: #64748b;
+                                            margin-top: 4px;
+                                        }
+                                        
+                                        .theme-preview-mini {
+                                            width: 100%;
+                                            height: 70px;
+                                            border-radius: 6px;
+                                            margin-bottom: 12px;
+                                            border: 1px solid #e2e8f0;
+                                            position: relative;
+                                            overflow: hidden;
+                                        }
+                                        .theme-preview-mini.light {
+                                            background: #f8fafc;
+                                        }
+                                        .theme-preview-mini.dark {
+                                            background: #0f172a;
+                                        }
+                                        .theme-preview-mini.auto {
+                                            background: linear-gradient(135deg, #f8fafc 50%, #0f172a 50%);
+                                        }
+                                        .theme-preview-mini .mini-header {
+                                            height: 12px;
+                                            background: #3b82f6;
+                                            width: 100%;
+                                        }
+                                        .theme-preview-mini.dark .mini-header {
+                                            background: #1e293b;
+                                        }
+                                        .theme-preview-mini .mini-sidebar {
+                                            position: absolute;
+                                            left: 0;
+                                            top: 12px;
+                                            bottom: 0;
+                                            width: 16px;
+                                            background: #e2e8f0;
+                                        }
+                                        .theme-preview-mini.dark .mini-sidebar {
+                                            background: #1e293b;
+                                        }
+                                        .theme-preview-mini .mini-content {
+                                            position: absolute;
+                                            left: 22px;
+                                            top: 18px;
+                                            right: 6px;
+                                            height: 8px;
+                                            background: #cbd5e1;
+                                            border-radius: 2px;
+                                        }
+                                        .theme-preview-mini .mini-content-2 {
+                                            position: absolute;
+                                            left: 22px;
+                                            top: 30px;
+                                            right: 12px;
+                                            height: 6px;
+                                            background: #cbd5e1;
+                                            border-radius: 2px;
+                                        }
+                                        .theme-preview-mini.dark .mini-content,
+                                        .theme-preview-mini.dark .mini-content-2 {
+                                            background: #475569;
+                                        }
+                                        
+                                        .density-card-grid {
+                                            display: grid;
+                                            grid-template-columns: repeat(3, 1fr);
+                                            gap: 16px;
+                                            margin-top: 12px;
+                                        }
+                                        @media (max-width: 600px) {
+                                            .density-card-grid {
+                                                grid-template-columns: 1fr;
+                                            }
+                                        }
+                                        .density-icon-preview {
+                                            height: 50px;
+                                            display: flex;
+                                            align-items: center;
+                                            justify-content: center;
+                                            margin-bottom: 8px;
+                                            width: 100%;
+                                        }
+                                        .density-line-container {
+                                            display: flex;
+                                            flex-direction: column;
+                                            width: 60%;
+                                        }
+                                        .density-line {
+                                            height: 4px;
+                                            background: #94a3b8;
+                                            border-radius: 2px;
+                                            width: 100%;
+                                        }
 
-                                        <Form.Item label={<span className="profile-form-label">📏 Mật độ hiển thị</span>}>
-                                            <Select size="large" defaultValue="default" options={[
-                                                { value: 'compact', label: 'Thu gọn (tiết kiệm không gian)' },
-                                                { value: 'default', label: 'Mặc định (cân bằng)' },
-                                                { value: 'comfortable', label: 'Rộng rãi (dễ nhìn)' },
-                                            ]} />
-                                        </Form.Item>
-                                        <Button type="primary" block size="large" onClick={() => message.success('✓ Đã áp dụng cài đặt')}>
-                                            Áp dụng
-                                        </Button>
-                                    </Form>
+                                        /* DARK MODE STYLES */
+                                        [data-theme="dark"] .theme-card,
+                                        [data-theme="dark"] .density-card {
+                                            background: #1e293b;
+                                            border-color: #334155;
+                                            color: #f8fafc;
+                                        }
+                                        [data-theme="dark"] .theme-card:hover,
+                                        [data-theme="dark"] .density-card:hover {
+                                            border-color: #475569;
+                                            background: #273549;
+                                            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+                                        }
+                                        [data-theme="dark"] .theme-card.active,
+                                        [data-theme="dark"] .density-card.active {
+                                            border-color: #3b82f6;
+                                            background: rgba(59, 130, 246, 0.15);
+                                        }
+                                        [data-theme="dark"] .theme-card .card-title,
+                                        [data-theme="dark"] .density-card .card-title {
+                                            color: #f8fafc;
+                                        }
+                                        [data-theme="dark"] .theme-card .card-subtext,
+                                        [data-theme="dark"] .density-card .card-subtext {
+                                            color: #94a3b8;
+                                        }
+                                        [data-theme="dark"] .theme-preview-mini {
+                                            border-color: #334155;
+                                        }
+                                        [data-theme="dark"] .theme-preview-mini.light {
+                                            background: #334155;
+                                        }
+                                    ` }} />
+
+                                    <div style={{ marginBottom: 12 }}>
+                                        <span className="profile-form-label" style={{ fontWeight: 600, fontSize: 14 }}>🎨 Chủ đề giao diện</span>
+                                        <p style={{ margin: '4px 0 12px 0', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>Lựa chọn màu sắc chủ đạo phù hợp với môi trường làm việc của bạn</p>
+                                    </div>
+
+                                    <div className="theme-card-grid">
+                                        <div 
+                                            className={`theme-card ${localTheme === 'light' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setLocalTheme('light');
+                                                setTheme('light');
+                                                message.success('☀️ Đã kích hoạt giao diện Sáng');
+                                            }}
+                                        >
+                                            <div className="theme-preview-mini light">
+                                                <div className="mini-header" />
+                                                <div className="mini-sidebar" />
+                                                <div className="mini-content" />
+                                                <div className="mini-content-2" />
+                                            </div>
+                                            <span className="card-title">☀️ Giao diện Sáng</span>
+                                        </div>
+
+                                        <div 
+                                            className={`theme-card ${localTheme === 'dark' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setLocalTheme('dark');
+                                                setTheme('dark');
+                                                message.success('🌙 Đã kích hoạt giao diện Tối');
+                                            }}
+                                        >
+                                            <div className="theme-preview-mini dark">
+                                                <div className="mini-header" />
+                                                <div className="mini-sidebar" />
+                                                <div className="mini-content" />
+                                                <div className="mini-content-2" />
+                                            </div>
+                                            <span className="card-title">🌙 Giao diện Tối</span>
+                                        </div>
+
+                                        <div 
+                                            className={`theme-card ${localTheme === 'auto' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setLocalTheme('auto');
+                                                setTheme('auto');
+                                                message.success('🔄 Đã đồng bộ giao diện theo hệ thống');
+                                            }}
+                                        >
+                                            <div className="theme-preview-mini auto">
+                                                <div className="mini-header" style={{ background: 'transparent' }} />
+                                                <div className="mini-sidebar" style={{ background: 'transparent' }} />
+                                                <div className="mini-content" style={{ background: 'rgba(148, 163, 184, 0.4)' }} />
+                                            </div>
+                                            <span className="card-title">🔄 Tự động (Hệ thống)</span>
+                                        </div>
+                                    </div>
+
+                                    <div style={{ marginBottom: 12, marginTop: 32 }}>
+                                        <span className="profile-form-label" style={{ fontWeight: 600, fontSize: 14 }}>📏 Mật độ hiển thị</span>
+                                        <p style={{ margin: '4px 0 12px 0', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>Thay đổi kích thước font chữ và khoảng cách đệm (padding) để tối ưu không gian hiển thị</p>
+                                    </div>
+
+                                    <div className="density-card-grid">
+                                        <div 
+                                            className={`density-card ${localDensity === 'compact' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setLocalDensity('compact');
+                                                setDensity('compact');
+                                                message.success('📏 Đã chuyển sang mật độ Thu gọn');
+                                            }}
+                                        >
+                                            <div className="density-icon-preview">
+                                                <div className="density-line-container" style={{ gap: '4px' }}>
+                                                    <div className="density-line" />
+                                                    <div className="density-line" />
+                                                    <div className="density-line" />
+                                                </div>
+                                            </div>
+                                            <span className="card-title">Thu gọn</span>
+                                            <span className="card-subtext">Tiết kiệm không gian</span>
+                                        </div>
+
+                                        <div 
+                                            className={`density-card ${localDensity === 'default' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setLocalDensity('default');
+                                                setDensity('default');
+                                                message.success('📏 Đã chuyển sang mật độ Mặc định');
+                                            }}
+                                        >
+                                            <div className="density-icon-preview">
+                                                <div className="density-line-container" style={{ gap: '8px' }}>
+                                                    <div className="density-line" />
+                                                    <div className="density-line" />
+                                                    <div className="density-line" />
+                                                </div>
+                                            </div>
+                                            <span className="card-title">Mặc định</span>
+                                            <span className="card-subtext">Cân bằng & tự nhiên</span>
+                                        </div>
+
+                                        <div 
+                                            className={`density-card ${localDensity === 'comfortable' ? 'active' : ''}`}
+                                            onClick={() => {
+                                                setLocalDensity('comfortable');
+                                                setDensity('comfortable');
+                                                message.success('📏 Đã chuyển sang mật độ Rộng rãi');
+                                            }}
+                                        >
+                                            <div className="density-icon-preview">
+                                                <div className="density-line-container" style={{ gap: '12px' }}>
+                                                    <div className="density-line" />
+                                                    <div className="density-line" />
+                                                    <div className="density-line" />
+                                                </div>
+                                            </div>
+                                            <span className="card-title">Rộng rãi</span>
+                                            <span className="card-subtext">Dễ nhìn, thoáng đãng</span>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         )}

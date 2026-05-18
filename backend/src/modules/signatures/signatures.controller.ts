@@ -5,6 +5,7 @@ import {
   Body,
   Param,
   ParseIntPipe,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -135,6 +136,22 @@ export class SignaturesController {
       user.branchId ?? 0,
       dto.otp,
       ipAddress,
+    );
+  }
+
+  @Get('sessions/active')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({
+    summary: 'Phiên ký CA đã xác nhận trong ngày (tái sử dụng, không cần mở app lại)',
+  })
+  getActiveSigningSession(
+    @Query('provider') provider: string | undefined,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.getActiveSigningSession(
+      user.sub,
+      user.branchId ?? 0,
+      provider,
     );
   }
 

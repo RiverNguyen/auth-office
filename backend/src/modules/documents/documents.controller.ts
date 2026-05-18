@@ -99,7 +99,44 @@ export class DocumentsController {
           cb(null, `${unique}${ext}`);
         },
       }),
-      limits: { fileSize: 1024 * 1024 * 1024 }, // 1GB
+      limits: { fileSize: 2048 * 1024 * 1024 }, // 2GB (Max supported range)
+      fileFilter: (_req: any, file: any, cb: any) => {
+        const ext = extname(String(file.originalname)).toLowerCase();
+        if (ext !== '.pdf') {
+          return cb(
+            new BadRequestException(
+              'Hệ thống chỉ chấp nhận tệp trình ký có định dạng .pdf',
+            ),
+            false,
+          );
+        }
+        const { PrismaClient } = require('@prisma/client');
+        const prisma = new PrismaClient();
+        prisma.systemSetting.findFirst({
+          where: { branchId: null, group: 'general', key: 'allowedExts' },
+        })
+          .then((setting: any) => {
+            const allowedExts = setting?.value
+              ? setting.value.split(',').map((s: string) => s.trim().toLowerCase())
+              : ['.pdf'];
+            if (allowedExts.includes('.pdf')) {
+              cb(null, true);
+            } else {
+              cb(
+                new BadRequestException(
+                  'Định dạng .pdf không được cấu hình cho phép tải lên trong cài đặt chung của hệ thống',
+                ),
+                false,
+              );
+            }
+          })
+          .catch(() => {
+            cb(null, true);
+          })
+          .finally(() => {
+            prisma.$disconnect().catch(() => {});
+          });
+      },
     }),
   )
   uploadAttachments(

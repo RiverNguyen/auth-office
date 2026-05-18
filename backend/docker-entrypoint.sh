@@ -14,4 +14,4 @@ npm run seed:prod
 
 # 3. Start the application
 echo "🟢 Starting application..."
-exec node dist/src/main
+exec node dist/main

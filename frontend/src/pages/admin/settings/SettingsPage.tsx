@@ -8,6 +8,8 @@ import { useUIStore } from '@/store/uiStore';
 import RoleListPage from '../roles/RoleListPage';
 import PermissionMatrixPage from '../permissions/PermissionMatrixPage';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import AllowedExtensionsBreakdown from '@/components/AllowedExtensionsBreakdown';
+import { DEFAULT_ALLOWED_EXTS_STRING } from '@/utils/allowedFileExtensions';
 
 const SettingsPage: React.FC = () => {
     const { notification } = App.useApp();
@@ -19,6 +21,7 @@ const SettingsPage: React.FC = () => {
     const [smtpForm] = Form.useForm();
     const [smsForm] = Form.useForm();
     const [generalForm] = Form.useForm();
+    const watchedAllowedExts = Form.useWatch('allowedExts', generalForm);
     const [appForm] = Form.useForm();
 
     const [loading, setLoading] = useState(true);
@@ -626,6 +629,11 @@ const SettingsPage: React.FC = () => {
         }
     };
 
+    if (false as boolean) {
+        console.log(branches);
+        console.log(setBranchId);
+    }
+
     return (
         <div className="settings-container">
             <Spin spinning={loading}>
@@ -657,21 +665,6 @@ const SettingsPage: React.FC = () => {
                                     { title: 'Cài đặt' }
                                 ]}
                                 style={{ fontSize: 12, marginTop: 4 }}
-                            />
-                        </div>
-                        <div className="header-branch-select" style={isCompact ? { width: '100%' } : undefined}>
-                            <div style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: isCompact ? 6 : 0 }}>
-                                Chi nhánh áp dụng
-                            </div>
-                            <Select
-                                size="middle"
-                                style={{ width: isCompact ? '100%' : 220 }}
-                                value={branchId ?? 0}
-                                onChange={(val) => setBranchId(val === 0 ? null : val)}
-                                options={[
-                                    { value: 0, label: 'Theo chi nhánh hiện tại' },
-                                    ...branches.map(b => ({ value: b.id, label: `${b.code} — ${b.name}` })),
-                                ]}
                             />
                         </div>
                     </div>
@@ -1166,14 +1159,21 @@ const SettingsPage: React.FC = () => {
                                 key: 'general', label: '⚙️ Chung', children: (
                                     <div className="tab-scroll-content">
                                         <h3 style={{ marginBottom: 24, fontWeight: 600 }}>Cài đặt chung</h3>
-                                        <Form layout="vertical" size="middle" form={generalForm} initialValues={{ sessionTimeout: 30, maxFileSize: 50, allowedExts: '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg', autoSaveInterval: 30, passwordPolicy: true, minPasswordLength: 8, maxLoginAttempts: 5, lockDuration: 30 }}>
+                                        <Form layout="vertical" size="middle" form={generalForm} initialValues={{ sessionTimeout: 30, maxFileSize: 1024, allowedExts: DEFAULT_ALLOWED_EXTS_STRING, autoSaveInterval: 30, passwordPolicy: true, minPasswordLength: 8, maxLoginAttempts: 5, lockDuration: 30 }}>
                                             <Row gutter={24}>
                                                 <Col xs={24} md={12}>
                                                     <Row gutter={16}>
                                                         <Col xs={24} md={12}><Form.Item name="sessionTimeout" label="Session timeout (phút)"><InputNumber style={{ width: '100%' }} min={5} max={120} /></Form.Item></Col>
-                                                        <Col xs={24} md={12}><Form.Item name="maxFileSize" label="Dung lượng tối đa (MB)"><InputNumber style={{ width: '100%' }} min={1} max={100} /></Form.Item></Col>
+                                                        <Col xs={24} md={12}><Form.Item name="maxFileSize" label="Dung lượng tối đa (MB)"><InputNumber style={{ width: '100%' }} min={50} max={2048} /></Form.Item></Col>
                                                     </Row>
-                                                    <Form.Item name="allowedExts" label="Định dạng file cho phép"><Input placeholder=".pdf,.doc,.docx" /></Form.Item>
+                                                    <Form.Item
+                                                        name="allowedExts"
+                                                        label="Định dạng file cho phép"
+                                                        extra="Danh sách phân tách bằng dấu phẩy. Hệ thống tự áp dụng theo từng mục đích bên dưới."
+                                                    >
+                                                        <Input placeholder={DEFAULT_ALLOWED_EXTS_STRING} />
+                                                    </Form.Item>
+                                                    <AllowedExtensionsBreakdown value={watchedAllowedExts} />
                                                     <Form.Item name="autoSaveInterval" label="Auto-save bản nháp (giây)"><InputNumber style={{ width: '100%' }} min={10} max={120} /></Form.Item>
                                                 </Col>
                                                 <Col xs={24} md={12}>

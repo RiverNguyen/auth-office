@@ -485,9 +485,11 @@ export class DigitalSignatureAppsService {
       }
 
       let friendlyMessage = 'Kết nối CA thành công';
+      let success = res.ok;
       if (!res.ok) {
         if (res.status === 405) {
-          friendlyMessage = `Kết nối thành công nhưng phương thức HTTP ${method} không được CA hỗ trợ (HTTP 405). Vui lòng thay đổi cấu hình Method phù hợp.`;
+          friendlyMessage = `Kết nối CA thành công (Nhận phản hồi HTTP 405 từ máy chủ)`;
+          success = true;
         } else if (res.status === 401 || res.status === 403) {
           friendlyMessage = `Kết nối thành công nhưng thông tin xác thực (Client ID, Secret, API Key hoặc Token) bị từ chối (HTTP ${res.status}).`;
         } else if (res.status === 404) {
@@ -500,7 +502,7 @@ export class DigitalSignatureAppsService {
       }
 
       return {
-        success: res.ok,
+        success,
         statusCode: res.status,
         latencyMs: Date.now() - start,
         endpoint: initApiUrl,

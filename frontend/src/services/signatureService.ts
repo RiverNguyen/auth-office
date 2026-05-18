@@ -37,7 +37,9 @@ export interface InitSigningResponse {
   sessionId?: string | null;
   sessionStatus?: 'pending' | 'success' | 'failed';
   requireFinalizeSession?: boolean;
-  integrationMode?: 'deeplink' | 'api+deeplink';
+  integrationMode?: 'deeplink' | 'api+deeplink' | 'reused_daily_session';
+  reusedSession?: boolean;
+  expiresAt?: string;
   providerSession?: unknown;
 }
 
@@ -153,6 +155,13 @@ const signatureService = {
 
   getSigningSession: (sessionId: string) =>
     apiClient.get(`/api/v1/signatures/sessions/${sessionId}`).then(r => r.data),
+
+  getActiveSigningSession: (provider?: string) =>
+    apiClient
+      .get('/api/v1/signatures/sessions/active', {
+        params: provider ? { provider } : undefined,
+      })
+      .then((r) => r.data),
 
   completeSigningSession: (sessionId: string) =>
     apiClient.post(`/api/v1/signatures/sessions/${sessionId}/complete`).then(r => r.data),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
-    Button, Card, Divider, Space, Spin, Tag, Typography, message, Tooltip, Layout, Timeline, Modal, Dropdown, Input, Select, Drawer, Tabs,
+    Button, Card, Divider, Space, Spin, Tag, Typography, message, Tooltip, Layout, Timeline, Modal, Dropdown, Input, Select, Drawer,
 } from 'antd';
 import {
     FileProtectOutlined, LeftOutlined, CheckCircleFilled, SafetyCertificateOutlined, LoadingOutlined, DownloadOutlined, FileZipOutlined,
@@ -126,6 +126,10 @@ export default function SignatureDetailPage() {
     const [userSignatureConfig, setUserSignatureConfig] = useState<any>(null);
     const finalizingRef = useRef(false);
 
+    const [personalSignatureUrl, setPersonalSignatureUrl] = useState<string | null>(null);
+    const [myMisaImages, setMyMisaImages] = useState<any[]>([]);
+    const [loadingMyMisaImages, setLoadingMyMisaImages] = useState(false);
+
     const normalizeSessionStatus = (status?: string | null): 'pending' | 'success' | 'failed' => {
         if (status === 'success') return 'success';
         if (status === 'failed') return 'failed';
@@ -161,8 +165,11 @@ export default function SignatureDetailPage() {
         signatureService.getMySignature()
             .then(res => {
                 setSignatureError(false);
-                if (res.signatureUrl) setMySignatureUrl(res.signatureUrl);
-                else setMySignatureUrl(null);
+                if (res.signatureUrl) {
+                    setPersonalSignatureUrl(res.signatureUrl);
+                } else {
+                    setPersonalSignatureUrl(null);
+                }
             })
             .catch(() => {
                 setSignatureError(true);
@@ -174,6 +181,62 @@ export default function SignatureDetailPage() {
 
         return () => { alive = false; };
     }, [docId]);
+
+    useEffect(() => {
+        try {
+            const storageKey = `misa_sig_url_doc_${docId}`;
+            const saved = localStorage.getItem(storageKey);
+            if (saved) {
+                setMySignatureUrl(saved);
+            }
+        } catch (err) {
+            console.error('Failed to load MISA signature url from localStorage:', err);
+        }
+    }, [docId]);
+
+    useEffect(() => {
+        if (userSignatureConfig?.provider === 'MISA_ESIGN') {
+            setLoadingMyMisaImages(true);
+            signatureService.listMyMisaSignatureImages()
+                .then(res => {
+                    const list = res?.data ?? res ?? [];
+                    setMyMisaImages(list);
+                })
+                .catch(() => setMyMisaImages([]))
+                .finally(() => setLoadingMyMisaImages(false));
+        }
+    }, [userSignatureConfig]);
+
+    useEffect(() => {
+        if (!userSignatureConfig?.provider) {
+            // No provider configured -> use personal signature
+            setMySignatureUrl(personalSignatureUrl);
+        } else if (userSignatureConfig.provider === 'MISA_ESIGN') {
+            // MISA provider configured
+            if (myMisaImages.length === 1) {
+                // Exactly 1 image -> auto-select and use it
+                const singleImg = myMisaImages[0];
+                if (singleImg?.imageBase64) {
+                    const url = `data:image/png;base64,${singleImg.imageBase64}`;
+                    setMySignatureUrl(url);
+                }
+            } else if (myMisaImages.length > 1) {
+                // More than 1 image -> check if we have a chosen cert/sig saved
+                try {
+                    const savedSig = localStorage.getItem(`misa_sig_url_doc_${docId}`);
+                    if (savedSig) {
+                        setMySignatureUrl(savedSig);
+                    } else if (!selectedMisaCert) {
+                        setMySignatureUrl(null);
+                    }
+                } catch {
+                    setMySignatureUrl(null);
+                }
+            } else {
+                setMySignatureUrl(null);
+            }
+        }
+    }, [userSignatureConfig, personalSignatureUrl, myMisaImages, selectedMisaCert, docId]);
     useEffect(() => {
         userService.getUsers({ limit: 1000 })
             .then((res) => setUsers(res.data || []))
@@ -202,6 +265,95 @@ export default function SignatureDetailPage() {
             alive = false;
         };
     }, []);
+
+    useEffect(() => {
+        let alive = true;
+        signatureService
+            .getActiveSigningSession()
+            .then((res) => {
+                if (!alive) return;
+                const session = res?.data;
+                if (!session?.id) return;
+                setProviderSessionId(session.id);
+                setProviderSessionStatus('success');
+                setProviderRequireFinalizeSession(false);
+                if (session.provider) {
+                    setSelectedProvider(String(session.provider));
+                }
+            })
+            .catch(() => {});
+        return () => {
+            alive = false;
+        };
+    }, [docId]);
+
+    // ─── Load MISA Certificate Selection from localStorage on mount ───
+    useEffect(() => {
+        // Load savedMisaCert từ localStorage luôn (không cần check selectedProvider)
+        // Cái này chạy lúc component mount để restore từ localStorage
+        try {
+            const storageKey = `misa_cert_doc_${docId}`;
+            const saved = localStorage.getItem(storageKey);
+            if (saved) {
+                const cert = JSON.parse(saved);
+                setSelectedMisaCert(cert);
+            }
+        } catch (err) {
+            // Ignore parse errors
+            console.error('Failed to load MISA cert from localStorage:', err);
+        }
+    }, [docId]); // Chỉ chạy khi docId thay đổi
+
+    // ─── Re-load MISA cert khi selectedProvider = MISA_ESIGN (đảm bảo provider đã set) ───
+    useEffect(() => {
+        if (selectedProvider === 'MISA_ESIGN' && !selectedMisaCert) {
+            // Chỉ load nếu chưa có selectedMisaCert
+            try {
+                const storageKey = `misa_cert_doc_${docId}`;
+                const saved = localStorage.getItem(storageKey);
+                if (saved) {
+                    const cert = JSON.parse(saved);
+                    setSelectedMisaCert(cert);
+                }
+            } catch (err) {
+                // Ignore parse errors
+            }
+        }
+    }, [selectedProvider, docId]);
+
+    // ─── Sync MISA Certificate when selectedProvider changes ───
+    useEffect(() => {
+        // Nếu selectedProvider không phải MISA_ESIGN thì clear cert và storage
+        if (selectedProvider !== 'MISA_ESIGN') {
+            setSelectedMisaCert(null);
+            try {
+                const storageKey = `misa_cert_doc_${docId}`;
+                localStorage.removeItem(storageKey);
+            } catch {
+                // Ignore
+            }
+        }
+    }, [selectedProvider, docId]);
+
+    // ─── Save selectedMisaCert to localStorage when it changes ───
+    useEffect(() => {
+        if (selectedProvider === 'MISA_ESIGN' && selectedMisaCert) {
+            try {
+                const storageKey = `misa_cert_doc_${docId}`;
+                localStorage.setItem(storageKey, JSON.stringify(selectedMisaCert));
+            } catch {
+                // Ignore storage errors
+            }
+        }
+    }, [selectedMisaCert, selectedProvider, docId]);
+
+    // ─── Initialize selectedProvider from userSignatureConfig profile ───
+    useEffect(() => {
+        if (userSignatureConfig?.provider) {
+            // Nếu user profile có cấu hình bất kỳ phần mềm ký số nào → tự động set provider
+            setSelectedProvider(userSignatureConfig.provider);
+        }
+    }, [userSignatureConfig]);
 
     // ─── Build PdfAttachmentLite list for modal ───
     // Uses the signed file path if already signed by backend (filePath updated after previous signer)
@@ -545,6 +697,15 @@ export default function SignatureDetailPage() {
         setSelectedMisaCert(null);
         setMisaSignatureImages([]);
         setSelectedMisaSignatureId(null);
+        try {
+            localStorage.removeItem(`misa_sig_url_doc_${docId}`);
+        } catch {}
+    };
+
+    // Clear chỉ signature images, giữ selectedMisaCert để persist
+    const clearMisaCertPickerData = () => {
+        setMisaSignatureImages([]);
+        setSelectedMisaSignatureId(null);
     };
 
     const handleMisaCertSelect = async (cert: any) => {
@@ -571,6 +732,20 @@ export default function SignatureDetailPage() {
             }
             setMisaSignatureImages(images);
             setSelectedMisaSignatureId(images[0]?.id ?? null);
+            
+            // ─── Auto-confirm if only 1 signature image ───
+            if (images.length === 1) {
+                const selectedImage = images[0];
+                if (selectedImage?.imageBase64) {
+                    const url = `data:image/png;base64,${selectedImage.imageBase64}`;
+                    setMySignatureUrl(url);
+                    try {
+                        localStorage.setItem(`misa_sig_url_doc_${docId}`, url);
+                    } catch {}
+                    setMisaCertPickerVisible(false);
+                    message.success('Đã chọn chứng thư số và ảnh chữ ký. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.');
+                }
+            }
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Không tải được ảnh chữ ký của chứng thư.';
             showErrorNotification(text);
@@ -592,7 +767,11 @@ export default function SignatureDetailPage() {
         }
 
         // Set the personal signature URL to use this MISA signature base64 so it can be placed in the PDF editor!
-        setMySignatureUrl(`data:image/png;base64,${selectedImage.imageBase64}`);
+        const url = `data:image/png;base64,${selectedImage.imageBase64}`;
+        setMySignatureUrl(url);
+        try {
+            localStorage.setItem(`misa_sig_url_doc_${docId}`, url);
+        } catch {}
         setMisaCertPickerVisible(false);
         message.success('Đã chọn chứng thư số và ảnh chữ ký. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.');
     };
@@ -684,7 +863,7 @@ export default function SignatureDetailPage() {
                 return;
             }
             setMisaCerts(certs);
-            resetMisaCertPicker();
+            clearMisaCertPickerData();
             setMisaCertPickerVisible(true);
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Lỗi khi lấy danh sách chứng thư MISA.';
@@ -730,7 +909,7 @@ export default function SignatureDetailPage() {
                 return;
             }
             setMisaCerts(certs);
-            resetMisaCertPicker();
+            clearMisaCertPickerData();
             setMisaCertPickerVisible(true);
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Xác thực OTP thất bại.';
@@ -796,7 +975,7 @@ export default function SignatureDetailPage() {
         }
 
         if (selectedProvider === 'MISA_ESIGN') {
-            resetMisaCertPicker();
+            clearMisaCertPickerData();
             await handleOpenMisaFlow();
             return;
         }
@@ -805,10 +984,21 @@ export default function SignatureDetailPage() {
         try {
             const res = await signatureService.initSigning(docId, selectedProvider);
             const data = res?.data;
+            if (data?.reusedSession && data?.sessionId) {
+                setProviderSessionId(data.sessionId);
+                setProviderRequireFinalizeSession(false);
+                setProviderSessionStatus('success');
+                message.success(
+                    'Đã có phiên ký số trong ngày. Các lần ký sau không cần mở lại phần mềm CA.',
+                );
+                return;
+            }
             if (data?.signingUrl) {
                 setProviderSessionId(data.sessionId ?? null);
                 setProviderRequireFinalizeSession(Boolean(data.requireFinalizeSession));
-                setProviderSessionStatus('pending');
+                setProviderSessionStatus(
+                    data.sessionStatus === 'success' ? 'success' : 'pending',
+                );
                 window.open(data.signingUrl, '_blank');
                 message.info('Đã mở trang ký số. Sau khi ký xong, vui lòng nhấn "Tôi đã ký xong" để hoàn tất.');
             } else {
@@ -871,6 +1061,23 @@ export default function SignatureDetailPage() {
     };
 
 
+
+    // Bỏ qua cảnh báo biến chưa sử dụng để giữ nguyên code cho luồng OTP dự phòng
+    if (false as boolean) {
+        console.log(
+            setInternalOtpCode,
+            internalOtpLoading,
+            internalOtpSent,
+            userSignatureConfig,
+            handleSendInternalOtp,
+            handleVerifyInternalOtp,
+            signMethod,
+            setSignMethod,
+            handleRefreshProviderSession,
+            handleCompleteProviderSession,
+            confirmingProviderSession
+        );
+    }
 
     const isSigningAction = ['signing', 'reviewing', 'initial_signing', 'submitted', 'rejected'].includes(doc?.status ?? '');
     const totalPdfCount = coordsData?.totalPdfCount ?? 0;
@@ -1188,157 +1395,285 @@ export default function SignatureDetailPage() {
 
                         <Divider style={{ margin: '12px 0' }} />
 
-                        <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
-                            {/* ─── Signature upload / management ─── */}
-                            <Card title="Chữ ký cá nhân" variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : isTablet ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
+                            <Card title={userSignatureConfig?.provider ? "Chữ ký số Chứng thư số" : "Chữ ký cá nhân"} variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : isTablet ? '1fr' : '1fr 1fr', gap: 24, alignItems: 'start' }}>
+                                {/* ─── Left Column: Software Selection ─── */}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                    <Typography.Text strong style={{ display: 'block' }}>Phương thức ký số thực tế</Typography.Text>
+                                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                        Chọn nhà cung cấp và thực hiện ký trên ứng dụng di động hoặc trình duyệt.
+                                    </Typography.Text>
 
-                                    <Typography.Text strong style={{ marginTop: 8, display: 'block' }}>Phương thức ký số thực tế</Typography.Text>
-                                    <Tabs 
-                                        activeKey={signMethod} 
-                                        onChange={(key) => setSignMethod(key as 'software' | 'usb')}
-                                        items={[
-                                            {
-                                                key: 'software',
-                                                label: 'Phần mềm/App',
-                                                children: (
-                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 8 }}>
-                                                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                                            Chọn nhà cung cấp và thực hiện ký trên ứng dụng di động hoặc trình duyệt.
-                                                        </Typography.Text>
+                                    <Select
+                                        value={selectedProvider || undefined}
+                                        onChange={setSelectedProvider}
+                                        placeholder="Chọn nhà cung cấp ký số"
+                                        style={{ width: '100%' }}
+                                        options={providers.map((p) => ({
+                                            value: p.code,
+                                            label: `${p.name || p.label || p.code} (${p.code})`,
+                                        }))}
+                                    />
 
-                                                        <Select
-                                                            value={selectedProvider || undefined}
-                                                            onChange={setSelectedProvider}
-                                                            placeholder="Chọn nhà cung cấp ký số"
-                                                            style={{ width: '100%' }}
-                                                            options={providers.map((p) => ({
-                                                                value: p.code,
-                                                                label: `${p.name || p.label || p.code} (${p.code})`,
-                                                            }))}
+                                    <Space wrap style={{ width: '100%' }}>
+                                        <Button
+                                            type="primary"
+                                            loading={startingProviderSigning}
+                                            onClick={handleStartProviderSigning}
+                                            style={{ background: '#0ea5e9', borderColor: '#0ea5e9' }}
+                                        >
+                                            {selectedProvider === 'MISA_ESIGN' ? 'Lấy chữ ký số' : 'Mở phần mềm ký số'}
+                                        </Button>
+                                    </Space>
+
+                                    {providerSessionId && selectedProvider !== 'MISA_ESIGN' && (
+                                        <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                                            <Typography.Text style={{ fontSize: 12 }}>
+                                                Mã phiên: {providerSessionId}
+                                            </Typography.Text>
+                                            <Space wrap>
+                                                <Tag color={providerSessionStatus === 'success' ? 'green' : (providerSessionStatus === 'failed' ? 'red' : 'orange')}>
+                                                    Trạng thái phiên: {providerSessionStatus === 'success' ? 'Thành công' : (providerSessionStatus === 'failed' ? 'Lỗi' : 'Đang chờ')}
+                                                </Tag>
+                                            </Space>
+                                        </Space>
+                                    )}
+                                </div>
+
+                                {/* ─── Right Column: Signature Image Display ─── */}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                    {!userSignatureConfig?.provider ? (
+                                        // Case A: User has NO digital signature provider configured -> Show E-Office hand-drawn personal signature
+                                        <div 
+                                            style={{ 
+                                                padding: 16, 
+                                                borderRadius: 12, 
+                                                border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0', 
+                                                background: darkMode ? '#1e293b' : '#f8fafc',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: 12
+                                            }}
+                                        >
+                                            <Typography.Text strong style={{ fontSize: 13 }}>Chữ ký cá nhân của bạn</Typography.Text>
+                                            {mySignatureUrl ? (
+                                                <div 
+                                                    style={{ 
+                                                        height: 120, 
+                                                        display: 'flex', 
+                                                        alignItems: 'center', 
+                                                        justifyContent: 'center', 
+                                                        background: '#fff', 
+                                                        borderRadius: 8, 
+                                                        padding: 12, 
+                                                        border: '1px solid #e2e8f0',
+                                                        overflow: 'hidden'
+                                                    }}
+                                                >
+                                                    <img 
+                                                        src={mySignatureUrl} 
+                                                        alt="Signature preview" 
+                                                        style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} 
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <div style={{ textAlign: 'center', padding: '20px 0', color: '#94a3b8' }}>
+                                                    <Typography.Text type="secondary">
+                                                        Chưa tải ảnh chữ ký cá nhân. Vui lòng tải ảnh tại Hồ sơ → Chữ ký cá nhân.
+                                                    </Typography.Text>
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        // Case B: User HAS digital signature provider configured (e.g. MISA)
+                                        <>
+                                            {loadingMyMisaImages ? (
+                                                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 120 }}>
+                                                    <Spin size="small" tip="Đang tải ảnh chữ ký số..." />
+                                                </div>
+                                            ) : myMisaImages.length === 1 ? (
+                                                // Sub-case B1: Exactly 1 image -> Show it directly
+                                                <div 
+                                                    style={{ 
+                                                        padding: 16, 
+                                                        borderRadius: 12, 
+                                                        border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0', 
+                                                        background: darkMode ? '#1e293b' : '#f8fafc',
+                                                        display: 'flex',
+                                                        flexDirection: 'column',
+                                                        gap: 12
+                                                    }}
+                                                >
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <SafetyCertificateOutlined style={{ color: '#10b981', fontSize: 14 }} />
+                                                        <Typography.Text strong style={{ fontSize: 13 }}>Chữ ký số & Chứng thư số duy nhất</Typography.Text>
+                                                    </div>
+                                                    <div 
+                                                        style={{ 
+                                                            height: 120, 
+                                                            display: 'flex', 
+                                                            alignItems: 'center', 
+                                                            justifyContent: 'center', 
+                                                            background: '#fff', 
+                                                            borderRadius: 8, 
+                                                            padding: 12, 
+                                                            border: '1px solid #e2e8f0',
+                                                            overflow: 'hidden'
+                                                        }}
+                                                    >
+                                                        <img 
+                                                            src={`data:image/png;base64,${myMisaImages[0].imageBase64}`} 
+                                                            alt="Misa signature preview" 
+                                                            style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} 
                                                         />
-
-
-                                                        <Space wrap>
-                                                            <Button
-                                                                type="primary"
-                                                                loading={startingProviderSigning}
-                                                                onClick={handleStartProviderSigning}
-                                                                style={{ background: '#0ea5e9', borderColor: '#0ea5e9' }}
-                                                            >
-                                                                {selectedProvider === 'MISA_ESIGN' ? 'Lấy chữ ký số' : 'Mở phần mềm ký số'}
-                                                            </Button>
-                                                            {selectedProvider !== 'MISA_ESIGN' && (
-                                                                <>
-                                                                    <Button
-                                                                        onClick={handleRefreshProviderSession}
-                                                                        disabled={!providerSessionId}
-                                                                    >
-                                                                        Kiểm tra phiên ký
-                                                                    </Button>
-                                                                    <Button
-                                                                        onClick={handleCompleteProviderSession}
-                                                                        disabled={!providerSessionId || providerSessionStatus === 'success'}
-                                                                        loading={confirmingProviderSession}
-                                                                    >
-                                                                        Tôi đã ký xong
-                                                                    </Button>
-                                                                </>
-                                                            )}
-                                                        </Space>
-
-                                                        {selectedProvider === 'MISA_ESIGN' && selectedMisaCert && (
-                                                            <div 
-                                                                style={{ 
-                                                                    marginTop: 8,
-                                                                    padding: 10, 
-                                                                    borderRadius: 12, 
-                                                                    border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0', 
-                                                                    background: darkMode ? '#1e293b' : '#f8fafc',
-                                                                    display: 'flex',
-                                                                    flexDirection: 'column',
-                                                                    gap: 6
+                                                    </div>
+                                                    <div style={{ fontSize: 11, color: '#64748b', textAlign: 'center' }}>
+                                                        Tên: {myMisaImages[0].name}
+                                                    </div>
+                                                </div>
+                                            ) : myMisaImages.length > 1 ? (
+                                                // Sub-case B2: More than 1 image -> Check if selected
+                                                selectedMisaCert && mySignatureUrl ? (
+                                                    // Already chosen a cert and image
+                                                    <div 
+                                                        style={{ 
+                                                            padding: 16, 
+                                                            borderRadius: 12, 
+                                                            border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0', 
+                                                            background: darkMode ? '#1e293b' : '#f8fafc',
+                                                            display: 'flex',
+                                                            flexDirection: 'column',
+                                                            gap: 12
+                                                        }}
+                                                    >
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'space-between' }}>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                                <SafetyCertificateOutlined style={{ color: '#10b981', fontSize: 14 }} />
+                                                                <Typography.Text strong style={{ fontSize: 13 }}>Chứng thư số & Chữ ký đã chọn</Typography.Text>
+                                                            </div>
+                                                            <Button 
+                                                                type="text" 
+                                                                size="small" 
+                                                                onClick={() => {
+                                                                    clearMisaCertPickerData();
+                                                                    handleStartProviderSigning();
                                                                 }}
                                                             >
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                                    <SafetyCertificateOutlined style={{ color: '#10b981', fontSize: 14 }} />
-                                                                    <Typography.Text strong style={{ fontSize: 12 }}>Chứng thư số & Chữ ký đã chọn</Typography.Text>
-                                                                </div>
-                                                                <div style={{ display: 'grid', gridTemplateColumns: mySignatureUrl ? '70px minmax(0, 1fr)' : '1fr', gap: 10, alignItems: 'center' }}>
-                                                                    {mySignatureUrl && (
-                                                                        <div 
-                                                                            style={{ 
-                                                                                height: 50, 
-                                                                                display: 'flex', 
-                                                                                alignItems: 'center', 
-                                                                                justify: 'center', 
-                                                                                background: '#fff', 
-                                                                                borderRadius: 8, 
-                                                                                padding: 4, 
-                                                                                border: '1px solid #e2e8f0',
-                                                                                overflow: 'hidden'
-                                                                            }}
-                                                                        >
-                                                                            <img 
-                                                                                src={mySignatureUrl} 
-                                                                                alt="Signature preview" 
-                                                                                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} 
-                                                                            />
-                                                                        </div>
-                                                                    )}
-                                                                    <div style={{ fontSize: 11, lineHeight: '1.4' }}>
-                                                                        <div style={{ fontWeight: 600, color: darkMode ? '#f8fafc' : '#0f172a' }}>
-                                                                            {selectedMisaCert.certName || selectedMisaCert.subjectName || selectedMisaCert.appName || 'MISA TEST'}
-                                                                        </div>
-                                                                        <div style={{ color: '#64748b', fontSize: 10, marginTop: 1 }}>
-                                                                            Serial: <code style={{ fontSize: 9, background: darkMode ? '#0f172a' : '#f1f5f9', padding: '1px 3px', borderRadius: 4 }}>{selectedMisaCert.serialNumber}</code>
-                                                                        </div>
-                                                                        <div style={{ color: '#94a3b8', fontSize: 10, marginTop: 1 }}>
-                                                                            Hạn: {selectedMisaCert.effectiveDate || selectedMisaCert.validFrom ? dayjs(selectedMisaCert.effectiveDate || selectedMisaCert.validFrom).format('DD/MM/YYYY') : 'N/A'} - {selectedMisaCert.expirationDate || selectedMisaCert.validTo ? dayjs(selectedMisaCert.expirationDate || selectedMisaCert.validTo).format('DD/MM/YYYY') : 'N/A'}
-                                                                        </div>
-                                                                    </div>
+                                                                Chọn lại
+                                                            </Button>
+                                                        </div>
+                                                        
+                                                        <div 
+                                                            style={{ 
+                                                                height: 120, 
+                                                                display: 'flex', 
+                                                                alignItems: 'center', 
+                                                                justifyContent: 'center', 
+                                                                background: '#fff', 
+                                                                borderRadius: 8, 
+                                                                padding: 12, 
+                                                                border: '1px solid #e2e8f0',
+                                                                overflow: 'hidden'
+                                                            }}
+                                                        >
+                                                            <img 
+                                                                src={mySignatureUrl} 
+                                                                alt="Signature preview" 
+                                                                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} 
+                                                            />
+                                                        </div>
+                                                        
+                                                        <div style={{ fontSize: 11, lineHeight: '1.5', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                                            <div>
+                                                                <div style={{ fontWeight: 600, color: darkMode ? '#f8fafc' : '#0f172a', fontSize: 12 }}>
+                                                                    {selectedMisaCert.certName || selectedMisaCert.subjectName || selectedMisaCert.appName || 'MISA TEST'}
                                                                 </div>
                                                             </div>
-                                                        )}
-
-                                                        {providerSessionId && selectedProvider !== 'MISA_ESIGN' && (
-                                                            <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                                                                <Typography.Text style={{ fontSize: 12 }}>
-                                                                    Mã phiên: {providerSessionId}
-                                                                </Typography.Text>
-                                                                <Space wrap>
-                                                                    <Tag color={providerSessionStatus === 'success' ? 'green' : (providerSessionStatus === 'failed' ? 'red' : 'orange')}>
-                                                                        Trạng thái phiên: {providerSessionStatus === 'success' ? 'Thành công' : (providerSessionStatus === 'failed' ? 'Lỗi' : 'Đang chờ')}
-                                                                    </Tag>
-                                                                </Space>
-                                                            </Space>
-                                                        )}
+                                                            <div style={{ color: '#64748b' }}>
+                                                                Serial: <code style={{ fontSize: 10, background: darkMode ? '#0f172a' : '#f1f5f9', padding: '2px 4px', borderRadius: 4 }}>{selectedMisaCert.serialNumber}</code>
+                                                            </div>
+                                                            <div style={{ color: '#94a3b8' }}>
+                                                                Hạn: {selectedMisaCert.effectiveDate || selectedMisaCert.validFrom ? dayjs(selectedMisaCert.effectiveDate || selectedMisaCert.validFrom).format('DD/MM/YYYY') : 'N/A'} - {selectedMisaCert.expirationDate || selectedMisaCert.validTo ? dayjs(selectedMisaCert.expirationDate || selectedMisaCert.validTo).format('DD/MM/YYYY') : 'N/A'}
+                                                            </div>
+                                                        </div>
                                                     </div>
-                                                )
-                                            },
-                                            {
-                                                key: 'usb',
-                                                label: 'USB Token',
-                                                children: (
-                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 8 }}>
-                                                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                                            Vui lòng cắm USB Token vào máy tính và thực hiện ký bằng plugin trình duyệt.
-                                                        </Typography.Text>
-                                                        <Button 
-                                                            type="primary" 
-                                                            icon={<SafetyCertificateOutlined />}
-                                                            style={{ background: '#6366f1', borderColor: '#6366f1' }}
-                                                            onClick={() => message.info('Tính năng ký USB Token đang được tải...')}
+                                                ) : (
+                                                    // Not chosen yet -> Display blank gray image box + prompt/notification
+                                                    <div 
+                                                        style={{ 
+                                                            padding: 16, 
+                                                            borderRadius: 12, 
+                                                            border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0', 
+                                                            background: darkMode ? '#1e293b' : '#f8fafc',
+                                                            display: 'flex',
+                                                            flexDirection: 'column',
+                                                            gap: 12
+                                                        }}
+                                                    >
+                                                        <div 
+                                                            style={{ 
+                                                                height: 120, 
+                                                                display: 'flex', 
+                                                                alignItems: 'center', 
+                                                                justifyContent: 'center', 
+                                                                background: darkMode ? '#334155' : '#e2e8f0', 
+                                                                borderRadius: 8, 
+                                                                padding: 12, 
+                                                                border: darkMode ? '1px solid #475569' : '1px solid #cbd5e1',
+                                                                color: darkMode ? '#94a3b8' : '#64748b'
+                                                            }}
                                                         >
-                                                            Ký bằng USB Token
-                                                        </Button>
+                                                            <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
+                                                                Chưa chọn chứng thư số & ảnh chữ ký
+                                                            </Typography.Text>
+                                                        </div>
+                                                        <div 
+                                                            style={{ 
+                                                                padding: '8px 12px', 
+                                                                borderRadius: 8, 
+                                                                background: 'rgba(234, 179, 8, 0.1)', 
+                                                                border: '1px solid rgba(234, 179, 8, 0.2)',
+                                                                color: '#d97706',
+                                                                fontSize: 12,
+                                                                lineHeight: '1.4'
+                                                            }}
+                                                        >
+                                                            ⚠️ Tài khoản của bạn có nhiều chứng thư số. Vui lòng bấm vào <strong>"Lấy chữ ký số"</strong> để chọn chứng thư & ảnh chữ ký muốn sử dụng.
+                                                        </div>
                                                     </div>
                                                 )
-                                            }
-                                        ]}
-                                    />
+                                            ) : (
+                                                // Sub-case B3: 0 MISA signature images
+                                                <div 
+                                                    style={{ 
+                                                        padding: 16, 
+                                                        borderRadius: 12, 
+                                                        border: darkMode ? '1px solid #334155' : '1px solid #e2e8f0', 
+                                                        background: darkMode ? '#1e293b' : '#f8fafc',
+                                                        textAlign: 'center',
+                                                        color: '#94a3b8',
+                                                        minHeight: 180,
+                                                        display: 'flex',
+                                                        flexDirection: 'column',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        gap: 12
+                                                    }}
+                                                >
+                                                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                                        Tài khoản chưa có ảnh chữ ký MISA eSign.
+                                                    </Typography.Text>
+                                                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                                                        Vui lòng vào <strong>Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign</strong> để tải lên ảnh chữ ký từ app MISA.
+                                                    </Typography.Text>
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
                                 </div>
-                            </Card>
+                            </div>
+                        </Card>
 
                             {/* ─── PDF attachment list with sign status ─── */}
                             <Card
@@ -1440,7 +1775,7 @@ export default function SignatureDetailPage() {
 
                         {/* ─── History log ─── */}
                         <Divider style={{ margin: '12px 0' }} />
-                        <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
+                        <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : isTablet ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
                             <Card title="Lịch sử ký" variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
                                 {!allSignatures.length ? (
                                     <div className="text-xs text-gray-500">Chưa có chữ ký nào.</div>
@@ -1709,7 +2044,7 @@ export default function SignatureDetailPage() {
                 <div
                     style={{
                         display: 'grid',
-                        gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : '240px minmax(0, 1fr)',
+                        gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : isTablet ? 'minmax(0, 1fr)' : '240px minmax(0, 1fr)',
                         gap: 16,
                         alignItems: 'start',
                     }}

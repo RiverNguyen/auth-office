@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, RefreshControl } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import documentService, { Document } from '../src/services/documentService';
-import signatureService from '../src/services/signatureService';
+import signatureService, { type SigningProviderItem } from '../src/services/signatureService';
 import { useAuth } from '../src/state/AuthContext';
 import { useTheme } from '../src/state/ThemeContext';
 import AppAlertModal from '../src/components/AppAlertModal';
@@ -99,6 +99,13 @@ export default function SignatureDetailScreen() {
   }>({ visible: false, status: 'pending', message: '' });
   const misaPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const [providers, setProviders] = useState<SigningProviderItem[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState('');
+  const [providerSessionId, setProviderSessionId] = useState<string | null>(null);
+  const [providerSessionStatus, setProviderSessionStatus] = useState<'pending' | 'success' | 'failed' | null>(null);
+  const [providerRequireFinalizeSession, setProviderRequireFinalizeSession] = useState(false);
+  const [startingProviderSigning, setStartingProviderSigning] = useState(false);
+
   const handleSummarize = async () => {
     if (!docId) return;
     setSummaryVisible(true);
@@ -179,6 +186,45 @@ export default function SignatureDetailScreen() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    signatureService
+      .getProviders()
+      .then((payload) => {
+        if (!alive) return;
+        const list = (payload?.providers ?? []).filter((p) => p.enabled);
+        setProviders(list);
+        if (payload?.defaultProvider) {
+          setSelectedProvider(payload.defaultProvider);
+        } else if (list.length > 0) {
+          setSelectedProvider(list[0].code);
+        }
+      })
+      .catch(() => {
+        if (alive) setProviders([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    signatureService
+      .getActiveSigningSession()
+      .then((session) => {
+        if (!alive || !session?.id) return;
+        setProviderSessionId(session.id);
+        setProviderSessionStatus('success');
+        setProviderRequireFinalizeSession(false);
+        if (session.provider) setSelectedProvider(String(session.provider));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [docId]);
+
+  useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (busy) {
         showAlert('Đang xử lý', 'Vui lòng chờ hoàn tất thao tác ký số.');
@@ -231,12 +277,103 @@ export default function SignatureDetailScreen() {
   const signedCount = (coords?.attachments ?? []).filter((a) => a.isConfirmed).length;
   const totalPdf = coords?.totalPdfCount ?? (coords?.attachments?.length ?? 0);
   const allSigned = Boolean(totalPdf > 0 && signedCount >= totalPdf);
+  const providerSessionReadyForFinalize = Boolean(
+    providerSessionId &&
+      (!providerRequireFinalizeSession || providerSessionStatus === 'success'),
+  );
+  const canFinalizeDocument = Boolean(
+    providerSessionReadyForFinalize || allSigned || totalPdf === 0,
+  );
+  const nonMisaCaProvider =
+    selectedProvider && selectedProvider !== 'MISA_ESIGN' ? selectedProvider : null;
+  const providerLabel =
+    providers.find((p) => p.code === selectedProvider)?.label ||
+    providers.find((p) => p.code === selectedProvider)?.name ||
+    selectedProvider;
+
+  const handleStartProviderSigning = async () => {
+    if (!doc || !selectedProvider) {
+      showAlert('Chưa chọn NCC', 'Vui lòng chọn nhà cung cấp ký số.', 'info');
+      return;
+    }
+    if (selectedProvider === 'MISA_ESIGN') {
+      setMisaLoginVisible(true);
+      return;
+    }
+    setStartingProviderSigning(true);
+    try {
+      const res = await signatureService.initSigning(doc.id, selectedProvider);
+      if (res?.reusedSession && res?.sessionId) {
+        setProviderSessionId(res.sessionId);
+        setProviderSessionStatus('success');
+        setProviderRequireFinalizeSession(false);
+        showAlert(
+          'Phiên ký trong ngày',
+          'Đã xác nhận CA hôm nay. Các lần ký sau không cần mở lại phần mềm.',
+          'success',
+        );
+        return;
+      }
+      if (!res?.signingUrl) {
+        showAlert('Lỗi', 'Không nhận được URL ký số.', 'error');
+        return;
+      }
+      setProviderSessionId(res.sessionId ?? null);
+      setProviderRequireFinalizeSession(Boolean(res.requireFinalizeSession));
+      setProviderSessionStatus(res.sessionStatus === 'success' ? 'success' : 'pending');
+      const supported = await Linking.canOpenURL(res.signingUrl);
+      if (!supported) {
+        showAlert('Thiếu ứng dụng', `Vui lòng cài ${providerLabel || 'ứng dụng CA'}.`, 'error');
+        return;
+      }
+      await Linking.openURL(res.signingUrl);
+      showAlert(
+        'Đã mở app CA',
+        res.requireFinalizeSession
+          ? 'Sau khi ký trên app, bấm «Tôi đã ký xong» bên dưới rồi «Xác nhận ký số».'
+          : 'Sau khi ký trên app, bấm «Xác nhận ký số». Lần sau trong ngày không cần mở app lại.',
+        'success',
+      );
+    } catch (e: any) {
+      showAlert('Lỗi', e?.response?.data?.message ?? 'Không thể mở luồng ký CA.', 'error');
+    } finally {
+      setStartingProviderSigning(false);
+    }
+  };
+
+  const handleCompleteProviderSession = async () => {
+    if (!providerSessionId) return;
+    try {
+      setBusy(true);
+      await signatureService.completeSigningSession(providerSessionId);
+      setProviderSessionStatus('success');
+      setProviderRequireFinalizeSession(false);
+      showAlert('Đã xác nhận phiên', 'Có thể bấm «Xác nhận ký số» để hoàn tất.', 'success');
+    } catch (e: any) {
+      showAlert('Lỗi', e?.response?.data?.message ?? 'Xác nhận phiên ký thất bại.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const finalizeSign = async () => {
     if (!doc) return;
-    if (!allSigned) {
+    if (!canFinalizeDocument) {
       await hapticError();
       showAlert('Chưa ký đủ', `Bạn cần ký đủ ${totalPdf} file PDF trước khi xác nhận.`, 'error');
+      return;
+    }
+    if (
+      nonMisaCaProvider &&
+      providerSessionId &&
+      providerRequireFinalizeSession &&
+      providerSessionStatus !== 'success'
+    ) {
+      showAlert(
+        'Chưa xác nhận CA',
+        'Vui lòng hoàn tất ký trên phần mềm CA và bấm «Tôi đã ký xong» trước.',
+        'error',
+      );
       return;
     }
     if (!pendingApproval) {
@@ -247,7 +384,11 @@ export default function SignatureDetailScreen() {
     try {
       setBusy(true);
       setFinalizeStatus({ visible: true, phase: 'loading', message: isInitialMode ? 'Đang xác nhận ký nháy...' : 'Đang xác nhận ký số...' });
-      await signatureService.finalize(doc.id);
+      if (nonMisaCaProvider && providerSessionId) {
+        await signatureService.finalizeWithSession(doc.id, providerSessionId);
+      } else {
+        await signatureService.finalize(doc.id);
+      }
       await hapticSuccess();
       setFinalizeStatus({ visible: true, phase: 'success', message: isInitialMode ? 'Ký nháy thành công' : 'Ký số thành công' });
       setTimeout(() => {
@@ -493,9 +634,9 @@ export default function SignatureDetailScreen() {
     fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.borderLight },
     fileName: { fontSize: 13, fontWeight: '600' },
     fileSub: { fontSize: 12, marginTop: 2 },
-    delegateBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderRadius: Radius.md, paddingVertical: 13 },
-    rejectBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderRadius: Radius.md, paddingVertical: 13 },
-    finalBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, backgroundColor: '#8b5cf6', borderRadius: Radius.md, paddingVertical: 13 },
+    delegateBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderRadius: Radius.md, paddingVertical: 11 },
+    rejectBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderRadius: Radius.md, paddingVertical: 11 },
+    finalBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, backgroundColor: '#8b5cf6', borderRadius: Radius.md, paddingVertical: 11 },
     btnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
     note: { marginTop: 12, fontSize: 13 },
     inlineViewSignBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: Radius.full, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6 },
@@ -515,6 +656,9 @@ export default function SignatureDetailScreen() {
     userText: { fontSize: 13, fontWeight: '700' },
     userSub: { marginTop: 2, fontSize: 11 },
     rejectInput: { marginTop: 10, borderWidth: 1, borderRadius: Radius.md, minHeight: 90, paddingHorizontal: 10, paddingVertical: 8, textAlignVertical: 'top' },
+    providerChip: { borderWidth: 1, borderRadius: Radius.full, paddingHorizontal: 12, paddingVertical: 7, marginRight: 8 },
+    providerChipText: { fontSize: 12, fontWeight: '700' },
+    caOpenBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderRadius: Radius.md, paddingVertical: 11 },
   });
 
   if (loading) {
@@ -616,10 +760,14 @@ export default function SignatureDetailScreen() {
               style={[s.fileRow, { borderBottomColor: colors.border }]}
               activeOpacity={0.8}
               onPress={() => {
-                const url = toAbsFileUrl((attachment as any)?.fileUrl ?? (attachment as any)?.filePath);
-                if (url) {
-                  router.push(`/pdf-viewer?uri=${encodeURIComponent(url)}&name=${encodeURIComponent(a.fileName)}&documentId=${doc.id}&attachmentId=${a.id}&signMode=1${isInitialMode ? '&initialMode=1' : ''}` as any);
-                }
+                const url = toAbsFileUrl(
+                  (attachment as any)?.fileUrl ??
+                    (attachment as any)?.filePath ??
+                    (a as any)?.filePath ??
+                    (a as any)?.fileUrl,
+                );
+                const base = `/pdf-viewer?documentId=${doc.id}&attachmentId=${a.id}&signMode=1&name=${encodeURIComponent(a.fileName)}${isInitialMode ? '&initialMode=1' : ''}`;
+                router.push((url ? `${base}&uri=${encodeURIComponent(url)}` : base) as any);
               }}
             >
               <View style={{ flex: 1 }}>
@@ -643,34 +791,101 @@ export default function SignatureDetailScreen() {
         {(coords?.attachments?.length ?? 0) === 0 && <Text style={s.note}>Chưa có tệp PDF để ký.</Text>}
       </View>
 
-      <View style={s.actionWrap}>
-        {pendingApproval && (
+      {!isInitialMode && providers.length > 0 && pendingApproval && (
+        <View style={[s.card, { marginTop: 12, backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[s.sectionTitle, { color: colors.textPrimary, marginBottom: 8 }]}>Ký số qua phần mềm CA</Text>
+          <Text style={[s.note, { color: colors.textMuted, marginBottom: 10 }]}>
+            Chọn nhà cung cấp (VNPT, Viettel, MISA…). Xác nhận trên app CA chỉ cần lần đầu mỗi ngày.
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+            {providers.map((p) => {
+              const active = selectedProvider === p.code;
+              return (
+                <TouchableOpacity
+                  key={p.code}
+                  style={[
+                    s.providerChip,
+                    { borderColor: active ? colors.primary : colors.border },
+                    active && { backgroundColor: isDark ? 'rgba(59,130,246,0.15)' : '#eff6ff' },
+                  ]}
+                  onPress={() => setSelectedProvider(p.code)}
+                >
+                  <Text style={[s.providerChipText, { color: active ? colors.primary : colors.textPrimary }]}>
+                    {p.label || p.name || p.code}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
           <TouchableOpacity
-            style={[s.finalBtn, busy && { opacity: 0.6 }, { backgroundColor: colors.primary }]}
-            disabled={busy}
-            onPress={() => setMisaLoginVisible(true)}
-            activeOpacity={0.8}
+            style={[s.caOpenBtn, { backgroundColor: colors.info }, (startingProviderSigning || busy) && { opacity: 0.6 }]}
+            disabled={startingProviderSigning || busy || !selectedProvider}
+            onPress={handleStartProviderSigning}
           >
-            <Ionicons name="shield-checkmark-outline" size={16} color="#fff" />
-            <Text style={s.btnText}>Ký MISA eSign (OTP SMS)</Text>
+            {startingProviderSigning ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <>
+                <Ionicons name="phone-portrait-outline" size={16} color="#fff" />
+                <Text style={s.btnText}>
+                  {selectedProvider === 'MISA_ESIGN' ? 'Đăng nhập MISA' : 'Mở phần mềm ký số'}
+                </Text>
+              </>
+            )}
           </TouchableOpacity>
-        )}
-        {allowDelegate && (
-          <TouchableOpacity style={[s.delegateBtn, busy && { opacity: 0.6 }, { backgroundColor: colors.info }]} disabled={busy} onPress={() => setDelegateOpen(true)} activeOpacity={0.8}>
-            <Ionicons name="people-outline" size={16} color="#fff" />
-            <Text style={s.btnText}>Ký hộ</Text>
-          </TouchableOpacity>
-        )}
+          {providerSessionId && nonMisaCaProvider && (
+            <View style={{ marginTop: 10 }}>
+              <Text style={[s.note, { color: colors.textMuted }]}>
+                Phiên: {providerSessionId.slice(0, 8)}… •{' '}
+                {providerSessionStatus === 'success'
+                  ? 'Đã xác nhận trong ngày'
+                  : providerSessionStatus === 'failed'
+                    ? 'Lỗi'
+                    : 'Đang chờ'}
+              </Text>
+              {providerRequireFinalizeSession && providerSessionStatus !== 'success' && (
+                <TouchableOpacity
+                  style={[s.caOpenBtn, { backgroundColor: colors.primary, marginTop: 8 }]}
+                  onPress={handleCompleteProviderSession}
+                  disabled={busy}
+                >
+                  <Text style={s.btnText}>Tôi đã ký xong trên app CA</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </View>
+      )}
+
+      <View style={s.actionWrap}>
         {allowReject && (
           <TouchableOpacity style={[s.rejectBtn, busy && { opacity: 0.6 }, { backgroundColor: colors.error }]} disabled={busy} onPress={() => setRejectOpen(true)} activeOpacity={0.8}>
             <Ionicons name="arrow-undo-outline" size={16} color="#fff" />
             <Text style={s.btnText}>Trả lại</Text>
           </TouchableOpacity>
         )}
+        {allowDelegate && (
+          <TouchableOpacity
+            style={[s.delegateBtn, { backgroundColor: colors.info }, busy && { opacity: 0.6 }]}
+            disabled={busy}
+            onPress={() => {
+              if (!delegateCandidates.length) {
+                showAlert('Thông báo', 'Không có người phù hợp để ký hộ.', 'info');
+                return;
+              }
+              setDelegateUserId(null);
+              setDelegateOpen(true);
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="people-outline" size={16} color="#fff" />
+            <Text style={s.btnText}>Ký hộ</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
-          style={[s.finalBtn, (!allSigned || busy || !pendingApproval) && { opacity: 0.6 }, isInitialMode && { backgroundColor: '#8b5cf6' }]}
+          style={[s.finalBtn, (!canFinalizeDocument || busy || !pendingApproval) && { opacity: 0.6 }, isInitialMode && { backgroundColor: '#8b5cf6' }]}
           onPress={finalizeSign}
-          disabled={busy || !allSigned || !pendingApproval}
+          disabled={busy || !canFinalizeDocument || !pendingApproval}
           activeOpacity={0.8}
         >
           <Ionicons name="checkmark-circle-outline" size={16} color="#fff" />

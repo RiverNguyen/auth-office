@@ -259,6 +259,10 @@ export default function DocumentDetailScreen() {
           text: labels[p.code] ?? p.code,
           onPress: async () => {
             const res = await signatureService.initSigning(doc.id, p.code);
+            if (res?.reusedSession) {
+              Alert.alert('Phiên ký trong ngày', 'Đã xác nhận CA hôm nay — không cần mở lại app.');
+              return;
+            }
             const u = res?.signingUrl;
             if (!u) { Alert.alert('Lỗi', 'Backend chưa trả signing URL'); return; }
             const ok = await Linking.canOpenURL(u);

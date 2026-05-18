@@ -24,9 +24,34 @@ export interface PendingSign {
 
 export interface SigningProviderItem {
   code: string;
+  name?: string;
   label?: string;
   enabled: boolean;
   urlTemplate?: string;
+}
+
+export interface InitSigningResponse {
+  provider: string;
+  signingUrl?: string;
+  callbackUrl?: string;
+  sessionId?: string | null;
+  sessionStatus?: 'pending' | 'success' | 'failed';
+  requireFinalizeSession?: boolean;
+  reusedSession?: boolean;
+  expiresAt?: string;
+  integrationMode?: string;
+  providerSession?: unknown;
+}
+
+export interface ActiveSigningSession {
+  id: string;
+  documentId: number;
+  provider: string;
+  status: string;
+  requireFinalizeSession: boolean;
+  signingUrl?: string;
+  expiresAt?: string;
+  createdAt?: string;
 }
 
 export interface SaveDraftItem {
@@ -77,6 +102,11 @@ const signatureService = {
       .post(`/api/v1/signatures/${documentId}/finalize`)
       .then((r) => unwrapResponse(r.data)),
 
+  finalizeWithSession: (documentId: number, sessionId: string, misaData?: Record<string, unknown>) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/finalize`, { sessionId, misaData })
+      .then((r) => unwrapResponse(r.data)),
+
   finalizeWithMisa: (documentId: number, misaData: { certSerial?: string; certSubject?: string; signatureHash?: string; transactionId: string }) =>
     apiClient
       .post(`/api/v1/signatures/${documentId}/finalize`, { misaData })
@@ -112,7 +142,24 @@ const signatureService = {
   initSigning: (documentId: number, provider: string) =>
     apiClient
       .post('/api/v1/signatures/init', { documentId, provider })
-      .then((r) => unwrapResponse<{ signingUrl?: string }>(r.data)),
+      .then((r) => unwrapResponse<InitSigningResponse>(r.data)),
+
+  getSigningSession: (sessionId: string) =>
+    apiClient
+      .get(`/api/v1/signatures/sessions/${sessionId}`)
+      .then((r) => unwrapResponse<ActiveSigningSession & { status?: string; requireFinalizeSession?: boolean }>(r.data)),
+
+  getActiveSigningSession: (provider?: string) =>
+    apiClient
+      .get('/api/v1/signatures/sessions/active', {
+        params: provider ? { provider } : undefined,
+      })
+      .then((r) => unwrapResponse<ActiveSigningSession | null>(r.data)),
+
+  completeSigningSession: (sessionId: string) =>
+    apiClient
+      .post(`/api/v1/signatures/sessions/${sessionId}/complete`)
+      .then((r) => unwrapResponse(r.data)),
 
   getProviders: () =>
     apiClient
@@ -129,10 +176,44 @@ const signatureService = {
       .get(`/api/v1/signatures/${documentId}/coords`)
       .then((r) =>
         unwrapResponse<{
-          attachments?: { id: number; fileName: string; isConfirmed: boolean }[];
+          attachments?: {
+            id: number;
+            fileName: string;
+            filePath?: string;
+            fileUrl?: string;
+            signatureZones?: unknown;
+            isConfirmed: boolean;
+          }[];
           signatures?: any[];
+          totalPdfCount?: number;
         }>(r.data),
       ),
+
+  listMyMisaSignatureImages: (certAlias?: string) =>
+    apiClient
+      .get('/api/v1/users/me/misa-signature-images', {
+        params: certAlias ? { certAlias } : undefined,
+      })
+      .then((r) => {
+        const data = unwrapResponse<any>(r.data);
+        return Array.isArray(data) ? data : (data?.data ?? []);
+      }),
+
+  uploadMisaSignatureImage: (file: { uri: string; name: string; type: string }, name?: string) => {
+    const formData = new FormData();
+    formData.append('file', { uri: file.uri, name: file.name, type: file.type } as any);
+    if (name) formData.append('name', name);
+    return apiClient
+      .post('/api/v1/users/me/misa-signature-images', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => unwrapResponse(r.data));
+  },
+
+  deleteMisaSignatureImage: (id: string) =>
+    apiClient
+      .delete(`/api/v1/users/me/misa-signature-images/${encodeURIComponent(id)}`)
+      .then((r) => unwrapResponse(r.data)),
 
   saveDraft: (
     documentId: number,
@@ -150,22 +231,39 @@ const signatureService = {
   getMisaCertificates: (userName?: string, password?: string) =>
     apiClient
       .get(`/api/v1/misa-esign/certificates`, { params: { userName, password } })
-      .then((r) => unwrapResponse<any[]>(r.data)),
+      .then((r) => {
+        const data = unwrapResponse<any>(r.data);
+        const list = Array.isArray(data) ? data : (data?.data ?? []);
+        return list;
+      }),
 
   getMisaCertificatesWithToken: (accessToken: string) =>
     apiClient
       .post(`/api/v1/misa-esign/certificates`, { accessToken })
-      .then((r) => unwrapResponse<any[]>(r.data)),
+      .then((r) => {
+        const data = unwrapResponse<any>(r.data);
+        return Array.isArray(data) ? data : (data?.data ?? []);
+      }),
+
+  getMisaCertSignatureImages: (certAlias: string, accessToken: string) =>
+    apiClient
+      .get(`/api/v1/misa-esign/certificates/${encodeURIComponent(certAlias)}/signature-images`, {
+        params: { accessToken },
+      })
+      .then((r) => {
+        const data = unwrapResponse<any>(r.data);
+        return Array.isArray(data) ? data : (data?.data ?? []);
+      }),
 
   misaLogin: (userName?: string, password?: string) =>
     apiClient
       .post(`/api/v1/misa-esign/login`, { userName, password })
-      .then((r) => unwrapResponse<any>(r.data)),
+      .then((r) => (r.data?.data ?? r.data) as any),
 
   misaVerifyOtp: (userName: string, code: string) =>
     apiClient
       .post(`/api/v1/misa-esign/verify-otp`, { userName, code, otpType: 1 })
-      .then((r) => unwrapResponse<any>(r.data)),
+      .then((r) => (r.data?.data ?? r.data) as any),
 
   misaResendOtp: (userName: string) =>
     apiClient

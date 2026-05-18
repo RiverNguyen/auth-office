@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
     Table, Button, Modal, Form, Input, Select, Switch, Tag,
@@ -14,6 +14,8 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
 import * as mammoth from 'mammoth';
 import { finalizeTemplateHtml, finalizeTemplatePreviewHtml } from '@/utils/documentTemplateHtml';
+import settingsService from '@/services/settingsService';
+import { formatExtList, getAllowedTemplateExtensions } from '@/utils/allowedFileExtensions';
 
 const { Option } = Select;
 
@@ -69,6 +71,18 @@ const DocumentTypesPage: React.FC = () => {
     const [templateDraft, setTemplateDraft] = useState<string>('');
     const [searchInput, setSearchInput] = useState(search);
     const [isSearchComposing, setIsSearchComposing] = useState(false);
+    const [generalSettings, setGeneralSettings] = useState<{ allowedExts?: string } | null>(null);
+
+    const allowedTemplateExts = useMemo(
+        () => getAllowedTemplateExtensions(generalSettings?.allowedExts),
+        [generalSettings],
+    );
+    const allowedTemplateAccept = allowedTemplateExts.join(',');
+    const allowedTemplateLabel = formatExtList(allowedTemplateExts, 'chưa cấu hình');
+
+    useEffect(() => {
+        settingsService.getByGroup('general').then(setGeneralSettings).catch(() => {});
+    }, []);
 
     const updateParams = (updates: Record<string, string | number | undefined>) => {
         const newParams = new URLSearchParams(searchParams);
@@ -184,7 +198,15 @@ const DocumentTypesPage: React.FC = () => {
     const handleUploadWord = async (file: File) => {
         if (templateTypeId == null) {
             message.warning('Vui lòng chọn loại văn bản trước khi tải lên biểu mẫu!');
-            return;
+            return false;
+        }
+
+        const ext = '.' + String(file.name ?? '').split('.').pop()?.toLowerCase();
+        if (!allowedTemplateExts.includes(ext)) {
+            messageApi.warning(
+                `Định dạng ${ext} không được phép. Biểu mẫu Word chỉ chấp nhận: ${allowedTemplateLabel}`,
+            );
+            return false;
         }
 
         const reader = new FileReader();
@@ -541,10 +563,15 @@ const DocumentTypesPage: React.FC = () => {
                                         <Upload
                                             beforeUpload={handleUploadWord}
                                             showUploadList={false}
-                                            accept=".docx,.doc"
+                                            accept={allowedTemplateAccept || '.doc,.docx'}
+                                            disabled={allowedTemplateExts.length === 0}
                                         >
-                                            <Button icon={<CloudUploadOutlined />} style={{ borderRadius: 8 }}>
-                                                Tải file Word (.docx)
+                                            <Button
+                                                icon={<CloudUploadOutlined />}
+                                                style={{ borderRadius: 8 }}
+                                                disabled={allowedTemplateExts.length === 0}
+                                            >
+                                                Tải file Word ({allowedTemplateLabel})
                                             </Button>
                                         </Upload>
                                         <Button

@@ -1669,6 +1669,20 @@ export class DocumentsService {
     const doc = await this.prisma.document.findUnique({ where: { id } });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
 
+    const sizeSetting = await this.prisma.systemSetting.findFirst({
+      where: { branchId: null, group: 'general', key: 'maxFileSize' },
+    });
+    const maxMB = sizeSetting?.value ? Number(sizeSetting.value) : 1024;
+    const maxSizeBytes = maxMB * 1024 * 1024;
+
+    for (const file of files) {
+      if (file.size > maxSizeBytes) {
+        throw new BadRequestException(
+          `Dung lượng file "${file.originalname}" vượt quá dung lượng tối đa cho phép (${maxMB}MB)`,
+        );
+      }
+    }
+
     if (doc.createdBy !== userId) {
       throw new BadRequestException(
         'Chỉ người tạo mới có thể tải lên tệp đính kèm',

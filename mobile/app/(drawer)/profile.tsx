@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Alert, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
-  TextInput, ActivityIndicator, Switch, Image, ImageSourcePropType, RefreshControl
+  TextInput, ActivityIndicator, Switch, Image, ImageSourcePropType, RefreshControl, Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -14,6 +14,7 @@ import { useTheme } from '../../src/state/ThemeContext';
 import { LightColors, DarkColors, Radius, Spacing, Colors } from '../../src/theme';
 import apiClient, { getCachedEffectiveApiBaseUrl } from '../../src/services/apiClient';
 import authService from '../../src/services/authService';
+import signatureService from '../../src/services/signatureService';
 import OfflineBanner from '../../src/components/OfflineBanner';
 import SkeletonBlock from '../../src/components/SkeletonBlock';
 import MainBottomTabs from '../../src/components/MainBottomTabs';
@@ -65,6 +66,39 @@ export default function ProfileScreen() {
   const [sigUsername, setSigUsername] = useState('');
   const [sigPassword, setSigPassword] = useState('');
   const [sigConfigured, setSigConfigured] = useState(false);
+  const [mySignatureUrl, setMySignatureUrl] = useState<string | null>(null);
+  const [signatureListOpen, setSignatureListOpen] = useState(false);
+  const [misaSignatureImages, setMisaSignatureImages] = useState<Array<{ id: string; name: string; imageBase64: string }>>([]);
+  const [uploadingSignature, setUploadingSignature] = useState(false);
+
+  const loadPersonalSignature = async () => {
+    try {
+      const res = await signatureService.getMySignature();
+      const raw = (res as any)?.signatureUrl ?? (res as any)?.signatureImage ?? '';
+      if (!raw) {
+        setMySignatureUrl(null);
+        return;
+      }
+      setMySignatureUrl(raw.startsWith('http') ? raw : toAbsFileUrl(raw));
+    } catch {
+      setMySignatureUrl(null);
+    }
+  };
+
+  const loadMisaSignatureImages = async () => {
+    try {
+      const list = await signatureService.listMyMisaSignatureImages();
+      setMisaSignatureImages(Array.isArray(list) ? list : []);
+    } catch {
+      setMisaSignatureImages([]);
+    }
+  };
+
+  const toAbsFileUrl = (raw: string) => {
+    if (raw.startsWith('http')) return raw;
+    const base = getCachedEffectiveApiBaseUrl();
+    return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
+  };
 
   const fetchSignatureConfig = async () => {
     try {
@@ -86,8 +120,41 @@ export default function ProfileScreen() {
   useEffect(() => {
     if (activeTab === 'signature') {
       fetchSignatureConfig();
+      void loadPersonalSignature();
+      void loadMisaSignatureImages();
     }
   }, [activeTab]);
+
+  const handleUploadPersonalSignature = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Quyền truy cập', 'Cần quyền thư viện ảnh để tải chữ ký.');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 1,
+      });
+      if (picked.canceled || !picked.assets?.length) return;
+      setUploadingSignature(true);
+      const asset = picked.assets[0];
+      const name = asset.fileName ?? 'signature.png';
+      const type = asset.mimeType ?? 'image/png';
+      await signatureService.uploadSignature({ uri: asset.uri, name, type });
+      await loadPersonalSignature();
+      Alert.alert('Thành công', 'Đã tải ảnh chữ ký cá nhân.');
+    } catch (e: any) {
+      Alert.alert('Lỗi', e?.response?.data?.message ?? 'Không thể tải ảnh chữ ký.');
+    } finally {
+      setUploadingSignature(false);
+    }
+  };
+
+  const openSignatureList = async () => {
+    await Promise.all([loadPersonalSignature(), loadMisaSignatureImages()]);
+    setSignatureListOpen(true);
+  };
 
   useEffect(() => {
     if (user) {
@@ -297,7 +364,7 @@ export default function ProfileScreen() {
                 <View style={s.inputGroup}>
                    <Text style={[s.label, { color: colors.textMuted }]}>Nhà cung cấp</Text>
                    <View style={[s.input, { backgroundColor: colors.bg, borderColor: colors.border, justifyContent: 'center' }]}>
-                      <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '600' }}>MISA eSign</Text>
+                      <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '600' }}>MISA eSign</Text>
                    </View>
                 </View>
                 
@@ -334,6 +401,37 @@ export default function ProfileScreen() {
                 >
                   {updating ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.saveBtnText}>Lưu cấu hình</Text>}
                 </TouchableOpacity>
+
+                <View style={{ marginTop: 20, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.border }}>
+                  <Text style={[s.label, { color: colors.textPrimary, fontSize: 14, fontWeight: '700', marginBottom: 4 }]}>Ảnh chữ ký cá nhân</Text>
+                  <Text style={[s.settingDesc, { color: colors.textMuted, marginBottom: 10 }]}>
+                    Dùng khi ký nội bộ trên PDF (PNG/JPG/JPEG/WebP).
+                  </Text>
+                  {mySignatureUrl ? (
+                    <View style={[s.sigPreviewBox, { borderColor: colors.border, backgroundColor: colors.bg }]}>
+                      <Image source={{ uri: mySignatureUrl }} style={s.sigPreviewImg} resizeMode="contain" />
+                    </View>
+                  ) : (
+                    <Text style={{ color: colors.textMuted, fontSize: 13, marginBottom: 12 }}>Chưa có ảnh chữ ký.</Text>
+                  )}
+                  <TouchableOpacity
+                    style={[s.saveBtn, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, marginBottom: 10 }]}
+                    onPress={() => void handleUploadPersonalSignature()}
+                    disabled={uploadingSignature}
+                  >
+                    {uploadingSignature ? (
+                      <ActivityIndicator color={colors.primary} />
+                    ) : (
+                      <Text style={[s.saveBtnText, { color: colors.primary }]}>Tải ảnh chữ ký</Text>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[s.saveBtn, { backgroundColor: isDark ? 'rgba(59,130,246,0.15)' : '#eff6ff', borderWidth: 1, borderColor: colors.primary }]}
+                    onPress={() => void openSignatureList()}
+                  >
+                    <Text style={[s.saveBtnText, { color: colors.primary }]}>Mở danh sách chữ ký</Text>
+                  </TouchableOpacity>
+                </View>
              </View>
           </View>
         );
@@ -408,6 +506,55 @@ export default function ProfileScreen() {
         </View>
 
       </ScrollView>
+
+      <Modal visible={signatureListOpen} transparent animationType="slide" onRequestClose={() => setSignatureListOpen(false)}>
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, width: contentWidth, maxHeight: '85%' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={{ fontSize: 15, fontWeight: '800', color: colors.textPrimary }}>Danh sách chữ ký</Text>
+              <TouchableOpacity onPress={() => setSignatureListOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary, marginBottom: 8 }}>Chữ ký cá nhân (E-Office)</Text>
+            {mySignatureUrl ? (
+              <View style={[s.sigPreviewBox, { borderColor: colors.border, backgroundColor: colors.bg, marginBottom: 16 }]}>
+                <Image source={{ uri: mySignatureUrl }} style={s.sigPreviewImg} resizeMode="contain" />
+              </View>
+            ) : (
+              <Text style={{ color: colors.textMuted, marginBottom: 16 }}>Chưa có ảnh — bấm «Tải ảnh chữ ký» bên dưới.</Text>
+            )}
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary, marginBottom: 8 }}>Ảnh MISA eSign ({misaSignatureImages.length})</Text>
+            <ScrollView style={{ maxHeight: 220 }} contentContainerStyle={{ gap: 10 }}>
+              {misaSignatureImages.length === 0 ? (
+                <Text style={{ color: colors.textMuted, fontSize: 13 }}>Chưa có ảnh MISA. Cấu hình CA và thêm từ app MISA trên web.</Text>
+              ) : (
+                misaSignatureImages.map((img) => (
+                  <View key={img.id} style={[s.misaRow, { borderColor: colors.border }]}>
+                    <Image
+                      source={{ uri: `data:image/png;base64,${img.imageBase64}` }}
+                      style={{ width: 72, height: 36 }}
+                      resizeMode="contain"
+                    />
+                    <Text style={{ flex: 1, color: colors.textPrimary, fontSize: 12 }} numberOfLines={1}>{img.name}</Text>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+            <TouchableOpacity
+              style={[s.saveBtn, { backgroundColor: colors.primary, marginTop: 16 }]}
+              onPress={() => {
+                setSignatureListOpen(false);
+                void handleUploadPersonalSignature();
+              }}
+              disabled={uploadingSignature}
+            >
+              <Text style={s.saveBtnText}>Tải ảnh chữ ký</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <MainBottomTabs />
     </SafeAreaView>
   );
@@ -420,7 +567,7 @@ function TabItem({ id, label, icon, active, colors, onSelect, last }: any) {
       onPress={() => onSelect(id)}
     >
        {active && <View style={[s.activeBar, { backgroundColor: colors.primary }]} />}
-       <Ionicons name={icon} size={20} color={active ? colors.primary : colors.textMuted} />
+       <Ionicons name={icon} size={18} color={active ? colors.primary : colors.textMuted} />
        <Text style={[s.tabItemText, { color: active ? colors.primary : colors.textSecondary }, active && { fontWeight: '800' }]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -443,39 +590,44 @@ function InputGroup({ label, value, onChange, colors, secure }: any) {
 
 const s = StyleSheet.create({
   container: { flex: 1 },
-  header: { paddingTop: 60, paddingBottom: 40, borderBottomLeftRadius: 40, borderBottomRightRadius: 40 },
-  avatarWrap: { width: 100, height: 100, borderRadius: 50, position: 'relative' },
-  avatarImg: { width: 100, height: 100, borderRadius: 50, borderWidth: 3, borderColor: '#fff' },
-  avatarPlaceholder: { width: 100, height: 100, borderRadius: 50, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff' },
-  avatarInitial: { color: '#fff', fontSize: 40, fontWeight: '900' },
+  header: { paddingTop: 48, paddingBottom: 28, borderBottomLeftRadius: 32, borderBottomRightRadius: 32 },
+  avatarWrap: { width: 84, height: 84, borderRadius: 42, position: 'relative' },
+  avatarImg: { width: 84, height: 84, borderRadius: 42, borderWidth: 2, borderColor: '#fff' },
+  avatarPlaceholder: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff' },
+  avatarInitial: { color: '#fff', fontSize: 32, fontWeight: '800' },
   camBtn: { position: 'absolute', bottom: 0, right: 0, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', elevation: 4 },
   updatingOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 50, alignItems: 'center', justifyContent: 'center' },
-  headerName: { color: '#fff', fontSize: 24, fontWeight: '900', marginTop: 16 },
-  headerRole: { backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, marginTop: 8 },
-  headerRoleText: { color: '#fff', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  headerName: { color: '#fff', fontSize: 20, fontWeight: '800', marginTop: 12 },
+  headerRole: { backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, marginTop: 6 },
+  headerRoleText: { color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 0.4 },
   
-  tabsWrap: { alignItems: 'center', marginVertical: 24 },
-  tabsCard: { borderRadius: Radius.xl, borderWidth: 1, overflow: 'hidden', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8 },
-  tabItem: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 16, position: 'relative' },
+  tabsWrap: { alignItems: 'center', marginVertical: 16 },
+  tabsCard: { borderRadius: Radius.lg, borderWidth: 1, overflow: 'hidden', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8 },
+  tabItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, position: 'relative' },
   tabItemActive: { backgroundColor: 'rgba(0,0,0,0.02)' },
-  activeBar: { position: 'absolute', left: 0, height: '60%', width: 4, borderTopRightRadius: 4, borderBottomRightRadius: 4 },
-  tabItemText: { fontSize: 15, fontWeight: '600' },
+  activeBar: { position: 'absolute', left: 0, height: '60%', width: 3, borderTopRightRadius: 4, borderBottomRightRadius: 4 },
+  tabItemText: { fontSize: 14, fontWeight: '600' },
   
   tabArea: { paddingHorizontal: 4 },
-  tabTitle: { fontSize: 22, fontWeight: '900' },
-  tabSub: { fontSize: 13, marginTop: 4, marginBottom: 20 },
+  tabTitle: { fontSize: 18, fontWeight: '800' },
+  tabSub: { fontSize: 12, marginTop: 3, marginBottom: 14 },
   
-  form: { gap: 16 },
-  inputGroup: { gap: 8 },
-  label: { fontSize: 12, fontWeight: '800' },
-  input: { height: 50, borderWidth: 1, borderRadius: Radius.lg, paddingHorizontal: 16, fontSize: 15 },
-  readOnlyGroup: { gap: 6, opacity: 0.8 },
-  readOnlyText: { fontSize: 15, fontWeight: '700' },
+  form: { gap: 12 },
+  inputGroup: { gap: 6 },
+  label: { fontSize: 11, fontWeight: '700' },
+  input: { height: 42, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, fontSize: 14 },
+  readOnlyGroup: { gap: 4, opacity: 0.8 },
+  readOnlyText: { fontSize: 14, fontWeight: '600' },
   
-  saveBtn: { height: 54, borderRadius: Radius.xl, alignItems: 'center', justifyContent: 'center', marginTop: 24, elevation: 2 },
-  saveBtnText: { color: '#fff', fontWeight: '900', fontSize: 16 },
+  saveBtn: { height: 44, borderRadius: Radius.lg, alignItems: 'center', justifyContent: 'center', marginTop: 16, elevation: 1 },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   
-  settingRow: { flexDirection: 'row', alignItems: 'center', padding: 16, borderRadius: Radius.xl, borderWidth: 1, marginBottom: 12 },
-  settingLabel: { fontSize: 16, fontWeight: '800' },
-  settingDesc: { fontSize: 13, marginTop: 2 },
+  settingRow: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: Radius.lg, borderWidth: 1, marginBottom: 10 },
+  settingLabel: { fontSize: 14, fontWeight: '700' },
+  settingDesc: { fontSize: 12, marginTop: 2 },
+  sigPreviewBox: { borderWidth: 1, borderRadius: Radius.md, padding: 12, alignItems: 'center' },
+  sigPreviewImg: { width: '100%', height: 88 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  modalCard: { borderRadius: Radius.lg, padding: 16 },
+  misaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: Radius.md, padding: 8 },
 });

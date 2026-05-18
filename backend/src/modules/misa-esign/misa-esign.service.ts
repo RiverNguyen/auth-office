@@ -17,10 +17,19 @@ const TRANSPARENT_PNG_BASE64 =
  *   + Cần x-clientId và x-clientKey trong header
  */
 
+type MisaTokenSession = {
+  token: string;
+  refreshToken?: string;
+  userName: string;
+  clientId: string;
+  clientKey: string;
+  expiresAt: number;
+};
+
 @Injectable()
 export class MisaEsignService {
   private readonly logger = new Logger(MisaEsignService.name);
-  private tokenCache: Map<string, { token: string; expiresAt: number }> = new Map();
+  private tokenCache = new Map<string, MisaTokenSession>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -81,13 +90,279 @@ export class MisaEsignService {
     return message.includes('2fa') || message.includes('two-factor') || message.includes('otp');
   }
 
-  private storeToken(cacheKey: string, rawExpiresIn: number, token?: string) {
-    if (!token) return;
-    const expiresInSec = Math.min(rawExpiresIn || 3600, 86400);
-    this.tokenCache.set(cacheKey, {
+  private cacheKey(clientId: string, userName: string) {
+    return `${clientId}_${userName}`.toLowerCase();
+  }
+
+  private formatAuthHeader(token: string) {
+    return token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+  }
+
+  /** Header clientId/clientKey — Postman/MISA trả đủ accessToken + remoteSigningAccessToken khi có. */
+  private buildMisaClientHeaders(clientId?: string, clientKey?: string) {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (clientId) {
+      headers['x-clientId'] = clientId;
+      headers['clientId'] = clientId;
+    }
+    if (clientKey) {
+      headers['x-clientKey'] = clientKey;
+      headers['clientKey'] = clientKey;
+    }
+    return headers;
+  }
+
+  private sessionTtlSeconds(rawExpiresIn: number) {
+    const n = Number(rawExpiresIn) || 3600;
+    return Math.min(Math.max(n, 60), 86400 * 30);
+  }
+
+  private storeTokenSession(
+    clientId: string,
+    clientKey: string,
+    userName: string,
+    token: string,
+    rawExpiresIn: number,
+    refreshToken?: string,
+  ) {
+    if (!token || !userName) return;
+    const expiresInSec = this.sessionTtlSeconds(rawExpiresIn);
+    const key = this.cacheKey(clientId, userName);
+    const prev = this.tokenCache.get(key);
+    this.tokenCache.set(key, {
       token,
+      refreshToken: refreshToken || prev?.refreshToken,
+      userName,
+      clientId,
+      clientKey,
       expiresAt: Date.now() + expiresInSec * 1000,
     });
+    this.logger.debug(
+      `[MISA] token session cached for ${userName}, TTL ${expiresInSec}s` +
+        (refreshToken ? ', có refreshToken' : ''),
+    );
+  }
+
+  private async resolveMisaUserName(userId?: number): Promise<string | undefined> {
+    if (!userId) return undefined;
+    try {
+      const cfg = await this.usersService.getSignatureConfig(userId, false);
+      if (cfg.data.provider === 'MISA_ESIGN' && cfg.data.username) {
+        return String(cfg.data.username);
+      }
+    } catch {
+      // ignore
+    }
+    return undefined;
+  }
+
+  /**
+   * Làm mới remoteSigningAccessToken (MISA Open API §2.1 refresh token).
+   */
+  async refreshAccessToken(clientId: string, userName: string): Promise<string> {
+    const config = await this.getMisaAppConfig();
+    const key = this.cacheKey(clientId, userName);
+    const entry = this.tokenCache.get(key);
+    if (!entry?.refreshToken) {
+      throw new BadRequestException(
+        'Phiên MISA đã hết hạn. Vui lòng đăng nhập MISA lại (OTP nếu được yêu cầu).',
+      );
+    }
+
+    const url = `${config.authApiUrl}/api/v1/auth/refreshtoken`;
+    this.logger.log(`[MISA] refreshAccessToken → POST ${url} | user=${userName}`);
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: this.buildMisaClientHeaders(clientId, entry.clientKey),
+      body: JSON.stringify({ refreshToken: entry.refreshToken }),
+    });
+
+    const rawText = await response.text();
+    let data: any;
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      throw new BadRequestException(
+        `MISA refresh token phản hồi không hợp lệ (HTTP ${response.status}).`,
+      );
+    }
+
+    if (!response.ok) {
+      this.tokenCache.delete(key);
+      const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
+      throw new BadRequestException(
+        `Làm mới phiên MISA thất bại: ${errMsg}. Vui lòng đăng nhập lại.`,
+      );
+    }
+
+    const tokens = this.extractLoginTokens(data);
+    const newRefresh =
+      data.refreshToken || data.data?.refreshToken || entry.refreshToken;
+    const rawExpiresIn =
+      data.expiresIn ||
+      data.data?.expiresIn ||
+      data.data?.expires_in ||
+      data.expires_in ||
+      3600;
+
+    if (!tokens.tokenForSigning) {
+      throw new BadRequestException('MISA refresh không trả về access token.');
+    }
+
+    this.storeTokenSession(
+      clientId,
+      entry.clientKey,
+      userName,
+      tokens.tokenForSigning,
+      rawExpiresIn,
+      newRefresh,
+    );
+    this.logger.log(
+      `[MISA] ✅ refreshAccessToken thành công cho ${userName} (${tokens.tokenSource})`,
+    );
+    return tokens.tokenForSigning;
+  }
+
+  /**
+   * Gọi API MISA có AuthorizationRM; tự refresh và thử lại 1 lần khi HTTP 401.
+   */
+  private async misaAuthorizedFetch(
+    url: string,
+    init: RequestInit & {
+      clientId: string;
+      clientKey: string;
+      accessToken: string;
+      userName?: string;
+    },
+  ): Promise<{ response: Response; rawText: string; data: any; accessToken: string }> {
+    const buildHeaders = (token: string) => {
+      const headers = new Headers(init.headers as HeadersInit);
+      headers.set('x-clientId', init.clientId);
+      headers.set('x-clientKey', init.clientKey);
+      if (token) {
+        headers.set('AuthorizationRM', this.formatAuthHeader(token));
+      }
+      return headers;
+    };
+
+    let token = init.accessToken;
+    let response = await fetch(url, { ...init, headers: buildHeaders(token) });
+    let rawText = await response.text();
+
+    if (response.status === 401 && init.userName?.trim()) {
+      this.logger.warn(`[MISA] 401 ${url} — thử refresh token cho ${init.userName}`);
+      token = await this.refreshAccessToken(init.clientId, init.userName.trim());
+      response = await fetch(url, { ...init, headers: buildHeaders(token) });
+      rawText = await response.text();
+    }
+
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = {};
+    }
+
+    return { response, rawText, data, accessToken: token };
+  }
+
+  /** JWT MISA ký số thường có claim remote_signing=access (kể cả khi field tên là accessToken). */
+  private jwtPayload(token?: string): Record<string, unknown> | null {
+    if (!token || typeof token !== 'string') return null;
+    try {
+      const part = token.split('.')[1];
+      if (!part) return null;
+      const normalized = part.replace(/-/g, '+').replace(/_/g, '/');
+      const json = Buffer.from(normalized, 'base64').toString('utf8');
+      return JSON.parse(json) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  private isRemoteSigningJwt(token?: string) {
+    const payload = this.jwtPayload(token);
+    if (!payload) return false;
+    if (payload.remote_signing === 'access') return true;
+    const scope = payload.scope;
+    if (Array.isArray(scope) && scope.some((s) => String(s).toLowerCase().includes('remote'))) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Chuẩn hóa token login/OTP/refresh theo tài liệu MISA.
+   * Một số môi trường test chỉ trả accessToken nhưng JWT đã chứa remote_signing.
+   */
+  private extractLoginTokens(data: any) {
+    const inner = data?.data ?? data;
+    const remoteSigningAccessToken =
+      inner?.remoteSigningAccessToken ||
+      inner?.remote_signing_access_token ||
+      null;
+    const generalAccessToken =
+      inner?.accessToken || inner?.access_token || data?.accessToken || null;
+
+    let tokenForSigning = remoteSigningAccessToken || generalAccessToken;
+    let tokenSource: 'remoteSigningAccessToken' | 'accessToken_as_remote_signing' | 'accessToken' | 'none' =
+      'none';
+
+    if (remoteSigningAccessToken) {
+      tokenSource = 'remoteSigningAccessToken';
+    } else if (generalAccessToken && this.isRemoteSigningJwt(generalAccessToken)) {
+      tokenSource = 'accessToken_as_remote_signing';
+      tokenForSigning = generalAccessToken;
+    } else if (generalAccessToken) {
+      tokenSource = 'accessToken';
+      tokenForSigning = generalAccessToken;
+    }
+
+    return {
+      remoteSigningAccessToken: remoteSigningAccessToken || null,
+      generalAccessToken,
+      tokenForSigning,
+      tokenSource,
+    };
+  }
+
+  /**
+   * Response hiển thị giống Postman (status + data) kèm field tiện ích cho app Bateco.
+   */
+  private buildMisaLoginClientView(
+    misaRaw: any,
+    tokens: ReturnType<typeof this.extractLoginTokens>,
+    extras: { requiresOtp: boolean; userName: string },
+  ) {
+    const inner = misaRaw?.data ?? {};
+    const misaDataBlock = extras.requiresOtp
+      ? null
+      : {
+          accessToken: inner.accessToken ?? tokens.generalAccessToken ?? null,
+          remoteSigningAccessToken:
+            inner.remoteSigningAccessToken ?? tokens.remoteSigningAccessToken ?? null,
+          tokenType: inner.tokenType ?? 'Bearer',
+          expiresIn: inner.expiresIn ?? inner.expires_in ?? null,
+          refreshToken: inner.refreshToken ?? null,
+          user: inner.user ?? null,
+          default: inner.default ?? null,
+          verifyUser: inner.verifyUser ?? null,
+          cspUserId: inner.cspUserId ?? null,
+        };
+
+    return {
+      requiresOtp: extras.requiresOtp,
+      userName: extras.userName,
+      /** Token dùng cho API ký (AuthorizationRM) — ưu tiên remoteSigningAccessToken */
+      accessToken: extras.requiresOtp ? null : tokens.tokenForSigning,
+      tokenSource: extras.requiresOtp ? null : tokens.tokenSource,
+      /** Khối giống Postman: status + data */
+      status: misaRaw?.status ?? null,
+      data: misaDataBlock,
+    };
   }
 
   private formatMisaError(data: any, fallback: string) {
@@ -195,12 +470,20 @@ export class MisaEsignService {
       );
     }
 
-    // Dùng token cache để tránh gọi lại API liên tục
-    const cacheKey = `${finalClientId}_${finalUserName}`;
+    const cacheKey = this.cacheKey(finalClientId, finalUserName);
     const cached = this.tokenCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) {
       this.logger.debug(`getAccessToken: Dùng cached token cho ${finalUserName}`);
       return cached.token;
+    }
+    if (cached?.refreshToken) {
+      try {
+        return await this.refreshAccessToken(finalClientId, finalUserName);
+      } catch (err) {
+        this.logger.warn(
+          `getAccessToken: refresh thất bại (${err instanceof Error ? err.message : err}), đăng nhập lại`,
+        );
+      }
     }
 
     if (!config.authApiUrl) {
@@ -216,9 +499,7 @@ export class MisaEsignService {
     try {
       const response = await fetch(loginUrl, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.buildMisaClientHeaders(finalClientId, finalClientKey),
         body: JSON.stringify({
           userName: finalUserName,
           password: finalPassword,
@@ -251,34 +532,33 @@ export class MisaEsignService {
         );
       }
 
-      // MISA trả về accessToken (cho luồng quản lý chung) và remoteSigningAccessToken (dành riêng cho việc ký số/lấy chứng thư)
-      // Để các API của ESRM (/Certificates/by-userId, /Signing/hash, /status) hoạt động thành công không bị lỗi 401,
-      // chúng ta BẮT BUỘC phải ưu tiên sử dụng remoteSigningAccessToken (chứa claim "remote_signing": "access").
-      const finalToken = data.data?.remoteSigningAccessToken || data.data?.accessToken || data.accessToken;
-
-      // MISA trả expiresIn hoặc expires_in trong data.data hoặc data trực tiếp
-      const rawExpiresIn = 
-        data.data?.expiresIn || 
-        data.data?.expires_in || 
-        data.expiresIn || 
-        data.expires_in || 
+      const tokens = this.extractLoginTokens(data);
+      const rawExpiresIn =
+        data.data?.expiresIn ||
+        data.data?.expires_in ||
+        data.expiresIn ||
+        data.expires_in ||
         3600;
+      const refreshToken = data.data?.refreshToken || data.refreshToken;
 
-      // Hạn chế giữ token quá lâu: Tối đa 1 ngày (86400 giây) sẽ lấy lại token 1 lần theo yêu cầu của user
-      const expiresInSec = Math.min(rawExpiresIn, 86400);
-
-      if (finalToken) {
-        this.storeToken(cacheKey, rawExpiresIn, finalToken);
-        const isRemoteToken = !!data.data?.remoteSigningAccessToken;
+      if (tokens.tokenForSigning) {
+        this.storeTokenSession(
+          finalClientId,
+          finalClientKey,
+          finalUserName,
+          tokens.tokenForSigning,
+          rawExpiresIn,
+          refreshToken,
+        );
         this.logger.log(
-          `[MISA] ✅ getAccessToken thành công (Loại: ${isRemoteToken ? 'remoteSigningAccessToken' : 'accessToken'}), ` +
-          `cached ${expiresInSec}s (MISA gốc trả: ${rawExpiresIn}s)`
+          `[MISA] ✅ getAccessToken thành công (${tokens.tokenSource}), ` +
+            `TTL ${this.sessionTtlSeconds(rawExpiresIn)}s (MISA expiresIn: ${rawExpiresIn}s)`,
         );
       } else {
         this.logger.warn(`[MISA] Phản hồi OK nhưng không có token hợp lệ. Body: ${rawText.slice(0, 400)}`);
       }
 
-      return finalToken;
+      return tokens.tokenForSigning;
     } catch (error) {
       this.logger.error(`[MISA] getAccessToken Error: ${error.message}`);
       throw error;
@@ -348,10 +628,16 @@ export class MisaEsignService {
 
     if (!response.ok || data?.status?.error) {
       if (this.isOtpRequired(data)) {
-        return {
-          requiresOtp: true,
-          userName: finalUserName,
-        };
+        return this.buildMisaLoginClientView(
+          data,
+          {
+            remoteSigningAccessToken: null,
+            generalAccessToken: null,
+            tokenForSigning: null,
+            tokenSource: 'none',
+          },
+          { requiresOtp: true, userName: finalUserName },
+        );
       }
       const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
       throw new BadRequestException(
@@ -359,24 +645,27 @@ export class MisaEsignService {
       );
     }
 
-    const finalToken = data.data?.remoteSigningAccessToken || data.data?.accessToken || data.accessToken;
+    const tokens = this.extractLoginTokens(data);
     const rawExpiresIn =
       data.data?.expiresIn ||
       data.data?.expires_in ||
       data.expiresIn ||
       data.expires_in ||
       3600;
-    const cacheKey = `${config.clientId}_${finalUserName}`;
-    this.storeToken(cacheKey, rawExpiresIn, finalToken);
+    const refreshToken = data.data?.refreshToken || data.refreshToken;
+    this.storeTokenSession(
+      config.clientId,
+      config.clientKey,
+      finalUserName,
+      tokens.tokenForSigning,
+      rawExpiresIn,
+      refreshToken,
+    );
 
-    return {
+    return this.buildMisaLoginClientView(data, tokens, {
       requiresOtp: false,
       userName: finalUserName,
-      accessToken: finalToken,
-      refreshToken: data.data?.refreshToken || data.refreshToken,
-      expiresIn: rawExpiresIn,
-      user: data.data?.user || null,
-    };
+    });
   }
 
   async verifyOtp(params: { userName: string; code: string; otpType?: number }) {
@@ -421,22 +710,27 @@ export class MisaEsignService {
       throw new BadRequestException(`Xác thực OTP thất bại: ${errMsg}`);
     }
 
-    const finalToken = data.data?.remoteSigningAccessToken || data.data?.accessToken || data.accessToken;
+    const tokens = this.extractLoginTokens(data);
     const rawExpiresIn =
       data.data?.expiresIn ||
       data.data?.expires_in ||
       data.expiresIn ||
       data.expires_in ||
       3600;
-    const cacheKey = `${config.clientId}_${params.userName}`;
-    this.storeToken(cacheKey, rawExpiresIn, finalToken);
+    const refreshToken = data.data?.refreshToken || data.refreshToken;
+    this.storeTokenSession(
+      config.clientId,
+      config.clientKey,
+      params.userName,
+      tokens.tokenForSigning,
+      rawExpiresIn,
+      refreshToken,
+    );
 
-    return {
-      accessToken: finalToken,
-      refreshToken: data.data?.refreshToken || data.refreshToken,
-      expiresIn: rawExpiresIn,
-      user: data.data?.user || null,
-    };
+    return this.buildMisaLoginClientView(data, tokens, {
+      requiresOtp: false,
+      userName: params.userName,
+    });
   }
 
   async resendOtp(params: { userName: string; language?: string }) {
@@ -482,39 +776,45 @@ export class MisaEsignService {
    * Lấy danh sách chứng thư số của người dùng
    * Endpoint ESRM cần clientId trong header
    */
-  async getUserCertificates(clientId?: string, clientKey?: string, accessToken?: string) {
+  async getUserCertificates(
+    clientId?: string,
+    clientKey?: string,
+    accessToken?: string,
+    userId?: number,
+  ) {
     const config = await this.getMisaAppConfig();
     const finalClientId = clientId || config.clientId;
     const finalClientKey = clientKey || config.clientKey;
+    const userName = await this.resolveMisaUserName(userId);
+
+    let token = accessToken;
+    if (!token && userId) {
+      token = await this.getAccessToken(
+        finalClientId,
+        finalClientKey,
+        undefined,
+        undefined,
+        userId,
+      );
+    }
+    if (!token) {
+      throw new BadRequestException('Thiếu access token MISA để lấy chứng thư.');
+    }
 
     const url = `${config.esrmApiUrl}/api/v1/Certificates/by-userId`;
     this.logger.log(`[MISA] getUserCertificates → GET ${url}`);
 
     try {
-      const response = await fetch(url, {
+      const { response, data } = await this.misaAuthorizedFetch(url, {
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-clientId': finalClientId,
-          'x-clientKey': finalClientKey,
-          AuthorizationRM: accessToken 
-            ? (accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`) 
-            : '',
-        },
+        headers: { 'Content-Type': 'application/json' },
+        clientId: finalClientId,
+        clientKey: finalClientKey,
+        accessToken: token,
+        userName,
       });
 
-      const rawText = await response.text();
       this.logger.log(`[MISA] getUserCertificates HTTP ${response.status}`);
-      this.logger.debug(`[MISA] raw: ${rawText.slice(0, 600)}`);
-
-      let data: any;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new BadRequestException(
-          `MISA eSign trả về dữ liệu không hợp lệ: ${rawText.slice(0, 200)}`,
-        );
-      }
 
       if (!response.ok) {
         const errMsg = data?.userMsg || data?.status?.message || response.statusText;
@@ -540,30 +840,20 @@ export class MisaEsignService {
     clientKey: string,
     accessToken: string,
     certAlias: string,
+    userName?: string,
   ) {
     const config = await this.getMisaAppConfig();
     const url = `${config.esrmApiUrl}/api/v1/Certificates/by-certId?certAlias=${encodeURIComponent(certAlias)}`;
     this.logger.log(`[MISA] getCertificateByAlias → GET ${url}`);
 
-    const response = await fetch(url, {
+    const { response, data } = await this.misaAuthorizedFetch(url, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-clientId': clientId,
-        'x-clientKey': clientKey,
-        AuthorizationRM: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
-      },
+      headers: { 'Content-Type': 'application/json' },
+      clientId,
+      clientKey,
+      accessToken,
+      userName,
     });
-
-    const rawText = await response.text();
-    let data: any;
-    try {
-      data = rawText ? JSON.parse(rawText) : {};
-    } catch {
-      throw new BadRequestException(
-        `MISA eSign trả về dữ liệu không hợp lệ: ${rawText.slice(0, 200)}`,
-      );
-    }
 
     if (!response.ok) {
       throw new BadRequestException(
@@ -586,8 +876,15 @@ export class MisaEsignService {
   ) {
     const images: Array<{ id: string; name: string; imageBase64: string; source: string }> = [];
 
+    const misaUserName = await this.resolveMisaUserName(signerId);
     try {
-      const cert = await this.getCertificateByAlias(clientId, clientKey, accessToken, certAlias);
+      const cert = await this.getCertificateByAlias(
+        clientId,
+        clientKey,
+        accessToken,
+        certAlias,
+        misaUserName,
+      );
       const rawList =
         cert?.signatureImages ||
         cert?.signatures ||
@@ -902,17 +1199,15 @@ export class MisaEsignService {
       signatureImageBase64,
     });
 
+    const misaUserName = await this.resolveMisaUserName(signerId);
     try {
-      const response = await fetch(url, {
+      const { response, data } = await this.misaAuthorizedFetch(url, {
         method: 'POST',
-        headers: {
-          'x-clientId': clientId,
-          'x-clientKey': clientKey,
-          AuthorizationRM: accessToken
-            ? (accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`)
-            : '',
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
+        clientId,
+        clientKey,
+        accessToken,
+        userName: misaUserName,
         body: JSON.stringify({
           DataToBeDisplayed: reason || 'Ky van ban E-Office',
           UserId: userId,
@@ -927,17 +1222,7 @@ export class MisaEsignService {
         }),
       });
 
-      const rawText = await response.text();
       this.logger.log(`[MISA] initiateSigning HTTP ${response.status}`);
-
-      let data: any;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new BadRequestException(
-          `MISA eSign phản hồi không hợp lệ: ${rawText.slice(0, 200)}`,
-        );
-      }
 
       if (!response.ok) {
         throw new BadRequestException(
@@ -960,31 +1245,23 @@ export class MisaEsignService {
     clientKey: string,
     accessToken: string,
     transactionId: string,
+    userId?: number,
   ) {
     const config = await this.getMisaAppConfig();
     const esrmSigningUrl = config.esrmApiUrl.replace(/\/general\/?$/i, '/signing');
     const url = `${esrmSigningUrl}/api/v1/Signing/status/${transactionId}`;
     this.logger.log(`[MISA] checkStatus → GET ${url}`);
+    const userName = await this.resolveMisaUserName(userId);
 
     try {
-      const response = await fetch(url, {
+      const { response, data } = await this.misaAuthorizedFetch(url, {
         method: 'GET',
-        headers: {
-          'x-clientId': clientId,
-          'x-clientKey': clientKey,
-          AuthorizationRM: accessToken 
-            ? (accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`) 
-            : '',
-        },
+        headers: { 'Content-Type': 'application/json' },
+        clientId,
+        clientKey,
+        accessToken,
+        userName,
       });
-
-      const rawText = await response.text();
-      let data: any;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new BadRequestException(`MISA eSign phản hồi không hợp lệ: ${rawText.slice(0, 200)}`);
-      }
 
       if (!response.ok) {
         throw new BadRequestException(

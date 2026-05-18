@@ -168,8 +168,8 @@ export class UsersController {
       limits: { fileSize: 1024 * 1024 * 1024 }, // 1GB
       fileFilter: (_req: any, file: any, cb: any) => {
         const ext = extname(String(file.originalname)).toLowerCase();
-        const allowed = ['.png', '.jpg', '.jpeg', '.webp'];
-        if (!allowed.includes(ext)) {
+        const imageTypes = ['.png', '.jpg', '.jpeg', '.webp'];
+        if (!imageTypes.includes(ext)) {
           return cb(
             new BadRequestException(
               'Chỉ chấp nhận file ảnh PNG/JPG/WebP (sẽ tự tách nền khi lưu)',
@@ -177,7 +177,32 @@ export class UsersController {
             false,
           );
         }
-        return cb(null, true);
+        const { PrismaClient } = require('@prisma/client');
+        const prisma = new PrismaClient();
+        prisma.systemSetting.findFirst({
+          where: { branchId: null, group: 'general', key: 'allowedExts' },
+        })
+          .then((setting: any) => {
+            const allowedExts = setting?.value
+              ? setting.value.split(',').map((s: string) => s.trim().toLowerCase())
+              : ['.png', '.jpg', '.jpeg', '.webp'];
+            if (allowedExts.includes(ext)) {
+              cb(null, true);
+            } else {
+              cb(
+                new BadRequestException(
+                  `Định dạng file ảnh ${ext} không được phép tải lên theo cấu hình hệ thống`,
+                ),
+                false,
+              );
+            }
+          })
+          .catch(() => {
+            cb(null, true);
+          })
+          .finally(() => {
+            prisma.$disconnect().catch(() => {});
+          });
       },
     }),
   )
@@ -292,14 +317,39 @@ export class UsersController {
       limits: { fileSize: 5 * 1024 * 1024 },
       fileFilter: (_req: any, file: any, cb: any) => {
         const ext = extname(String(file.originalname)).toLowerCase();
-        const allowed = ['.png', '.jpg', '.jpeg', '.webp'];
-        if (!allowed.includes(ext)) {
+        const imageTypes = ['.png', '.jpg', '.jpeg', '.webp'];
+        if (!imageTypes.includes(ext)) {
           return cb(
             new BadRequestException('Chỉ chấp nhận file ảnh PNG/JPG/WebP'),
             false,
           );
         }
-        return cb(null, true);
+        const { PrismaClient } = require('@prisma/client');
+        const prisma = new PrismaClient();
+        prisma.systemSetting.findFirst({
+          where: { branchId: null, group: 'general', key: 'allowedExts' },
+        })
+          .then((setting: any) => {
+            const allowedExts = setting?.value
+              ? setting.value.split(',').map((s: string) => s.trim().toLowerCase())
+              : ['.png', '.jpg', '.jpeg', '.webp'];
+            if (allowedExts.includes(ext)) {
+              cb(null, true);
+            } else {
+              cb(
+                new BadRequestException(
+                  `Định dạng file ảnh ${ext} không được phép tải lên theo cấu hình hệ thống`,
+                ),
+                false,
+              );
+            }
+          })
+          .catch(() => {
+            cb(null, true);
+          })
+          .finally(() => {
+            prisma.$disconnect().catch(() => {});
+          });
       },
     }),
   )

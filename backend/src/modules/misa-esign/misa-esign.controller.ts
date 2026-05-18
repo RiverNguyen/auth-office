@@ -57,7 +57,7 @@ export class MisaEsignController {
       user.sub,
     );
 
-    return this.service.getUserCertificates(clientId, clientKey, token);
+    return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
   }
 
   @Post('certificates')
@@ -88,7 +88,7 @@ export class MisaEsignController {
           user.sub,
         );
 
-    return this.service.getUserCertificates(clientId, clientKey, token);
+    return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
   }
 
   @Post('login')
@@ -247,6 +247,7 @@ export class MisaEsignController {
   async getStatus(
     @Param('txId') txId: string,
     @Query('accessToken') accessToken: string,
+    @CurrentUser() user: JwtUser,
   ) {
     const app = await this.prisma.digitalSignatureApp.findFirst({
       where: { code: 'MISA_ESIGN', isEnabled: true },
@@ -260,6 +261,6 @@ export class MisaEsignController {
     const clientId = apiConfig.clientId || apiConfig.xClientId;
     const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
-    return this.service.checkStatus(clientId, clientKey, accessToken, txId);
+    return this.service.checkStatus(clientId, clientKey, accessToken, txId, user.sub);
   }
 }

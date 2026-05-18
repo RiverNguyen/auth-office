@@ -105,6 +105,79 @@ export class SignaturesService {
     return null;
   }
 
+  /** 00:00:00 hôm nay (server local). */
+  private startOfLocalDay(): Date {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+
+  /** 23:59:59.999 hôm nay — phiên CA có hiệu lực cả ngày sau lần xác nhận đầu. */
+  private endOfLocalDay(): Date {
+    const d = new Date();
+    d.setHours(23, 59, 59, 999);
+    return d;
+  }
+
+  /**
+   * Phiên CA đã xác nhận thành công trong ngày — dùng lại cho các văn bản khác,
+   * không cần mở app CA lại (web + mobile).
+   */
+  private async findReusableSigningSession(
+    userId: number,
+    branchId: number,
+    provider: string,
+  ) {
+    return (this.prisma as any).signingSession.findFirst({
+      where: {
+        userId,
+        branchId,
+        provider,
+        status: 'success',
+        expiresAt: { gt: new Date() },
+        createdAt: { gte: this.startOfLocalDay() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async getActiveSigningSession(
+    userId: number,
+    branchId: number,
+    provider?: string,
+  ) {
+    const where: Record<string, unknown> = {
+      userId,
+      branchId,
+      status: 'success',
+      expiresAt: { gt: new Date() },
+      createdAt: { gte: this.startOfLocalDay() },
+    };
+    if (provider?.trim()) {
+      where.provider = provider.trim().toUpperCase();
+    }
+    const session = await (this.prisma as any).signingSession.findFirst({
+      where,
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        documentId: true,
+        provider: true,
+        status: true,
+        requireFinalizeSession: true,
+        signingUrl: true,
+        expiresAt: true,
+        createdAt: true,
+      },
+    });
+    return {
+      message: session
+        ? 'Đã có phiên ký số trong ngày'
+        : 'Chưa có phiên ký số trong ngày',
+      data: session,
+    };
+  }
+
   private async ensureSessionForFinalize(
     sessionId: string | undefined,
     documentId: number,
@@ -117,7 +190,6 @@ export class SignaturesService {
     const session = await (this.prisma as any).signingSession.findFirst({
       where: {
         id: sessionId,
-        documentId,
         userId,
         branchId,
       },
@@ -125,9 +197,6 @@ export class SignaturesService {
 
     if (!session) {
       throw new BadRequestException('Không tìm thấy phiên ký số hợp lệ cho văn bản này');
-    }
-    if (session.consumedAt) {
-      throw new BadRequestException('Phiên ký số đã được sử dụng');
     }
     if (new Date(session.expiresAt).getTime() <= now.getTime()) {
       throw new BadRequestException('Phiên ký số đã hết hạn, vui lòng thực hiện lại thao tác ký');
@@ -194,9 +263,6 @@ export class SignaturesService {
     if (!session) {
       throw new NotFoundException('Không tìm thấy phiên ký số');
     }
-    if (session.consumedAt) {
-      throw new BadRequestException('Phiên ký số đã được sử dụng');
-    }
     if (new Date(session.expiresAt).getTime() <= Date.now()) {
       throw new BadRequestException('Phiên ký số đã hết hạn');
     }
@@ -205,8 +271,9 @@ export class SignaturesService {
       where: { id: sessionId },
       data: {
         status: 'success',
+        expiresAt: this.endOfLocalDay(),
         callbackPayload: {
-          confirmedFromWeb: true,
+          confirmedFromClient: true,
           confirmedAt: new Date().toISOString(),
         },
       },
@@ -368,6 +435,30 @@ export class SignaturesService {
 
     await this.checkSignPermission(documentId, userId);
 
+    const reusable = await this.findReusableSigningSession(
+      userId,
+      branchId,
+      initProvider,
+    );
+    if (reusable) {
+      return {
+        message:
+          'Đã có phiên ký số trong ngày. Các lần ký sau không cần mở lại phần mềm CA.',
+        data: {
+          provider: initProvider,
+          signingUrl: reusable.signingUrl,
+          callbackUrl: reusable.callbackUrl,
+          sessionId: reusable.id,
+          sessionStatus: 'success',
+          requireFinalizeSession: false,
+          reusedSession: true,
+          expiresAt: reusable.expiresAt,
+          integrationMode: 'reused_daily_session',
+          providerSession: reusable.initPayload ?? null,
+        },
+      };
+    }
+
     const app = await this.prisma.digitalSignatureApp.findFirst({
       where: {
         code: initProvider,
@@ -482,7 +573,7 @@ export class SignaturesService {
           requireFinalizeSession,
           providerTxId: this.pickProviderTxId(initApiRes),
           initPayload: (initApiRes as any) ?? null,
-          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+          expiresAt: this.endOfLocalDay(),
         },
       });
       sessionId = createdSession.id;
@@ -1202,6 +1293,70 @@ export class SignaturesService {
     };
   }
 
+  /** Ảnh chữ ký MISA đã lưu trên hồ sơ (JSON). */
+  private parseMisaSignatureImagePaths(raw: unknown): Array<{ filePath: string }> {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item: any) => {
+        const filePath = String(item?.filePath || '').trim();
+        return filePath ? { filePath } : null;
+      })
+      .filter((x): x is { filePath: string } => !!x);
+  }
+
+  /**
+   * Lấy bytes ảnh chữ ký: profile upload → ảnh MISA đã đồng bộ → override base64 (CA/MISA).
+   */
+  private async resolveSignerSignatureBytes(
+    signerId: number,
+    overrideImageBase64?: string,
+  ): Promise<Buffer | null> {
+    if (overrideImageBase64?.trim()) {
+      try {
+        const b64 = overrideImageBase64
+          .replace(/^data:image\/[a-z+]+;base64,/i, '')
+          .trim();
+        if (b64) return Buffer.from(b64, 'base64');
+      } catch {
+        return null;
+      }
+    }
+
+    const signer = await this.prisma.user.findUnique({
+      where: { id: signerId },
+      select: { signatureImage: true, misaSignatureImages: true },
+    });
+    if (!signer) return null;
+
+    if (signer.signatureImage) {
+      const profilePath = join(
+        process.cwd(),
+        String(signer.signatureImage).replace(/^\/+/, ''),
+      );
+      if (existsSync(profilePath)) {
+        return readFileSync(profilePath);
+      }
+    }
+
+    const misaImages = this.parseMisaSignatureImagePaths(signer.misaSignatureImages);
+    for (const img of misaImages) {
+      const rel = img.filePath.replace(/^\/+/, '');
+      const candidates = rel.startsWith('uploads/')
+        ? [join(process.cwd(), rel)]
+        : [
+            join(process.cwd(), 'uploads/misa-signatures', rel),
+            join(process.cwd(), 'uploads/signatures', rel),
+          ];
+      for (const full of candidates) {
+        if (existsSync(full)) {
+          return readFileSync(full);
+        }
+      }
+    }
+
+    return null;
+  }
+
   /**
    * Stamp PDF for a signer using their confirmed draft signatures.
    * Only stamps attachments present in `draftSignatures`.
@@ -1212,37 +1367,14 @@ export class SignaturesService {
     draftSignatures: any[],
     overrideImageBase64?: string,
   ) {
-    let sigImageBytes: Buffer;
-
-    if (overrideImageBase64) {
-      sigImageBytes = Buffer.from(
-        overrideImageBase64.replace(/^data:image\/[a-z+]+;base64,/i, '').trim(),
-        'base64',
+    const sigImageBytes = await this.resolveSignerSignatureBytes(
+      signerId,
+      overrideImageBase64,
+    );
+    if (!sigImageBytes) {
+      throw new BadRequestException(
+        'Bạn chưa có ảnh chữ ký trên hệ thống. Vui lòng cấu hình chữ ký số (MISA) hoặc tải ảnh chữ ký trong Hồ sơ.',
       );
-    } else {
-      const signer: any = await this.prisma.user.findUnique({
-        where: { id: signerId },
-        select: { signatureImage: true, fullName: true },
-      });
-
-      if (!signer?.signatureImage) {
-        throw new BadRequestException(
-          'Bạn chưa tải ảnh chữ ký lên hệ thống. Vui lòng vào mục "Quản lý chữ ký" để tải ảnh chữ ký trước khi ký số.',
-        );
-      }
-
-      // Normalize paths stored as "/uploads/..." -> "uploads/..." so join() points into /usr/src/app
-      const sigImagePath = join(
-        process.cwd(),
-        (signer.signatureImage ?? '').replace(/^\/+/, ''),
-      );
-      if (!existsSync(sigImagePath)) {
-        throw new BadRequestException(
-          'File ảnh chữ ký không tồn tại trên server. Vui lòng tải lại.',
-        );
-      }
-
-      sigImageBytes = readFileSync(sigImagePath);
     }
 
     // Normalize signature image to PNG (and remove background) before embedding into PDF.
@@ -1495,7 +1627,12 @@ export class SignaturesService {
       include: {
         DocAttachments: {
           where: { fileType: 'pdf', deletedAt: null },
-          select: { id: true, fileName: true },
+          select: {
+            id: true,
+            fileName: true,
+            filePath: true,
+            signatureZones: true,
+          },
         },
         Workflow: {
           include: {
@@ -1604,6 +1741,9 @@ export class SignaturesService {
       attachments: doc.DocAttachments.map((att) => ({
         id: att.id,
         fileName: att.fileName,
+        filePath: att.filePath,
+        fileUrl: att.filePath,
+        signatureZones: att.signatureZones ?? null,
         isConfirmed: confirmedAttachmentIds.has(att.id),
       })),
       signatures: signatures.map((s) => ({
@@ -2023,14 +2163,7 @@ export class SignaturesService {
           await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
         }
 
-        if (verifiedSession.id) {
-          txOps.push(
-            (this.prisma as any).signingSession.update({
-              where: { id: verifiedSession.id },
-              data: { consumedAt: new Date(), status: 'success' },
-            }),
-          );
-        }
+        // Phiên CA trong ngày: không đánh consumedAt để tái sử dụng cho văn bản khác.
 
         await this.prisma.$transaction(txOps);
 
@@ -2122,28 +2255,15 @@ export class SignaturesService {
         );
       }
 
-      const signer: any = await this.prisma.user.findUnique({
-        where: { id: signerId },
-        select: { signatureImage: true, fullName: true },
-      });
-
-      if (!signer?.signatureImage) {
-        throw new BadRequestException(
-          'Bạn chưa tải ảnh chữ ký lên hệ thống. Vui lòng vào mục "Quản lý chữ ký" để tải ảnh chữ ký trước khi ký số.',
-        );
-      }
-
-      // Normalize paths stored as "/uploads/..." -> "uploads/..." so join() points into /usr/src/app
-      const sigImagePath = join(
-        process.cwd(),
-        (signer.signatureImage ?? '').replace(/^\/+/, ''),
+      const sigImageBytes = await this.resolveSignerSignatureBytes(
+        signerId,
+        dto?.misaData?.signatureImageBase64,
       );
-      if (!existsSync(sigImagePath)) {
+      if (!sigImageBytes) {
         throw new BadRequestException(
-          'File ảnh chữ ký không tồn tại trên server. Vui lòng tải lại.',
+          'Bạn chưa có ảnh chữ ký trên hệ thống. Vui lòng cấu hình chữ ký số (MISA) hoặc tải ảnh chữ ký trong Hồ sơ.',
         );
       }
-      const sigImageBytes = readFileSync(sigImagePath);
 
       // Chuẩn hóa ảnh chữ ký:
       // - PNG/JPG/WEBP -> chuyển về PNG
