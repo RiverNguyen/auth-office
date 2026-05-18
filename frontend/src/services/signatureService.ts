@@ -136,8 +136,14 @@ const signatureService = {
   finalize: (documentId: number) =>
     apiClient.post(`/api/v1/signatures/${documentId}/finalize`).then(r => r.data),
 
-  finalizeWithSession: (documentId: number, sessionId?: string) =>
-    apiClient.post(`/api/v1/signatures/${documentId}/finalize`, { sessionId }).then(r => r.data),
+  finalizeWithOtp: (documentId: number, otp: string) =>
+    apiClient.post(`/api/v1/signatures/${documentId}/finalize-otp`, { otp }).then(r => r.data),
+
+  sendOtp: (documentId: number) =>
+    apiClient.post(`/api/v1/signatures/${documentId}/send-otp`).then(r => r.data),
+
+  finalizeWithSession: (documentId: number, sessionId?: string, misaData?: any) =>
+    apiClient.post(`/api/v1/signatures/${documentId}/finalize`, { sessionId, misaData }).then(r => r.data),
 
   initSigning: (documentId: number, provider: string): Promise<{ data: InitSigningResponse }> =>
     apiClient.post('/api/v1/signatures/init', { documentId, provider }).then(r => r.data),
@@ -178,6 +184,84 @@ const signatureService = {
     apiClient.get(`/api/v1/signatures/${documentId}/download-all`, {
       responseType: 'blob',
     }),
+
+  getMisaCertificates: (userName?: string, password?: string) =>
+    apiClient
+      .get(`/api/v1/misa-esign/certificates`, { params: { userName, password } })
+      .then((r) => r.data),
+
+  getMisaCertificatesWithToken: (accessToken: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/certificates`, { accessToken })
+      .then((r) => r.data),
+
+  misaLogin: (userName?: string, password?: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/login`, { userName, password })
+      .then((r) => r.data),
+
+  misaVerifyOtp: (userName: string, code: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/verify-otp`, { userName, code, otpType: 1 })
+      .then((r) => r.data),
+
+  misaResendOtp: (userName: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/resend-otp`, { userName, language: 'vi-VN' })
+      .then((r) => r.data),
+
+  getMisaCertSignatureImages: (certAlias: string, accessToken: string) =>
+    apiClient
+      .get(`/api/v1/misa-esign/certificates/${encodeURIComponent(certAlias)}/signature-images`, {
+        params: { accessToken },
+      })
+      .then((r) => r.data),
+
+  listMyMisaSignatureImages: (certAlias?: string) =>
+    apiClient
+      .get('/api/v1/users/me/misa-signature-images', {
+        params: certAlias ? { certAlias } : undefined,
+      })
+      .then((r) => r.data),
+
+  uploadMisaSignatureImage: (file: File, name?: string, certAlias?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (name) form.append('name', name);
+    if (certAlias) form.append('certAlias', certAlias);
+    return apiClient
+      .post('/api/v1/users/me/misa-signature-images', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data);
+  },
+
+  deleteMisaSignatureImage: (id: string) =>
+    apiClient.delete(`/api/v1/users/me/misa-signature-images/${encodeURIComponent(id)}`).then((r) => r.data),
+
+  initiateMisaSigning: (
+    documentId: number,
+    certificateId: string,
+    userName?: string,
+    password?: string,
+    accessToken?: string,
+    signatureImageBase64?: string,
+  ) =>
+    apiClient
+      .post(`/api/v1/misa-esign/initiate`, {
+        documentId,
+        certificateId,
+        userName,
+        password,
+        accessToken,
+        signatureImageBase64,
+      })
+      .then((r) => r.data),
+
+  getMisaStatus: (txId: string, accessToken: string) =>
+    apiClient
+      .get(`/api/v1/misa-esign/status/${txId}`, { params: { accessToken } })
+      .then((r) => r.data),
 };
 
 export default signatureService;

@@ -291,7 +291,7 @@ export default function PDFSigningModal({
     const [numPages, setNumPages] = useState<number>(0);
     const [loadingPdf, setLoadingPdf] = useState(false);
     const [pdfObjectUrl, setPdfObjectUrl] = useState<string | null>(null);
-    const [zoom, setZoom] = useState(1);
+    const [zoom, setZoom] = useState(1.25);
     const [processing, setProcessing] = useState(false);
     const [pageFitWidth, setPageFitWidth] = useState<number>(860);
     const [currentPage, setCurrentPage] = useState(1);
@@ -1526,7 +1526,30 @@ export default function PDFSigningModal({
                                                             <Segmented
                                                                 block
                                                                 value={signatureType}
-                                                                onChange={(v) => setSignatureType(v as any)}
+                                                                onChange={(val) => {
+                                                                    const newType = val as 'INTERNAL' | 'INITIAL';
+                                                                    setSignatureType(newType);
+                                                                    if (selectedSignatureId) {
+                                                                        setSignatures(prev => prev.map(sig => {
+                                                                            if (sig.id === selectedSignatureId) {
+                                                                                const pageEl = pageRefs.current[sig.page];
+                                                                                const w = pageEl?.clientWidth || 860;
+                                                                                const h = pageEl?.clientHeight || 1216;
+                                                                                const baseSize = getBoxSize(newType);
+                                                                                const sizePx = { w: baseSize.w * zoom, h: baseSize.h * zoom };
+                                                                                const boxW = sizePx.w * (w / 860);
+                                                                                const boxH = sizePx.h * (h / 1216);
+                                                                                return {
+                                                                                    ...sig,
+                                                                                    type: newType,
+                                                                                    w: boxW / w,
+                                                                                    h: boxH / h,
+                                                                                };
+                                                                            }
+                                                                            return sig;
+                                                                        }));
+                                                                    }
+                                                                }}
                                                                 options={[
                                                                     { label: 'Ký nội bộ', value: 'INTERNAL' },
                                                                     { label: 'Ký nháy', value: 'INITIAL' },

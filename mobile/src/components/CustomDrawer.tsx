@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,7 @@ import { useAuth } from '../state/AuthContext';
 import { useTheme } from '../state/ThemeContext';
 import { Colors, DarkColors, LightColors, Radius, Spacing } from '../theme';
 import type { Role } from '../services/authService';
+import { getCachedEffectiveApiBaseUrl } from '../services/apiClient';
 
 type MenuItem = {
   key: string;
@@ -95,8 +97,9 @@ const MENU_ITEMS: MenuItem[] = [
     label: 'Báo cáo',
     icon: 'bar-chart',
     route: 'reports',
-    roles: ['DIRECTOR'],
+    roles: ['DIRECTOR', 'MANAGER'],
   },
+
   {
     key: 'near-overdue',
     label: 'Giám sát văn bản',
@@ -185,10 +188,23 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
             colors={[colors.primary, colors.primary + 'dd']}
             style={s.avatar}
           >
-            <Text style={s.avatarText}>
-              {user?.fullName?.charAt(0)?.toUpperCase() ?? '?'}
-            </Text>
+            {user?.avatarUrl ? (
+              <Image 
+                source={{ 
+                  uri: user.avatarUrl.startsWith('http') 
+                    ? user.avatarUrl 
+                    : `${getCachedEffectiveApiBaseUrl()}${user.avatarUrl.startsWith('/') ? '' : '/'}${user.avatarUrl}` 
+                }} 
+                style={s.avatarImage} 
+                resizeMode="cover"
+              />
+            ) : (
+              <Text style={s.avatarText}>
+                {user?.fullName?.charAt(0)?.toUpperCase() ?? '?'}
+              </Text>
+            )}
           </LinearGradient>
+
           <View style={s.userInfo}>
             <Text style={s.userName} numberOfLines={1}>
               {user?.fullName ?? 'Người dùng'}
@@ -287,8 +303,10 @@ const s = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.1)',
   },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  avatar: { width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center', elevation: 4 },
+  avatar: { width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center', elevation: 4, overflow: 'hidden' },
+  avatarImage: { width: '100%', height: '100%' },
   avatarText: { color: '#fff', fontSize: 20, fontWeight: '800' },
+
   userInfo: { flex: 1 },
   userName: { color: '#fff', fontSize: 16, fontWeight: '800' },
   userRole: { fontSize: 13, marginTop: 4 },

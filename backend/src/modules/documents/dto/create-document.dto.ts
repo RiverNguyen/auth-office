@@ -22,9 +22,10 @@ export class CreateDocumentDto {
   @IsInt()
   documentTypeId: number;
 
-  @ApiProperty({ description: 'ID luồng trình ký' })
+  @ApiPropertyOptional({ description: 'ID luồng trình ký' })
+  @IsOptional()
   @IsInt()
-  workflowId: number;
+  workflowId?: number;
 
   @ApiPropertyOptional({ description: 'Nội dung HTML' })
   @IsOptional()

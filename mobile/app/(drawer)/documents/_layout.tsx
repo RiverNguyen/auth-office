@@ -14,7 +14,6 @@ export default function DocumentsLayout() {
         gestureEnabled: true,
         gestureDirection: 'horizontal',
         fullScreenGestureEnabled: true,
-        customAnimationOnGesture: true,
         animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
       }}
     >

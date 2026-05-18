@@ -19,6 +19,7 @@ import {
   NOTIF_TYPE_MAP,
 } from '../approvals/approvals.service';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
+import { MailerService } from '../mailer/mailer.service';
 import { PDFDocument } from 'pdf-lib';
 import {
   readFileSync,
@@ -33,12 +34,14 @@ import archiver from 'archiver';
 @Injectable()
 export class SignaturesService {
   private readonly logger = new Logger(SignaturesService.name);
+  private readonly signOtps = new Map<string, { otp: string; expiresAt: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly systemLog: SystemLogService,
     private readonly approvalsService: ApprovalsService,
     private readonly workflowStepMail: WorkflowStepMailService,
+    private readonly mailerService: MailerService,
   ) {}
 
   private readonly defaultProviderMap: Record<string, string> = {
@@ -1207,30 +1210,40 @@ export class SignaturesService {
     doc: any,
     signerId: number,
     draftSignatures: any[],
+    overrideImageBase64?: string,
   ) {
-    const signer: any = await this.prisma.user.findUnique({
-      where: { id: signerId },
-      select: { signatureImage: true, fullName: true },
-    });
+    let sigImageBytes: Buffer;
 
-    if (!signer?.signatureImage) {
-      throw new BadRequestException(
-        'Bạn chưa tải ảnh chữ ký lên hệ thống. Vui lòng vào mục "Quản lý chữ ký" để tải ảnh chữ ký trước khi ký số.',
+    if (overrideImageBase64) {
+      sigImageBytes = Buffer.from(
+        overrideImageBase64.replace(/^data:image\/[a-z+]+;base64,/i, '').trim(),
+        'base64',
       );
-    }
+    } else {
+      const signer: any = await this.prisma.user.findUnique({
+        where: { id: signerId },
+        select: { signatureImage: true, fullName: true },
+      });
 
-    // Normalize paths stored as "/uploads/..." -> "uploads/..." so join() points into /usr/src/app
-    const sigImagePath = join(
-      process.cwd(),
-      (signer.signatureImage ?? '').replace(/^\/+/, ''),
-    );
-    if (!existsSync(sigImagePath)) {
-      throw new BadRequestException(
-        'File ảnh chữ ký không tồn tại trên server. Vui lòng tải lại.',
+      if (!signer?.signatureImage) {
+        throw new BadRequestException(
+          'Bạn chưa tải ảnh chữ ký lên hệ thống. Vui lòng vào mục "Quản lý chữ ký" để tải ảnh chữ ký trước khi ký số.',
+        );
+      }
+
+      // Normalize paths stored as "/uploads/..." -> "uploads/..." so join() points into /usr/src/app
+      const sigImagePath = join(
+        process.cwd(),
+        (signer.signatureImage ?? '').replace(/^\/+/, ''),
       );
-    }
+      if (!existsSync(sigImagePath)) {
+        throw new BadRequestException(
+          'File ảnh chữ ký không tồn tại trên server. Vui lòng tải lại.',
+        );
+      }
 
-    const sigImageBytes = readFileSync(sigImagePath);
+      sigImageBytes = readFileSync(sigImagePath);
+    }
 
     // Normalize signature image to PNG (and remove background) before embedding into PDF.
     const sigHeader = sigImageBytes.slice(0, 12);
@@ -1648,8 +1661,134 @@ export class SignaturesService {
 
     if (!activeSignatureApproval) {
       throw new BadRequestException(
-        'Bản ghi phê duyệt không hợp lệ hoặc đã được xử lý',
+        'Bạn không có quyền xác nhận ký cho văn bản này tại thời điểm hiện tại',
       );
+    }
+
+    // MISA ESIGN FLOW
+    if (dto?.misaData) {
+      const rawCertSerial = dto.misaData.certSerial;
+      const rawCertSubject = dto.misaData.certSubject;
+      const rawSignatureHash = dto.misaData.signatureHash;
+      const transactionId = dto.misaData.transactionId;
+
+      const certSerial = rawCertSerial ? String(rawCertSerial).slice(0, 100) : null;
+      const certSubject = rawCertSubject ? String(rawCertSubject).slice(0, 200) : null;
+      const signatureHash = rawSignatureHash ? String(rawSignatureHash).slice(0, 128) : '';
+
+      const steps = doc.Workflow?.WorkflowSteps ?? [];
+      const currentSignStep = signatureCurrentStep;
+      if (!currentSignStep) {
+        throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
+      }
+
+      const draftSignatures: any[] = await this.prisma.docSignature.findMany({
+        where: {
+          documentId,
+          signerId,
+          isDraft: true,
+          attachmentId: { not: null },
+        },
+      });
+
+      const signedAttachmentOps = draftSignatures.length
+        ? await this.stampDraftSignaturesToPdf(
+            doc,
+            signerId,
+            draftSignatures,
+            dto.misaData.signatureImageBase64,
+          )
+        : [];
+
+      const nextStep = steps.find(
+        (s) => s.stepOrder > currentSignStep.stepOrder,
+      );
+      const isCompleted = !nextStep;
+      const nextStatus = nextStep
+        ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+        : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
+      const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
+
+      const txOps: any[] = [
+        ...signedAttachmentOps,
+        this.prisma.docSignature.create({
+          data: {
+            branchId,
+            documentId,
+            signerId,
+            signMethod: 'MISA_ESIGN',
+            certSerial,
+            certSubject,
+            signatureHash,
+            ipAddress,
+            status: 'success',
+            signTime: new Date(),
+            isDraft: false,
+            isConfirmed: true,
+            deviceInfo: `MISA Transaction: ${transactionId}`,
+          },
+        }),
+        this.prisma.docSignature.updateMany({
+          where: {
+            documentId,
+            signerId,
+            isDraft: true,
+            attachmentId: { not: null },
+          },
+          data: {
+            isDraft: false,
+            isConfirmed: true,
+            signTime: new Date(),
+            signatureHash: 'finalized',
+          },
+        }),
+        this.prisma.docApproval.updateMany({
+          where: {
+            documentId,
+            stepId: currentSignStep.id,
+            approverId: signerId,
+            status: 'waiting',
+          },
+          data: {
+            status: 'done',
+            action: currentSignStep.actionType === 'sign' ? 'signed' : 'approved',
+            actedAt: new Date(),
+          },
+        }),
+        this.prisma.document.update({
+          where: { id: documentId },
+          data: {
+            status: nextStatus,
+            currentStep: nextStepOrder,
+            ...(isCompleted ? { completedAt: new Date() } : {}),
+          },
+        }),
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId,
+            userId: signerId,
+            action: 'sign',
+            description: isCompleted
+              ? 'Ký số bằng MISA eSign thành công, văn bản đã hoàn tất luồng xử lý.'
+              : `Ký số bằng MISA eSign thành công, chuyển sang bước "${nextStep?.stepName}"`,
+            newData: dto.misaData as any,
+          },
+        }),
+      ];
+
+      if (nextStep) {
+        await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+      }
+
+      await this.prisma.$transaction(txOps);
+
+      return {
+        message: isCompleted
+          ? 'Ký số bằng MISA eSign thành công, văn bản đã hoàn tất'
+          : `Ký số bằng MISA eSign thành công, chuyển sang bước "${nextStep?.stepName}"`,
+        data: { mode: 'MISA_ESIGN', transactionId },
+      };
     }
 
     const lockResult = await this.prisma.docApproval.updateMany({
@@ -2512,5 +2651,93 @@ export class SignaturesService {
       });
       throw err;
     }
+  }
+
+  async sendOtp(documentId: number, userId: number) {
+    const doc = await this.checkSignPermission(documentId, userId);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, fullName: true },
+    });
+
+    if (!user || !user.email) {
+      throw new BadRequestException(
+        'Tài khoản của bạn chưa cấu hình địa chỉ email nhận mã OTP.',
+      );
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    this.signOtps.set(`${documentId}_${userId}`, {
+      otp,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+
+    const subject = `[E-Office] Mã OTP xác nhận ký số văn bản: ${doc.documentNumber || doc.title}`;
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+        <h2 style="color: #4f46e5; text-align: center; margin-bottom: 24px;">Xác Thực Ký Số Văn Bản</h2>
+        <p>Kính chào <strong>${user.fullName}</strong>,</p>
+        <p>Bạn đã yêu cầu mã OTP để xác nhận ký số văn bản sau:</p>
+        <div style="background-color: #f8fafc; border-left: 4px solid #4f46e5; padding: 12px; margin: 16px 0; border-radius: 4px;">
+          <p style="margin: 4px 0;"><strong>Văn bản:</strong> ${doc.title}</p>
+          <p style="margin: 4px 0;"><strong>Số hiệu:</strong> ${doc.documentNumber || 'Chưa ban hành'}</p>
+        </div>
+        <p>Vui lòng sử dụng mã xác thực (OTP) dưới đây để hoàn tất giao dịch:</p>
+        <div style="background: #f1f5f9; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 16px; text-align: center; margin: 24px 0;">
+          <span style="font-size: 28px; font-weight: bold; letter-spacing: 8px; color: #4f46e5;">${otp}</span>
+        </div>
+        <p style="color: #64748b; font-size: 13px; text-align: center;">Mã xác thực có hiệu lực trong vòng <strong>5 phút</strong>. Tuyệt đối không chia sẻ mã này cho bất kỳ ai khác.</p>
+        <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
+        <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">Đây là email tự động từ hệ thống Bateco E-Office. Vui lòng không trả lời email này.</p>
+      </div>
+    `;
+
+    const emailSent = await this.mailerService.sendMail(
+      user.email,
+      subject,
+      html,
+      doc.branchId ?? undefined,
+    );
+
+    if (!emailSent) {
+      this.logger.warn(`Không gửi được email OTP ký số tới: ${user.email} (Có thể do SMTP chưa cấu hình). OTP hiện tại: ${otp}`);
+      return {
+        message: `Mã OTP đã được tạo (Gửi mail thất bại do cấu hình SMTP). Vui lòng kiểm tra log backend để lấy mã.`,
+        email: user.email,
+        _mockOtp: otp,
+      };
+    }
+
+    return {
+      message: 'Mã OTP xác thực đã được gửi về email của bạn thành công.',
+      email: user.email,
+    };
+  }
+
+  async finalizeWithOtp(
+    documentId: number,
+    userId: number,
+    branchId: number,
+    otp: string,
+    ipAddress: string,
+  ) {
+    const key = `${documentId}_${userId}`;
+    const stored = this.signOtps.get(key);
+
+    if (!stored) {
+      throw new BadRequestException('Không tìm thấy phiên yêu cầu OTP hoặc mã đã hết hạn. Vui lòng gửi lại OTP.');
+    }
+
+    if (stored.expiresAt < Date.now()) {
+      this.signOtps.delete(key);
+      throw new BadRequestException('Mã OTP đã hết hạn (quá 5 phút). Vui lòng gửi lại OTP mới.');
+    }
+
+    if (stored.otp !== otp) {
+      throw new BadRequestException('Mã xác thực OTP không chính xác. Vui lòng thử lại.');
+    }
+
+    this.signOtps.delete(key);
+    return this.finalize(documentId, userId, branchId, ipAddress);
   }
 }

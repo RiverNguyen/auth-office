@@ -9,4 +9,16 @@ export class FinalizeSigningDto {
   @IsOptional()
   @IsString()
   sessionId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Thông tin chứng thư từ MISA sau khi ký thành công',
+  })
+  @IsOptional()
+  misaData?: {
+    certSerial: string;
+    certSubject: string;
+    signatureHash: string;
+    transactionId: string;
+    signatureImageBase64?: string;
+  };
 }

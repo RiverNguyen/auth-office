@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Form, Input, Button, Switch, Select, Upload, message, Row, Col, Avatar, Spin } from 'antd';
+import { Form, Input, Button, Switch, Select, Upload, message, Row, Col, Avatar, Spin, Typography } from 'antd';
 import {
     UserOutlined, SaveOutlined, LockOutlined, BellOutlined, SettingOutlined,
     CameraOutlined, MailOutlined, PhoneOutlined, TeamOutlined, IdcardOutlined,
-    CheckCircleFilled,
+    CheckCircleFilled, DeleteOutlined, PlusOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/authStore';
 import authService, { ROLE_CODE_MAP } from '@/services/authService';
@@ -53,6 +53,202 @@ const SectionHead: React.FC<SectionProps> = ({ color, icon, title, sub }) => (
         </div>
     </div>
 );
+
+const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({ provider }) => {
+    const [images, setImages] = useState<Array<{ id: string; name: string; imageBase64: string }>>([]);
+    const [loading, setLoading] = useState(false);
+    const [uploading, setUploading] = useState(false);
+
+    const loadImages = async () => {
+        setLoading(true);
+        try {
+            const res = await signatureService.listMyMisaSignatureImages();
+            const list = res?.data ?? res ?? [];
+            setImages(Array.isArray(list) ? list : []);
+        } catch {
+            setImages([]);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        if (provider === 'MISA_ESIGN') void loadImages();
+    }, [provider]);
+
+    if (provider !== 'MISA_ESIGN') return null;
+
+    return (
+        <div style={{ marginTop: 28, paddingTop: 24, borderTop: '1px solid #e2e8f0' }}>
+            <Typography.Title level={5} style={{ marginBottom: 4 }}>Ảnh chữ ký MISA eSign</Typography.Title>
+            <Typography.Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 16 }}>
+                Tải đúng ảnh chữ ký mẫu bạn đã thêm trong app MISA eSign (khác với ảnh chữ ký E-Office dùng đóng dấu PDF).
+            </Typography.Paragraph>
+            <Spin spinning={loading}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+                    {images.map((img) => (
+                        <div
+                            key={img.id}
+                            style={{
+                                width: 140,
+                                padding: 8,
+                                borderRadius: 10,
+                                border: '1px solid #e2e8f0',
+                                background: '#fff',
+                                position: 'relative',
+                            }}
+                        >
+                            <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                <img
+                                    src={`data:image/png;base64,${img.imageBase64}`}
+                                    alt={img.name}
+                                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                                />
+                            </div>
+                            <Typography.Text style={{ fontSize: 11, display: 'block', marginTop: 4 }} ellipsis>
+                                {img.name}
+                            </Typography.Text>
+                            <Button
+                                type="text"
+                                danger
+                                size="small"
+                                icon={<DeleteOutlined />}
+                                style={{ position: 'absolute', top: 4, right: 4 }}
+                                onClick={async () => {
+                                    try {
+                                        await signatureService.deleteMisaSignatureImage(img.id);
+                                        message.success('Đã xóa ảnh');
+                                        void loadImages();
+                                    } catch (e: any) {
+                                        message.error(e?.response?.data?.message ?? 'Xóa thất bại');
+                                    }
+                                }}
+                            />
+                        </div>
+                    ))}
+                </div>
+                <Upload
+                    accept="image/png,image/jpeg,image/webp"
+                    showUploadList={false}
+                    beforeUpload={async (file) => {
+                        setUploading(true);
+                        try {
+                            const processed = await processSignatureBackground(file);
+                            const uploadFile = processed instanceof File
+                                ? processed
+                                : new File([processed], file.name, { type: processed.type || 'image/png' });
+                            await signatureService.uploadMisaSignatureImage(uploadFile, file.name.replace(/\.[^.]+$/, ''));
+                            message.success('Đã thêm ảnh chữ ký MISA');
+                            void loadImages();
+                        } catch (e: any) {
+                            message.error(e?.response?.data?.message ?? 'Tải ảnh thất bại');
+                        } finally {
+                            setUploading(false);
+                        }
+                        return false;
+                    }}
+                >
+                    <Button icon={<PlusOutlined />} loading={uploading}>
+                        Thêm ảnh từ app MISA
+                    </Button>
+                </Upload>
+            </Spin>
+        </div>
+    );
+};
+
+const DigitalSignatureConfigForm: React.FC = () => {
+    const [form] = Form.useForm();
+    const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [providers, setProviders] = useState<any[]>([]);
+    const [selectedProvider, setSelectedProvider] = useState<string | undefined>();
+
+    useEffect(() => {
+        const fetchConfig = async () => {
+            setLoading(true);
+            try {
+                // Fetch available providers
+                const provRes = await signatureService.getProviders();
+                setProviders(provRes.data?.providers || []);
+
+                // Fetch user config
+                const config = await authService.getDigitalSignatureConfig();
+                if (config) {
+                    form.setFieldsValue({
+                        provider: config.provider,
+                        username: config.username,
+                    });
+                    setSelectedProvider(config.provider);
+                }
+            } catch (err) {
+                // Ignore
+            } finally {
+                setLoading(false);
+            }
+        };
+        void fetchConfig();
+    }, [form]);
+
+    const onFinish = async (values: any) => {
+        try {
+            setSaving(true);
+            await authService.updateDigitalSignatureConfig(
+                values.provider,
+                values.username,
+                values.password
+            );
+            message.success('Cập nhật cấu hình Ký số thành công!');
+            form.setFieldsValue({ password: '' }); // Clear password after saving
+        } catch (err: any) {
+            message.error(err?.response?.data?.message || 'Cập nhật cấu hình thất bại');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <Spin spinning={loading}>
+            <Form form={form} layout="vertical" onFinish={onFinish}>
+                <Form.Item 
+                    name="provider" 
+                    label={<span className="profile-form-label">Phần mềm Ký số (Nhà cung cấp)</span>}
+                    rules={[{ required: true, message: 'Vui lòng chọn phần mềm ký số' }]}
+                >
+                    <Select
+                        size="large"
+                        placeholder="Chọn nhà cung cấp"
+                        onChange={(v) => setSelectedProvider(v)}
+                    >
+                        {providers.map(p => (
+                            <Select.Option key={p.code} value={p.code}>
+                                {p.name || p.label || p.code}
+                            </Select.Option>
+                        ))}
+                    </Select>
+                </Form.Item>
+                <Form.Item 
+                    name="username" 
+                    label={<span className="profile-form-label">Tài khoản (Tên đăng nhập / Email / Số điện thoại)</span>}
+                    rules={[{ required: true, message: 'Vui lòng nhập tài khoản' }]}
+                >
+                    <Input size="large" placeholder="Tài khoản đăng nhập ký số" />
+                </Form.Item>
+                <Form.Item 
+                    name="password" 
+                    label={<span className="profile-form-label">Mật khẩu / Mã PIN (Nhập nếu muốn đổi)</span>}
+                    help="Nếu đã lưu mật khẩu trước đó, bạn có thể để trống trường này."
+                >
+                    <Input.Password size="large" placeholder="Mật khẩu ký số" />
+                </Form.Item>
+                <Button type="primary" htmlType="submit" size="large" loading={saving} block>
+                    Lưu Cấu hình
+                </Button>
+                <MisaSignatureImagesSection provider={selectedProvider} />
+            </Form>
+        </Spin>
+    );
+};
 
 const ProfilePage: React.FC = () => {
     const isMobile = useMediaQuery('(max-width: 768px)');
@@ -227,6 +423,7 @@ const ProfilePage: React.FC = () => {
     const tabs = [
         { key: 'info',         label: 'Thông tin cá nhân', icon: <UserOutlined /> },
         { key: 'password',     label: 'Đổi mật khẩu',     icon: <LockOutlined /> },
+        { key: 'digitalSignature', label: 'Cấu hình Ký số', icon: <IdcardOutlined /> },
         { key: 'notification', label: 'Thông báo',          icon: <BellOutlined /> },
         { key: 'settings',     label: 'Giao diện',          icon: <SettingOutlined /> },
     ];
@@ -492,6 +689,19 @@ const ProfilePage: React.FC = () => {
                                         </Upload>
                                     </div>
                                 </div>
+                            </div>
+                        )}
+
+                        {/* TAB: Cấu hình Ký số (CA) */}
+                        {activeTab === 'digitalSignature' && (
+                            <div className="profile-tab-content">
+                                <SectionHead color="indigo" icon={<IdcardOutlined />} title="Cấu hình Chữ ký số CA" sub="Cấu hình tài khoản chữ ký số (MISA eSign, VNPT CA,...) để ký văn bản tự động không cần đăng nhập lại." />
+                                
+                                <Spin spinning={loading}>
+                                    <div className="profile-max-form" style={{ marginTop: 24 }}>
+                                        <DigitalSignatureConfigForm />
+                                    </div>
+                                </Spin>
                             </div>
                         )}
 

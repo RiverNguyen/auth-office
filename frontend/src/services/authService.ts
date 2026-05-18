@@ -83,6 +83,20 @@ const authService = {
       const body = r.data;
       return Array.isArray(body) ? body : (body?.data ?? body);
     }),
+
+  /** Lấy cấu hình chữ ký số */
+  getDigitalSignatureConfig: () =>
+    apiClient.get('/api/v1/users/me/digital-signature-config').then(r => {
+      const body = r.data;
+      return body?.data ?? body;
+    }),
+
+  /** Cập nhật cấu hình chữ ký số */
+  updateDigitalSignatureConfig: (provider: string, username: string, password?: string) =>
+    apiClient.post('/api/v1/users/me/digital-signature-config', { provider, username, password }).then(r => {
+      const body = r.data;
+      return body?.data ?? body;
+    }),
 };
 
 export default authService;

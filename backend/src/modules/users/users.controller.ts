@@ -38,6 +38,7 @@ import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 
 const SIGNATURE_UPLOAD_DIR = join(process.cwd(), 'uploads', 'signatures');
+const MISA_SIGNATURE_UPLOAD_DIR = join(process.cwd(), 'uploads', 'misa-signatures');
 
 async function normalizeSignatureToTransparentPng(
   absInputPath: string,
@@ -225,6 +226,120 @@ export class UsersController {
   @ApiOperation({ summary: 'Lấy ảnh chữ ký cá nhân hiện tại' })
   getMySignature(@CurrentUser() user: JwtUser) {
     return this.usersService.getMySignature(user.sub);
+  }
+
+  // ─── Digital Signature Configuration ───
+
+  @Post('me/digital-signature-config')
+  @ApiOperation({ summary: 'Cập nhật cấu hình chữ ký số (MISA, VNPT,...)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['provider', 'username'],
+      properties: { 
+        provider: { type: 'string' },
+        username: { type: 'string' },
+        password: { type: 'string' }
+      },
+    },
+  })
+  updateSignatureConfig(
+    @CurrentUser() user: JwtUser,
+    @Body('provider') provider: string,
+    @Body('username') username: string,
+    @Body('password') password?: string,
+  ) {
+    if (!provider || !username) {
+      throw new BadRequestException('Vui lòng cung cấp nhà cung cấp (provider) và tài khoản (username)');
+    }
+    return this.usersService.updateSignatureConfig(user.sub, provider, username, password);
+  }
+
+  @Get('me/digital-signature-config')
+  @ApiOperation({ summary: 'Lấy cấu hình chữ ký số cá nhân hiện tại' })
+  getSignatureConfig(@CurrentUser() user: JwtUser) {
+    // Không trả về password khi lấy qua API public cho frontend
+    return this.usersService.getSignatureConfig(user.sub, false);
+  }
+
+  @Get('me/misa-signature-images')
+  @ApiOperation({ summary: 'Danh sách ảnh chữ ký mẫu MISA eSign (đã đồng bộ vào hệ thống)' })
+  listMisaSignatureImages(
+    @CurrentUser() user: JwtUser,
+    @Query('certAlias') certAlias?: string,
+  ) {
+    return this.usersService.listMisaSignatureImages(user.sub, certAlias);
+  }
+
+  @Post('me/misa-signature-images')
+  @ApiOperation({ summary: 'Thêm ảnh chữ ký mẫu MISA (giống ảnh trong app MISA eSign)' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req: any, _file: any, cb: any) => {
+          if (!existsSync(MISA_SIGNATURE_UPLOAD_DIR)) {
+            mkdirSync(MISA_SIGNATURE_UPLOAD_DIR, { recursive: true });
+          }
+          cb(null, MISA_SIGNATURE_UPLOAD_DIR);
+        },
+        filename: (_req: any, file: any, cb: any) => {
+          const unique = randomBytes(8).toString('hex');
+          const ext = extname(String(file.originalname)).toLowerCase();
+          cb(null, `misa_sig_${unique}${ext}`);
+        },
+      }),
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_req: any, file: any, cb: any) => {
+        const ext = extname(String(file.originalname)).toLowerCase();
+        const allowed = ['.png', '.jpg', '.jpeg', '.webp'];
+        if (!allowed.includes(ext)) {
+          return cb(
+            new BadRequestException('Chỉ chấp nhận file ảnh PNG/JPG/WebP'),
+            false,
+          );
+        }
+        return cb(null, true);
+      },
+    }),
+  )
+  async uploadMisaSignatureImage(
+    @UploadedFile() file: any,
+    @CurrentUser() user: JwtUser,
+    @Body('name') name?: string,
+    @Body('certAlias') certAlias?: string,
+  ) {
+    if (!file) throw new BadRequestException('Vui lòng chọn file ảnh chữ ký MISA');
+
+    const absInputPath = join(MISA_SIGNATURE_UPLOAD_DIR, file.filename);
+    if (!existsSync(absInputPath)) {
+      throw new BadRequestException('Không tìm thấy file sau khi upload');
+    }
+
+    const outFilename = file.filename.replace(/\.(png|jpe?g|webp)$/i, '.png');
+    const absOutPath = join(MISA_SIGNATURE_UPLOAD_DIR, outFilename);
+
+    let buffer: Buffer;
+    try {
+      ({ buffer } = await normalizeSignatureToTransparentPng(absInputPath));
+    } catch {
+      throw new BadRequestException(
+        'Không thể xử lý ảnh chữ ký. Vui lòng dùng ảnh rõ nét, nền trắng, định dạng PNG/JPG.',
+      );
+    }
+    writeFileSync(absOutPath, buffer);
+
+    const filePath = `/uploads/misa-signatures/${outFilename}`;
+    return this.usersService.addMisaSignatureImage(user.sub, filePath, name, certAlias);
+  }
+
+  @Delete('me/misa-signature-images/:id')
+  @ApiOperation({ summary: 'Xóa ảnh chữ ký mẫu MISA' })
+  deleteMisaSignatureImage(
+    @CurrentUser() user: JwtUser,
+    @Param('id') id: string,
+  ) {
+    return this.usersService.deleteMisaSignatureImage(user.sub, id);
   }
 
   // ─── Excel Operations ───

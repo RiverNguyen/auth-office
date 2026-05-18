@@ -34,6 +34,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 // ── Shared Modules ─────────────────────────────────────────────────────────────
 import { SystemLogModule } from './modules/system-log/system-log.module';
 import { DeadlineModule } from './modules/deadline/deadline.module';
+import { MisaEsignModule } from './modules/misa-esign/misa-esign.module';
 
 // ── Global Guards ──────────────────────────────────────────────────────────────
 import { JwtAuthGuard } from './core/guards/jwt-auth.guard';
@@ -79,6 +80,7 @@ import { DomainsModule } from './modules/domains/domains.module';
     SystemLogModule,
     DeadlineModule,
     DomainsModule,
+    MisaEsignModule,
   ],
   controllers: [AppController],
   providers: [

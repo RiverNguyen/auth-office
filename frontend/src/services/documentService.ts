@@ -15,7 +15,7 @@ export interface Document {
   documentNumber: string;
   title: string;
   documentTypeId: number;
-  workflowId: number;
+  workflowId?: number;
   createdBy: number;
   urgency: 'thuong' | 'khan' | 'hoa_toc';
   confidentiality: 'cong_khai' | 'mat' | 'toi_mat';
@@ -42,7 +42,7 @@ export interface DocumentListResponse {
 export interface CreateDocumentPayload {
   title: string;
   documentTypeId: number;
-  workflowId: number;
+  workflowId?: number;
   content?: string;
   urgency?: 'thuong' | 'khan' | 'hoa_toc';
   confidentiality?: 'cong_khai' | 'mat' | 'toi_mat';

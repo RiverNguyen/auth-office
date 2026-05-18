@@ -42,7 +42,7 @@ export class DigitalSignatureAppsService {
     },
     MISA_ESIGN: {
       displayName: 'MISA eSign',
-      requireInitApi: false,
+      requireInitApi: true,
       requireAuthWhenInit: true,
     },
   };
@@ -484,15 +484,28 @@ export class DigitalSignatureAppsService {
         parsed = rawText || null;
       }
 
+      let friendlyMessage = 'Kết nối CA thành công';
+      if (!res.ok) {
+        if (res.status === 405) {
+          friendlyMessage = `Kết nối thành công nhưng phương thức HTTP ${method} không được CA hỗ trợ (HTTP 405). Vui lòng thay đổi cấu hình Method phù hợp.`;
+        } else if (res.status === 401 || res.status === 403) {
+          friendlyMessage = `Kết nối thành công nhưng thông tin xác thực (Client ID, Secret, API Key hoặc Token) bị từ chối (HTTP ${res.status}).`;
+        } else if (res.status === 404) {
+          friendlyMessage = `Kết nối thành công nhưng đường dẫn API của CA không tồn tại (HTTP 404). Vui lòng kiểm tra lại URL.`;
+        } else if (res.status >= 500) {
+          friendlyMessage = `Kết nối thành công nhưng máy chủ CA gặp lỗi hệ thống (HTTP ${res.status}).`;
+        } else {
+          friendlyMessage = `Kết nối thành công nhưng CA trả lỗi HTTP ${res.status}`;
+        }
+      }
+
       return {
         success: res.ok,
         statusCode: res.status,
         latencyMs: Date.now() - start,
         endpoint: initApiUrl,
         method,
-        message: res.ok
-          ? 'Kết nối CA thành công'
-          : `Provider trả lỗi HTTP ${res.status}`,
+        message: friendlyMessage,
         response: parsed,
       };
     } catch (err) {

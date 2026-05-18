@@ -5,7 +5,8 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { existsSync } from 'fs';
+import * as crypto from 'crypto';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
@@ -790,6 +791,218 @@ export class UsersService {
     return {
       message: 'Lấy ảnh chữ ký thành công',
       data: { signatureImage },
+    };
+  }
+
+  // ─── Digital Signature Configuration ───
+
+  private getEncryptionKey(): Buffer {
+    const secret = process.env.JWT_SECRET || 'default_super_secret_key_123';
+    return crypto.createHash('sha256').update(String(secret)).digest();
+  }
+
+  private encrypt(text: string): string {
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv('aes-256-cbc', this.getEncryptionKey(), iv);
+    let encrypted = cipher.update(text, 'utf8', 'hex');
+    encrypted += cipher.final('hex');
+    return iv.toString('hex') + ':' + encrypted;
+  }
+
+  private decrypt(text: string): string {
+    const textParts = text.split(':');
+    const iv = Buffer.from(textParts.shift()!, 'hex');
+    const encryptedText = Buffer.from(textParts.join(':'), 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-cbc', this.getEncryptionKey(), iv);
+    let decrypted = decipher.update(encryptedText);
+    decrypted = Buffer.concat([decrypted, decipher.final()]);
+    return decrypted.toString('utf8');
+  }
+
+  async updateSignatureConfig(userId: number, provider: string, username: string, password?: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    const dataToUpdate: any = { 
+      digitalSignatureProvider: provider,
+      digitalSignatureUsername: username 
+    };
+    
+    if (password) {
+      dataToUpdate.digitalSignaturePassword = this.encrypt(password);
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: dataToUpdate,
+    });
+
+    return {
+      message: 'Cập nhật cấu hình chữ ký số thành công',
+      data: { provider, username },
+    };
+  }
+
+  private parseMisaSignatureImages(raw: unknown): Array<{
+    id: string;
+    name: string;
+    filePath: string;
+    certAlias?: string;
+  }> {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item: any) => {
+        const filePath = String(item?.filePath || '').trim();
+        if (!filePath) return null;
+        return {
+          id: String(item?.id || ''),
+          name: String(item?.name || 'Ảnh chữ ký MISA'),
+          filePath,
+          certAlias: item?.certAlias ? String(item.certAlias) : undefined,
+        };
+      })
+      .filter((x) => !!x && !!x.id) as Array<{
+      id: string;
+      name: string;
+      filePath: string;
+      certAlias?: string;
+    }>;
+  }
+
+  public readSignatureFileBase64(filePath: string): string | null {
+    const normalized = String(filePath || '').replace(/^\/+/, '').trim();
+    if (!normalized) return null;
+    const candidates = normalized.startsWith('uploads/')
+      ? [normalized]
+      : [`uploads/misa-signatures/${normalized}`, `uploads/signatures/${normalized}`];
+    for (const rel of candidates) {
+      const full = join(process.cwd(), rel);
+      if (!existsSync(full)) continue;
+      try {
+        return readFileSync(full).toString('base64');
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  async listMisaSignatureImages(userId: number, certAlias?: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+      select: { misaSignatureImages: true },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    const stored = this.parseMisaSignatureImages(user.misaSignatureImages);
+    const certKey = certAlias ? String(certAlias).trim() : '';
+    const filtered = certKey
+      ? stored.filter((img) => !img.certAlias || img.certAlias === certKey)
+      : stored;
+
+    const images = filtered
+      .map((img) => {
+        const imageBase64 = this.readSignatureFileBase64(img.filePath);
+        if (!imageBase64) return null;
+        return {
+          id: img.id,
+          name: img.name,
+          certAlias: img.certAlias,
+          imageBase64,
+          source: 'misa_profile' as const,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => !!x);
+
+    return {
+      message: 'Lấy danh sách ảnh chữ ký MISA thành công',
+      data: images,
+    };
+  }
+
+  async addMisaSignatureImage(
+    userId: number,
+    filePath: string,
+    name?: string,
+    certAlias?: string,
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+      select: { misaSignatureImages: true },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    const list = this.parseMisaSignatureImages(user.misaSignatureImages);
+    const entry = {
+      id: `misa-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      name: (name || 'Ảnh chữ ký MISA').trim(),
+      filePath,
+      ...(certAlias?.trim() ? { certAlias: certAlias.trim() } : {}),
+    };
+    list.push(entry);
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { misaSignatureImages: list as any },
+    });
+
+    return {
+      message: 'Đã thêm ảnh chữ ký MISA',
+      data: entry,
+    };
+  }
+
+  async deleteMisaSignatureImage(userId: number, imageId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+      select: { misaSignatureImages: true },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    const list = this.parseMisaSignatureImages(user.misaSignatureImages);
+    const next = list.filter((img) => img.id !== imageId);
+    if (next.length === list.length) {
+      throw new NotFoundException('Không tìm thấy ảnh chữ ký MISA');
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { misaSignatureImages: next as any },
+    });
+
+    return { message: 'Đã xóa ảnh chữ ký MISA' };
+  }
+
+  async getSignatureConfig(userId: number, decryptPassword = false) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+      select: { 
+        digitalSignatureProvider: true, 
+        digitalSignatureUsername: true, 
+        digitalSignaturePassword: true 
+      },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    let password: string | null = null;
+    if (decryptPassword && user.digitalSignaturePassword) {
+      try {
+        password = this.decrypt(user.digitalSignaturePassword);
+      } catch (e) {
+        password = null;
+      }
+    }
+
+    return {
+      message: 'Lấy cấu hình chữ ký số thành công',
+      data: { 
+        provider: user.digitalSignatureProvider,
+        username: user.digitalSignatureUsername,
+        hasPassword: !!user.digitalSignaturePassword,
+        ...(decryptPassword && { password })
+      },
     };
   }
 }

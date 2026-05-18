@@ -5,8 +5,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../../src/state/AuthContext';
 import signatureService, { PendingSign } from '../../src/services/signatureService';
 import { useTheme } from '../../src/state/ThemeContext';

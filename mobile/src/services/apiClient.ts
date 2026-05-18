@@ -1,5 +1,6 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 const API_BASE_URL_STORAGE_KEY = 'dms_api_base_url';
@@ -13,6 +14,47 @@ export const API_BASE_URL_DEFAULT = normalizeApiBaseUrl(RAW_API_BASE_URL_DEFAULT
 export const API_BASE_URL = API_BASE_URL_DEFAULT;
 
 const API_DEBUG = (process.env.EXPO_PUBLIC_API_DEBUG as string | undefined) === 'true';
+
+function getMetroHostFromExpo(): string | null {
+  // Expo Router / dev client usually exposes a hostUri like "192.168.x.x:8081"
+  const hostUri =
+    (Constants as any)?.expoConfig?.hostUri ??
+    (Constants as any)?.manifest2?.extra?.expoClient?.hostUri ??
+    (Constants as any)?.manifest?.debuggerHost ??
+    null;
+
+  const raw = String(hostUri ?? '').trim();
+  if (!raw) return null;
+  const hostPort = raw.split('/')[0]; // defensive
+  const host = hostPort.split(':')[0];
+  if (!host || host === 'localhost' || host === '127.0.0.1') return null;
+  return host;
+}
+
+function maybeRewriteDefaultBaseForDev(baseUrl: string): string {
+  // In dev, developers often run the API on the same machine as Metro.
+  // If the configured default is a private LAN IP that no longer matches current Wi‑Fi,
+  // prefer the Metro host IP to avoid timeouts.
+  if (!__DEV__) return baseUrl;
+  if (Platform.OS !== 'ios') return baseUrl; // Android already has emulator host rewriting logic.
+
+  try {
+    const base = new URL(baseUrl);
+    const isPrivate =
+      /^192\.168\./.test(base.hostname) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(base.hostname) ||
+      /^10\./.test(base.hostname);
+    if (!isPrivate) return baseUrl;
+
+    const metroHost = getMetroHostFromExpo();
+    if (!metroHost) return baseUrl;
+
+    base.hostname = metroHost;
+    return base.origin;
+  } catch {
+    return baseUrl;
+  }
+}
 
 export function normalizeApiBaseUrl(input: string): string | null {
   const t = input.trim();
@@ -36,14 +78,17 @@ export function getCachedEffectiveApiBaseUrl(): string {
 export async function loadApiBaseFromStorage(): Promise<string> {
   try {
     const raw = await SecureStore.getItemAsync(API_BASE_URL_STORAGE_KEY);
-    const next = normalizeApiBaseUrl(raw ?? '') ?? API_BASE_URL_DEFAULT;
+    const next =
+      normalizeApiBaseUrl(raw ?? '') ??
+      maybeRewriteDefaultBaseForDev(API_BASE_URL_DEFAULT);
     cachedEffectiveBase = next;
     apiClient.defaults.baseURL = next;
     return next;
   } catch {
-    cachedEffectiveBase = API_BASE_URL_DEFAULT;
-    apiClient.defaults.baseURL = API_BASE_URL_DEFAULT;
-    return API_BASE_URL_DEFAULT;
+    const next = maybeRewriteDefaultBaseForDev(API_BASE_URL_DEFAULT);
+    cachedEffectiveBase = next;
+    apiClient.defaults.baseURL = next;
+    return next;
   }
 }
 

@@ -1,12 +1,12 @@
-{
+﻿{
     "expo":  {
                  "name":  "E-Office",
-                 "slug":  "mobile",
+                 "slug":  "e-office-bateco",
                  "scheme":  [
                                 "eoffice",
                                 "eoffice-bateco"
                             ],
-                 "version": "1.0.6",
+                 "version":  "1.0.6",
                  "orientation":  "default",
                  "icon":  "./assets/icon-mobile.png",
                  "userInterfaceStyle":  "light",
@@ -37,8 +37,8 @@
                                  [
                                      "expo-image-picker",
                                      {
-                                         "photosPermission":  "Cho phĂ©p á»©ng dá»¥ng truy cáº­p thÆ° viá»‡n áº£nh Ä‘á»ƒ Ä‘á»•i áº£nh Ä‘áº¡i diá»‡n.",
-                                         "cameraPermission":  "Cho phĂ©p á»©ng dá»¥ng sá»­ dá»¥ng camera Ä‘á»ƒ chá»¥p áº£nh Ä‘áº¡i diá»‡n."
+                                         "photosPermission":  "Cho phÄ‚Â©p Ă¡Â»Â©ng dĂ¡Â»Â¥ng truy cĂ¡ÂºÂ­p thĂ†Â° viĂ¡Â»â€¡n Ă¡ÂºÂ£nh Ă„â€˜Ă¡Â»Æ’ Ă„â€˜Ă¡Â»â€¢i Ă¡ÂºÂ£nh Ă„â€˜Ă¡ÂºÂ¡i diĂ¡Â»â€¡n.",
+                                         "cameraPermission":  "Cho phÄ‚Â©p Ă¡Â»Â©ng dĂ¡Â»Â¥ng sĂ¡Â»Â­ dĂ¡Â»Â¥ng camera Ă„â€˜Ă¡Â»Æ’ chĂ¡Â»Â¥p Ă¡ÂºÂ£nh Ă„â€˜Ă¡ÂºÂ¡i diĂ¡Â»â€¡n."
                                      }
                                  ]
                              ],
@@ -49,7 +49,7 @@
                             },
                  "ios":  {
                              "supportsTablet":  true,
-                             "bundleIdentifier":  "com.bateco.eoffice",
+                             "bundleIdentifier":  "unicomhub.com",
                              "infoPlist":  {
                                                "ITSAppUsesNonExemptEncryption":  false,
                                                "NSAppTransportSecurity":  {
@@ -71,12 +71,12 @@
                                            }
                          },
                  "android":  {
-                                 "versionCode":  6,
+                                 "versionCode":  7,
                                  "adaptiveIcon":  {
                                                       "foregroundImage":  "./assets/icon-mobile.png",
                                                       "backgroundColor":  "#ffffff"
                                                   },
-                                 "package":  "com.bateco.eoffice",
+                                 "package":  "unicomhub.com",
                                  "edgeToEdgeEnabled":  true,
                                  "predictiveBackGestureEnabled":  true,
                                  "intentFilters":  [
@@ -95,7 +95,12 @@
                                                                             "DEFAULT"
                                                                         ]
                                                        }
-                                                   ]
+                                                   ],
+                                 "permissions":  [
+                                                     "android.permission.RECEIVE_BOOT_COMPLETED",
+                                                     "android.permission.WAKE_LOCK",
+                                                     "android.permission.RECORD_AUDIO"
+                                                 ]
                              },
                  "web":  {
                              "favicon":  "./assets/favicon.png"
@@ -105,9 +110,9 @@
 
                                           },
                                "eas":  {
-                                           "projectId":  "8458b8ba-319b-43ef-9a90-188240b319f7"
+                                           "projectId":  "7e9ae535-cea5-4328-ab38-9bfd15ded038"
                                        }
                            },
-                 "owner":  "batecooffice"
+                 "owner":  "tuanna-unicom"
              }
 }

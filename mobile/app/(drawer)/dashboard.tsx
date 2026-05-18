@@ -221,7 +221,7 @@ export default function DashboardScreen() {
 
             <View style={{ width: contentWidth }}>
               {isUpdating ? (
-                <SkeletonBlock height={260} marginTop={18} />
+                <SkeletonBlock height={260} style={{ marginTop: 18 }} />
               ) : (
                 <DepartmentEmployeeChart data={reportData?.deptStats || []} mode="personnel" />
               )}

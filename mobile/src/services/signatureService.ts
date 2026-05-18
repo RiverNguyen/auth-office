@@ -77,6 +77,11 @@ const signatureService = {
       .post(`/api/v1/signatures/${documentId}/finalize`)
       .then((r) => unwrapResponse(r.data)),
 
+  finalizeWithMisa: (documentId: number, misaData: { certSerial?: string; certSubject?: string; signatureHash?: string; transactionId: string }) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/finalize`, { misaData })
+      .then((r) => unwrapResponse(r.data)),
+
   rejectSign: (documentId: number, reason: string) =>
     apiClient
       .post(`/api/v1/signatures/${documentId}/reject`, { reason })
@@ -141,6 +146,47 @@ const signatureService = {
     apiClient
       .post(`/api/v1/signatures/${documentId}/confirm/${attachmentId}`)
       .then((r) => unwrapResponse(r.data)),
+
+  getMisaCertificates: (userName?: string, password?: string) =>
+    apiClient
+      .get(`/api/v1/misa-esign/certificates`, { params: { userName, password } })
+      .then((r) => unwrapResponse<any[]>(r.data)),
+
+  getMisaCertificatesWithToken: (accessToken: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/certificates`, { accessToken })
+      .then((r) => unwrapResponse<any[]>(r.data)),
+
+  misaLogin: (userName?: string, password?: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/login`, { userName, password })
+      .then((r) => unwrapResponse<any>(r.data)),
+
+  misaVerifyOtp: (userName: string, code: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/verify-otp`, { userName, code, otpType: 1 })
+      .then((r) => unwrapResponse<any>(r.data)),
+
+  misaResendOtp: (userName: string) =>
+    apiClient
+      .post(`/api/v1/misa-esign/resend-otp`, { userName, language: 'vi-VN' })
+      .then((r) => unwrapResponse<any>(r.data)),
+
+  initiateMisaSigning: (
+    documentId: number,
+    certificateId: string,
+    userName?: string,
+    password?: string,
+    accessToken?: string,
+  ) =>
+    apiClient
+      .post(`/api/v1/misa-esign/initiate`, { documentId, certificateId, userName, password, accessToken })
+      .then((r) => unwrapResponse<{ transactionId: string; accessToken: string }>(r.data)),
+
+  getMisaStatus: (txId: string, accessToken: string) =>
+    apiClient
+      .get(`/api/v1/misa-esign/status/${txId}`, { params: { accessToken } })
+      .then((r) => unwrapResponse<{ status: string; signature?: string }>(r.data)),
 };
 
 export default signatureService;

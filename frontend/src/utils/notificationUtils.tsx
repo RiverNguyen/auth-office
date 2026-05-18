@@ -5,8 +5,17 @@ import { CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
  * Hiển thị thông báo lỗi theo style 3 dòng căn giữa cao cấp.
  * Tự động tách text theo dấu ". "
  */
-export const showErrorNotification = (text: string | undefined, fallback = 'Thao tác thất bại') => {
-    const rawText = text || fallback;
+export const showErrorNotification = (text: any, fallback = 'Thao tác thất bại') => {
+    let rawText = '';
+    if (Array.isArray(text)) {
+        rawText = text.join('. ');
+    } else if (typeof text === 'string') {
+        rawText = text;
+    } else if (text && typeof text === 'object') {
+        rawText = JSON.stringify(text);
+    } else {
+        rawText = fallback;
+    }
     const parts = rawText.split('. ');
 
     message.error({

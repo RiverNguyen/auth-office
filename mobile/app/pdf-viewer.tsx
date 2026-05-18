@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { ActivityIndicator, Image, Modal, PanResponder, ScrollView, StyleSheet, Text, TouchableOpacity, View, Platform, useWindowDimensions, TextInput } from 'react-native';
+
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -36,7 +37,7 @@ export default function PdfViewerScreen() {
   const colors = isDark ? DarkColors : LightColors;
   const insets = useSafeAreaInsets();
   const { uri, name, documentId, attachmentId, signMode, initialMode } = useLocalSearchParams<{ uri?: string; name?: string; documentId?: string; attachmentId?: string; signMode?: string; initialMode?: string }>();
-  const pdfUri = useMemo(() => (typeof uri === 'string' ? decodeURIComponent(uri) : ''), [uri]);
+  const pdfUriFromParams = useMemo(() => (typeof uri === 'string' ? decodeURIComponent(uri) : ''), [uri]);
   const pdfName = typeof name === 'string' ? decodeURIComponent(name) : 'Tệp PDF';
   const docId = Number(documentId ?? 0);
   const attId = Number(attachmentId ?? 0);
@@ -44,13 +45,31 @@ export default function PdfViewerScreen() {
   const isInitialMode = initialMode === '1';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+
+  useEffect(() => {
+    return () => {
+      stopMisaPolling();
+    };
+  }, []);
+
+  const [pdfUri, setPdfUri] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mySignature, setMySignature] = useState<any>(null);
   const [mySignatureUri, setMySignatureUri] = useState<string>('');
   const [sigStats, setSigStats] = useState<{ total: number; confirmed: boolean }>({ total: 0, confirmed: false });
-  const [providers, setProviders] = useState<SigningProviderItem[]>([]);
-  const [providerPickerOpen, setProviderPickerOpen] = useState(false);
+  const [providers, setProviders] = useState<any[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<string>('');
+  const [providerPickerOpen, setProviderPickerOpen] = useState(false);
+
+  // MISA eSign specific states
+  const [misaCerts, setMisaCerts] = useState<any[]>([]);
+  const [misaCertPickerVisible, setMisaCertPickerVisible] = useState(false);
+  const [misaSigningStatus, setMisaSigningStatus] = useState<{ visible: boolean; txId: string; accessToken: string; status: 'pending' | 'success' | 'failed' | 'rejected' | 'expired'; message: string }>({ visible: false, txId: '', accessToken: '', status: 'pending', message: '' });
+  const [misaCredentials, setMisaCredentials] = useState({ userName: '', password: '' });
+  const [showMisaLoginInputs, setShowMisaLoginInputs] = useState(false);
+  const misaPollingRef = useRef<NodeJS.Timeout | null>(null);
+
   const [signatureType, setSignatureType] = useState<'INTERNAL' | 'INITIAL'>(isInitialMode ? 'INITIAL' : 'INTERNAL');
   const [signatureLibraryOpen, setSignatureLibraryOpen] = useState(false);
   const [selectedSignatureUri, setSelectedSignatureUri] = useState<string>('');
@@ -62,13 +81,16 @@ export default function PdfViewerScreen() {
   const [signatureScale, setSignatureScale] = useState(1);
   const [pdfHeaders, setPdfHeaders] = useState<Record<string, string>>({});
   const [pdfHeadersReady, setPdfHeadersReady] = useState(false);
-  // Controlled zoom: chỉ zoom bằng nút +/− để tránh loop onScaleChanged gây giật/lag
-  // và tránh native pan/crop khi pinch khiến tọa độ % bị lệch.
-  const [pdfScale, setPdfScale] = useState(1.5);
+  const [pdfScale, setPdfScale] = useState(1.25);
+
   const [placedSignatures, setPlacedSignatures] = useState<PlacedSignature[]>([]);
   const [confirmedSignatures, setConfirmedSignatures] = useState<
     Array<{ id: number; page: number; xPercent: number; yPercent: number; wPercent: number; hPercent: number; signatureType: 'INTERNAL' | 'INITIAL'; isCurrentUser: boolean }>
   >([]);
+  const [pendingZones, setPendingZones] = useState<
+    Array<{ id: number; page: number; xPercent: number; yPercent: number; wPercent: number; hPercent: number; signatureType: 'INTERNAL' | 'INITIAL' }>
+  >([]);
+
   const pdfRenderFrame = useMemo(() => {
     const frame = { x: 0, y: 0, width: pdfSize.width, height: pdfSize.height };
     if (!pdfSize.width || !pdfSize.height || !pageSize.width || !pageSize.height) return frame;
@@ -76,15 +98,11 @@ export default function PdfViewerScreen() {
     // react-native-pdf đôi khi không giữ đúng fitPolicy=0 trên Android (đặc biệt PDF 1 trang),
     // dẫn tới khung tính toán sai và chữ ký bị lệch khi dán vào file PDF.
     const pageRatio = pageSize.width / Math.max(0.0001, pageSize.height);
-    // contain: chọn kích thước render sao cho trang nằm gọn trong container (không crop)
-    let baseRenderWidth = pdfSize.width;
-    let baseRenderHeight = baseRenderWidth / Math.max(0.0001, pageRatio);
-    if (baseRenderHeight > pdfSize.height) {
-      baseRenderHeight = pdfSize.height;
-      baseRenderWidth = baseRenderHeight * pageRatio;
-    }
+    const baseRenderWidth = pdfSize.width;
+    const baseRenderHeight = baseRenderWidth / Math.max(0.0001, pageRatio);
     const renderWidth = baseRenderWidth * pdfScale;
     const renderHeight = baseRenderHeight * pdfScale;
+
     // react-native-pdf scale quanh tâm -> phần page bị tràn sẽ bị crop đều 2 phía.
     // Tuy nhiên thực tế ở một số case (single-page/canvas sizing) page có thể bị neo/top-left khi bị tràn.
     // Vì vậy: nếu render tràn khỏi container thì neo ở 0 để overlay khớp với phần nhìn thấy.
@@ -238,14 +256,14 @@ export default function PdfViewerScreen() {
         },
         onPanResponderTerminationRequest: () => false,
       }),
-    [activeSignatureOnPage, currentPage, pdfRenderFrame.height, pdfRenderFrame.width, pdfRenderFrame.x, pdfRenderFrame.y, selectedPlacementId],
+    [activeSignatureOnPage, selectedPlacementId, pdfScale, pdfRenderFrame]
   );
 
-  const loadSignData = async () => {
+  const loadSignData = React.useCallback(async () => {
     if (!isSignMode || !docId || !attId) return;
-    await loadApiBaseFromStorage();
-    const apiBase = getCachedEffectiveApiBaseUrl();
     try {
+      await loadApiBaseFromStorage();
+      const apiBase = getCachedEffectiveApiBaseUrl();
       const [coords, mine] = await Promise.all([
         signatureService.getCoords(docId),
         signatureService.getMySignature().catch(() => null),
@@ -266,7 +284,23 @@ export default function PdfViewerScreen() {
           isCurrentUser: Boolean(s.isCurrentUser),
         }));
       setConfirmedSignatures(confirmed);
+
+      const pending = attachmentSigns
+        .filter((s: any) => !s.isConfirmed)
+        .map((s: any) => ({
+          id: Number(s.id),
+          page: Number(s.page ?? 1),
+          xPercent: Number(s.xPercent ?? 0),
+          yPercent: Number(s.yPercent ?? 0),
+          wPercent: Number(s.wPercent ?? (s.signatureType === 'INITIAL' ? 0.14 : 0.22)),
+          hPercent: Number(s.hPercent ?? (s.signatureType === 'INITIAL' ? 0.05 : 0.08)),
+          signatureType: (s.signatureType === 'INITIAL' ? 'INITIAL' : 'INTERNAL') as 'INTERNAL' | 'INITIAL',
+          isCurrentUser: Boolean(s.isCurrentUser),
+        }));
+      setPendingZones(pending);
+
       setMySignature(mine);
+
       const rawSig = (mine as any)?.signatureImage ?? (mine as any)?.signatureUrl ?? '';
       if (rawSig) {
         const abs = rawSig.startsWith('http') ? rawSig : `${apiBase}${rawSig.startsWith('/') ? '' : '/'}${rawSig}`;
@@ -278,14 +312,17 @@ export default function PdfViewerScreen() {
       } else {
         setMySignatureUri('');
       }
-    } catch {
-      // keep defaults
+    } catch (err) {
+      console.error('[PdfViewer] loadSignData error:', err);
     }
-  };
+  }, [docId, attId, isSignMode, selectedSignatureUri]);
 
   useEffect(() => {
-    loadSignData();
-  }, [docId, attId, isSignMode]);
+    let isMounted = true;
+    if (isMounted) loadSignData();
+    return () => { isMounted = false; };
+  }, [loadSignData]);
+
 
   useEffect(() => {
     // Hydrate previously confirmed coordinates as draggable signatures of current user.
@@ -340,54 +377,52 @@ export default function PdfViewerScreen() {
     return p.label || p.code.replaceAll('_', ' ');
   }, [providers, selectedProvider]);
 
-  const addOrSelectSignatureOnPage = (uri: string, key: string) => {
+  const addOrSelectSignatureOnPage = (uri: string, key: string, customCoords?: { cxP: number; cyP: number; type: 'INTERNAL' | 'INITIAL' }) => {
     // Default position: center of the visible page
-    const cxP = 0.5;
-    const cyP = 0.5;
+    const cxP = customCoords?.cxP ?? 0.5;
+    const cyP = customCoords?.cyP ?? 0.5;
+    const targetType = customCoords?.type ?? signatureType;
 
     setPlacedSignatures((prev) => {
       let existing = -1;
-      if (signatureType === 'INTERNAL') {
+      if (targetType === 'INTERNAL') {
         existing = prev.findIndex((x) => x.key === key && x.type === 'INTERNAL');
       } else {
         existing = prev.findIndex((x) => x.key === key && x.type === 'INITIAL' && x.page === currentPage);
       }
-      if (existing >= 0) {
+      if (existing >= 0 && !customCoords) {
+
         const next = [...prev];
         const old = next[existing];
         next[existing] = { ...old, page: currentPage, cxP, cyP, scale: signatureScale };
         setSelectedPlacementId(old.id);
         return next;
       }
-      const id = `sig-${Date.now()}`;
+      const id = customCoords ? `zone-${Date.now()}` : `sig-${Date.now()}`;
       setSelectedPlacementId(id);
       return [
         ...prev,
-        { id, key, uri, page: currentPage, cxP, cyP, scale: signatureScale, type: signatureType },
+        { id, key, uri, page: currentPage, cxP, cyP, scale: signatureScale, type: targetType },
       ];
     });
   };
 
-  useEffect(() => {
-    if (!selectedPlacementId) return;
-    setPlacedSignatures((prev) =>
-      prev.map((sig) => {
-        if (sig.id !== selectedPlacementId) return sig;
-        const newScale = signatureScale;
-        if (!pdfRenderFrame.width || !pdfRenderFrame.height) return { ...sig, scale: newScale };
-        const base = sig.type === 'INITIAL' ? { w: 76, h: 32 } : { w: 116, h: 44 };
-        const frameW = Math.max(1, pdfRenderFrame.width);
-        const frameH = Math.max(1, pdfRenderFrame.height);
-        const widthP = (base.w * newScale * pdfScale) / frameW;
-        const heightP = (base.h * newScale * pdfScale) / frameH;
-        const halfW = widthP / 2;
-        const halfH = heightP / 2;
-        const cxP = Math.max(halfW, Math.min(1 - halfW, sig.cxP ?? 0.5));
-        const cyP = Math.max(halfH, Math.min(1 - halfH, sig.cyP ?? 0.5));
-        return { ...sig, cxP, cyP, scale: newScale };
-      }),
-    );
-  }, [selectedPlacementId, signatureScale, pdfScale, pdfRenderFrame.width, pdfRenderFrame.height]);
+  const handleTapZone = (zone: any) => {
+    if (selectedSignatureUri && selectedSignatureKey) {
+      addOrSelectSignatureOnPage(selectedSignatureUri, selectedSignatureKey, {
+        cxP: zone.xPercent + zone.wPercent / 2,
+        cyP: zone.yPercent + zone.hPercent / 2,
+        type: zone.signatureType,
+      });
+      setPendingZones((prev) => prev.filter((z) => z.id !== zone.id));
+    } else {
+      setSignatureType(zone.signatureType);
+      setSignatureLibraryOpen(true);
+      showAlert('Chọn chữ ký', 'Vui lòng chọn chữ ký từ danh sách để điền vào vùng ký này.', 'info');
+    }
+  };
+
+
 
   const confirmOpenCAApp = async () => {
     if (!docId) return;
@@ -398,6 +433,32 @@ export default function PdfViewerScreen() {
         showAlert('Chưa cấu hình', 'Admin chưa cấu hình nhà cung cấp ký số cho mobile.');
         return;
       }
+
+      if (selectedProvider === 'MISA_ESIGN') {
+        // MISA flow: Fetch certificates first
+        setSigningStatus({ visible: true, phase: 'loading', message: 'Đang tải danh sách chứng thư MISA...' });
+        try {
+          const certs = await signatureService.getMisaCertificates();
+          setSigningStatus({ visible: false, phase: 'loading', message: '' });
+          
+          if (!certs || certs.length === 0) {
+            setMisaCerts([]);
+            setShowMisaLoginInputs(true);
+            setMisaCertPickerVisible(true);
+            return;
+          }
+          setMisaCerts(certs);
+          setShowMisaLoginInputs(false);
+          setMisaCertPickerVisible(true);
+        } catch (err: any) {
+          setSigningStatus({ visible: false, phase: 'loading', message: '' });
+          setMisaCerts([]);
+          setShowMisaLoginInputs(true);
+          setMisaCertPickerVisible(true);
+        }
+        return;
+      }
+
       const res = await signatureService.initSigning(docId, selectedProvider);
       const signingUrl = res?.signingUrl;
       if (!signingUrl) {
@@ -412,9 +473,87 @@ export default function PdfViewerScreen() {
       await Linking.openURL(signingUrl);
       showAlert('Đã mở ứng dụng ký', 'Sau khi ký trên ứng dụng CA, quay lại E-Office và bấm Hoàn thành để xác nhận.', 'success');
     } catch (e: any) {
+      setSigningStatus({ visible: false, phase: 'loading', message: '' });
       showAlert('Lỗi ký CA', e?.response?.data?.message ?? 'Không thể mở luồng ký số CA.', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleMisaCertSelect = async (cert: any) => {
+    setMisaCertPickerVisible(false);
+    if (!docId) return;
+    setBusy(true);
+    try {
+      setSigningStatus({ visible: true, phase: 'loading', message: 'Đang khởi tạo giao dịch ký...' });
+      const data = await signatureService.initiateMisaSigning(
+        docId,
+        cert.certificateId,
+        misaCredentials.userName || undefined,
+        misaCredentials.password || undefined
+      );
+      
+      const { transactionId, accessToken } = data;
+      setMisaSigningStatus({
+        visible: true,
+        txId: transactionId,
+        accessToken,
+        status: 'pending',
+        message: 'Vui lòng mở ứng dụng MISA eSign trên điện thoại để ký văn bản.'
+      });
+
+      // Start polling
+      startMisaPolling(transactionId, accessToken);
+    } catch (e: any) {
+      setSigningStatus({ visible: false, phase: 'loading', message: '' });
+      showAlert('Lỗi', e.message || 'Không thể khởi tạo giao dịch MISA.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startMisaPolling = (txId: string, accessToken: string) => {
+    if (misaPollingRef.current) clearInterval(misaPollingRef.current);
+    
+    let attempts = 0;
+    const maxAttempts = 60; // 5 minutes (5s * 60)
+    
+    misaPollingRef.current = setInterval(async () => {
+      attempts++;
+      if (attempts >= maxAttempts) {
+        stopMisaPolling();
+        setMisaSigningStatus(prev => ({ ...prev, visible: false }));
+        showAlert('Hết thời gian', 'Giao dịch ký đã hết thời gian chờ. Vui lòng thử lại.', 'error');
+        return;
+      }
+
+      try {
+        const data = await signatureService.getMisaStatus(txId, accessToken);
+        
+        if (data.status === 'success') {
+          stopMisaPolling();
+          setMisaSigningStatus(prev => ({ ...prev, status: 'success', message: 'Ký văn bản thành công!' }));
+          setTimeout(() => {
+            setMisaSigningStatus(prev => ({ ...prev, visible: false }));
+            loadSignData();
+            // Automatically complete if needed or just show success
+            completeSigning();
+          }, 1500);
+        } else if (data.status === 'failed' || data.status === 'rejected' || data.status === 'expired') {
+          stopMisaPolling();
+          setMisaSigningStatus(prev => ({ ...prev, status: data.status as any, message: `Ký thất bại: ${data.status}` }));
+          setTimeout(() => setMisaSigningStatus(prev => ({ ...prev, visible: false })), 2000);
+        }
+      } catch (e) {
+        console.error('MISA Polling error:', e);
+      }
+    }, 5000);
+  };
+
+  const stopMisaPolling = () => {
+    if (misaPollingRef.current) {
+      clearInterval(misaPollingRef.current);
+      misaPollingRef.current = null;
     }
   };
 
@@ -664,155 +803,141 @@ export default function PdfViewerScreen() {
           <Text style={[s.errorText, { color: colors.textSecondary }]}>{error}</Text>
         </View>
       )}
-      <View
+      <ScrollView
         style={s.pdfWrap}
+        contentContainerStyle={{ alignItems: 'center', paddingVertical: 20 }}
         onLayout={(e) => {
           const { width, height } = e.nativeEvent.layout;
           setPdfSize({ width, height });
         }}
       >
-        <Pdf
-          key={`${pdfUri}|${pdfHeaders.Authorization ?? ''}|${pdfHeaders['X-Branch-Id'] ?? ''}`}
-          trustAllCerts={false}
-          source={{ uri: pdfUri, cache: false, headers: pdfHeaders }}
-          style={[s.pdf, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
-          page={currentPage}
-          fitPolicy={2}
-          scale={pdfScale}
-          // Khoá pinch-to-zoom để tránh native pan/crop làm lệch tọa độ chữ ký.
-          // Zoom sẽ được điều khiển bằng state `pdfScale`.
-          minScale={pdfScale}
-          maxScale={pdfScale}
-          onLoadComplete={(pages, _path, size) => {
-            setLoading(false);
-            setError(null);
-            setTotalPages(Number(pages ?? 0));
-            const w = Number((size as any)?.width ?? 0);
-            const h = Number((size as any)?.height ?? 0);
-            if (w > 0 && h > 0) {
-              setPageSize({ width: w, height: h });
-            }
-          }}
-          onPageChanged={(page) => setCurrentPage(page)}
-          onError={(e: any) => {
-            setLoading(false);
-            const status = e?.status ?? e?.response?.status ?? e?.code;
-            const msg = e?.message ?? e?.toString?.() ?? String(e);
-            const normalized = String(msg).toLowerCase();
-            console.error('[PdfViewer] Failed to load PDF', {
-              pdfUri,
-              hasAuthHeader: Boolean(pdfHeaders.Authorization),
-              hasBranchHeader: Boolean(pdfHeaders['X-Branch-Id']),
-              status,
-              msg,
-            });
-            // "File not in PDF format" usually means the URL returned HTML/JSON (auth error, 404, wrong host)
-            if (normalized.includes('not in pdf format') || normalized.includes('corrupted')) {
-              setError(`Không thể mở PDF: File không đúng định dạng hoặc đã bị hỏng. Vui lòng kiểm tra kết nối máy chủ hoặc thử tải lại.`);
-            } else {
-              setError(`Không thể mở PDF${status ? ` (status: ${String(status)})` : ''}: ${String(msg)}`);
-            }
-          }}
-        />
-        {placedSignatures
-          .filter((sig) => sig.page === currentPage)
-          .map((sig) => {
-            const base = sig.type === 'INITIAL' ? { w: 76, h: 32 } : { w: 116, h: 44 };
-            // Scale signature box with PDF zoom to keep relative size consistent.
-            const width = base.w * sig.scale * pdfScale;
-            const height = base.h * sig.scale * pdfScale;
-            const selected = sig.id === selectedPlacementId;
-            return (
-              <View
-                key={sig.id}
-                style={[
-                  s.floatingSignature,
-                  selected ? s.floatingSignatureActive : null,
-                  {
-                    left: pdfRenderFrame.x + (sig.cxP * pdfRenderFrame.width - width / 2),
-                    top: pdfRenderFrame.y + (sig.cyP * pdfRenderFrame.height - height / 2),
-                    width,
-                    height,
-                  },
-                ]}
-                {...(selected ? panResponder.panHandlers : {})}
-              >
-                <TouchableOpacity
-                  activeOpacity={1}
-                  delayPressIn={0}
-                  onPressIn={() => setSelectedPlacementId(sig.id)}
-                  style={{ width: '100%', height: '100%' }}
-                >
-                  <Image source={{ uri: sig.uri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-        {confirmedSignatures
-          .filter((sig) => sig.page === currentPage)
-          .map((sig) => {
-            const width = Math.max(44, sig.wPercent * pdfRenderFrame.width);
-            const height = Math.max(24, sig.hPercent * pdfRenderFrame.height);
-            const x = Math.max(
-              pdfRenderFrame.x,
-              Math.min(
-                Math.max(pdfRenderFrame.x, pdfRenderFrame.x + pdfRenderFrame.width - width),
-                pdfRenderFrame.x + sig.xPercent * pdfRenderFrame.width,
-              ),
-            );
-            const y = Math.max(
-              pdfRenderFrame.y,
-              Math.min(
-                Math.max(pdfRenderFrame.y, pdfRenderFrame.y + pdfRenderFrame.height - height),
-                pdfRenderFrame.y + sig.yPercent * pdfRenderFrame.height,
-              ),
-            );
-            const confirmedUri = sig.isCurrentUser ? (mySignatureUri || selectedSignatureUri) : '';
-            if (confirmedUri) {
+        <ScrollView horizontal contentContainerStyle={{ alignItems: 'center' }}>
+          <View style={{ gap: 20 }}>
+            {Array.from({ length: 1 }).map((_, i) => {
+              const pageNum = currentPage;
               return (
-                <Image key={`confirmed-${sig.id}`} source={{ uri: confirmedUri }} style={[s.confirmedMark, { left: x, top: y, width, height }]} resizeMode="contain" />
+                <View 
+                  key={`page-${pageNum}`} 
+                  style={{ 
+                    width: pdfRenderFrame.width, 
+                    height: pdfRenderFrame.height, 
+                    position: 'relative',
+                    backgroundColor: '#fff',
+                    elevation: 4,
+                    shadowColor: '#000',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.1,
+                    shadowRadius: 8
+                  }}
+                >
+                  <View pointerEvents="none" style={{ width: '100%', height: '100%' }}>
+                    <Pdf
+                      key={`${pdfUri}-${pageNum}`}
+                      trustAllCerts={false}
+                      source={{ uri: pdfUri, cache: false, headers: pdfHeaders }}
+                      style={{ width: '100%', height: '100%' }}
+                      page={pageNum}
+                      singlePage={true}
+                      fitPolicy={0}
+                      scale={1.0}
+                      onLoadComplete={(pages) => {
+                        setLoading(false);
+                        setError(null);
+                        if (pages) setTotalPages(Number(pages));
+                      }}
+                    />
+                  </View>
+
+                  {/* Overlays for this page */}
+                  {placedSignatures
+                    .filter((sig) => sig.page === pageNum)
+                    .map((sig) => {
+                      const base = sig.type === 'INITIAL' ? { w: 76, h: 32 } : { w: 116, h: 44 };
+                      const width = base.w * sig.scale * pdfScale;
+                      const height = base.h * sig.scale * pdfScale;
+                      const selected = sig.id === selectedPlacementId;
+                      return (
+                        <View
+                          key={sig.id}
+                          style={[
+                            s.floatingSignature,
+                            selected ? s.floatingSignatureActive : null,
+                            {
+                              left: sig.cxP * pdfRenderFrame.width - width / 2,
+                              top: sig.cyP * pdfRenderFrame.height - height / 2,
+                              width,
+                              height,
+                            },
+                          ]}
+                          {...(selected ? panResponder.panHandlers : {})}
+                        >
+                          <TouchableOpacity
+                            activeOpacity={1}
+                            delayPressIn={0}
+                            onPressIn={() => {
+                              setSelectedPlacementId(sig.id);
+                              setCurrentPage(pageNum);
+                            }}
+                            style={{ width: '100%', height: '100%' }}
+                          >
+                            <Image source={{ uri: sig.uri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    })}
+
+                  {confirmedSignatures
+                    .filter((sig) => sig.page === pageNum)
+                    .map((sig) => {
+                      const width = Math.max(44, sig.wPercent * pdfRenderFrame.width);
+                      const height = Math.max(24, sig.hPercent * pdfRenderFrame.height);
+                      const x = sig.xPercent * (pdfRenderFrame.width || 1);
+                      const y = sig.yPercent * (pdfRenderFrame.height || 1);
+                      const confirmedUri = sig.isCurrentUser ? (mySignatureUri || selectedSignatureUri) : '';
+                      return confirmedUri ? (
+                        <Image key={`confirmed-${sig.id}`} source={{ uri: confirmedUri }} style={[s.confirmedMark, { left: x, top: y, width, height }]} resizeMode="contain" />
+                      ) : (
+                        <View key={`confirmed-${sig.id}`} style={[s.confirmedMark, s.confirmedPlaceholder, { left: x, top: y, width, height }]}>
+                          <Text style={s.confirmedPlaceholderText}>Đã ký</Text>
+                        </View>
+                      );
+                    })}
+
+                  {pendingZones
+                    .filter((z) => z.page === pageNum)
+                    .map((z) => {
+                      const wP = z.wPercent || (z.signatureType === 'INITIAL' ? 0.14 : 0.22);
+                      const hP = z.hPercent || (z.signatureType === 'INITIAL' ? 0.05 : 0.08);
+                      const width = Math.max(80, wP * (pdfRenderFrame.width || 1));
+                      const height = Math.max(36, hP * (pdfRenderFrame.height || 1));
+                      const x = (z.xPercent || 0) * (pdfRenderFrame.width || 1);
+                      const y = (z.yPercent || 0) * (pdfRenderFrame.height || 1);
+                      return (
+                        <TouchableOpacity
+                          key={`pending-${z.id}`}
+                          style={[s.pendingZone, { left: x, top: y, width, height }]}
+                          onPress={() => {
+                            setCurrentPage(pageNum);
+                            handleTapZone(z);
+                          }}
+                        >
+                          <Ionicons name="pencil" size={12} color="#3b82f6" />
+                          <Text style={s.pendingZoneText}>Ấn để ký</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                </View>
               );
-            }
-            return (
-              <View key={`confirmed-${sig.id}`} style={[s.confirmedMark, s.confirmedPlaceholder, { left: x, top: y, width, height }]}>
-                <Text style={s.confirmedPlaceholderText}>Đã ký</Text>
-              </View>
-            );
-          })}
-      </View>
+            })}
+          </View>
+        </ScrollView>
+      </ScrollView>
 
-      {/* Floating Toolbar for View Mode (Zoom & Pagination) */}
-      <View style={[s.floatingToolbar, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <View style={s.zoomRowShort}>
-          <TouchableOpacity style={s.toolbarBtn} onPress={() => setPdfScale((v) => Math.max(1, Number((v - 0.25).toFixed(2))))}>
-            <Ionicons name="remove" size={18} color={colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={[s.zoomTextTiny, { color: colors.textPrimary }]}>{Math.round(pdfScale * 100)}%</Text>
-          <TouchableOpacity style={s.toolbarBtn} onPress={() => setPdfScale((v) => Math.min(4, Number((v + 0.25).toFixed(2))))}>
-            <Ionicons name="add" size={18} color={colors.textPrimary} />
-          </TouchableOpacity>
-        </View>
 
-        <View style={[s.divider, { backgroundColor: colors.border }]} />
 
-        <View style={s.pageRowShort}>
-          <TouchableOpacity 
-            disabled={currentPage <= 1}
-            style={[s.toolbarBtn, currentPage <= 1 && { opacity: 0.3 }]} 
-            onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
-          >
-            <Ionicons name="chevron-back" size={18} color={colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={[s.pageTextTiny, { color: colors.textPrimary }]}>{currentPage}/{totalPages || 1}</Text>
-          <TouchableOpacity 
-            disabled={currentPage >= totalPages}
-            style={[s.toolbarBtn, currentPage >= totalPages && { opacity: 0.3 }]} 
-            onPress={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-          >
-            <Ionicons name="chevron-forward" size={18} color={colors.textPrimary} />
-          </TouchableOpacity>
-        </View>
-      </View>
+
+
+
 
       {isSignMode && (
         <View style={[s.signPanel, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
@@ -834,15 +959,36 @@ export default function PdfViewerScreen() {
               <Text style={[s.typeText, { color: colors.textSecondary }, signatureType === 'INITIAL' && { color: colors.primary }]}>Ký nháy</Text>
             </TouchableOpacity>
           </View>
-          <View style={s.scaleRow}>
-            <TouchableOpacity style={[s.scaleBtn, { backgroundColor: colors.bg, borderColor: colors.border }]} onPress={() => setSignatureScale((v) => Math.max(0.6, Number((v - 0.1).toFixed(2))))}>
-              <Ionicons name="remove" size={16} color={colors.textPrimary} />
-            </TouchableOpacity>
-            <Text style={[s.scaleText, { color: colors.textSecondary }]}>Kích thước: {Math.round(signatureScale * 100)}%</Text>
-            <TouchableOpacity style={[s.scaleBtn, { backgroundColor: colors.bg, borderColor: colors.border }]} onPress={() => setSignatureScale((v) => Math.min(1.8, Number((v + 0.1).toFixed(2))))}>
-              <Ionicons name="add" size={16} color={colors.textPrimary} />
-            </TouchableOpacity>
+          <View style={s.controlsRow}>
+            <View style={s.zoomRowShort}>
+              <TouchableOpacity style={s.toolbarBtn} onPress={() => setPdfScale((v) => Math.max(0.5, Number((v - 0.25).toFixed(2))))}>
+                <Ionicons name="remove" size={18} color={colors.textPrimary} />
+              </TouchableOpacity>
+              <Text style={[s.zoomTextTiny, { color: colors.textPrimary }]}>{Math.round(pdfScale * 100)}%</Text>
+              <TouchableOpacity style={s.toolbarBtn} onPress={() => setPdfScale((v) => Math.min(4, Number((v + 0.25).toFixed(2))))}>
+                <Ionicons name="add" size={18} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <View style={s.vDivider} />
+            <View style={s.pageRowShort}>
+              <TouchableOpacity 
+                disabled={currentPage <= 1}
+                style={[s.toolbarBtn, currentPage <= 1 && { opacity: 0.3 }]} 
+                onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              >
+                <Ionicons name="chevron-back" size={18} color={colors.textPrimary} />
+              </TouchableOpacity>
+              <Text style={[s.pageTextTiny, { color: colors.textPrimary }]}>{currentPage}/{totalPages || 1}</Text>
+              <TouchableOpacity 
+                disabled={currentPage >= totalPages}
+                style={[s.toolbarBtn, currentPage >= totalPages && { opacity: 0.3 }]} 
+                onPress={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              >
+                <Ionicons name="chevron-forward" size={18} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
           </View>
+
           <View style={s.btnRow}>
             <TouchableOpacity style={[s.btn, { backgroundColor: colors.primary }, busy && s.btnDisabled]} onPress={uploadSampleSignature} disabled={busy}>
               <Ionicons name="images-outline" size={16} color="#fff" />
@@ -967,12 +1113,13 @@ export default function PdfViewerScreen() {
       <Modal visible={signatureLibraryOpen} transparent animationType="fade" onRequestClose={() => setSignatureLibraryOpen(false)}>
          <View style={s.modalOverlay}>
           <View style={[s.modalCard, { backgroundColor: colors.card, width: '90%', maxWidth: 500 }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Danh sách chữ ký</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
+              <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Chữ ký cá nhân</Text>
               <TouchableOpacity onPress={() => setSignatureLibraryOpen(false)}>
                 <Ionicons name="close-outline" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
+
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.signatureGrid}>
               <TouchableOpacity 
                 style={[s.addSignatureCard, { backgroundColor: isDark ? 'rgba(59,130,246,0.1)' : '#eff6ff', borderColor: isDark ? colors.primary : '#dbeafe' }]} 
@@ -1019,6 +1166,138 @@ export default function PdfViewerScreen() {
               <Ionicons name="checkmark-circle" size={46} color={colors.success} />
             )}
             <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 10, marginBottom: 0 }]}>{signingStatus.message}</Text>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MISA Certificate Picker Modal */}
+      <Modal visible={misaCertPickerVisible} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, width: '90%', maxHeight: '80%' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
+              <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Chọn chứng thư MISA</Text>
+              <TouchableOpacity onPress={() => setMisaCertPickerVisible(false)}>
+                <Ionicons name="close" size={24} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {showMisaLoginInputs ? (
+              <View style={{ marginBottom: 15, padding: 10, borderRadius: 10, backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }}>
+                <Text style={{ fontSize: 12, color: colors.textSecondary, marginBottom: 8 }}>Tài khoản MISA ID riêng:</Text>
+                <TextInput 
+                  placeholder="Email/SĐT MISA ID" 
+                  placeholderTextColor={colors.textSecondary}
+                  value={misaCredentials.userName}
+                  onChangeText={(val: string) => setMisaCredentials(p => ({ ...p, userName: val }))}
+                  style={{ height: 36, borderBottomWidth: 1, borderBottomColor: colors.border, color: colors.textPrimary, marginBottom: 8 }}
+                />
+                <TextInput 
+                  placeholder="Mật khẩu" 
+                  placeholderTextColor={colors.textSecondary}
+                  secureTextEntry
+                  value={misaCredentials.password}
+                  onChangeText={(val: string) => setMisaCredentials(p => ({ ...p, password: val }))}
+                  style={{ height: 36, borderBottomWidth: 1, borderBottomColor: colors.border, color: colors.textPrimary }}
+                />
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                  <TouchableOpacity 
+                    onPress={async () => {
+                       setBusy(true);
+                       try {
+                         const res = await signatureService.getMisaCertificates(misaCredentials.userName, misaCredentials.password);
+                         setMisaCerts(res || []);
+                         if (res && res.length > 0) {
+                           setShowMisaLoginInputs(false);
+                         } else {
+                           showAlert('Không tìm thấy', 'Tài khoản này không có chứng thư số.', 'info');
+                         }
+                       } catch (e: any) {
+                         showAlert('Lỗi', e?.response?.data?.message ?? 'Đăng nhập MISA thất bại.', 'error');
+                       } finally {
+                         setBusy(false);
+                       }
+                    }}
+                    style={{ flex: 1, backgroundColor: colors.primary, padding: 10, borderRadius: 8, alignItems: 'center' }}
+                  >
+                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Đăng nhập & Tải chứng thư</Text>
+                  </TouchableOpacity>
+                  {misaCerts.length > 0 && (
+                    <TouchableOpacity 
+                      onPress={() => setShowMisaLoginInputs(false)}
+                      style={{ backgroundColor: colors.border, padding: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Text style={{ color: colors.textPrimary, fontSize: 12, fontWeight: '700' }}>Hủy</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            ) : (
+              <View style={{ marginBottom: 15, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4 }}>
+                <Text style={{ fontSize: 13, color: colors.textSecondary }}>Đang dùng tài khoản hệ thống đã lưu</Text>
+                <TouchableOpacity onPress={() => setShowMisaLoginInputs(true)}>
+                  <Text style={{ fontSize: 13, color: colors.primary, fontWeight: '700' }}>Đổi tài khoản</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <ScrollView>
+              {misaCerts.map((cert) => (
+                <TouchableOpacity 
+                  key={cert.certificateId} 
+                  style={[s.certItem, { borderColor: colors.border }]}
+                  onPress={() => handleMisaCertSelect(cert)}
+                >
+                  <View style={s.certIcon}>
+                    <Ionicons name="ribbon-outline" size={24} color={colors.primary} />
+                  </View>
+                  <View style={s.certInfo}>
+                    <Text style={[s.certSubject, { color: colors.textPrimary }]}>{cert.subjectName || 'Chưa rõ tên'}</Text>
+                    <Text style={[s.certIssuer, { color: colors.textSecondary }]}>{cert.issuerName}</Text>
+                    <Text style={[s.certExpiry, { color: colors.textSecondary }]}>Hết hạn: {cert.validTo ? new Date(cert.validTo).toLocaleDateString('vi-VN') : 'N/A'}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MISA Signing Overlay */}
+      <Modal visible={misaSigningStatus.visible} transparent animationType="fade">
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, alignItems: 'center', width: '90%', maxWidth: 450 }]}>
+            {misaSigningStatus.status === 'pending' ? (
+              <View style={{ alignItems: 'center' }}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <View style={{ marginTop: 20, marginBottom: 10 }}>
+                  <Ionicons name="phone-portrait-outline" size={64} color={colors.primary} />
+                </View>
+                <Text style={[s.modalTitle, { color: colors.textPrimary, textAlign: 'center' }]}>Chờ xác nhận trên điện thoại</Text>
+              </View>
+            ) : misaSigningStatus.status === 'success' ? (
+              <View style={{ alignItems: 'center' }}>
+                <Ionicons name="checkmark-circle" size={64} color={colors.success} />
+                <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 10 }]}>Ký thành công!</Text>
+              </View>
+            ) : (
+              <View style={{ alignItems: 'center' }}>
+                <Ionicons name="alert-circle" size={64} color={colors.error} />
+                <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 10 }]}>Ký thất bại</Text>
+              </View>
+            )}
+            <Text style={[s.modalMessage, { color: colors.textSecondary, textAlign: 'center', marginTop: 10 }]}>{misaSigningStatus.message}</Text>
+            
+            {misaSigningStatus.status === 'pending' && (
+              <TouchableOpacity 
+                style={[s.cancelButton, { marginTop: 20, width: '100%' }]} 
+                onPress={() => {
+                  stopMisaPolling();
+                  setMisaSigningStatus(prev => ({ ...prev, visible: false }));
+                }}
+              >
+                <Text style={[s.cancelText, { color: colors.error }]}>Hủy giao dịch</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </Modal>
@@ -1082,8 +1361,16 @@ const s = StyleSheet.create({
   pageText: { fontSize: 12, fontWeight: '700' },
   pageActions: { flexDirection: 'row', gap: 8 },
   pageBtn: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  pdfWrap: { flex: 1 },
+  pdfWrap: { flex: 1, backgroundColor: '#f1f5f9' },
+  controlsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginVertical: 10, paddingHorizontal: 16 },
+  vDivider: { width: 1, height: 24, backgroundColor: 'rgba(0,0,0,0.1)' },
+  zoomRowShort: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  zoomTextTiny: { fontSize: 13, fontWeight: '700', minWidth: 44, textAlign: 'center' },
+  pageRowShort: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pageTextTiny: { fontSize: 13, fontWeight: '700', minWidth: 44, textAlign: 'center' },
+  toolbarBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.05)', alignItems: 'center', justifyContent: 'center' },
   pdf: { flex: 1, width: '100%' },
+
   floatingSignature: { position: 'absolute', opacity: 0.92 },
   floatingSignatureActive: { borderWidth: 1, borderColor: '#3b82f6', borderRadius: 6, backgroundColor: 'rgba(59,130,246,0.08)' },
   confirmedMark: {
@@ -1102,7 +1389,25 @@ const s = StyleSheet.create({
     color: '#16a34a',
     fontWeight: '700',
   },
+  pendingZone: {
+    position: 'absolute',
+    borderWidth: 1.5,
+    borderColor: '#3b82f6',
+    borderStyle: 'dashed',
+    borderRadius: 8,
+    backgroundColor: 'rgba(59,130,246,0.12)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 4,
+  },
+  pendingZoneText: {
+    fontSize: 11,
+    color: '#3b82f6',
+    fontWeight: '800',
+  },
   loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+
   errorText: { textAlign: 'center', marginTop: 24 },
   signPanel: { borderTopWidth: 1, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12 },
   signTitle: { fontSize: 14, fontWeight: '700' },
@@ -1170,11 +1475,6 @@ const s = StyleSheet.create({
     gap: 8,
     zIndex: 100,
   },
-  zoomRowShort: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  zoomTextTiny: { fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' },
-  pageRowShort: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  pageTextTiny: { fontSize: 12, fontWeight: '700', minWidth: 40, textAlign: 'center' },
-  toolbarBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   divider: { width: 1, height: 20, marginHorizontal: 4 },
   // Download Options Styles
   optionsOverlay: {
@@ -1229,5 +1529,35 @@ const s = StyleSheet.create({
   cancelText: {
     fontSize: 16,
     fontWeight: '700',
+  },
+  certItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderWidth: 1,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  certIcon: {
+    marginRight: 12,
+  },
+  certInfo: {
+    flex: 1,
+  },
+  certSubject: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  certIssuer: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  certExpiry: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  modalMessage: {
+    fontSize: 14,
+    marginTop: 10,
   },
 });

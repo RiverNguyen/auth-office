@@ -162,11 +162,6 @@ const DocumentCreatePage: React.FC = () => {
             messageApi.warning('Vui lòng chọn loại văn bản trước khi chèn vùng ký.');
             return;
         }
-        if (!values.workflow) {
-            messageApi.warning('Vui lòng chọn luồng trình ký trước khi chèn vùng ký.');
-            return;
-        }
-
         try {
             const templateContent = getTemplateContentFromEditor();
             const submitContent = prepareTemplateHtmlForSubmit(templateContent);
@@ -176,7 +171,7 @@ const DocumentCreatePage: React.FC = () => {
                 const draft = await documentService.createDraft({
                     title: values.title,
                     documentTypeId: Number(values.docType),
-                    workflowId: Number(values.workflow),
+                    workflowId: values.workflow ? Number(values.workflow) : undefined,
                     content: submitContent,
                     urgency: (URGENCY_MAP[values.urgency] ?? 'thuong') as 'thuong' | 'khan' | 'hoa_toc',
                     confidentiality: (SECURITY_MAP[values.security] ?? 'cong_khai') as 'cong_khai' | 'mat' | 'toi_mat',
@@ -738,15 +733,6 @@ const DocumentCreatePage: React.FC = () => {
         }
 
         const workflowId = form.getFieldValue('workflow');
-        if (!workflowId) {
-            if (filteredWorkflows.length === 0) {
-                showErrorModal('Không có quy trình nào phù hợp với vai trò và phòng ban của bạn. Vui lòng liên hệ với quản trị viên để được hỗ trợ.');
-            } else {
-                messageApi.warning('Vui lòng chọn một luồng trình ký để tiếp tục.');
-            }
-            return;
-        }
-
         if (!values.title?.trim()) { messageApi.warning('Vui lòng nhập tiêu đề văn bản'); return; }
 
         const proceedSave = async () => {
@@ -755,7 +741,7 @@ const DocumentCreatePage: React.FC = () => {
                 const draft = await documentService.createDraft({
                     title: values.title,
                     documentTypeId: Number(values.docType),
-                    workflowId: Number(values.workflow),
+                    workflowId: workflowId ? Number(workflowId) : undefined,
                     content: contentTab === 'template' ? getTemplateContentFromEditor() : (values.content ?? ''),
                     urgency: (URGENCY_MAP[values.urgency] ?? 'thuong') as 'thuong' | 'khan' | 'hoa_toc',
                     confidentiality: (SECURITY_MAP[values.security] ?? 'cong_khai') as 'cong_khai' | 'mat' | 'toi_mat',
@@ -1575,6 +1561,7 @@ const DocumentCreatePage: React.FC = () => {
 
                                                 if (plain.length === 0) {
                                                     loadTemplateToEditor(dt.template);
+                                                    setTemplateZoneDraftId(null); // Reset draft ID for new template
                                                     messageApi.info(`Đã tự động nạp mẫu cho loại văn bản: ${dt.name}`);
                                                 } else {
                                                     Modal.confirm({
@@ -1583,11 +1570,15 @@ const DocumentCreatePage: React.FC = () => {
                                                         okText: 'Nạp mẫu (Ghi đè)',
                                                         cancelText: 'Giữ nội dung cũ',
                                                         onOk: () => {
-                                                            loadTemplateToEditor(dt.template);
+                                                            loadTemplateToEditor(dt.template!);
+                                                            setTemplateZoneDraftId(null); // Reset draft ID for new template
                                                             messageApi.success('Đã nạp biểu mẫu mới.');
                                                         }
                                                     });
                                                 }
+                                            } else {
+                                                // Nếu loại văn bản mới không có template, cũng nên reset draft ID
+                                                setTemplateZoneDraftId(null);
                                             }
                                         }}>
                                         {docTypes.map(dt => <Select.Option key={dt.id} value={dt.id}>{dt.name}</Select.Option>)}
@@ -2414,10 +2405,14 @@ const DocumentCreatePage: React.FC = () => {
                                             return;
                                         }
 
-                                        // Kiểm tra nếu luồng có bước ký mà chưa chèn vùng ký thì cảnh báo
-                                        const wf = workflows.find(w => w.id === Number(watchedWorkflowId));
-                                        const hasSignStep = wf?.WorkflowSteps?.some(s => ['sign', 'initial_sign', 'approve'].includes(s.actionType));
-                                        if (hasSignStep && !templateZoneDraftId) {
+                                        // Kiểm tra nếu luồng có bước ký (hoặc chưa chọn luồng) mà chưa chèn vùng ký thì cảnh báo
+                                        const currentWorkflowId = form.getFieldValue('workflow');
+                                        const wf = workflows.find(w => w.id === Number(currentWorkflowId));
+                                        
+                                        // Mặc định là CẦN ký trừ khi đã chọn luồng và luồng ĐÓ khẳng định không cần ký.
+                                        const signRequired = !wf || (wf.WorkflowSteps && wf.WorkflowSteps.some(s => ['sign', 'initial_sign', 'approve'].includes(s.actionType)));
+
+                                        if (signRequired && !templateZoneDraftId) {
                                             Modal.confirm({
                                                 title: 'Lưu ý: Chưa chèn vùng ký',
                                                 content: 'Văn bản này có các bước yêu cầu ký/duyệt nhưng bạn chưa thực hiện "Chèn chữ ký" để vẽ vùng ký. Nếu tiếp tục, file PDF sẽ được tạo tự động mà không có vị trí ký. Bạn có chắc chắn muốn tiếp tục?',

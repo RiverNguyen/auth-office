@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
@@ -81,6 +81,23 @@ export default function SignatureDetailScreen() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryText, setSummaryText] = useState('');
   const [summaryChartData, setSummaryChartData] = useState<any[]>([]);
+
+  const [misaLoginVisible, setMisaLoginVisible] = useState(false);
+  const [misaOtpVisible, setMisaOtpVisible] = useState(false);
+  const [misaOtpCode, setMisaOtpCode] = useState('');
+  const [misaOtpUserName, setMisaOtpUserName] = useState('');
+  const [misaOtpLoading, setMisaOtpLoading] = useState(false);
+  const [misaOtpResendLoading, setMisaOtpResendLoading] = useState(false);
+  const [misaCertVisible, setMisaCertVisible] = useState(false);
+  const [misaCerts, setMisaCerts] = useState<any[]>([]);
+  const [misaCredentials, setMisaCredentials] = useState({ userName: '', password: '' });
+  const [misaAccessToken, setMisaAccessToken] = useState<string | null>(null);
+  const [misaSigningStatus, setMisaSigningStatus] = useState<{
+    visible: boolean;
+    status: 'pending' | 'success' | 'failed' | 'rejected' | 'expired';
+    message: string;
+  }>({ visible: false, status: 'pending', message: '' });
+  const misaPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const handleSummarize = async () => {
     if (!docId) return;
@@ -172,6 +189,15 @@ export default function SignatureDetailScreen() {
     return () => sub.remove();
   }, [busy]);
 
+  useEffect(() => {
+    return () => {
+      if (misaPollingRef.current) {
+        clearInterval(misaPollingRef.current);
+        misaPollingRef.current = null;
+      }
+    };
+  }, []);
+
   const pendingApproval = useMemo(() => {
     const list = doc?.DocApprovals ?? [];
     const currentUserId = Number(user?.id ?? 0);
@@ -243,6 +269,158 @@ export default function SignatureDetailScreen() {
       setFinalizeStatus((prev) => ({ ...prev, visible: false }));
       await hapticError();
       showAlert('Lỗi', e?.response?.data?.message ?? 'Không thể hoàn tất thao tác.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopMisaPolling = () => {
+    if (misaPollingRef.current) {
+      clearInterval(misaPollingRef.current);
+      misaPollingRef.current = null;
+    }
+  };
+
+  const startMisaPolling = (txId: string, accessToken: string) => {
+    stopMisaPolling();
+    let attempts = 0;
+    const maxAttempts = 60;
+    misaPollingRef.current = setInterval(async () => {
+      attempts += 1;
+      if (attempts >= maxAttempts) {
+        stopMisaPolling();
+        setMisaSigningStatus((prev) => ({ ...prev, visible: false }));
+        showAlert('Hết thời gian', 'Giao dịch ký MISA đã hết thời gian chờ.', 'error');
+        return;
+      }
+      try {
+        const data = await signatureService.getMisaStatus(txId, accessToken);
+        if (data.status === 'success') {
+          stopMisaPolling();
+          const misaData = {
+            certSerial: data.certSerial || data.serialNumber,
+            certSubject: data.certSubject || data.subjectName,
+            signatureHash: data.signatureHash || data.signature,
+            transactionId: txId,
+          };
+          setMisaSigningStatus({ visible: true, status: 'success', message: 'Ký văn bản thành công!' });
+          try {
+            await signatureService.finalizeWithMisa(docId, misaData);
+            await hapticSuccess();
+            setTimeout(() => {
+              setMisaSigningStatus((prev) => ({ ...prev, visible: false }));
+              goBack();
+            }, 900);
+          } catch (e: any) {
+            setMisaSigningStatus((prev) => ({ ...prev, visible: false }));
+            showAlert('Lỗi', e?.response?.data?.message ?? 'Không thể hoàn tất ký số.', 'error');
+          }
+        } else if (['failed', 'rejected', 'expired'].includes(data.status)) {
+          stopMisaPolling();
+          setMisaSigningStatus({ visible: true, status: data.status, message: `Ký thất bại: ${data.status}` });
+          setTimeout(() => setMisaSigningStatus((prev) => ({ ...prev, visible: false })), 1500);
+        }
+      } catch {
+        // ignore and keep polling
+      }
+    }, 5000);
+  };
+
+  const handleMisaLogin = async () => {
+    if (!misaCredentials.userName) {
+      showAlert('Thiếu thông tin', 'Vui lòng nhập MISA ID', 'error');
+      return;
+    }
+    try {
+      setBusy(true);
+      const res = await signatureService.misaLogin(misaCredentials.userName, misaCredentials.password);
+      if (res?.requiresOtp) {
+        setMisaOtpUserName(res.userName || misaCredentials.userName);
+        setMisaOtpCode('');
+        setMisaLoginVisible(false);
+        setMisaOtpVisible(true);
+        return;
+      }
+      const accessToken = res?.accessToken;
+      if (!accessToken) {
+        showAlert('Lỗi', 'Không lấy được access token từ MISA.', 'error');
+        return;
+      }
+      setMisaAccessToken(accessToken);
+      const certs = await signatureService.getMisaCertificatesWithToken(accessToken);
+      setMisaCerts(certs || []);
+      setMisaLoginVisible(false);
+      setMisaCertVisible(true);
+    } catch (e: any) {
+      showAlert('Lỗi', e?.response?.data?.message ?? 'Không thể đăng nhập MISA.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMisaOtpVerify = async () => {
+    if (!misaOtpUserName) {
+      showAlert('Thiếu thông tin', 'Thiếu MISA ID để xác thực OTP.', 'error');
+      return;
+    }
+    if (misaOtpCode.length !== 6) {
+      showAlert('Thiếu OTP', 'Vui lòng nhập mã OTP 6 chữ số.', 'error');
+      return;
+    }
+    try {
+      setMisaOtpLoading(true);
+      const res = await signatureService.misaVerifyOtp(misaOtpUserName, misaOtpCode);
+      const accessToken = res?.accessToken;
+      if (!accessToken) {
+        showAlert('Lỗi', 'Xác thực OTP thành công nhưng không có access token.', 'error');
+        return;
+      }
+      setMisaAccessToken(accessToken);
+      const certs = await signatureService.getMisaCertificatesWithToken(accessToken);
+      setMisaCerts(certs || []);
+      setMisaOtpVisible(false);
+      setMisaCertVisible(true);
+    } catch (e: any) {
+      showAlert('Lỗi', e?.response?.data?.message ?? 'Xác thực OTP thất bại.', 'error');
+    } finally {
+      setMisaOtpLoading(false);
+    }
+  };
+
+  const handleMisaOtpResend = async () => {
+    if (!misaOtpUserName) return;
+    try {
+      setMisaOtpResendLoading(true);
+      await signatureService.misaResendOtp(misaOtpUserName);
+      showAlert('Thành công', 'Đã gửi lại OTP qua SMS.', 'success');
+    } catch (e: any) {
+      showAlert('Lỗi', e?.response?.data?.message ?? 'Không gửi lại được OTP.', 'error');
+    } finally {
+      setMisaOtpResendLoading(false);
+    }
+  };
+
+  const handleMisaInitiate = async (certId: string) => {
+    if (!docId) return;
+    setMisaCertVisible(false);
+    try {
+      setBusy(true);
+      const res = await signatureService.initiateMisaSigning(
+        docId,
+        certId,
+        undefined,
+        undefined,
+        misaAccessToken || undefined,
+      );
+      const { transactionId, accessToken } = res;
+      setMisaSigningStatus({
+        visible: true,
+        status: 'pending',
+        message: 'Đang chờ xác nhận OTP SMS...',
+      });
+      startMisaPolling(transactionId, accessToken);
+    } catch (e: any) {
+      showAlert('Lỗi', e?.response?.data?.message ?? 'Không thể khởi tạo giao dịch MISA.', 'error');
     } finally {
       setBusy(false);
     }
@@ -466,6 +644,17 @@ export default function SignatureDetailScreen() {
       </View>
 
       <View style={s.actionWrap}>
+        {pendingApproval && (
+          <TouchableOpacity
+            style={[s.finalBtn, busy && { opacity: 0.6 }, { backgroundColor: colors.primary }]}
+            disabled={busy}
+            onPress={() => setMisaLoginVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="shield-checkmark-outline" size={16} color="#fff" />
+            <Text style={s.btnText}>Ký MISA eSign (OTP SMS)</Text>
+          </TouchableOpacity>
+        )}
         {allowDelegate && (
           <TouchableOpacity style={[s.delegateBtn, busy && { opacity: 0.6 }, { backgroundColor: colors.info }]} disabled={busy} onPress={() => setDelegateOpen(true)} activeOpacity={0.8}>
             <Ionicons name="people-outline" size={16} color="#fff" />
@@ -493,6 +682,105 @@ export default function SignatureDetailScreen() {
         <Text style={[s.note, { color: colors.textMuted, textAlign: 'center' }]}>Văn bản này hiện không còn bước ký chờ xử lý cho bạn.</Text>
       )}
       </ScrollView>
+
+      <Modal visible={misaLoginVisible} transparent animationType="fade" onRequestClose={() => setMisaLoginVisible(false)}>
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, width: '90%', maxWidth: 450 }]}>
+            <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Đăng nhập MISA eSign</Text>
+            <Text style={[s.note, { color: colors.textMuted }]}>Nhập MISA ID để nhận OTP SMS và lấy chứng thư số.</Text>
+            <TextInput
+              value={misaCredentials.userName}
+              onChangeText={(v) => setMisaCredentials((prev) => ({ ...prev, userName: v }))}
+              placeholder="Email / Số điện thoại MISA ID"
+              placeholderTextColor={colors.textMuted}
+              style={[s.rejectInput, { minHeight: 48, borderColor: colors.border, color: colors.textPrimary, backgroundColor: isDark ? colors.bg : '#fff' }]}
+            />
+            <TextInput
+              value={misaCredentials.password}
+              onChangeText={(v) => setMisaCredentials((prev) => ({ ...prev, password: v }))}
+              placeholder="Mật khẩu MISA ID"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              style={[s.rejectInput, { minHeight: 48, borderColor: colors.border, color: colors.textPrimary, backgroundColor: isDark ? colors.bg : '#fff' }]}
+            />
+            <View style={s.modalActions}>
+              <TouchableOpacity style={[s.modalBtn, { backgroundColor: colors.border }]} onPress={() => setMisaLoginVisible(false)}>
+                <Text style={[s.modalBtnText, { color: colors.textPrimary }]}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.modalBtn, { backgroundColor: colors.primary }, busy && { opacity: 0.6 }]} disabled={busy} onPress={handleMisaLogin}>
+                <Text style={s.modalBtnText}>Tiếp tục</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={misaOtpVisible} transparent animationType="fade" onRequestClose={() => setMisaOtpVisible(false)}>
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, width: '90%', maxWidth: 450 }]}>
+            <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Xác thực OTP SMS</Text>
+            <Text style={[s.note, { color: colors.textMuted }]}>Nhập mã OTP 6 chữ số gửi về số điện thoại đăng ký.</Text>
+            <TextInput
+              value={misaOtpCode}
+              onChangeText={(v) => setMisaOtpCode(v.replace(/\D/g, '').slice(0, 6))}
+              placeholder="Nhập OTP"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="numeric"
+              style={[s.rejectInput, { minHeight: 48, borderColor: colors.border, color: colors.textPrimary, backgroundColor: isDark ? colors.bg : '#fff' }]}
+            />
+            <View style={s.modalActions}>
+              <TouchableOpacity style={[s.modalBtn, { backgroundColor: colors.border }]} onPress={() => setMisaOtpVisible(false)}>
+                <Text style={[s.modalBtnText, { color: colors.textPrimary }]}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.modalBtn, { backgroundColor: colors.primary }, misaOtpLoading && { opacity: 0.6 }]} disabled={misaOtpLoading} onPress={handleMisaOtpVerify}>
+                <Text style={s.modalBtnText}>Xác nhận</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={{ marginTop: 10 }} disabled={misaOtpResendLoading} onPress={handleMisaOtpResend}>
+              <Text style={{ color: colors.primary, fontWeight: '700', textAlign: 'center' }}>Gửi lại OTP</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={misaCertVisible} transparent animationType="fade" onRequestClose={() => setMisaCertVisible(false)}>
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, width: '90%', maxWidth: 520 }]}>
+            <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Chọn chứng thư MISA</Text>
+            <FlatList
+              data={misaCerts}
+              keyExtractor={(item, idx) => String(item?.keyAlias || item?.certAlias || item?.certKey || item?.id || item?.serialNumber || idx)}
+              style={{ maxHeight: 320, marginTop: 10 }}
+              renderItem={({ item }) => {
+                const certId = item?.keyAlias || item?.certAlias || item?.certKey || item?.id;
+                const certName = item?.certName || item?.subjectName || 'Không có tên';
+                const fromDate = item?.effectiveDate || item?.validFrom;
+                const toDate = item?.expirationDate || item?.validTo;
+                return (
+                  <TouchableOpacity
+                    style={[s.userRow, { borderColor: colors.border }]}
+                    onPress={() => handleMisaInitiate(certId)}
+                  >
+                    <Text style={[s.userText, { color: colors.textPrimary }]}>{certName}</Text>
+                    <Text style={[s.userSub, { color: colors.textSecondary }]}>
+                      Serial: {item?.serialNumber || '--'}
+                    </Text>
+                    <Text style={[s.userSub, { color: colors.textMuted }]}>
+                      Hạn dùng: {fromDate ? new Date(fromDate).toLocaleDateString() : '--'} - {toDate ? new Date(toDate).toLocaleDateString() : '--'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }}
+              ListEmptyComponent={<Text style={[s.note, { color: colors.textMuted }]}>Không có chứng thư hợp lệ.</Text>}
+            />
+            <View style={s.modalActions}>
+              <TouchableOpacity style={[s.modalBtn, { backgroundColor: colors.border }]} onPress={() => setMisaCertVisible(false)}>
+                <Text style={[s.modalBtnText, { color: colors.textPrimary }]}>Đóng</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={delegateOpen} transparent animationType="fade" onRequestClose={() => setDelegateOpen(false)}>
         <View style={s.modalOverlay}>
@@ -566,6 +854,19 @@ export default function SignatureDetailScreen() {
               <Ionicons name="checkmark-circle" size={46} color={colors.success} />
             )}
             <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 10, marginBottom: 0 }]}>{finalizeStatus.message}</Text>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={misaSigningStatus.visible} transparent animationType="fade">
+        <View style={s.modalOverlay}>
+          <View style={[s.modalCard, { backgroundColor: colors.card, alignItems: 'center', width: '90%', maxWidth: 450 }]}>
+            {misaSigningStatus.status === 'pending' ? (
+              <ActivityIndicator size="large" color={colors.primary} />
+            ) : (
+              <Ionicons name="checkmark-circle" size={46} color={misaSigningStatus.status === 'success' ? colors.success : colors.error} />
+            )}
+            <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 10, marginBottom: 0 }]}>{misaSigningStatus.message}</Text>
           </View>
         </View>
       </Modal>

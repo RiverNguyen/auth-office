@@ -109,6 +109,35 @@ export class SignaturesController {
     );
   }
 
+  @Post(':documentId/send-otp')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Gửi mã OTP xác thực ký số qua email' })
+  sendOtp(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.sendOtp(documentId, user.sub);
+  }
+
+  @Post(':documentId/finalize-otp')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @ApiOperation({ summary: 'Xác thực mã OTP và hoàn tất ký số văn bản' })
+  finalizeWithOtp(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Body() dto: { otp: string },
+    @Req() req: any,
+    @CurrentUser() user: JwtUser,
+  ) {
+    const ipAddress = req.ip || '127.0.0.1';
+    return this.service.finalizeWithOtp(
+      documentId,
+      user.sub,
+      user.branchId ?? 0,
+      dto.otp,
+      ipAddress,
+    );
+  }
+
   @Get('sessions/:sessionId')
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Lấy trạng thái phiên ký số CA' })

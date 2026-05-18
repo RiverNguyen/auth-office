@@ -12,13 +12,13 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/state/AuthContext';
 import { useTheme } from '../../src/state/ThemeContext';
 import { LightColors, DarkColors, Radius, Spacing, Colors } from '../../src/theme';
-import apiClient from '../../src/services/apiClient';
+import apiClient, { getCachedEffectiveApiBaseUrl } from '../../src/services/apiClient';
 import authService from '../../src/services/authService';
 import OfflineBanner from '../../src/components/OfflineBanner';
 import SkeletonBlock from '../../src/components/SkeletonBlock';
 import MainBottomTabs from '../../src/components/MainBottomTabs';
 
-type ProfileTab = 'info' | 'password' | 'notification' | 'theme';
+type ProfileTab = 'info' | 'password' | 'notification' | 'theme' | 'signature';
 
 export default function ProfileScreen() {
   const { user, setUser, reloadProfile } = useAuth();
@@ -59,6 +59,35 @@ export default function ProfileScreen() {
 
   // Notification states (global toggle)
   const [notifEnabled, setNotifEnabled] = useState(true);
+
+  // Digital signature states
+  const [sigProvider, setSigProvider] = useState('MISA_ESIGN');
+  const [sigUsername, setSigUsername] = useState('');
+  const [sigPassword, setSigPassword] = useState('');
+  const [sigConfigured, setSigConfigured] = useState(false);
+
+  const fetchSignatureConfig = async () => {
+    try {
+      setLoading(true);
+      const res = await apiClient.get('/api/v1/users/me/digital-signature-config');
+      const data = res.data?.data;
+      if (data) {
+        setSigProvider(data.provider || 'MISA_ESIGN');
+        setSigUsername(data.username || '');
+        setSigConfigured(data.hasPassword);
+      }
+    } catch (err) {
+      console.error('Failed to fetch signature config:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'signature') {
+      fetchSignatureConfig();
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     if (user) {
@@ -160,6 +189,29 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleUpdateSignatureConfig = async () => {
+    if (!sigUsername.trim()) {
+      Alert.alert('Lỗi', 'Vui lòng nhập tên tài khoản chữ ký số');
+      return;
+    }
+    try {
+      setUpdating(true);
+      await apiClient.post('/api/v1/users/me/digital-signature-config', {
+        provider: sigProvider,
+        username: sigUsername.trim(),
+        password: sigPassword ? sigPassword : undefined,
+      });
+      setSigPassword('');
+      setSigConfigured(true);
+      Alert.alert('Thành công', 'Đã cập nhật cấu hình chữ ký số');
+      await fetchSignatureConfig();
+    } catch (err: any) {
+      Alert.alert('Lỗi', err?.response?.data?.message || 'Không thể cập nhật cấu hình chữ ký số');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
   const renderTabContent = () => {
     switch (activeTab) {
       case 'info':
@@ -235,17 +287,70 @@ export default function ProfileScreen() {
              </TouchableOpacity>
           </View>
         );
+      case 'signature':
+        return (
+          <View style={[s.tabArea, { width: contentWidth }]}>
+             <Text style={[s.tabTitle, { color: colors.textPrimary }]}>Cấu hình chữ ký số CA</Text>
+             <Text style={[s.tabSub, { color: colors.textSecondary }]}>Cấu hình tài khoản chữ ký số từ xa (MISA eSign)</Text>
+             
+             <View style={s.form}>
+                <View style={s.inputGroup}>
+                   <Text style={[s.label, { color: colors.textMuted }]}>Nhà cung cấp</Text>
+                   <View style={[s.input, { backgroundColor: colors.bg, borderColor: colors.border, justifyContent: 'center' }]}>
+                      <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '600' }}>MISA eSign</Text>
+                   </View>
+                </View>
+                
+                <InputGroup 
+                  label="Tên đăng nhập (Email hoặc Số điện thoại)" 
+                  value={sigUsername} 
+                  onChange={setSigUsername} 
+                  colors={colors} 
+                />
+                
+                <InputGroup 
+                  label="Mật khẩu" 
+                  value={sigPassword} 
+                  onChange={setSigPassword} 
+                  colors={colors} 
+                  secure 
+                />
+                
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 6 }}>
+                  <Ionicons 
+                    name={sigConfigured ? "checkmark-circle" : "ellipse-outline"} 
+                    size={20} 
+                    color={sigConfigured ? colors.success : colors.textMuted} 
+                  />
+                  <Text style={{ fontSize: 13, color: sigConfigured ? colors.success : colors.textMuted, fontWeight: '700' }}>
+                    {sigConfigured ? "Đã cấu hình mật khẩu trên hệ thống" : "Chưa cấu hình mật khẩu"}
+                  </Text>
+                </View>
+
+                <TouchableOpacity 
+                  style={[s.saveBtn, { backgroundColor: colors.primary }]} 
+                  onPress={handleUpdateSignatureConfig} 
+                  disabled={updating}
+                >
+                  {updating ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.saveBtnText}>Lưu cấu hình</Text>}
+                </TouchableOpacity>
+             </View>
+          </View>
+        );
     }
   };
 
   const getAvatarSource = (): ImageSourcePropType | undefined => {
     const avatar = user?.avatarUrl || user?.avatar;
     if (avatar) {
-      const url = avatar.startsWith('http') ? avatar : `${process.env.EXPO_PUBLIC_API_URL?.replace('/api/v1', '')}${avatar}`;
+      const url = avatar.startsWith('http') 
+        ? avatar 
+        : `${getCachedEffectiveApiBaseUrl()}${avatar.startsWith('/') ? '' : '/'}${avatar}`;
       return { uri: url };
     }
     return undefined;
   };
+
 
   return (
     <SafeAreaView style={[s.container, { backgroundColor: colors.bg }]} edges={['left', 'right']}>
@@ -268,7 +373,7 @@ export default function ProfileScreen() {
            <View style={{ alignItems: 'center' }}>
              <TouchableOpacity style={s.avatarWrap} onPress={handlePickImage}>
                 {(user?.avatarUrl || user?.avatar) ? (
-                  <Image source={getAvatarSource()} style={s.avatarImg} />
+                   <Image source={getAvatarSource()} style={s.avatarImg} />
                 ) : (
                   <View style={[s.avatarPlaceholder, { backgroundColor: colors.card + '33' }]}>
                     <Text style={s.avatarInitial}>{user?.fullName?.charAt(0).toUpperCase()}</Text>
@@ -292,7 +397,8 @@ export default function ProfileScreen() {
               <TabItem id="info" label="Thông tin cá nhân" icon="person-outline" active={activeTab === 'info'} colors={colors} onSelect={setActiveTab} />
               <TabItem id="password" label="Đổi mật khẩu" icon="lock-closed-outline" active={activeTab === 'password'} colors={colors} onSelect={setActiveTab} />
               <TabItem id="notification" label="Thông báo" icon="notifications-outline" active={activeTab === 'notification'} colors={colors} onSelect={setActiveTab} />
-              <TabItem id="theme" label="Giao diện" icon="color-palette-outline" active={activeTab === 'theme'} colors={colors} onSelect={setActiveTab} last />
+              <TabItem id="theme" label="Giao diện" icon="color-palette-outline" active={activeTab === 'theme'} colors={colors} onSelect={setActiveTab} />
+              <TabItem id="signature" label="Cấu hình chữ ký số" icon="ribbon-outline" active={activeTab === 'signature'} colors={colors} onSelect={setActiveTab} last />
            </View>
         </View>
 

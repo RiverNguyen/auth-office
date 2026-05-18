@@ -1,0 +1,70 @@
+================================================================================
+MISA ESIGN API DIAGNOSTIC LOGS
+Timestamp: 2026-05-15 17:31:45
+Environment: Sandbox (testesignappv1.misa.vn)
+================================================================================
+
+1. STEP: GET ACCESS TOKEN (AUTHENTICATION)
+--------------------------------------------------------------------------------
+Request URL:    POST https://testesignappv1.misa.vn/webdev/api/auth/api/v1/auth/login-api
+Request Headers:
+  Content-Type: application/json
+Request Body:
+  {
+    "userName": "esign_test_2025_03@yopmail.com",
+    "password": "**************",
+    "clientId": "7668ced1-d66a-4875-9673-0bb6fa47c272",
+    "clientKey": "05f727c7-4981-4ef9-883c-8c628b7ca727"
+  }
+
+Response Status: 200 OK
+Response Body:
+  {
+    "status": {
+      "type": "success",
+      "code": 200,
+      "message": "success",
+      "error": false,
+      "errorCode": 0
+    },
+    "data": {
+      "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6IkQzQzMwQzhERDg2RTI4NDhCNkUwRDNGMEUyNjY3QzVDQzI0Mzg3RDQiLCJ0eXAiOiJKV1QiLCJ4NXQiOiIwOE1NamRodUtFaTI0TlB3NG1aOFhNSkRoOVEifQ...",
+      "tokenType": "Bearer",
+      "expiresIn": 3600
+    }
+  }
+Result: ✅ SUCCESS
+
+--------------------------------------------------------------------------------
+
+2. STEP: GET USER CERTIFICATES (ESRM SERVICE)
+--------------------------------------------------------------------------------
+Request URL:    GET https://testesignappv1.misa.vn/esrm/service/public/general/api/v1/Certificates/by-userId
+Request Headers:
+  Content-Type: application/json
+  x-clientId: 7668ced1-d66a-4875-9673-0bb6fa47c272
+  x-clientKey: 05f727c7-4981-4ef9-883c-8c628b7ca727
+  AuthorizationRM: eyJhbGciOiJSUzI1NiIsImtpZCI6IkQzQzMwQzhERDg2RTI4ND...
+Request Body: (None)
+
+Response Status: 401 Unauthorized
+Response Body:
+  {
+    "error": null,
+    "errorCode": "e401",
+    "devMsg": "Không tìm thấy client.",
+    "userMsg": "Không tìm thấy client.",
+    "moreInfo": null,
+    "traceId": null,
+    "validationFailures": null
+  }
+
+Result: ❌ FAILED (Client not found in ESRM Service)
+
+================================================================================
+DIAGNOSTIC SUMMARY:
+- Authentication works perfectly with provided Client ID/Key.
+- ESRM Service (Certificates) rejects the request with "Không tìm thấy client".
+- Root Cause: The Client ID is authorized for Auth Service but lacks ESRM/Partner permissions.
+- Action: Contact MISA support to enable "Remote Signing / Partner API" for Client ID 7668ced1-d66a-4875-9673-0bb6fa47c272.
+================================================================================
