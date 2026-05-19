@@ -499,33 +499,38 @@ export class DocumentsService {
 
     // Phân quyền theo filterType
     if (userId) {
-      const isLeadership =
-        roleCode === 'ROLE_DIRECTOR' || roleCode === 'ROLE_ADMIN';
+      // Tải thông tin vai trò, phòng ban và vị trí của user hiện tại
+      const me = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          departmentId: true,
+          Position: { select: { code: true } },
+          Role: { select: { code: true } },
+        },
+      });
 
-      // Lấy thông tin phòng ban của user nếu cần lọc
-      let myDeptId: number | null = null;
-      if (!isLeadership) {
-        const user = await this.prisma.user.findUnique({
-          where: { id: userId },
-          select: { departmentId: true },
-        });
-        myDeptId = user?.departmentId ?? null;
-      }
+      const isCompanyWide =
+        me?.Role?.code === 'ROLE_ADMIN' ||
+        me?.Position?.code === 'POS_TGD';
+
+      const isIntermediateManager =
+        me?.Position?.code === 'POS_PTGD' ||
+        me?.Position?.code === 'POS_TK' ||
+        me?.Position?.code === 'POS_TP' ||
+        me?.Position?.code === 'POS_QLNV' ||
+        me?.Role?.code === 'ROLE_MANAGER';
+
+      const myDeptId = me?.departmentId ?? null;
 
       if (filterType === 'my_documents') {
         // Giữ scope cũ: chỉ văn bản do chính người dùng tạo.
         where.createdBy = userId;
       } else if (filterType === 'managed_all') {
-        if (roleCode === 'ROLE_CUSTOMER') {
+        if (me?.Role?.code === 'ROLE_CUSTOMER') {
           where.createdBy = userId;
-        } else if (roleCode === 'ROLE_DIRECTOR' || roleCode === 'ROLE_ADMIN') {
-          // Lãnh đạo/Quản trị: xem toàn bộ văn bản trong chi nhánh (giữ nguyên where nền theo branch/status/keyword).
-        } else if (roleCode === 'ROLE_MANAGER') {
-          const me = await this.prisma.user.findUnique({
-            where: { id: userId },
-            select: { departmentId: true },
-          });
-
+        } else if (isCompanyWide) {
+          // Lãnh đạo cấp cao nhất (TGD/Admin): xem toàn bộ văn bản trong chi nhánh (giữ nguyên where nền theo branch/status/keyword).
+        } else if (isIntermediateManager) {
           const managedDepartments = await this.prisma.department.findMany({
             where: {
               branchId: branchId ?? undefined,
@@ -536,7 +541,7 @@ export class DocumentsService {
           });
 
           const seedDeptIds = new Set<number>();
-          if (me?.departmentId) seedDeptIds.add(me.departmentId);
+          if (myDeptId) seedDeptIds.add(myDeptId);
           managedDepartments.forEach((d) => seedDeptIds.add(d.id));
 
           const scopedDeptIdsSet = new Set<number>();
@@ -616,14 +621,14 @@ export class DocumentsService {
             where.id = { in: scopedDocIds };
           }
         } else {
-          // Các role còn lại không có phạm vi quản lý mở rộng.
+          // Các role còn lại không có phạm vi quản lý mở rộng (Nhân viên, Văn thư...)
           where.createdBy = userId;
         }
       } else if (filterType === 'incoming') {
-        if (roleCode === 'ROLE_CUSTOMER') {
+        if (me?.Role?.code === 'ROLE_CUSTOMER') {
           where.createdBy = userId;
         } else {
-          // VB đến = VB đang chờ xử lý + VB đã ban hành (có lọc theo phòng ban nếu không phải lãnh đạo)
+          // VB đến = VB đang chờ xử lý + VB đã ban hành (có lọc theo phòng ban nếu không phải TGD/Admin)
           const pendingApprovals = await this.prisma.docApproval.findMany({
             where: { approverId: userId, status: 'waiting' },
             select: { documentId: true },
@@ -631,8 +636,8 @@ export class DocumentsService {
 
           let publishedToUser: { documentId: number }[] = [];
 
-          if (isLeadership) {
-            // Lãnh đạo xem toàn bộ VB đã ban hành trong chi nhánh
+          if (isCompanyWide) {
+            // Lãnh đạo cấp cao nhất (TGD/Admin) xem toàn bộ VB đã ban hành trong chi nhánh
             publishedToUser = await this.prisma.docPublish.findMany({
               where: { branchId: branchId ?? undefined },
               select: { documentId: true },
@@ -640,9 +645,20 @@ export class DocumentsService {
           } else {
             // Các role còn lại (bao gồm Manager/Employee/Secretary)
             // xem VB ban hành theo phạm vi phân phối (distributionScope).
+            const targetDeptIds = new Set<number>();
             if (myDeptId) {
-              const myAncestorDeptIds =
-                await this.departments.getAncestorIds(myDeptId);
+              const ancestors = await this.departments.getAncestorIds(myDeptId);
+              ancestors.forEach((id) => targetDeptIds.add(id));
+
+              if (isIntermediateManager) {
+                const descendants = await this.departments.getDescendantIds(myDeptId);
+                descendants.forEach((id) => targetDeptIds.add(id));
+              }
+            }
+
+            const targetDeptIdsArr = Array.from(targetDeptIds);
+
+            if (targetDeptIdsArr.length > 0) {
               publishedToUser = await this.prisma.docPublish.findMany({
                 where: {
                   branchId: branchId ?? undefined,
@@ -650,7 +666,7 @@ export class DocumentsService {
                     { distributionScope: 'branch' },
                     {
                       distributionScope: { in: ['block', 'department'] },
-                      OR: myAncestorDeptIds.map((id) => ({
+                      OR: targetDeptIdsArr.map((id) => ({
                         distributionList: {
                           array_contains: id,
                         },
@@ -663,10 +679,10 @@ export class DocumentsService {
                         OR: [
                           {
                             Creator: {
-                              departmentId: { in: myAncestorDeptIds },
+                              departmentId: { in: targetDeptIdsArr },
                             },
                           },
-                          { receiverDepartmentId: { in: myAncestorDeptIds } },
+                          { receiverDepartmentId: { in: targetDeptIdsArr } },
                         ],
                       },
                     },

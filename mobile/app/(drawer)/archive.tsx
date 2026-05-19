@@ -46,8 +46,16 @@ export default function ArchiveScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
+  const [localSearch, setLocalSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
+
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setSearch(localSearch);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [localSearch]);
   const [alert, setAlert] = useState<{ visible: boolean; title: string; message: string; variant: 'info' | 'success' | 'error' }>({
     visible: false,
     title: '',
@@ -195,8 +203,8 @@ export default function ArchiveScreen() {
           </View>
           <View style={[s.searchRow, { backgroundColor: colors.bg, borderColor: colors.border }]}>
             <Ionicons name="search" size={18} color={colors.textMuted} />
-            <TextInput value={search} onChangeText={setSearch} placeholder="Tìm kiếm nhanh..." placeholderTextColor={colors.textMuted} style={[s.searchInput, { color: colors.textPrimary }]} />
-            {search.length > 0 && <TouchableOpacity onPress={() => setSearch('')}><Ionicons name="close-circle" size={18} color={colors.textMuted} /></TouchableOpacity>}
+            <TextInput value={localSearch} onChangeText={setLocalSearch} placeholder="Tìm kiếm nhanh..." placeholderTextColor={colors.textMuted} style={[s.searchInput, { color: colors.textPrimary }]} />
+            {localSearch.length > 0 && <TouchableOpacity onPress={() => setLocalSearch('')}><Ionicons name="close-circle" size={18} color={colors.textMuted} /></TouchableOpacity>}
           </View>
         </View>
       </View>

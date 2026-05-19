@@ -36,14 +36,13 @@ const IN_PROGRESS_STATUSES: DocStatus[] = [
 const DONE_STATUSES: DocStatus[] = ['approved', 'signed', 'published'];
 const SIGNED_STATUSES: DocStatus[] = ['signed'];
 
-type TabKey = 'all' | 'draft' | 'inprogress' | 'done' | 'signed' | 'overdue' | 'rejected';
+type TabKey = 'all' | 'draft' | 'inprogress' | 'done' | 'overdue' | 'rejected';
 
 const TABS: { key: TabKey; label: string; color: string }[] = [
   { key: 'all', label: 'Tất cả', color: '#64748b' },
   { key: 'draft', label: 'Bản nháp', color: '#94a3b8' },
   { key: 'inprogress', label: 'Đang xử lý', color: '#f59e0b' },
   { key: 'done', label: 'Hoàn thành', color: '#10b981' },
-  { key: 'signed', label: 'Đã ký', color: '#8b5cf6' },
   { key: 'overdue', label: 'Quá hạn', color: '#ec4899' },
   { key: 'rejected', label: 'Từ chối', color: '#ef4444' },
 ];
@@ -68,9 +67,17 @@ export default function DocumentsIndexScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [docs, setDocs] = useState<Document[]>([]);
   const [search, setSearch] = useState('');
+  const [localSearch, setLocalSearch] = useState('');
   const [activeTab, setActiveTab] = useState<TabKey>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 5;
+
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setSearch(localSearch);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [localSearch]);
 
   const fetchDocs = async (isRefresh = false) => {
     try {
@@ -105,8 +112,7 @@ export default function DocumentsIndexScreen() {
       draft: docs.filter((d) => d.status === 'draft').length,
       inprogress: docs.filter((d) => IN_PROGRESS_STATUSES.includes(d.status)).length,
       done: docs.filter((d) => DONE_STATUSES.includes(d.status)).length,
-      signed: docs.filter((d) => SIGNED_STATUSES.includes(d.status)).length,
-      overdue: docs.filter((d) => d.isOverdue === true).length,
+      overdue: docs.filter((d) => d.status === 'overdue' || d.isOverdue === true).length,
       rejected: docs.filter((d) => d.status === 'rejected').length,
     }),
     [docs],
@@ -128,11 +134,9 @@ export default function DocumentsIndexScreen() {
                 ? IN_PROGRESS_STATUSES.includes(d.status)
                 : activeTab === 'done'
                   ? DONE_STATUSES.includes(d.status)
-                  : activeTab === 'signed'
-                    ? SIGNED_STATUSES.includes(d.status)
-                    : activeTab === 'overdue'
-                      ? d.isOverdue === true
-                      : d.status === 'rejected';
+                  : activeTab === 'overdue'
+                    ? (d.status === 'overdue' || d.isOverdue === true)
+                    : d.status === 'rejected';
         return matchSearch && matchTab;
       }),
     [docs, search, activeTab],
@@ -255,14 +259,14 @@ export default function DocumentsIndexScreen() {
           <View style={[s.searchRow, { backgroundColor: colors.bg, borderColor: colors.border }]}>
             <Ionicons name="search" size={18} color={colors.textMuted} />
             <TextInput
-              value={search}
-              onChangeText={setSearch}
+              value={localSearch}
+              onChangeText={setLocalSearch}
               placeholder="Tìm kiếm nhanh..."
               placeholderTextColor={colors.textMuted}
               style={[s.searchInput, { color: colors.textPrimary }]}
             />
-            {search.length > 0 && (
-              <TouchableOpacity onPress={() => setSearch('')}>
+            {localSearch.length > 0 && (
+              <TouchableOpacity onPress={() => setLocalSearch('')}>
                 <Ionicons name="close-circle" size={18} color={colors.textMuted} />
               </TouchableOpacity>
             )}

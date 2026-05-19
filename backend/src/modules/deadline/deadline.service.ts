@@ -89,10 +89,36 @@ export class DeadlineService {
     approverRoleCode?: string | null;
     approverPositionName?: string | null;
   }) {
-    const roleCode = params.approverRoleCode ?? '';
-    const positionName = params.approverPositionName ?? '';
+    // 1. Tải thông tin người duyệt hiện tại bao gồm vai trò, chức vụ, phòng ban
+    const approver = await this.prisma.user.findUnique({
+      where: { id: params.approverId },
+      select: {
+        id: true,
+        departmentId: true,
+        Department: {
+          select: {
+            id: true,
+            parentId: true,
+            managerId: true,
+          },
+        },
+        Position: { select: { code: true, name: true } },
+        Role: { select: { code: true } },
+      },
+    });
 
-    if (roleCode === 'ROLE_MANAGER') {
+    const positionCode = approver?.Position?.code ?? '';
+    const positionName = approver?.Position?.name ?? params.approverPositionName ?? '';
+
+    // Kiểm tra xem người duyệt có phải PTGD hoặc Trưởng khối không
+    const isPtgdOrTk =
+      positionCode === 'POS_PTGD' ||
+      positionCode === 'POS_TK' ||
+      positionName.toLowerCase().includes('phó tổng giám đốc') ||
+      positionName.toLowerCase().includes('trưởng khối');
+
+    if (isPtgdOrTk) {
+      // PTGD hoặc Trưởng khối: chỉ báo cho Tổng Giám đốc (TGD)
       return this.prisma.user.findMany({
         where: {
           branchId: params.branchId,
@@ -100,50 +126,80 @@ export class DeadlineService {
           status: 'active',
           id: { not: params.approverId },
           OR: [
-            { Role: { code: 'ROLE_SECRETARY' } },
-            { Role: { code: 'ROLE_DIRECTOR' } },
+            { Position: { code: 'POS_TGD' } },
+            {
+              Position: {
+                name: {
+                  contains: 'Tổng Giám đốc',
+                  mode: 'insensitive',
+                },
+              },
+            },
           ],
         },
         select: { id: true, fullName: true },
       });
     }
 
-    if (roleCode === 'ROLE_SECRETARY') {
-      return this.prisma.user.findMany({
-        where: {
-          branchId: params.branchId,
-          deletedAt: null,
-          status: 'active',
-          id: { not: params.approverId },
-          Role: { code: 'ROLE_DIRECTOR' },
-        },
-        select: { id: true, fullName: true },
-      });
+    // Các vai trò thấp hơn (Trưởng phòng, Nhân viên, Thư ký...): Dò ngược cây sơ đồ tổ chức
+    const managerIds = new Set<number>();
+
+    // Trưởng phòng của chính phòng ban của mình (nếu approver không phải trưởng phòng đó)
+    if (approver?.Department?.managerId && approver.Department.managerId !== params.approverId) {
+      managerIds.add(approver.Department.managerId);
     }
 
-    if (
-      roleCode === 'ROLE_DIRECTOR' &&
-      positionName.toLowerCase().includes('phó tổng giám đốc')
-    ) {
+    // Dò tiếp lên các cấp trên quản lý (Block manager, PTGD...)
+    let currentDeptId = approver?.Department?.parentId ?? null;
+    while (currentDeptId) {
+      const dept = await this.prisma.department.findUnique({
+        where: { id: currentDeptId },
+        select: { id: true, parentId: true, managerId: true },
+      });
+      if (!dept) break;
+      if (dept.managerId && dept.managerId !== params.approverId) {
+        managerIds.add(dept.managerId);
+      }
+      currentDeptId = dept.parentId;
+    }
+
+    const managerIdsArr = Array.from(managerIds);
+
+    const superiorUsers = await this.prisma.user.findMany({
+      where: {
+        id: { in: managerIdsArr },
+        branchId: params.branchId,
+        deletedAt: null,
+        status: 'active',
+      },
+      select: { id: true, fullName: true },
+    });
+
+    // Nếu không tìm thấy quản lý cấp trên trực tiếp nào, fallback báo cho TGD để tránh mất văn bản
+    if (superiorUsers.length === 0) {
       return this.prisma.user.findMany({
         where: {
           branchId: params.branchId,
           deletedAt: null,
           status: 'active',
           id: { not: params.approverId },
-          Role: { code: 'ROLE_DIRECTOR' },
-          Position: {
-            name: {
-              contains: 'Tổng Giám đốc',
-              mode: 'insensitive',
+          OR: [
+            { Position: { code: 'POS_TGD' } },
+            {
+              Position: {
+                name: {
+                  contains: 'Tổng Giám đốc',
+                  mode: 'insensitive',
+                },
+              },
             },
-          },
+          ],
         },
         select: { id: true, fullName: true },
       });
     }
 
-    return [];
+    return superiorUsers;
   }
 
   private resolveApproverLevel(params: {

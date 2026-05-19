@@ -322,39 +322,42 @@ export class PublishingService {
     });
     if (!doc) return { userIds: [], scope: 'department', targetDeptIds: [] };
 
-    // 1. Xác định cấp bậc của NGƯỜI TẠO (Người trình ký) thay vì người ban hành
+    // 1. Xác định cấp bậc của NGƯỜI TẠO (Người trình ký)
     const creator = await this.prisma.user.findUnique({
       where: { id: doc.createdBy },
-      include: { Role: true },
-    });
-    const managedDepts = await this.prisma.department.findMany({
-      where: { managerId: doc.createdBy, status: 'active' },
+      include: {
+        Role: true,
+        Position: true,
+      },
     });
 
-    const isDirector =
+    const isCompanyWide =
       creator?.Role?.code === 'ROLE_ADMIN' ||
-      creator?.Role?.code === 'ROLE_DIRECTOR' ||
-      managedDepts.some(
-        (d) => ['DEPT_TGD', 'DEPT_PTGD'].includes(d.code) || d.type === 'board',
-      );
+      creator?.Position?.code === 'POS_TGD';
 
-    const managedBlock = managedDepts.find((d) => d.type === 'block');
+    const isBlockWide =
+      creator?.Position?.code === 'POS_PTGD' ||
+      creator?.Position?.code === 'POS_TK';
 
     let scope = 'department';
-    if (isDirector) scope = 'branch';
-    else if (managedBlock) scope = 'block';
+    if (isCompanyWide) {
+      scope = 'branch';
+    } else if (isBlockWide) {
+      scope = 'block';
+    }
 
     const targetDeptIds = new Set<number>();
 
     // 2. Thu thập các phòng ban theo phạm vi (scope) của NGƯỜI TẠO
-    if (scope === 'block' && managedBlock) {
+    if (scope === 'block' && creator?.departmentId) {
       const descendants = await this.departments.getDescendantIds(
-        managedBlock.id,
+        creator.departmentId,
       );
       descendants.forEach((id) => targetDeptIds.add(id));
     } else if (scope === 'department') {
-      managedDepts.forEach((d) => targetDeptIds.add(d.id));
-      if (creator?.departmentId) targetDeptIds.add(creator.departmentId);
+      if (creator?.departmentId) {
+        targetDeptIds.add(creator.departmentId);
+      }
     }
 
     // Luôn bao gồm phòng ban người tạo và phòng ban nhận

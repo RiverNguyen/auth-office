@@ -103,13 +103,12 @@ const DocumentListPage: React.FC = () => {
     };
 
     const IN_PROGRESS_STATUSES = ['submitted', 'reviewing', 'initial_signing', 'signing', 'publishing'];
-    const DONE_STATUSES = ['approved', 'published'];
+    const DONE_STATUSES = ['approved', 'published', 'signed'];
 
     const tabCounts = {
         all:        docs.length,
         draft:      docs.filter(d => d.status === 'draft').length,
         inprogress: docs.filter(d => IN_PROGRESS_STATUSES.includes(d.status)).length,
-        signed:     docs.filter(d => d.status === 'signed').length,
         done:       docs.filter(d => DONE_STATUSES.includes(d.status)).length,
         rejected:   docs.filter(d => d.status === 'rejected').length,
     };
@@ -126,16 +125,14 @@ const DocumentListPage: React.FC = () => {
                     activeTab === 'all'
                         ? true
                         : activeTab === 'draft'
-                                                        ? d.status === 'draft'
-                                                        : activeTab === 'inprogress'
-                                                                ? IN_PROGRESS_STATUSES.includes(d.status)
-                                                                : activeTab === 'signed'
-                                                                        ? d.status === 'signed'
-                            : activeTab === 'done'
-                                                                ? DONE_STATUSES.includes(d.status)
-                                                                : activeTab === 'rejected'
-                                                                        ? d.status === 'rejected'
-                                                                        : true;
+                            ? d.status === 'draft'
+                            : activeTab === 'inprogress'
+                                ? IN_PROGRESS_STATUSES.includes(d.status)
+                                : activeTab === 'done'
+                                    ? DONE_STATUSES.includes(d.status)
+                                    : activeTab === 'rejected'
+                                        ? d.status === 'rejected'
+                                        : true;
                 return matchSearch && matchType && matchTab;
             }),
         [docs, search, filterType, activeTab],
@@ -360,19 +357,6 @@ const DocumentListPage: React.FC = () => {
                                         count={tabCounts.inprogress}
                                         showZero
                                         style={{ backgroundColor: '#f59e0b' }}
-                                    />
-                                </span>
-                            ),
-                        },
-                        {
-                            key: 'signed',
-                            label: (
-                                <span>
-                                    {'Đã ký'}{' '}
-                                    <Badge
-                                        count={tabCounts.signed}
-                                        showZero
-                                        style={{ backgroundColor: '#06b6d4' }}
                                     />
                                 </span>
                             ),
