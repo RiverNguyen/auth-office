@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../utils/documentNavigation';
 import notificationService from '../services/notificationService';
 import pushNotificationService from '../services/pushNotificationService';
 import documentService from '../services/documentService';
@@ -44,14 +45,14 @@ export default function NotificationBootstrap() {
           console.log('[NotificationBootstrap] System viewer failed, falling back to in-app viewer:', err);
           // Nếu hệ thống không mở được (do thiếu app PDF), có thể mở lại chính màn hình PDF trong app
           if (data.referenceId) {
-             router.push(`/(drawer)/documents/${Number(data.referenceId)}?from=notifications` as any);
+             openDocumentDetail(Number(data.referenceId), 'notifications');
           }
         });
         return;
       }
 
       if (data?.referenceType === 'document' && data.referenceId) {
-        router.push(`/(drawer)/documents/${Number(data.referenceId)}?from=notifications` as any);
+        openDocumentDetail(Number(data.referenceId), 'notifications');
         return;
       }
       router.push('/(drawer)/notifications' as any);
@@ -221,7 +222,7 @@ export default function NotificationBootstrap() {
             | undefined,
         ) => {
           if (d?.referenceType === 'document' && d.referenceId) {
-            router.push(`/(drawer)/documents/${Number(d.referenceId)}?from=notifications` as any);
+            openDocumentDetail(Number(d.referenceId), 'notifications');
             return;
           }
           router.push('/(drawer)/notifications' as any);

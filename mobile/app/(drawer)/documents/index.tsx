@@ -13,7 +13,9 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useNavigation } from 'expo-router';
+import { DrawerActions, useNavigation } from '@react-navigation/native';
+import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../../src/utils/documentNavigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useAuth } from '../../../src/state/AuthContext';
@@ -174,7 +176,7 @@ export default function DocumentsIndexScreen() {
     return (
       <TouchableOpacity
         activeOpacity={0.9}
-        onPress={() => router.push(`/(drawer)/documents/${d.id}?from=documents` as any)}
+        onPress={() => openDocumentDetail(d.id, 'documents')}
         style={[s.card, { width: contentWidth, backgroundColor: colors.card, borderColor: colors.border }]}
       >
         <View style={s.cardTopRow}>
@@ -243,7 +245,7 @@ export default function DocumentsIndexScreen() {
               </TouchableOpacity>
             )}
             <TouchableOpacity 
-              onPress={() => (navigation as any).openDrawer()}
+              onPress={() => navigation.dispatch(DrawerActions.toggleDrawer())}
               style={[s.menuBtn, {borderColor: colors.border}]}
             >
               <Ionicons name="menu" size={24} color={colors.textPrimary} />

@@ -49,13 +49,13 @@ export class MisaEsignController {
     const clientId = apiConfig.clientId || apiConfig.xClientId;
     const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
     
-    const token = await this.service.getAccessToken(
+    const token = await this.service.resolveSigningAccessToken({
       clientId,
       clientKey,
-      userName || apiConfig.userName,
-      password || apiConfig.password,
-      user.sub,
-    );
+      userName: userName || apiConfig.userName,
+      password: password || apiConfig.password,
+      userId: user.sub,
+    });
 
     return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
   }
@@ -78,15 +78,14 @@ export class MisaEsignController {
     const clientId = apiConfig.clientId || apiConfig.xClientId;
     const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
-    const token = dto.accessToken
-      ? dto.accessToken
-      : await this.service.getAccessToken(
-          clientId,
-          clientKey,
-          dto.userName || apiConfig.userName,
-          dto.password || apiConfig.password,
-          user.sub,
-        );
+    const token = await this.service.resolveSigningAccessToken({
+      clientId,
+      clientKey,
+      accessToken: dto.accessToken,
+      userName: dto.userName || apiConfig.userName,
+      password: dto.password || apiConfig.password,
+      userId: user.sub,
+    });
 
     return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
   }
@@ -141,15 +140,14 @@ export class MisaEsignController {
     const clientId = apiConfig.clientId || apiConfig.xClientId;
     const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
-    const token = accessToken
-      ? accessToken
-      : await this.service.getAccessToken(
-          clientId,
-          clientKey,
-          apiConfig.userName,
-          apiConfig.password,
-          user.sub,
-        );
+    const token = await this.service.resolveSigningAccessToken({
+      clientId,
+      clientKey,
+      accessToken,
+      userName: apiConfig.userName,
+      password: apiConfig.password,
+      userId: user.sub,
+    });
 
     return this.service.getCertificateSignatureImages(
       clientId,
@@ -178,15 +176,14 @@ export class MisaEsignController {
     const clientId = apiConfig.clientId || apiConfig.xClientId;
     const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
-    const token = dto.accessToken
-      ? dto.accessToken
-      : await this.service.getAccessToken(
-          clientId,
-          clientKey,
-          dto.userName || apiConfig.userName,
-          dto.password || apiConfig.password,
-          user.sub,
-        );
+    const token = await this.service.resolveSigningAccessToken({
+      clientId,
+      clientKey,
+      accessToken: dto.accessToken,
+      userName: dto.userName || apiConfig.userName,
+      password: dto.password || apiConfig.password,
+      userId: user.sub,
+    });
 
     const document = await this.prisma.document.findUnique({
       where: { id: dto.documentId },
@@ -261,6 +258,13 @@ export class MisaEsignController {
     const clientId = apiConfig.clientId || apiConfig.xClientId;
     const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
-    return this.service.checkStatus(clientId, clientKey, accessToken, txId, user.sub);
+    const token = await this.service.resolveSigningAccessToken({
+      clientId,
+      clientKey,
+      accessToken,
+      userId: user.sub,
+    });
+
+    return this.service.checkStatus(clientId, clientKey, token, txId, user.sub);
   }
 }

@@ -21,6 +21,11 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
 import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
 import { parseDocAttachmentSignatureZones } from '@/utils/parseDocAttachmentSignatureZones';
+import {
+    pickMisaSigningToken,
+    unwrapApiEnvelope,
+    unwrapMisaCertList,
+} from '@/utils/misaSigningToken';
 
 const URGENCY: Record<string, { color: string; label: string }> = {
     thuong: { color: 'default', label: 'Thường' },
@@ -708,6 +713,41 @@ export default function SignatureDetailPage() {
         setSelectedMisaSignatureId(null);
     };
 
+    const normalizeMisaImageList = (payload: unknown): any[] => {
+        const data = unwrapApiEnvelope(payload);
+        if (Array.isArray(data)) return data;
+        if (data && typeof data === 'object' && Array.isArray((data as { data?: unknown[] }).data)) {
+            return (data as { data: unknown[] }).data;
+        }
+        return [];
+    };
+
+    const applyMisaCertImages = (images: any[]) => {
+        if (images.length === 0) {
+            message.warning(
+                'Chưa có ảnh chữ ký MISA. Vào Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign và tải đúng ảnh từ app MISA.',
+            );
+            return;
+        }
+        setMisaSignatureImages(images);
+        setSelectedMisaSignatureId(images[0]?.id ?? null);
+
+        if (images.length === 1) {
+            const selectedImage = images[0];
+            if (selectedImage?.imageBase64) {
+                const url = `data:image/png;base64,${selectedImage.imageBase64}`;
+                setMySignatureUrl(url);
+                try {
+                    localStorage.setItem(`misa_sig_url_doc_${docId}`, url);
+                } catch {}
+                setMisaCertPickerVisible(false);
+                message.success(
+                    'Đã chọn chứng thư số và ảnh chữ ký. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.',
+                );
+            }
+        }
+    };
+
     const handleMisaCertSelect = async (cert: any) => {
         const certId = cert.keyAlias || cert.certAlias || cert.certKey || cert.id;
         if (!certId) {
@@ -715,37 +755,26 @@ export default function SignatureDetailPage() {
             return;
         }
         setSelectedMisaCert(cert);
+        try {
+            localStorage.setItem(`misa_cert_doc_${docId}`, JSON.stringify(cert));
+        } catch {}
         setMisaImagesLoading(true);
         setMisaSignatureImages([]);
         setSelectedMisaSignatureId(null);
         try {
-            const token = misaAccessToken;
-            if (!token) {
-                message.error('Thiếu access token MISA. Vui lòng đăng nhập lại.');
-                return;
-            }
-            const res = await signatureService.getMisaCertSignatureImages(String(certId), token);
-            const images = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+            let images = normalizeMisaImageList(
+                await signatureService.listMyMisaSignatureImages(String(certId)),
+            );
+
             if (images.length === 0) {
-                message.warning('Chưa có ảnh chữ ký MISA. Vào Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign và tải đúng ảnh từ app MISA.');
-                return;
+                const res = await signatureService.getMisaCertSignatureImages(
+                    String(certId),
+                    misaAccessToken || undefined,
+                );
+                images = normalizeMisaImageList(res);
             }
-            setMisaSignatureImages(images);
-            setSelectedMisaSignatureId(images[0]?.id ?? null);
-            
-            // ─── Auto-confirm if only 1 signature image ───
-            if (images.length === 1) {
-                const selectedImage = images[0];
-                if (selectedImage?.imageBase64) {
-                    const url = `data:image/png;base64,${selectedImage.imageBase64}`;
-                    setMySignatureUrl(url);
-                    try {
-                        localStorage.setItem(`misa_sig_url_doc_${docId}`, url);
-                    } catch {}
-                    setMisaCertPickerVisible(false);
-                    message.success('Đã chọn chứng thư số và ảnh chữ ký. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.');
-                }
-            }
+
+            applyMisaCertImages(images);
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Không tải được ảnh chữ ký của chứng thư.';
             showErrorNotification(text);
@@ -794,24 +823,25 @@ export default function SignatureDetailPage() {
             const res = await signatureService.initiateMisaSigning(
                 docId,
                 String(certId),
-                misaCredentials.userName || undefined,
-                misaCredentials.password || undefined,
-                misaAccessToken || undefined,
+                userSignatureConfig?.username || misaCredentials.userName || undefined,
+                undefined,
+                undefined,
                 selectedImage.imageBase64,
             );
-            // TransformInterceptor bọc trong { statusCode, message, data: { transactionId, accessToken } }
             const resData = res?.data ?? res;
             const { transactionId, accessToken } = resData;
             if (!transactionId) {
                 message.error('Không nhận được transactionId từ MISA. Vui lòng thử lại.');
                 return;
             }
+            const pollToken = accessToken || pickMisaSigningToken(resData) || misaAccessToken || '';
+            if (pollToken) setMisaAccessToken(pollToken);
             setMisaSigningStatus({
                 visible: true,
                 status: 'pending',
-                message: 'Hệ thống MISA đang xử lý giao dịch ký. Vui lòng chờ...'
+                message: 'Mở app MISA eSign trên điện thoại để xác nhận ký văn bản…',
             });
-            startMisaPolling(transactionId, accessToken || misaAccessToken || '');
+            startMisaPolling(transactionId, pollToken);
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Không thể khởi tạo giao dịch MISA.';
             showErrorNotification(text);
@@ -832,39 +862,69 @@ export default function SignatureDetailPage() {
         });
     };
 
+    const openMisaCertPicker = (certs: unknown[]) => {
+        if (certs.length === 0) {
+            message.warning('Không tìm thấy chứng thư số MISA. Vui lòng kiểm tra lại tài khoản.');
+            return;
+        }
+        setMisaCerts(certs);
+        clearMisaCertPickerData();
+        setMisaCertPickerVisible(true);
+    };
+
     const handleOpenMisaFlow = async (creds?: { userName?: string; password?: string }) => {
         setStartingProviderSigning(true);
+        const profileUser =
+            userSignatureConfig?.username || creds?.userName || misaCredentials.userName;
         try {
+            // Ưu tiên token server từ cấu hình Hồ sơ (đúng remote_signing JWT)
+            if (userSignatureConfig?.provider === 'MISA_ESIGN' && profileUser) {
+                try {
+                    const certRes = await signatureService.getMisaCertificates(
+                        profileUser,
+                        creds?.password,
+                    );
+                    openMisaCertPicker(unwrapMisaCertList(certRes));
+                    return;
+                } catch (profileErr: any) {
+                    const profileMsg = profileErr?.response?.data?.message ?? '';
+                    if (!profileMsg.includes('OTP')) {
+                        // thử luồng login bên dưới
+                    } else {
+                        throw profileErr;
+                    }
+                }
+            }
+
             const loginRes = await signatureService.misaLogin(
-                creds?.userName,
+                creds?.userName || profileUser,
                 creds?.password,
             );
-            // TransformInterceptor bọc response trong { statusCode, message, data }
             const loginData = loginRes?.data ?? loginRes;
             if (loginData?.requiresOtp) {
-                setMisaOtpUserName(loginData.userName || creds?.userName || misaCredentials.userName || '');
+                setMisaOtpUserName(loginData.userName || profileUser || '');
                 setMisaOtpCode('');
                 setMisaOtpVisible(true);
                 return;
             }
 
-            const accessToken = loginData?.accessToken;
+            const accessToken = pickMisaSigningToken(loginData);
             if (!accessToken) {
-                message.error('Không lấy được access token từ MISA.');
+                message.error('Không lấy được access token ký số từ MISA.');
                 return;
             }
 
             setMisaAccessToken(accessToken);
-            const certRes = await signatureService.getMisaCertificatesWithToken(accessToken);
-            // Backend trả về plain array, interceptor bọc thành { data: [...] }
-            const certs = Array.isArray(certRes?.data) ? certRes.data : (Array.isArray(certRes) ? certRes : []);
-            if (certs.length === 0) {
-                message.warning('Không tìm thấy chứng thư số MISA. Vui lòng kiểm tra lại tài khoản.');
-                return;
+            try {
+                const certRes = await signatureService.getMisaCertificatesWithToken(accessToken);
+                openMisaCertPicker(unwrapMisaCertList(certRes));
+            } catch {
+                const certRes = await signatureService.getMisaCertificates(
+                    profileUser,
+                    creds?.password,
+                );
+                openMisaCertPicker(unwrapMisaCertList(certRes));
             }
-            setMisaCerts(certs);
-            clearMisaCertPickerData();
-            setMisaCertPickerVisible(true);
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Lỗi khi lấy danh sách chứng thư MISA.';
             const needsLogin = err?.response?.status === 400 && text.includes('userName');
@@ -890,9 +950,8 @@ export default function SignatureDetailPage() {
         setMisaOtpLoading(true);
         try {
             const verifyRes = await signatureService.misaVerifyOtp(misaOtpUserName, misaOtpCode);
-            // TransformInterceptor bọc response trong { statusCode, message, data }
             const verifyData = verifyRes?.data ?? verifyRes;
-            const accessToken = verifyData?.accessToken;
+            const accessToken = pickMisaSigningToken(verifyData);
             if (!accessToken) {
                 message.error('Xác thực OTP thành công nhưng không có access token. Vui lòng thử lại.');
                 return;
@@ -901,16 +960,13 @@ export default function SignatureDetailPage() {
             setMisaOtpVisible(false);
             setMisaOtpCode('');
             message.success('Xác thực OTP thành công! Đang lấy danh sách chứng thư số...');
-            const certRes = await signatureService.getMisaCertificatesWithToken(accessToken);
-            // Backend trả về plain array, interceptor bọc thành { data: [...] }
-            const certs = Array.isArray(certRes?.data) ? certRes.data : (Array.isArray(certRes) ? certRes : []);
-            if (certs.length === 0) {
-                message.warning('Không tìm thấy chứng thư số MISA. Vui lòng kiểm tra lại tài khoản.');
-                return;
+            try {
+                const certRes = await signatureService.getMisaCertificatesWithToken(accessToken);
+                openMisaCertPicker(unwrapMisaCertList(certRes));
+            } catch {
+                const certRes = await signatureService.getMisaCertificates(misaOtpUserName);
+                openMisaCertPicker(unwrapMisaCertList(certRes));
             }
-            setMisaCerts(certs);
-            clearMisaCertPickerData();
-            setMisaCertPickerVisible(true);
         } catch (err: any) {
             const text = err?.response?.data?.message ?? 'Xác thực OTP thất bại.';
             showErrorNotification(text);

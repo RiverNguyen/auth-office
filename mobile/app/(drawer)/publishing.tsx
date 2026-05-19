@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../src/utils/documentNavigation';
 import { useAuth } from '../../src/state/AuthContext';
 import publishingService, { PendingPublish } from '../../src/services/publishingService';
 import { useTheme } from '../../src/state/ThemeContext';
@@ -140,7 +141,7 @@ export default function PublishingPendingScreen() {
       <TouchableOpacity 
         activeOpacity={0.9} 
         style={[s.card, { width: contentWidth, backgroundColor: colors.card, borderColor: colors.border }]}
-        onPress={() => router.push(`/(drawer)/documents/${item.documentId ?? item.id}?from=publishing` as any)}
+        onPress={() => openDocumentDetail(item.documentId ?? item.id, 'publishing')}
       >
         <View style={s.cardHeader}>
           <View style={[s.sttCircle, { borderColor: colors.border }]}>
@@ -182,7 +183,8 @@ export default function PublishingPendingScreen() {
           <View style={s.cardActionsCol}>
             <TouchableOpacity 
               style={[s.actionBtnMain, { backgroundColor: colors.success }]} 
-              onPress={() => {
+              onPress={(e) => {
+                e?.stopPropagation?.();
                 setSelectedId(item.documentId ?? item.id);
                 const now = new Date();
                 setPublishDate(now);
@@ -195,7 +197,10 @@ export default function PublishingPendingScreen() {
             </TouchableOpacity>
             <TouchableOpacity 
               style={[s.actionBtnSub, { borderColor: colors.primary }]} 
-              onPress={() => router.push(`/(drawer)/documents/${item.documentId ?? item.id}?from=publishing` as any)}
+              onPress={(e) => {
+                e?.stopPropagation?.();
+                openDocumentDetail(item.documentId ?? item.id, 'publishing');
+              }}
             >
               <Ionicons name="eye-outline" size={14} color={colors.primary} />
               <Text style={[s.actionBtnSubText, { color: colors.primary }]}>Chi tiết</Text>

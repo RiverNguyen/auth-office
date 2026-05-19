@@ -26,7 +26,8 @@
                                      "expo-build-properties",
                                      {
                                          "android":  {
-                                                         "usesCleartextTraffic":  true
+                                                         "usesCleartextTraffic":  true,
+                                                         "softwareKeyboardLayoutMode":  "resize"
                                                      }
                                      }
                                  ],
@@ -52,6 +53,13 @@
                              "bundleIdentifier":  "unicomhub.com",
                              "infoPlist":  {
                                                "ITSAppUsesNonExemptEncryption":  false,
+                                               "LSApplicationQueriesSchemes":  [
+                                                                                  "misaesign",
+                                                                                  "vnptsmartca",
+                                                                                  "viettelca",
+                                                                                  "fptca",
+                                                                                  "bkavca"
+                                                                              ],
                                                "NSAppTransportSecurity":  {
                                                                               "NSAllowsArbitraryLoads":  true,
                                                                               "NSAllowsLocalNetworking":  true,

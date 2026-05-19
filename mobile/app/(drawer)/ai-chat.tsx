@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -18,6 +19,7 @@ import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../src/utils/documentNavigation';
 import { useNavigation, DrawerActions } from '@react-navigation/native';
 import { useTheme } from '../../src/state/ThemeContext';
 import { LightColors, DarkColors, Radius, Spacing } from '../../src/theme';
@@ -87,6 +89,9 @@ const createSession = (id: number, displayName?: string): ChatSession => ({
   messages: [createWelcomeMessage(displayName)],
 });
 
+/** Khoảng trống cho thanh tab nổi (MainBottomTabs) khi bàn phím đóng */
+const TAB_DOCK_CLEARANCE = 76;
+
 export default function AIChatScreen() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -104,6 +109,8 @@ export default function AIChatScreen() {
   const [loading, setLoading] = useState(false);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const drawerWidth = Math.min(width * 0.78, 320);
   const [historyAnim] = useState(new Animated.Value(-drawerWidth));
 
@@ -215,6 +222,24 @@ export default function AIChatScreen() {
         listRef.current?.scrollToEnd({ animated: true });
     }, 500);
   }, [activeSessionId]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardVisible(true);
+      setKeyboardHeight(e.endCoordinates.height);
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardVisible(false);
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const createNewSession = () => {
     if (loading) return;
@@ -411,7 +436,7 @@ export default function AIChatScreen() {
         <View style={{ width: '100%', gap: 10 }}>
           <Text style={s.bubbleText}>{msg.text}</Text>
           {msg.documents.map(d => (
-            <TouchableOpacity key={d.id} style={[s.cardItem, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => router.push(`/(drawer)/documents/${d.id}` as any)}>
+            <TouchableOpacity key={d.id} style={[s.cardItem, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => openDocumentDetail(d.id, 'ai-chat')}>
               <View style={[s.cardIconBox, { backgroundColor: colors.primaryBg }]}><Ionicons name="document-text" size={18} color={colors.primary} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={[s.cardTitle, { color: colors.textPrimary }]}>{d.title}</Text>
@@ -517,65 +542,83 @@ export default function AIChatScreen() {
 
   const SUMMARY_CHART_COLORS = ['#2563eb', '#0284c7', '#0d9488', '#65a30d', '#d97706', '#dc2626', '#7c3aed', '#db2777'];
 
+  const inputBottomPadding = keyboardVisible
+    ? Math.max(8, insets.bottom)
+    : Math.max(12, insets.bottom) + TAB_DOCK_CLEARANCE;
+
   return (
     <View style={{ flex: 1 }}>
       <LinearGradient 
         colors={isDark ? ['#020617', '#0f172a', '#1e1b4b'] : ['#f0f9ff', '#e0f2fe', '#dbeafe']} 
         style={s.container}
       >
-        <KeyboardAvoidingView 
-          style={{ flex: 1 }} 
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-        >
-          <OfflineBanner />
-          <View style={[s.headerWrap, { 
-            backgroundColor: isDark ? 'rgba(15,23,42,0.8)' : 'rgba(255,255,255,0.8)', 
-            borderBottomColor: colors.border,
-            paddingTop: (insets.top || 0) + 8 
-          }]}>
-            <TouchableOpacity onPress={() => toggleHistory(true)} style={s.histBtn}>
-              <Ionicons name="chatbubbles-outline" size={24} color={colors.textPrimary} />
-            </TouchableOpacity>
-            <View style={{ flex: 1, alignItems: 'center' }}>
-              <Text style={{ fontSize: 16, fontWeight: '800', color: colors.textPrimary }}>BATECO AI</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#10b981' }} />
-                 <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>Sẵn sàng hỗ trợ</Text>
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 4 }}>
-               <TouchableOpacity onPress={createNewSession} style={s.histBtn}>
-                 <Ionicons name="add-circle-outline" size={24} color={colors.primary} />
-               </TouchableOpacity>
-               {/* Nút Menu bên phải được tích hợp sẵn thông qua Drawer của hệ thống nếu cần, 
-                   nhưng ở đây chúng ta dùng nút riêng để gọi openDrawer() */}
-               <TouchableOpacity onPress={() => navigation.dispatch(DrawerActions.toggleDrawer())} style={s.histBtn}>
-                 <Ionicons name="menu-outline" size={24} color={colors.textPrimary} />
-               </TouchableOpacity>
+        <OfflineBanner />
+        <View style={[s.headerWrap, { 
+          backgroundColor: isDark ? 'rgba(15,23,42,0.8)' : 'rgba(255,255,255,0.8)', 
+          borderBottomColor: colors.border,
+          paddingTop: (insets.top || 0) + 8 
+        }]}>
+          <TouchableOpacity onPress={() => toggleHistory(true)} style={s.histBtn}>
+            <Ionicons name="chatbubbles-outline" size={24} color={colors.textPrimary} />
+          </TouchableOpacity>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.textPrimary }}>BATECO AI</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#10b981' }} />
+               <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>Sẵn sàng hỗ trợ</Text>
             </View>
           </View>
+          <View style={{ flexDirection: 'row', gap: 4 }}>
+             <TouchableOpacity onPress={createNewSession} style={s.histBtn}>
+               <Ionicons name="add-circle-outline" size={24} color={colors.primary} />
+             </TouchableOpacity>
+             <TouchableOpacity onPress={() => navigation.dispatch(DrawerActions.toggleDrawer())} style={s.histBtn}>
+               <Ionicons name="menu-outline" size={24} color={colors.textPrimary} />
+             </TouchableOpacity>
+          </View>
+        </View>
 
-          <FlatList
-            ref={listRef}
-            data={messages}
-            keyExtractor={(m) => String(m.id)}
-            renderItem={renderItem}
-            contentContainerStyle={[s.list, { paddingBottom: 20 }]}
-            ListFooterComponent={loading ? <ActivityIndicator size="small" color={colors.primary} style={{ alignSelf: 'flex-start', marginLeft: 44, marginVertical: 10 }} /> : null}
-          />
-          
-          {messages.length <= 2 && !loading && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.suggestScroll} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 6, gap: 10 }}>
-              {['Văn bản nào đang chờ tôi thực hiện?', 'Tra cứu mẫu văn bản quyết định', 'Ký số văn bản là gì?', 'Hướng dẫn sử dụng hệ thống'].map((q, i) => (
-                <TouchableOpacity key={i} style={[s.suggestChip, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => sendMessage(q)}>
-                  <Text style={[s.suggestText, { color: colors.textSecondary }]}>{q}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
+        <FlatList
+          ref={listRef}
+          style={{ flex: 1 }}
+          data={messages}
+          keyExtractor={(m) => String(m.id)}
+          renderItem={renderItem}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={[
+            s.list,
+            { paddingBottom: keyboardVisible ? 12 : 20 },
+          ]}
+          ListFooterComponent={loading ? <ActivityIndicator size="small" color={colors.primary} style={{ alignSelf: 'flex-start', marginLeft: 44, marginVertical: 10 }} /> : null}
+        />
+        
+        {!keyboardVisible && messages.length <= 2 && !loading && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.suggestScroll} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 6, gap: 10 }}>
+            {['Văn bản nào đang chờ tôi thực hiện?', 'Tra cứu mẫu văn bản quyết định', 'Ký số văn bản là gì?', 'Hướng dẫn sử dụng hệ thống'].map((q, i) => (
+              <TouchableOpacity key={i} style={[s.suggestChip, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => sendMessage(q)}>
+                <Text style={[s.suggestText, { color: colors.textSecondary }]}>{q}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
 
-          <View style={[s.inputBarWrapper, { paddingBottom: Math.max(20, insets.bottom) + 80 }]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={Platform.OS === 'ios'}
+          keyboardVerticalOffset={0}
+        >
+          <View
+            style={[
+              s.inputBarWrapper,
+              {
+                paddingBottom: inputBottomPadding,
+                ...(Platform.OS === 'android' && keyboardVisible && keyboardHeight > 0
+                  ? { marginBottom: Math.max(0, keyboardHeight - insets.bottom) }
+                  : null),
+              },
+            ]}
+          >
             <View style={[s.inputBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <TextInput
                 style={[s.input, { color: colors.textPrimary }]}
@@ -597,7 +640,7 @@ export default function AIChatScreen() {
                     e.preventDefault();
                   }
                 }}
-                onFocus={() => setTimeout(() => listRef.current?.scrollToEnd({animated:true}), 300)}
+                onFocus={() => setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 200)}
               />
               <TouchableOpacity 
                 style={[s.sendBtn, !input.trim() && { opacity: 0.5 }]} 
@@ -610,10 +653,10 @@ export default function AIChatScreen() {
               </TouchableOpacity>
             </View>
           </View>
-
-          <MainBottomTabs />
         </KeyboardAvoidingView>
       </LinearGradient>
+
+      {!keyboardVisible && <MainBottomTabs />}
 
       {/* Drawer overlay lớp trên cùng */}
       <View 

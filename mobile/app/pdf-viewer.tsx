@@ -23,6 +23,7 @@ import {
   parseAttachmentSignatureZones,
 } from '../src/utils/parseSignatureZones';
 import { formatMisaCertValidity, normalizeMisaCertificate } from '../src/utils/misaCertificate';
+import { openMisaEsignApp } from '../src/utils/misaAppLink';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { useAuth } from '../src/state/AuthContext';
 import apiClient from '../src/services/apiClient';
@@ -581,6 +582,18 @@ export default function PdfViewerScreen() {
     loadProviders();
   }, [docId, isSignMode]);
 
+  useEffect(() => {
+    if (!isSignMode) return;
+    void refreshApiSignatures();
+    apiClient
+      .get('/api/v1/users/me/digital-signature-config')
+      .then((res) => {
+        const cfg = (res as any)?.data?.data ?? (res as any)?.data;
+        if (cfg?.provider) setSelectedProvider(String(cfg.provider));
+      })
+      .catch(() => undefined);
+  }, [isSignMode, refreshApiSignatures]);
+
   const providerLabel = useMemo(() => {
     const p = providers.find((x) => x.code === selectedProvider);
     if (!p) return 'Chọn nhà cung cấp ký số';
@@ -623,14 +636,37 @@ export default function PdfViewerScreen() {
     });
   };
 
-  const handleTapZone = (zone: any) => {
-    if (selectedSignatureUri && selectedSignatureKey) {
-      addOrSelectSignatureOnPage(selectedSignatureUri, selectedSignatureKey, {
+  const placeSignatureAtBestZone = (uri: string, key: string, preferredType?: 'INTERNAL' | 'INITIAL') => {
+    const targetType = preferredType ?? signatureType;
+    const zone =
+      pendingZones.find((z) => z.page === currentPage && z.signatureType === targetType) ??
+      pendingZones.find((z) => z.signatureType === targetType) ??
+      pendingZones[0];
+    if (zone) {
+      if (zone.page !== currentPage) goToPage(zone.page);
+      addOrSelectSignatureOnPage(uri, key, {
         cxP: zone.xPercent + zone.wPercent / 2,
         cyP: zone.yPercent + zone.hPercent / 2,
         type: zone.signatureType,
       });
       setPendingZones((prev) => prev.filter((z) => z.id !== zone.id));
+      return true;
+    }
+    addOrSelectSignatureOnPage(uri, key);
+    return false;
+  };
+
+  useEffect(() => {
+    if (!isSignMode || !selectedSignatureUri || !selectedSignatureKey || pendingZones.length === 0) return;
+    const hasPlacement = placedSignatures.some((p) => p.key === selectedSignatureKey);
+    if (hasPlacement) return;
+    placeSignatureAtBestZone(selectedSignatureUri, selectedSignatureKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSignatureUri, selectedSignatureKey, pendingZones.length, isSignMode]);
+
+  const handleTapZone = (zone: any) => {
+    if (selectedSignatureUri && selectedSignatureKey) {
+      placeSignatureAtBestZone(selectedSignatureUri, selectedSignatureKey, zone.signatureType);
     } else {
       setSignatureType(zone.signatureType);
       setSignatureLibraryOpen(true);
@@ -838,17 +874,18 @@ export default function PdfViewerScreen() {
         misaCredentials.password || undefined
       );
       
-      const { transactionId, accessToken } = data;
+      const txId = data.transactionId || '';
+      const token = data.accessToken || '';
       setMisaSigningStatus({
         visible: true,
-        txId: transactionId,
-        accessToken,
+        txId: txId,
+        accessToken: token,
         status: 'pending',
-        message: 'Vui lòng mở ứng dụng MISA eSign trên điện thoại để ký văn bản.'
+        message: 'Bấm nút bên dưới để mở MISA eSign và xác nhận ký văn bản.'
       });
 
       // Start polling
-      startMisaPolling(transactionId, accessToken);
+      startMisaPolling(txId, token);
     } catch (e: any) {
       setSigningStatus({ visible: false, phase: 'loading', message: '' });
       showAlert('Lỗi', e.message || 'Không thể khởi tạo giao dịch MISA.', 'error');
@@ -1533,7 +1570,7 @@ export default function PdfViewerScreen() {
                   onPress={() => {
                     setSelectedSignatureUri(opt.uri);
                     setSelectedSignatureKey(opt.key);
-                    addOrSelectSignatureOnPage(opt.uri, opt.key);
+                    placeSignatureAtBestZone(opt.uri, opt.key);
                     setSignatureLibraryOpen(false);
                   }}
                 >
@@ -1705,15 +1742,34 @@ export default function PdfViewerScreen() {
             <Text style={[s.modalMessage, { color: colors.textSecondary, textAlign: 'center', marginTop: 10 }]}>{misaSigningStatus.message}</Text>
             
             {misaSigningStatus.status === 'pending' && (
-              <TouchableOpacity 
-                style={[s.cancelButton, { marginTop: 20, width: '100%' }]} 
-                onPress={() => {
-                  stopMisaPolling();
-                  setMisaSigningStatus(prev => ({ ...prev, visible: false }));
-                }}
-              >
-                <Text style={[s.cancelText, { color: colors.error }]}>Hủy giao dịch</Text>
-              </TouchableOpacity>
+              <View style={{ width: '100%', marginTop: 20, gap: 10 }}>
+                <TouchableOpacity
+                  style={[s.completeBtn, { width: '100%', marginTop: 0, backgroundColor: colors.primary }]}
+                  onPress={async () => {
+                    if (!docId) return;
+                    const { opened } = await openMisaEsignApp(docId, misaSigningStatus.txId);
+                    if (!opened) {
+                      showAlert('Không mở được MISA eSign', 'Vui lòng cài app MISA eSign trên điện thoại.', 'error');
+                      return;
+                    }
+                    setMisaSigningStatus((prev) => ({
+                      ...prev,
+                      message: 'Đã chuyển sang MISA eSign. Xác nhận ký xong rồi quay lại E-Office.',
+                    }));
+                  }}
+                >
+                  <Text style={s.completeBtnText}>Mở MISA eSign</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.cancelButton, { width: '100%' }]}
+                  onPress={() => {
+                    stopMisaPolling();
+                    setMisaSigningStatus((prev) => ({ ...prev, visible: false }));
+                  }}
+                >
+                  <Text style={[s.cancelText, { color: colors.error }]}>Hủy giao dịch</Text>
+                </TouchableOpacity>
+              </View>
             )}
           </View>
         </View>

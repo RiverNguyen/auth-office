@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../src/utils/documentNavigation';
 import { useAuth } from '../../src/state/AuthContext';
 import dashboardService from '../../src/services/dashboardService';
 import archiveService, { ArchiveReportData } from '../../src/services/archiveService';
@@ -328,7 +329,7 @@ export default function DashboardScreen() {
                         <TouchableOpacity
                           key={doc.id}
                           style={[s.miniDoc, { backgroundColor: colors.bg, borderColor: colors.border }]}
-                          onPress={() => router.push(`/(drawer)/documents/${doc.id}` as any)}
+                          onPress={() => openDocumentDetail(doc.id, 'dashboard')}
                         >
                           <View style={s.miniDocContent}>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>

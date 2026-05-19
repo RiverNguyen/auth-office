@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, RefreshControl } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, FlatList, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,8 +10,11 @@ import signatureService, { type SigningProviderItem } from '../src/services/sign
 import { useAuth } from '../src/state/AuthContext';
 import { useTheme } from '../src/state/ThemeContext';
 import AppAlertModal from '../src/components/AppAlertModal';
-import { getCachedEffectiveApiBaseUrl } from '../src/services/apiClient';
+import apiClient, { getCachedEffectiveApiBaseUrl } from '../src/services/apiClient';
 import { hapticError, hapticSuccess } from '../src/utils/feedback';
+import * as SecureStore from 'expo-secure-store';
+import { normalizeMisaCertificate } from '../src/utils/misaCertificate';
+import { openMisaEsignApp } from '../src/utils/misaAppLink';
 import MainBottomTabs from '../src/components/MainBottomTabs';
 import { LightColors, DarkColors, Radius, Spacing, STATUS_CONFIG, URGENCY_CONFIG, Colors } from '../src/theme';
 import userService, { BackendUser } from '../src/services/userService';
@@ -94,10 +97,15 @@ export default function SignatureDetailScreen() {
   const [misaAccessToken, setMisaAccessToken] = useState<string | null>(null);
   const [misaSigningStatus, setMisaSigningStatus] = useState<{
     visible: boolean;
-    status: 'pending' | 'success' | 'failed' | 'rejected' | 'expired';
+    /** init = đang gọi API initiate; pending = chờ xác nhận trên app MISA */
+    status: 'init' | 'pending' | 'success' | 'failed' | 'rejected' | 'expired';
     message: string;
-  }>({ visible: false, status: 'pending', message: '' });
+    transactionId?: string;
+    pollAccessToken?: string;
+    documentId?: number;
+  }>({ visible: false, status: 'init', message: '' });
   const misaPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const misaPollingActiveRef = useRef(false);
 
   const [providers, setProviders] = useState<SigningProviderItem[]>([]);
   const [selectedProvider, setSelectedProvider] = useState('');
@@ -105,6 +113,15 @@ export default function SignatureDetailScreen() {
   const [providerSessionStatus, setProviderSessionStatus] = useState<'pending' | 'success' | 'failed' | null>(null);
   const [providerRequireFinalizeSession, setProviderRequireFinalizeSession] = useState(false);
   const [startingProviderSigning, setStartingProviderSigning] = useState(false);
+  const [userSignatureConfig, setUserSignatureConfig] = useState<{
+    provider?: string;
+    username?: string;
+    hasPassword?: boolean;
+  } | null>(null);
+  const [selectedMisaCert, setSelectedMisaCert] = useState<any | null>(null);
+  const [myMisaImages, setMyMisaImages] = useState<any[]>([]);
+  const [selectedMisaSignatureId, setSelectedMisaSignatureId] = useState<string | null>(null);
+  const [misaBootstrapDone, setMisaBootstrapDone] = useState(false);
 
   const handleSummarize = async () => {
     if (!docId) return;
@@ -187,13 +204,22 @@ export default function SignatureDetailScreen() {
 
   useEffect(() => {
     let alive = true;
-    signatureService
-      .getProviders()
-      .then((payload) => {
+    Promise.all([
+      signatureService.getProviders(),
+      apiClient.get('/api/v1/users/me/digital-signature-config').catch(() => null),
+    ])
+      .then(([payload, cfgRes]) => {
         if (!alive) return;
         const list = (payload?.providers ?? []).filter((p) => p.enabled);
         setProviders(list);
-        if (payload?.defaultProvider) {
+        const cfg = (cfgRes as any)?.data?.data ?? (cfgRes as any)?.data ?? null;
+        if (cfg?.provider) {
+          setUserSignatureConfig(cfg);
+          setSelectedProvider(String(cfg.provider));
+          if (cfg.username) {
+            setMisaCredentials((prev) => ({ ...prev, userName: String(cfg.username) }));
+          }
+        } else if (payload?.defaultProvider) {
           setSelectedProvider(payload.defaultProvider);
         } else if (list.length > 0) {
           setSelectedProvider(list[0].code);
@@ -206,6 +232,48 @@ export default function SignatureDetailScreen() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!docId || Number.isNaN(docId) || userSignatureConfig?.provider !== 'MISA_ESIGN') return;
+    let alive = true;
+    (async () => {
+      try {
+        const images = await signatureService.listMyMisaSignatureImages();
+        if (!alive) return;
+        setMyMisaImages(Array.isArray(images) ? images : []);
+        if (images?.length) {
+          setSelectedMisaSignatureId((prev) => prev || String(images[0].id ?? ''));
+        }
+        let restoredCert: any = null;
+        try {
+          const saved = await SecureStore.getItemAsync(`misa_cert_doc_${docId}`);
+          if (saved) restoredCert = JSON.parse(saved);
+        } catch {
+          // ignore
+        }
+        if (restoredCert) {
+          setSelectedMisaCert(restoredCert);
+        } else {
+          const certs = await signatureService.getMisaCertificates(
+            userSignatureConfig.username || undefined,
+          );
+          if (!alive) return;
+          const normalized = (certs || []).map(normalizeMisaCertificate);
+          if (normalized.length === 1) {
+            setSelectedMisaCert(normalized[0]);
+            await SecureStore.setItemAsync(`misa_cert_doc_${docId}`, JSON.stringify(normalized[0]));
+          }
+        }
+      } catch {
+        // ignore — user may need OTP once in profile
+      } finally {
+        if (alive) setMisaBootstrapDone(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [docId, userSignatureConfig?.provider, userSignatureConfig?.username]);
 
   useEffect(() => {
     let alive = true;
@@ -226,6 +294,15 @@ export default function SignatureDetailScreen() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (misaSigningStatus.visible) {
+        if (misaSigningStatus.status === 'init') {
+          stopMisaPolling();
+          setMisaSigningStatus((prev) => ({ ...prev, visible: false }));
+          return true;
+        }
+        showAlert('Đang chờ MISA', 'Hãy hoàn tất hoặc hủy giao dịch ký trên MISA eSign.');
+        return true;
+      }
       if (busy) {
         showAlert('Đang xử lý', 'Vui lòng chờ hoàn tất thao tác ký số.');
         return true;
@@ -233,7 +310,24 @@ export default function SignatureDetailScreen() {
       return false;
     });
     return () => sub.remove();
-  }, [busy]);
+  }, [busy, misaSigningStatus.visible, misaSigningStatus.status]);
+
+  const formatApiError = (e: any, fallback: string) => {
+    const server = e?.response?.data?.message;
+    if (server) return String(server);
+    const msg = String(e?.message ?? '');
+    if (/network error/i.test(msg)) {
+      return 'Không kết nối được máy chủ. Kiểm tra Wi‑Fi và địa chỉ API trong Cài đặt máy chủ.';
+    }
+    if (msg) return msg;
+    return fallback;
+  };
+
+  const closeMisaSigningModal = () => {
+    stopMisaPolling();
+    misaPollingActiveRef.current = false;
+    setMisaSigningStatus((prev) => ({ ...prev, visible: false }));
+  };
 
   useEffect(() => {
     return () => {
@@ -241,7 +335,24 @@ export default function SignatureDetailScreen() {
         clearInterval(misaPollingRef.current);
         misaPollingRef.current = null;
       }
+      misaPollingActiveRef.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && misaPollingActiveRef.current) {
+        setMisaSigningStatus((prev) =>
+          prev.visible && prev.status === 'pending'
+            ? {
+                ...prev,
+                message: 'Đã quay lại E-Office. Đang kiểm tra kết quả ký trên MISA…',
+              }
+            : prev,
+        );
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   const pendingApproval = useMemo(() => {
@@ -284,8 +395,12 @@ export default function SignatureDetailScreen() {
   const canFinalizeDocument = Boolean(
     providerSessionReadyForFinalize || allSigned || totalPdf === 0,
   );
+  const isMisaProvider =
+    selectedProvider === 'MISA_ESIGN' || userSignatureConfig?.provider === 'MISA_ESIGN';
   const nonMisaCaProvider =
     selectedProvider && selectedProvider !== 'MISA_ESIGN' ? selectedProvider : null;
+  const showManualCaSection =
+    Boolean(!isInitialMode && pendingApproval && providers.length > 0 && !userSignatureConfig?.provider);
   const providerLabel =
     providers.find((p) => p.code === selectedProvider)?.label ||
     providers.find((p) => p.code === selectedProvider)?.name ||
@@ -297,6 +412,34 @@ export default function SignatureDetailScreen() {
       return;
     }
     if (selectedProvider === 'MISA_ESIGN') {
+      if (userSignatureConfig?.provider === 'MISA_ESIGN') {
+        if (!selectedMisaCert) {
+          try {
+            const certs = await signatureService.getMisaCertificates(
+              userSignatureConfig.username || misaCredentials.userName,
+            );
+            const normalized = (certs || []).map(normalizeMisaCertificate);
+            if (normalized.length === 1) {
+              setSelectedMisaCert(normalized[0]);
+              await SecureStore.setItemAsync(`misa_cert_doc_${doc.id}`, JSON.stringify(normalized[0]));
+            } else if (normalized.length > 1) {
+              setMisaCerts(normalized);
+              setMisaCertVisible(true);
+              return;
+            }
+          } catch {
+            // fall through to login
+          }
+        }
+        if (selectedMisaCert && myMisaImages.length > 0) {
+          showAlert(
+            'Sẵn sàng ký MISA',
+            'Đã dùng cấu hình từ Hồ sơ. Sau khi đặt chữ ký lên PDF, bấm «Xác nhận ký số» để mở app MISA xác nhận.',
+            'success',
+          );
+          return;
+        }
+      }
       setMisaLoginVisible(true);
       return;
     }
@@ -382,6 +525,10 @@ export default function SignatureDetailScreen() {
       return;
     }
     try {
+      if (isMisaProvider && !isInitialMode) {
+        await runMisaFinalizeFlow();
+        return;
+      }
       setBusy(true);
       setFinalizeStatus({ visible: true, phase: 'loading', message: isInitialMode ? 'Đang xác nhận ký nháy...' : 'Đang xác nhận ký số...' });
       if (nonMisaCaProvider && providerSessionId) {
@@ -416,14 +563,38 @@ export default function SignatureDetailScreen() {
   };
 
   const stopMisaPolling = () => {
+    misaPollingActiveRef.current = false;
     if (misaPollingRef.current) {
       clearInterval(misaPollingRef.current);
       misaPollingRef.current = null;
     }
   };
 
-  const startMisaPolling = (txId: string, accessToken: string) => {
+  const handleOpenMisaApp = async () => {
+    if (!doc?.id) return;
+    const txId = misaSigningStatus.transactionId;
+    const { opened } = await openMisaEsignApp(doc.id, txId);
+    if (!opened) {
+      showAlert(
+        'Không mở được MISA eSign',
+        'Vui lòng cài app MISA eSign trên điện thoại, hoặc mở thủ công app và duyệt giao dịch ký đang chờ.',
+        'error',
+      );
+      return;
+    }
+    setMisaSigningStatus((prev) => ({
+      ...prev,
+      message: 'Đã chuyển sang MISA eSign. Xác nhận ký xong rồi quay lại E-Office.',
+    }));
+  };
+
+  const startMisaPolling = (
+    txId: string,
+    accessToken: string,
+    signatureImageBase64?: string,
+  ) => {
     stopMisaPolling();
+    misaPollingActiveRef.current = true;
     let attempts = 0;
     const maxAttempts = 60;
     misaPollingRef.current = setInterval(async () => {
@@ -438,11 +609,13 @@ export default function SignatureDetailScreen() {
         const data = await signatureService.getMisaStatus(txId, accessToken);
         if (data.status === 'success') {
           stopMisaPolling();
+          misaPollingActiveRef.current = false;
           const misaData = {
-            certSerial: data.certSerial || data.serialNumber,
-            certSubject: data.certSubject || data.subjectName,
-            signatureHash: data.signatureHash || data.signature,
+            certSerial: (data as any).certSerial || (data as any).serialNumber,
+            certSubject: (data as any).certSubject || (data as any).subjectName,
+            signatureHash: (data as any).signatureHash || (data as any).signature,
             transactionId: txId,
+            signatureImageBase64,
           };
           setMisaSigningStatus({ visible: true, status: 'success', message: 'Ký văn bản thành công!' });
           try {
@@ -458,13 +631,117 @@ export default function SignatureDetailScreen() {
           }
         } else if (['failed', 'rejected', 'expired'].includes(data.status)) {
           stopMisaPolling();
-          setMisaSigningStatus({ visible: true, status: data.status, message: `Ký thất bại: ${data.status}` });
+          setMisaSigningStatus({
+            visible: true,
+            status: data.status as 'failed' | 'rejected' | 'expired',
+            message: `Ký thất bại: ${data.status}`,
+          });
           setTimeout(() => setMisaSigningStatus((prev) => ({ ...prev, visible: false })), 1500);
         }
       } catch {
         // ignore and keep polling
       }
     }, 5000);
+  };
+
+  const runMisaFinalizeFlow = async () => {
+    if (!doc) return;
+
+    setMisaSigningStatus({
+      visible: true,
+      status: 'init',
+      message: 'Đang khởi tạo giao dịch ký MISA…',
+      documentId: doc.id,
+    });
+
+    let cert = selectedMisaCert;
+    if (!cert) {
+      try {
+        const saved = await SecureStore.getItemAsync(`misa_cert_doc_${doc.id}`);
+        if (saved) cert = JSON.parse(saved);
+      } catch {
+        // ignore
+      }
+    }
+    if (!cert) {
+      try {
+        const certs = await signatureService.getMisaCertificates(
+          userSignatureConfig?.username || misaCredentials.userName,
+        );
+        const normalized = (certs || []).map(normalizeMisaCertificate);
+        if (normalized.length === 1) {
+          cert = normalized[0];
+          setSelectedMisaCert(cert);
+        } else if (normalized.length > 1) {
+          closeMisaSigningModal();
+          setMisaCerts(normalized);
+          setMisaCertVisible(true);
+          showAlert('Chọn chứng thư', 'Vui lòng chọn chứng thư số MISA rồi bấm xác nhận lại.', 'info');
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const certId =
+      cert?.keyAlias || cert?.certAlias || cert?.certKey || cert?.id;
+    if (!certId) {
+      closeMisaSigningModal();
+      if (userSignatureConfig?.provider === 'MISA_ESIGN') {
+        setMisaLoginVisible(true);
+      }
+      showAlert('Chưa có chứng thư', 'Chưa lấy được chứng thư MISA. Kiểm tra cấu hình ký số trong Hồ sơ.', 'error');
+      return;
+    }
+
+    let images = myMisaImages;
+    if (!images.length) {
+      try {
+        images = await signatureService.listMyMisaSignatureImages();
+        setMyMisaImages(images);
+      } catch {
+        images = [];
+      }
+    }
+    const selectedImage =
+      images.find((img) => String(img.id) === String(selectedMisaSignatureId)) || images[0];
+    if (!selectedImage?.imageBase64) {
+      closeMisaSigningModal();
+      showAlert(
+        'Chưa có ảnh chữ ký',
+        'Vào Hồ sơ → Cấu hình ký số → Ảnh chữ ký MISA eSign để tải ảnh từ app MISA.',
+        'error',
+      );
+      return;
+    }
+
+    try {
+      const res = await signatureService.initiateMisaSigning(
+        doc.id,
+        String(certId),
+        userSignatureConfig?.username || misaCredentials.userName || undefined,
+        undefined,
+        undefined,
+        selectedImage.imageBase64,
+      );
+      const transactionId = res?.transactionId;
+      const accessToken = res?.accessToken || misaAccessToken || '';
+      if (!transactionId) {
+        throw new Error('Không nhận được transactionId từ MISA.');
+      }
+      setMisaSigningStatus({
+        visible: true,
+        status: 'pending',
+        message: 'Bấm «Mở MISA eSign» để xác nhận ký. Sau khi ký xong, quay lại E-Office.',
+        transactionId: String(transactionId),
+        pollAccessToken: accessToken,
+        documentId: doc.id,
+      });
+      startMisaPolling(String(transactionId), accessToken, selectedImage.imageBase64);
+    } catch (e: any) {
+      closeMisaSigningModal();
+      showAlert('Lỗi', formatApiError(e, 'Không thể khởi tạo giao dịch MISA.'), 'error');
+    }
   };
 
   const handleMisaLogin = async () => {
@@ -544,26 +821,52 @@ export default function SignatureDetailScreen() {
   const handleMisaInitiate = async (certId: string) => {
     if (!docId) return;
     setMisaCertVisible(false);
+    setMisaSigningStatus({
+      visible: true,
+      status: 'init',
+      message: 'Đang khởi tạo giao dịch ký MISA…',
+      documentId: docId,
+    });
     try {
-      setBusy(true);
+      const picked = misaCerts.find(
+        (c) => String(c.keyAlias || c.certAlias || c.certKey || c.id) === String(certId),
+      );
+      if (picked) {
+        const normalized = normalizeMisaCertificate(picked);
+        setSelectedMisaCert(normalized);
+        await SecureStore.setItemAsync(`misa_cert_doc_${docId}`, JSON.stringify(normalized));
+      }
+      const images = myMisaImages.length
+        ? myMisaImages
+        : await signatureService.listMyMisaSignatureImages();
+      const selectedImage =
+        images.find((img: { id?: string | number }) => String(img.id) === String(selectedMisaSignatureId)) ||
+        images[0];
       const res = await signatureService.initiateMisaSigning(
         docId,
         certId,
-        undefined,
+        misaCredentials.userName || userSignatureConfig?.username,
         undefined,
         misaAccessToken || undefined,
+        selectedImage?.imageBase64,
       );
-      const { transactionId, accessToken } = res;
+      const transactionId = res?.transactionId;
+      const accessToken = res?.accessToken || misaAccessToken || '';
+      if (!transactionId) {
+        throw new Error('Không nhận được transactionId từ MISA.');
+      }
       setMisaSigningStatus({
         visible: true,
         status: 'pending',
-        message: 'Đang chờ xác nhận OTP SMS...',
+        message: 'Bấm «Mở MISA eSign» để xác nhận ký. Sau khi ký xong, quay lại E-Office.',
+        transactionId: String(transactionId),
+        pollAccessToken: accessToken,
+        documentId: docId,
       });
-      startMisaPolling(transactionId, accessToken);
+      startMisaPolling(String(transactionId), accessToken, selectedImage?.imageBase64);
     } catch (e: any) {
-      showAlert('Lỗi', e?.response?.data?.message ?? 'Không thể khởi tạo giao dịch MISA.', 'error');
-    } finally {
-      setBusy(false);
+      closeMisaSigningModal();
+      showAlert('Lỗi', formatApiError(e, 'Không thể khởi tạo giao dịch MISA.'), 'error');
     }
   };
 
@@ -791,7 +1094,25 @@ export default function SignatureDetailScreen() {
         {(coords?.attachments?.length ?? 0) === 0 && <Text style={s.note}>Chưa có tệp PDF để ký.</Text>}
       </View>
 
-      {!isInitialMode && providers.length > 0 && pendingApproval && (
+      {!isInitialMode && isMisaProvider && pendingApproval && userSignatureConfig?.provider === 'MISA_ESIGN' && (
+        <View style={[s.card, { marginTop: 12, backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[s.sectionTitle, { color: colors.textPrimary, marginBottom: 8 }]}>MISA eSign</Text>
+          <Text style={[s.note, { color: colors.textMuted, marginBottom: 6 }]}>
+            Đã dùng tài khoản cấu hình trong Hồ sơ
+            {userSignatureConfig.username ? ` (${userSignatureConfig.username})` : ''}.
+            {selectedMisaCert?.subjectName ? ` CTS: ${selectedMisaCert.subjectName}.` : ''}
+            {myMisaImages.length > 0 ? ` ${myMisaImages.length} ảnh chữ ký.` : ' Chưa có ảnh chữ ký — tải tại Hồ sơ.'}
+          </Text>
+          {!misaBootstrapDone ? (
+            <ActivityIndicator color={colors.primary} style={{ marginVertical: 8 }} />
+          ) : null}
+          <Text style={[s.note, { color: colors.textSecondary }]}>
+            Đặt chữ ký lên PDF → bấm «Xác nhận ký số» → xác nhận trên app MISA eSign.
+          </Text>
+        </View>
+      )}
+
+      {showManualCaSection && (
         <View style={[s.card, { marginTop: 12, backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={[s.sectionTitle, { color: colors.textPrimary, marginBottom: 8 }]}>Ký số qua phần mềm CA</Text>
           <Text style={[s.note, { color: colors.textMuted, marginBottom: 10 }]}>
@@ -1073,15 +1394,52 @@ export default function SignatureDetailScreen() {
         </View>
       </Modal>
 
-      <Modal visible={misaSigningStatus.visible} transparent animationType="fade">
+      <Modal visible={misaSigningStatus.visible} transparent animationType="fade" onRequestClose={closeMisaSigningModal}>
         <View style={s.modalOverlay}>
           <View style={[s.modalCard, { backgroundColor: colors.card, alignItems: 'center', width: '90%', maxWidth: 450 }]}>
-            {misaSigningStatus.status === 'pending' ? (
-              <ActivityIndicator size="large" color={colors.primary} />
+            {misaSigningStatus.status === 'init' || misaSigningStatus.status === 'pending' ? (
+              <>
+                <Ionicons name="phone-portrait-outline" size={52} color={colors.primary} />
+                <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 16 }} />
+              </>
             ) : (
-              <Ionicons name="checkmark-circle" size={46} color={misaSigningStatus.status === 'success' ? colors.success : colors.error} />
+              <Ionicons
+                name="checkmark-circle"
+                size={46}
+                color={misaSigningStatus.status === 'success' ? colors.success : colors.error}
+              />
             )}
-            <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 10, marginBottom: 0 }]}>{misaSigningStatus.message}</Text>
+            <Text style={[s.modalTitle, { color: colors.textPrimary, marginTop: 12, marginBottom: 0, textAlign: 'center' }]}>
+              {misaSigningStatus.status === 'init'
+                ? 'Đang khởi tạo ký số'
+                : misaSigningStatus.status === 'pending'
+                  ? 'Xác nhận ký trên MISA eSign'
+                  : misaSigningStatus.status === 'success'
+                    ? 'Ký số thành công'
+                    : 'Ký số thất bại'}
+            </Text>
+            <Text style={[s.note, { color: colors.textMuted, textAlign: 'center', marginTop: 8 }]}>
+              {misaSigningStatus.message}
+            </Text>
+            <View style={{ width: '100%', marginTop: 16, gap: 10 }}>
+              {misaSigningStatus.status === 'pending' && misaSigningStatus.transactionId ? (
+                <TouchableOpacity
+                  style={[s.caOpenBtn, { backgroundColor: colors.primary, width: '100%' }]}
+                  onPress={handleOpenMisaApp}
+                >
+                  <Ionicons name="open-outline" size={18} color="#fff" />
+                  <Text style={s.btnText}>Mở MISA eSign</Text>
+                </TouchableOpacity>
+              ) : null}
+              {misaSigningStatus.status === 'init' || misaSigningStatus.status === 'pending' ? (
+                <TouchableOpacity
+                  style={[s.modalBtn, { backgroundColor: colors.border, width: '100%' }]}
+                  onPress={closeMisaSigningModal}
+                >
+                  <Text style={[s.modalBtnText, { color: colors.textPrimary }]}>Hủy</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
         </View>
       </Modal>

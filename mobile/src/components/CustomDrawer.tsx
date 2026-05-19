@@ -159,7 +159,7 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
     props.navigation.closeDrawer();
     if (route === 'create-doc') {
       router.push('/(drawer)/documents/create' as any);
-    } else if (['ai-chat', 'signatures-detail', 'near-overdue'].includes(route)) {
+    } else if (route === 'signatures-detail') {
       router.push(`/${route}` as any);
     } else {
       router.push(`/(drawer)/${route}` as any);

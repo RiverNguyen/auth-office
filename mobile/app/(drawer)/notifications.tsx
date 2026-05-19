@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../src/utils/documentNavigation';
 import notificationService, { NotificationItem } from '../../src/services/notificationService';
 import documentService from '../../src/services/documentService';
 import OfflineBanner from '../../src/components/OfflineBanner';
@@ -188,17 +189,17 @@ export default function NotificationsScreen() {
         return;
       }
       if (uId && doc?.createdBy === uId && (doc?.status === 'draft' || doc?.status === 'rejected')) {
-        router.replace(`/(drawer)/documents/${docId}?from=notifications` as any);
+        openDocumentDetail(docId, 'notifications');
         return;
       }
       if (doneStatuses.includes(String(doc?.status)) || ['submitted', 'reviewing', 'initial_signing', 'signing', 'signed'].includes(String(doc?.status))) {
-        router.replace(`/(drawer)/documents/${docId}?from=notifications` as any);
+        openDocumentDetail(docId, 'notifications');
         return;
       }
-      router.replace(`/(drawer)/documents/${docId}?from=notifications` as any);
+      openDocumentDetail(docId, 'notifications');
       return;
     } catch {
-      router.replace(`/(drawer)/documents/${docId}?from=notifications` as any);
+      openDocumentDetail(docId, 'notifications');
     }
   };
 

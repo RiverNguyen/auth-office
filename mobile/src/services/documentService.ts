@@ -37,8 +37,10 @@ export interface Document {
   contractValue?: number;
   specificAssignees?: any;
   isOverdue?: boolean;
+  publishNumber?: string;
+  publishDate?: string;
   DocumentType?: { id: number; name: string; code?: string } | null;
-  Creator?: { id: number; fullName: string } | null;
+  Creator?: { id: number; fullName: string; Department?: { id: number; name: string } | null } | null;
   DocApprovals?: any[];
   DocSignatures?: any[];
   DocHistories?: any[];

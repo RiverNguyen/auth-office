@@ -219,10 +219,10 @@ const signatureService = {
       .post(`/api/v1/misa-esign/resend-otp`, { userName, language: 'vi-VN' })
       .then((r) => r.data),
 
-  getMisaCertSignatureImages: (certAlias: string, accessToken: string) =>
+  getMisaCertSignatureImages: (certAlias: string, accessToken?: string) =>
     apiClient
       .get(`/api/v1/misa-esign/certificates/${encodeURIComponent(certAlias)}/signature-images`, {
-        params: { accessToken },
+        params: accessToken ? { accessToken } : undefined,
       })
       .then((r) => r.data),
 

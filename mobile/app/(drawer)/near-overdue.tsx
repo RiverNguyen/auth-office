@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../src/utils/documentNavigation';
 import { useNavigation, DrawerActions } from '@react-navigation/native';
 import deadlineService, { NearOverdueItem } from '../../src/services/deadlineService';
 import { useTheme } from '../../src/state/ThemeContext';
@@ -135,7 +136,7 @@ export default function NearOverdueScreen() {
           </TouchableOpacity>
           <TouchableOpacity 
              style={[s.detailBtn, { borderColor: colors.border }]}
-             onPress={() => router.push(`/(drawer)/documents/${item.documentId}` as any)}
+             onPress={() => openDocumentDetail(item.documentId, 'near-overdue')}
           >
             <Text style={[s.detailBtnText, { color: colors.textSecondary }]}>Chi tiết</Text>
           </TouchableOpacity>

@@ -18,6 +18,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../../src/utils/documentNavigation';
 import * as DocumentPicker from 'expo-document-picker';
 import { useAuth } from '../../../src/state/AuthContext';
 import documentService, { CreateDocumentPayload, Document } from '../../../src/services/documentService';
@@ -172,7 +173,7 @@ export default function DocumentCreateScreen() {
 
       await hapticSuccess();
       Alert.alert('Thành công', 'Đã lưu bản nháp');
-      router.replace(`/(drawer)/documents/${docId}` as any);
+      openDocumentDetail(docId, 'documents');
     } catch (e: any) {
       await hapticError();
       Alert.alert('Lỗi', e?.message ?? 'Không thể lưu văn bản');
@@ -222,7 +223,7 @@ export default function DocumentCreateScreen() {
       await documentService.submitDoc(docId);
       await hapticSuccess();
       Alert.alert('Thành công', 'Văn bản đã được trình ký');
-      router.replace(`/(drawer)/documents/${docId}` as any);
+      openDocumentDetail(docId, 'documents');
     } catch (e: any) {
       await hapticError();
       Alert.alert('Lỗi', e?.message ?? 'Không thể trình ký văn bản');

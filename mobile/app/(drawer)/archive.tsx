@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { openDocumentDetail } from '../../src/utils/documentNavigation';
 import documentService, { Document } from '../../src/services/documentService';
 import { useTheme } from '../../src/state/ThemeContext';
 import { useAuth } from '../../src/state/AuthContext';
@@ -123,7 +124,7 @@ export default function ArchiveScreen() {
       <TouchableOpacity
         activeOpacity={0.8}
         style={[s.card, { width: contentWidth, backgroundColor: colors.card, borderColor: colors.border }]}
-        onPress={() => router.push(`/document-detail?id=${d.id}&from=archive` as any)}
+        onPress={() => openDocumentDetail(d.id, 'archive')}
       >
         <View style={s.cardTopRow}>
           <View style={[s.sttPill, { backgroundColor: colors.bg, borderColor: colors.border }]}>

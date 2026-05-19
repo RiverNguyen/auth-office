@@ -107,7 +107,16 @@ const signatureService = {
       .post(`/api/v1/signatures/${documentId}/finalize`, { sessionId, misaData })
       .then((r) => unwrapResponse(r.data)),
 
-  finalizeWithMisa: (documentId: number, misaData: { certSerial?: string; certSubject?: string; signatureHash?: string; transactionId: string }) =>
+  finalizeWithMisa: (
+    documentId: number,
+    misaData: {
+      certSerial?: string;
+      certSubject?: string;
+      signatureHash?: string;
+      transactionId: string;
+      signatureImageBase64?: string;
+    },
+  ) =>
     apiClient
       .post(`/api/v1/signatures/${documentId}/finalize`, { misaData })
       .then((r) => unwrapResponse(r.data)),
@@ -276,10 +285,32 @@ const signatureService = {
     userName?: string,
     password?: string,
     accessToken?: string,
+    signatureImageBase64?: string,
   ) =>
     apiClient
-      .post(`/api/v1/misa-esign/initiate`, { documentId, certificateId, userName, password, accessToken })
-      .then((r) => unwrapResponse<{ transactionId: string; accessToken: string }>(r.data)),
+      .post(
+        `/api/v1/misa-esign/initiate`,
+        {
+          documentId,
+          certificateId,
+          userName,
+          password,
+          accessToken,
+          signatureImageBase64,
+        },
+        { timeout: 60000 },
+      )
+      .then((r) => {
+        const body = r.data;
+        const data = (body?.data !== undefined ? body.data : body) as {
+          transactionId?: string;
+          accessToken?: string;
+        };
+        return {
+          transactionId: String(data?.transactionId ?? ''),
+          accessToken: data?.accessToken,
+        };
+      }),
 
   getMisaStatus: (txId: string, accessToken: string) =>
     apiClient

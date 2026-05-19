@@ -90,7 +90,7 @@ export default function MainBottomTabs() {
               <TouchableOpacity
                 key={tab.key}
                 style={s.item}
-                onPress={() => router.push(tab.route as any)}
+                onPress={() => router.replace(tab.route as any)}
                 activeOpacity={0.7}
               >
                 <View style={s.iconWrap}>

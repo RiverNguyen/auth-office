@@ -236,6 +236,7 @@ export class MisaEsignService {
       clientKey: string;
       accessToken: string;
       userName?: string;
+      userId?: number;
     },
   ): Promise<{ response: Response; rawText: string; data: any; accessToken: string }> {
     const buildHeaders = (token: string) => {
@@ -251,15 +252,35 @@ export class MisaEsignService {
     let token = init.accessToken;
     let response = await fetch(url, { ...init, headers: buildHeaders(token) });
     let rawText = await response.text();
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = {};
+    }
 
-    if (response.status === 401 && init.userName?.trim()) {
-      this.logger.warn(`[MISA] 401 ${url} — thử refresh token cho ${init.userName}`);
-      token = await this.refreshAccessToken(init.clientId, init.userName.trim());
+    if (
+      init.userName?.trim() &&
+      this.isInvalidMisaTokenResponse(response.status, data, rawText)
+    ) {
+      this.logger.warn(
+        `[MISA] ${response.status} ${url} — refresh token cho ${init.userName}`,
+      );
+      try {
+        token = await this.refreshAccessToken(init.clientId, init.userName.trim());
+      } catch {
+        token = await this.getAccessToken(
+          init.clientId,
+          init.clientKey,
+          init.userName.trim(),
+          undefined,
+          init.userId,
+        );
+      }
       response = await fetch(url, { ...init, headers: buildHeaders(token) });
       rawText = await response.text();
     }
 
-    let data: any = {};
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
@@ -327,6 +348,44 @@ export class MisaEsignService {
       tokenForSigning,
       tokenSource,
     };
+  }
+
+  /**
+   * Token hợp lệ cho ESRM (Certificates / Signing): ưu tiên remote_signing JWT.
+   * Bỏ qua accessToken client nếu không đúng loại và lấy lại từ phiên server.
+   */
+  async resolveSigningAccessToken(params: {
+    clientId: string;
+    clientKey: string;
+    accessToken?: string | null;
+    userName?: string;
+    password?: string;
+    userId?: number;
+  }): Promise<string> {
+    const { clientId, clientKey, userName, password, userId } = params;
+    const raw = params.accessToken?.trim().replace(/^Bearer\s+/i, '');
+    if (raw && this.isRemoteSigningJwt(raw)) {
+      return raw;
+    }
+    if (raw) {
+      this.logger.warn(
+        '[MISA] accessToken client không phải JWT remote_signing — dùng đăng nhập server (profile/refresh)',
+      );
+    }
+    return this.getAccessToken(clientId, clientKey, userName, password, userId);
+  }
+
+  private isInvalidMisaTokenResponse(status: number, data: any, rawText: string) {
+    if (status === 401) return true;
+    const msg = String(
+      data?.userMsg || data?.status?.message || data?.error || rawText || '',
+    ).toLowerCase();
+    return (
+      msg.includes('access token') ||
+      msg.includes('token không hợp lệ') ||
+      msg.includes('invalid token') ||
+      msg.includes('unauthorized')
+    );
   }
 
   /**
@@ -611,7 +670,7 @@ export class MisaEsignService {
 
     const response = await fetch(loginUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.buildMisaClientHeaders(config.clientId, config.clientKey),
       body: JSON.stringify({ userName: finalUserName, password: finalPassword }),
     });
 
@@ -812,6 +871,7 @@ export class MisaEsignService {
         clientKey: finalClientKey,
         accessToken: token,
         userName,
+        userId,
       });
 
       this.logger.log(`[MISA] getUserCertificates HTTP ${response.status}`);
