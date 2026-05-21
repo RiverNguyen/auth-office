@@ -1749,7 +1749,11 @@ export default function PdfViewerScreen() {
                     if (!docId) return;
                     const { opened } = await openMisaEsignApp(docId, misaSigningStatus.txId);
                     if (!opened) {
-                      showAlert('Không mở được MISA eSign', 'Vui lòng cài app MISA eSign trên điện thoại.', 'error');
+                      showAlert('Giao dịch đã được gửi', 'Không thể tự động mở app. Vui lòng mở thủ công ứng dụng MISA eSign trên điện thoại của bạn để duyệt giao dịch ký đang chờ.', 'info');
+                      setMisaSigningStatus((prev) => ({
+                        ...prev,
+                        message: 'Đã gửi yêu cầu ký. Vui lòng mở thủ công app MISA eSign.',
+                      }));
                       return;
                     }
                     setMisaSigningStatus((prev) => ({

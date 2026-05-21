@@ -14,6 +14,9 @@ function buildFallbackUrls(documentId: number, transactionId?: string) {
   }
   urls.push(`misaesign://sign?documentId=${documentId}&callback=${callback}`);
   urls.push('misaesign://');
+  urls.push('vnptsmartca://');
+  urls.push('viettelca://');
+  urls.push('intent://');
   return urls;
 }
 
@@ -31,11 +34,10 @@ export async function openMisaEsignApp(
       const init = await signatureService.initSigning(documentId, 'MISA_ESIGN');
       const signingUrl = init?.signingUrl;
       if (signingUrl) {
-        const can = await Linking.canOpenURL(signingUrl);
-        if (can) {
+        try {
           await Linking.openURL(signingUrl);
           return { opened: true, url: signingUrl };
-        }
+        } catch {}
       }
     } catch {
       // fallback deep links
@@ -44,11 +46,8 @@ export async function openMisaEsignApp(
 
   for (const url of buildFallbackUrls(documentId, transactionId)) {
     try {
-      const can = await Linking.canOpenURL(url);
-      if (can) {
-        await Linking.openURL(url);
-        return { opened: true, url };
-      }
+      await Linking.openURL(url);
+      return { opened: true, url };
     } catch {
       // try next
     }

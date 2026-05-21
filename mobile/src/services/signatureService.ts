@@ -208,10 +208,11 @@ const signatureService = {
         return Array.isArray(data) ? data : (data?.data ?? []);
       }),
 
-  uploadMisaSignatureImage: (file: { uri: string; name: string; type: string }, name?: string) => {
+  uploadMisaSignatureImage: (file: { uri: string; name: string; type: string }, name?: string, certAlias?: string) => {
     const formData = new FormData();
     formData.append('file', { uri: file.uri, name: file.name, type: file.type } as any);
     if (name) formData.append('name', name);
+    if (certAlias) formData.append('certAlias', certAlias);
     return apiClient
       .post('/api/v1/users/me/misa-signature-images', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },

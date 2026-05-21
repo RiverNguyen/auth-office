@@ -27,6 +27,7 @@ import {
     getAllowedAvatarExtensions,
     getAllowedSignatureExtensions,
 } from '@/utils/allowedFileExtensions';
+import { MisaSignatureCreatorModal } from './MisaSignatureCreatorModal';
 
 const NOTIF_TYPES: Array<{
     key: 'systemNotificationsEnabled' | 'documentStatusNotificationsEnabled' | 'signingApprovalNotificationsEnabled';
@@ -64,16 +65,8 @@ const SectionHead: React.FC<SectionProps> = ({ color, icon, title, sub }) => (
 const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({ provider }) => {
     const [images, setImages] = useState<Array<{ id: string; name: string; imageBase64: string }>>([]);
     const [loading, setLoading] = useState(false);
-    const [uploading, setUploading] = useState(false);
-    const [generalSettings, setGeneralSettings] = useState<any>(null);
-    const allowedSignatureExts = useMemo(
-        () => getAllowedSignatureExtensions(generalSettings?.allowedExts),
-        [generalSettings],
-    );
-
-    useEffect(() => {
-        settingsService.getByGroup('general').then(setGeneralSettings).catch(() => {});
-    }, []);
+    const [isCreatorOpen, setIsCreatorOpen] = useState(false);
+    const { user } = useAuthStore();
 
     const loadImages = async () => {
         setLoading(true);
@@ -98,7 +91,7 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({ provider 
         <div style={{ marginTop: 28, paddingTop: 24, borderTop: '1px solid #e2e8f0' }}>
             <Typography.Title level={5} style={{ marginBottom: 4 }}>Ảnh chữ ký MISA eSign</Typography.Title>
             <Typography.Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 16 }}>
-                Tải đúng ảnh chữ ký mẫu bạn đã thêm trong app MISA eSign (khác với ảnh chữ ký E-Office dùng đóng dấu PDF).
+                Tạo hoặc tải ảnh chữ ký mẫu bạn đã thêm trong app MISA eSign (được chèn vào văn bản khi thực hiện ký số).
             </Typography.Paragraph>
             <Spin spinning={loading}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
@@ -143,36 +136,25 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({ provider 
                         </div>
                     ))}
                 </div>
-                <Upload
-                    accept={allowedSignatureExts.join(',')}
-                    showUploadList={false}
-                    beforeUpload={async (file) => {
-                        const ext = '.' + String(file.name ?? '').split('.').pop()?.toLowerCase();
-                        if (!allowedSignatureExts.includes(ext)) {
-                            message.error(`Định dạng file ${ext} không nằm trong danh sách định dạng chữ ký được phép (${allowedSignatureExts.join(', ')})`);
-                            return false;
-                        }
-                        setUploading(true);
-                        try {
-                            const processed = await processSignatureBackground(file);
-                            const uploadFile = processed instanceof File
-                                ? processed
-                                : new File([processed], file.name, { type: processed.type || 'image/png' });
-                            await signatureService.uploadMisaSignatureImage(uploadFile, file.name.replace(/\.[^.]+$/, ''));
-                            message.success('Đã thêm ảnh chữ ký MISA');
-                            void loadImages();
-                        } catch (e: any) {
-                            message.error(e?.response?.data?.message ?? 'Tải ảnh thất bại');
-                        } finally {
-                            setUploading(false);
-                        }
-                        return false;
-                    }}
+                
+                <Button 
+                    type="primary" 
+                    icon={<PlusOutlined />} 
+                    onClick={() => setIsCreatorOpen(true)}
                 >
-                    <Button icon={<PlusOutlined />} loading={uploading}>
-                        Thêm ảnh từ app MISA
-                    </Button>
-                </Upload>
+                    Tạo ảnh chữ ký MISA
+                </Button>
+
+                <MisaSignatureCreatorModal
+                    visible={isCreatorOpen}
+                    onCancel={() => setIsCreatorOpen(false)}
+                    onSave={async (file, name, certId) => {
+                        await signatureService.uploadMisaSignatureImage(file, name, certId);
+                        setIsCreatorOpen(false);
+                        void loadImages();
+                    }}
+                    userFullName={user?.fullName || ''}
+                />
             </Spin>
         </div>
     );

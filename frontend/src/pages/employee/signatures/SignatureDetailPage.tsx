@@ -723,14 +723,14 @@ export default function SignatureDetailPage() {
     };
 
     const applyMisaCertImages = (images: any[]) => {
-        if (images.length === 0) {
-            message.warning(
-                'Chưa có ảnh chữ ký MISA. Vào Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign và tải đúng ảnh từ app MISA.',
-            );
-            return;
-        }
+        // Always update state even when empty, so the UI can render a proper empty state
         setMisaSignatureImages(images);
         setSelectedMisaSignatureId(images[0]?.id ?? null);
+
+        if (images.length === 0) {
+            // Don't show a transient toast — the empty-state panel already explains next steps
+            return;
+        }
 
         if (images.length === 1) {
             const selectedImage = images[0];
@@ -2120,6 +2120,40 @@ export default function SignatureDetailPage() {
                             </Typography.Text>
                         ) : misaImagesLoading ? (
                             <div style={{ marginTop: 16, textAlign: 'center' }}><Spin /></div>
+                        ) : misaSignatureImages.length === 0 ? (
+                            <div style={{
+                                marginTop: 16,
+                                padding: '20px 12px',
+                                borderRadius: 10,
+                                background: darkMode ? 'rgba(234,179,8,0.08)' : '#fffbeb',
+                                border: '1px dashed #f59e0b',
+                                textAlign: 'center',
+                            }}>
+                                <div style={{ fontSize: 28, marginBottom: 8 }}>🖊️</div>
+                                <Typography.Text strong style={{ display: 'block', fontSize: 13, color: '#92400e' }}>
+                                    Chứng thư này chưa có chữ ký mẫu
+                                </Typography.Text>
+                                <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 6, lineHeight: 1.5 }}>
+                                    Hãy tạo ảnh chữ ký mẫu và gắn với chứng thư này tại:
+                                </Typography.Text>
+                                <a
+                                    href="/profile"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ fontSize: 12, marginTop: 8, display: 'inline-block', color: '#4f46e5', fontWeight: 600 }}
+                                >
+                                    🔗 Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA
+                                </a>
+                                <div style={{ marginTop: 8 }}>
+                                    <Button
+                                        size="small"
+                                        icon={<span>🔄</span>}
+                                        onClick={() => handleMisaCertSelect(selectedMisaCert)}
+                                    >
+                                        Tải lại
+                                    </Button>
+                                </div>
+                            </div>
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
                                 {misaSignatureImages.map((img, idx) => (
@@ -2151,6 +2185,8 @@ export default function SignatureDetailPage() {
                             const toDate = cert.expirationDate || cert.validTo;
                             const certKey = `${certId || 'cert'}-${cert.serialNumber || index}`;
                             const isSelected = selectedMisaCert && String(selectedMisaCert.keyAlias || selectedMisaCert.certAlias || selectedMisaCert.id) === String(certId);
+                            // Show warning badge if this cert is selected but has no images
+                            const hasNoImage = isSelected && !misaImagesLoading && misaSignatureImages.length === 0;
 
                             return (
                                 <div
@@ -2159,18 +2195,32 @@ export default function SignatureDetailPage() {
                                     style={{
                                         padding: 16,
                                         borderRadius: 12,
-                                        border: isSelected ? '2px solid #4f46e5' : '1px solid #e2e8f0',
+                                        border: isSelected
+                                            ? (hasNoImage ? '2px solid #f59e0b' : '2px solid #4f46e5')
+                                            : '1px solid #e2e8f0',
                                         cursor: 'pointer',
                                         transition: 'all 0.2s',
-                                        background: isSelected ? (darkMode ? 'rgba(79,70,229,0.15)' : 'rgba(79,70,229,0.06)') : (darkMode ? '#1e293b' : '#fff')
+                                        background: isSelected
+                                            ? (hasNoImage
+                                                ? (darkMode ? 'rgba(245,158,11,0.12)' : 'rgba(245,158,11,0.06)')
+                                                : (darkMode ? 'rgba(79,70,229,0.15)' : 'rgba(79,70,229,0.06)'))
+                                            : (darkMode ? '#1e293b' : '#fff')
                                     }}
                                 >
-                                    <div style={{ fontWeight: 600, fontSize: 15 }}>{certName}</div>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                        <div style={{ fontWeight: 600, fontSize: 15 }}>{certName}</div>
+                                        {hasNoImage && (
+                                            <span style={{
+                                                fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 20,
+                                                background: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b'
+                                            }}>⚠ Chưa có chữ ký</span>
+                                        )}
+                                    </div>
                                     <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
                                         Serial: {cert.serialNumber}
                                     </div>
                                     <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-                                        Hạn dùng: {fromDate ? dayjs(fromDate).format('DD/MM/YYYY') : 'N/A'} - {toDate ? dayjs(toDate).format('DD/MM/YYYY') : 'N/A'}
+                                        Hạn dùng: {fromDate ? dayjs(fromDate).format('DD/MM/YYYY') : 'N/A'} – {toDate ? dayjs(toDate).format('DD/MM/YYYY') : 'N/A'}
                                     </div>
                                 </div>
                             );

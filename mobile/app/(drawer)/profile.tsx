@@ -18,6 +18,7 @@ import signatureService from '../../src/services/signatureService';
 import OfflineBanner from '../../src/components/OfflineBanner';
 import SkeletonBlock from '../../src/components/SkeletonBlock';
 import MainBottomTabs from '../../src/components/MainBottomTabs';
+import MisaSignatureCreatorModal from '../../src/components/MisaSignatureCreatorModal';
 
 type ProfileTab = 'info' | 'password' | 'notification' | 'theme' | 'signature';
 
@@ -70,6 +71,20 @@ export default function ProfileScreen() {
   const [signatureListOpen, setSignatureListOpen] = useState(false);
   const [misaSignatureImages, setMisaSignatureImages] = useState<Array<{ id: string; name: string; imageBase64: string }>>([]);
   const [uploadingSignature, setUploadingSignature] = useState(false);
+  
+  const [isCreatorOpen, setIsCreatorOpen] = useState(false);
+  const [initialEditStep, setInitialEditStep] = useState<1 | 2>(1);
+  const [actionSig, setActionSig] = useState<any>(null);
+  const [misaCerts, setMisaCerts] = useState<any[]>([]);
+
+  const fetchMisaCerts = async () => {
+    try {
+      const certs = await signatureService.getMisaCertificates();
+      setMisaCerts(certs || []);
+    } catch {
+      setMisaCerts([]);
+    }
+  };
 
   const loadPersonalSignature = async () => {
     try {
@@ -122,6 +137,7 @@ export default function ProfileScreen() {
       fetchSignatureConfig();
       void loadPersonalSignature();
       void loadMisaSignatureImages();
+      void fetchMisaCerts();
     }
   }, [activeTab]);
 
@@ -403,36 +419,57 @@ export default function ProfileScreen() {
                 </TouchableOpacity>
 
                 <View style={{ marginTop: 20, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.border }}>
-                  <Text style={[s.label, { color: colors.textPrimary, fontSize: 14, fontWeight: '700', marginBottom: 4 }]}>Ảnh chữ ký cá nhân</Text>
-                  <Text style={[s.settingDesc, { color: colors.textMuted, marginBottom: 10 }]}>
-                    Dùng khi ký nội bộ trên PDF (PNG/JPG/JPEG/WebP).
+                  <Text style={[s.label, { color: colors.textPrimary, fontSize: 14, fontWeight: '700', marginBottom: 4 }]}>Quản lý chữ ký số</Text>
+                  <Text style={[s.settingDesc, { color: colors.textMuted, marginBottom: 16 }]}>
+                    Tạo và quản lý các mẫu chữ ký số MISA eSign.
                   </Text>
-                  {mySignatureUrl ? (
-                    <View style={[s.sigPreviewBox, { borderColor: colors.border, backgroundColor: colors.bg }]}>
-                      <Image source={{ uri: mySignatureUrl }} style={s.sigPreviewImg} resizeMode="contain" />
-                    </View>
+                  
+                  {misaSignatureImages.length === 0 ? (
+                    <TouchableOpacity
+                      style={[s.saveBtn, { backgroundColor: colors.primary }]}
+                      onPress={() => void openSignatureList()}
+                    >
+                      <Ionicons name="add" size={18} color="#fff" style={{ marginRight: 4 }} />
+                      <Text style={s.saveBtnText}>Thiết lập chữ ký</Text>
+                    </TouchableOpacity>
                   ) : (
-                    <Text style={{ color: colors.textMuted, fontSize: 13, marginBottom: 12 }}>Chưa có ảnh chữ ký.</Text>
+                    <TouchableOpacity
+                      style={[s.saveBtn, { backgroundColor: isDark ? 'rgba(59,130,246,0.15)' : '#eff6ff', borderWidth: 1, borderColor: colors.primary }]}
+                      onPress={() => void openSignatureList()}
+                    >
+                      <Text style={[s.saveBtnText, { color: colors.primary }]}>Danh sách chữ ký</Text>
+                    </TouchableOpacity>
                   )}
-                  <TouchableOpacity
-                    style={[s.saveBtn, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, marginBottom: 10 }]}
-                    onPress={() => void handleUploadPersonalSignature()}
-                    disabled={uploadingSignature}
-                  >
-                    {uploadingSignature ? (
-                      <ActivityIndicator color={colors.primary} />
-                    ) : (
-                      <Text style={[s.saveBtnText, { color: colors.primary }]}>Tải ảnh chữ ký</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[s.saveBtn, { backgroundColor: isDark ? 'rgba(59,130,246,0.15)' : '#eff6ff', borderWidth: 1, borderColor: colors.primary }]}
-                    onPress={() => void openSignatureList()}
-                  >
-                    <Text style={[s.saveBtnText, { color: colors.primary }]}>Mở danh sách chữ ký</Text>
-                  </TouchableOpacity>
                 </View>
              </View>
+             
+             <MisaSignatureCreatorModal
+                visible={isCreatorOpen}
+                onCancel={() => {
+                  setIsCreatorOpen(false);
+                  setActionSig(null);
+                  setSignatureListOpen(true);
+                }}
+                userFullName={user?.fullName || ''}
+                misaCerts={misaCerts}
+                initialStep={initialEditStep}
+                initialImageBase64={actionSig?.imageBase64}
+                onSave={async (file, name, certId) => {
+                  try {
+                    if (actionSig) {
+                      await signatureService.deleteMisaSignatureImage(actionSig.id);
+                    }
+                    await signatureService.uploadMisaSignatureImage(file, name, certId);
+                    Alert.alert('Thành công', 'Đã lưu chữ ký');
+                    setIsCreatorOpen(false);
+                    setActionSig(null);
+                    setSignatureListOpen(true);
+                    void loadMisaSignatureImages();
+                  } catch (e: any) {
+                    Alert.alert('Lỗi', e?.response?.data?.message || 'Không thể lưu chữ ký');
+                  }
+                }}
+             />
           </View>
         );
     }
@@ -507,52 +544,103 @@ export default function ProfileScreen() {
 
       </ScrollView>
 
-      <Modal visible={signatureListOpen} transparent animationType="slide" onRequestClose={() => setSignatureListOpen(false)}>
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { backgroundColor: colors.card, width: contentWidth, maxHeight: '85%' }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Text style={{ fontSize: 15, fontWeight: '800', color: colors.textPrimary }}>Danh sách chữ ký</Text>
-              <TouchableOpacity onPress={() => setSignatureListOpen(false)}>
-                <Ionicons name="close" size={22} color={colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary, marginBottom: 8 }}>Chữ ký cá nhân (E-Office)</Text>
-            {mySignatureUrl ? (
-              <View style={[s.sigPreviewBox, { borderColor: colors.border, backgroundColor: colors.bg, marginBottom: 16 }]}>
-                <Image source={{ uri: mySignatureUrl }} style={s.sigPreviewImg} resizeMode="contain" />
+      <Modal visible={signatureListOpen} animationType="slide" onRequestClose={() => setSignatureListOpen(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+          {/* Header */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
+            <TouchableOpacity onPress={() => setSignatureListOpen(false)} style={{ padding: 4 }}>
+              <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={{ flex: 1, textAlign: 'center', fontSize: 18, fontWeight: '600', color: colors.textPrimary, marginRight: 24 }}>
+              Chữ ký của bạn
+            </Text>
+          </View>
+
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
+            {/* Cert info */}
+            {misaCerts.length > 0 && (
+              <View style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.borderLight, borderRadius: 12, padding: 16, marginBottom: 24, flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: '#f3e8ff', alignItems: 'center', justifyContent: 'center', marginRight: 16 }}>
+                  <Ionicons name="card" size={24} color="#9333ea" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 16, fontWeight: '600', color: colors.textPrimary, marginBottom: 4 }}>
+                    {misaCerts[0].certName ?? misaCerts[0].subjectName ?? misaCerts[0].subjectDN ?? user?.fullName}
+                  </Text>
+                  <Text style={{ fontSize: 13, color: colors.textSecondary }}>Loại: Tổ chức</Text>
+                  {misaCerts[0].taxCode && (
+                    <Text style={{ fontSize: 13, color: colors.textSecondary }}>MST: {misaCerts[0].taxCode}</Text>
+                  )}
+                </View>
               </View>
-            ) : (
-              <Text style={{ color: colors.textMuted, marginBottom: 16 }}>Chưa có ảnh — bấm «Tải ảnh chữ ký» bên dưới.</Text>
             )}
-            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary, marginBottom: 8 }}>Ảnh MISA eSign ({misaSignatureImages.length})</Text>
-            <ScrollView style={{ maxHeight: 220 }} contentContainerStyle={{ gap: 10 }}>
-              {misaSignatureImages.length === 0 ? (
-                <Text style={{ color: colors.textMuted, fontSize: 13 }}>Chưa có ảnh MISA. Cấu hình CA và thêm từ app MISA trên web.</Text>
-              ) : (
-                misaSignatureImages.map((img) => (
-                  <View key={img.id} style={[s.misaRow, { borderColor: colors.border }]}>
+
+            <Text style={{ fontSize: 14, color: colors.textPrimary, marginBottom: 12, fontWeight: '600' }}>Chữ ký MISA eSign</Text>
+
+            {/* List of signatures */}
+            {misaSignatureImages.map((img) => (
+              <View key={img.id} style={{ marginBottom: 16 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12 }}>
+                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', height: 110 }}>
                     <Image
                       source={{ uri: `data:image/png;base64,${img.imageBase64}` }}
-                      style={{ width: 72, height: 36 }}
+                      style={{ width: '100%', height: '100%' }}
                       resizeMode="contain"
                     />
-                    <Text style={{ flex: 1, color: colors.textPrimary, fontSize: 12 }} numberOfLines={1}>{img.name}</Text>
                   </View>
-                ))
-              )}
-            </ScrollView>
-            <TouchableOpacity
-              style={[s.saveBtn, { backgroundColor: colors.primary, marginTop: 16 }]}
-              onPress={() => {
-                setSignatureListOpen(false);
-                void handleUploadPersonalSignature();
-              }}
-              disabled={uploadingSignature}
-            >
-              <Text style={s.saveBtnText}>Tải ảnh chữ ký</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+                  <TouchableOpacity 
+                    style={{ padding: 8 }}
+                    onPress={() => setActionSig(img)}
+                  >
+                    <Ionicons name="ellipsis-vertical" size={20} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
+
+            {/* Add button */}
+            {misaSignatureImages.length < 5 && (
+              <TouchableOpacity
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 16, borderWidth: 1, borderColor: '#9333ea', borderStyle: 'dashed', borderRadius: 12, marginTop: 8, marginBottom: 40 }}
+                onPress={() => {
+                  setActionSig(null);
+                  setSignatureListOpen(false);
+                  setInitialEditStep(1);
+                  setIsCreatorOpen(true);
+                }}
+              >
+                <Ionicons name="add" size={20} color="#9333ea" style={{ marginRight: 8 }} />
+                <Text style={{ color: '#9333ea', fontSize: 15, fontWeight: '600' }}>Thêm chữ ký</Text>
+              </TouchableOpacity>
+            )}
+          </ScrollView>
+
+          {/* Action Menu Modal */}
+          {actionSig && (
+            <Modal visible transparent animationType="fade" onRequestClose={() => setActionSig(null)}>
+              <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'flex-end' }} activeOpacity={1} onPress={() => setActionSig(null)}>
+                <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, paddingBottom: 32 }}>
+                  <TouchableOpacity 
+                    style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14 }}
+                    onPress={async () => {
+                      try {
+                          await signatureService.deleteMisaSignatureImage(actionSig.id);
+                          loadMisaSignatureImages();
+                      } catch (e) {
+                          Alert.alert('Lỗi', 'Không thể xoá chữ ký');
+                      } finally {
+                          setActionSig(null);
+                      }
+                    }}
+                  >
+                    <Text style={{ flex: 1, fontSize: 16, color: colors.error, fontWeight: '500' }}>Xoá chữ ký</Text>
+                    <Ionicons name="trash-outline" size={20} color={colors.error} />
+                  </TouchableOpacity>
+                </View>
+              </TouchableOpacity>
+            </Modal>
+          )}
+        </SafeAreaView>
       </Modal>
 
       <MainBottomTabs />
