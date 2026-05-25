@@ -780,7 +780,7 @@ body {
 .sidebar-footer-row {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   gap: var(--sp-2);
 }
 

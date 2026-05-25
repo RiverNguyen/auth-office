@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
-    Button, Card, Divider, Space, Spin, Tag, Typography, message, Tooltip, Layout, Timeline, Modal, Dropdown, Input, Select, Drawer,
+    Button, Card, Divider, Space, Spin, Tag, Typography, message, Tooltip, Layout, Timeline, Modal, Dropdown, Input, Select, Drawer, Tabs,
 } from 'antd';
 import {
     FileProtectOutlined, LeftOutlined, CheckCircleFilled, SafetyCertificateOutlined, LoadingOutlined, DownloadOutlined, FileZipOutlined,
@@ -134,6 +134,7 @@ export default function SignatureDetailPage() {
     const [personalSignatureUrl, setPersonalSignatureUrl] = useState<string | null>(null);
     const [myMisaImages, setMyMisaImages] = useState<any[]>([]);
     const [loadingMyMisaImages, setLoadingMyMisaImages] = useState(false);
+    const [activeSigTab, setActiveSigTab] = useState('ca');
 
     const normalizeSessionStatus = (status?: string | null): 'pending' | 'success' | 'failed' => {
         if (status === 'success') return 'success';
@@ -213,6 +214,10 @@ export default function SignatureDetailPage() {
     }, [userSignatureConfig]);
 
     useEffect(() => {
+        if (activeSigTab === 'image') {
+            setMySignatureUrl(personalSignatureUrl);
+            return;
+        }
         if (!userSignatureConfig?.provider) {
             // No provider configured -> use personal signature
             setMySignatureUrl(personalSignatureUrl);
@@ -241,7 +246,7 @@ export default function SignatureDetailPage() {
                 setMySignatureUrl(null);
             }
         }
-    }, [userSignatureConfig, personalSignatureUrl, myMisaImages, selectedMisaCert, docId]);
+    }, [userSignatureConfig, personalSignatureUrl, myMisaImages, selectedMisaCert, docId, activeSigTab]);
     useEffect(() => {
         userService.getUsers({ limit: 1000 })
             .then((res) => setUsers(res.data || []))
@@ -602,6 +607,10 @@ export default function SignatureDetailPage() {
 
     // ─── finalize ───
     const handleFinalize = async () => {
+        if (activeSigTab === 'image') {
+            await handleFinalizeInternal();
+            return;
+        }
         if (selectedProvider === 'MISA_ESIGN' && !misaData) {
             if (!selectedMisaCert) {
                 // If they haven't chosen a certificate yet, open MISA flow
@@ -1167,6 +1176,33 @@ export default function SignatureDetailPage() {
         ? doc.Workflow.WorkflowSteps.find((s: any) => s.id === pendingApproval.stepId)
         : null;
     const currentActionType = currentStepData?.actionType;
+    const isInitialSign = useMemo(() => {
+        const seqStr = pendingApproval?.sequence !== undefined ? String(pendingApproval.sequence) : null;
+        if (seqStr && doc?.DocAttachments) {
+            for (const att of doc.DocAttachments as any[]) {
+                const zones = parseDocAttachmentSignatureZones(att.signatureZones ?? att.signature_zones);
+                if (zones && zones.length > 0) {
+                    for (const z of zones) {
+                        const name = z.assigneeName || '';
+                        if (name.includes('Ký nháy')) {
+                            const match = name.match(/\d+/);
+                            if ((match && match[0] === seqStr) || (!match && seqStr === '1')) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return currentActionType === 'initial_sign' || doc?.status === 'initial_signing';
+    }, [doc?.DocAttachments, pendingApproval?.sequence, currentActionType, doc?.status]);
+
+    useEffect(() => {
+        if (doc) {
+            setActiveSigTab(isInitialSign ? 'image' : 'ca');
+        }
+    }, [doc, isInitialSign]);
+
     // UI: cho phép ký hộ cho các bước phê duyệt/ký số/xét duyệt/ký nháy
     const allowDelegate = Boolean(
         pendingApproval &&
@@ -1452,8 +1488,16 @@ export default function SignatureDetailPage() {
                         <Divider style={{ margin: '12px 0' }} />
 
                         <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : isTablet ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
-                            <Card title={userSignatureConfig?.provider ? "Chữ ký số Chứng thư số" : "Chữ ký cá nhân"} variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : isTablet ? '1fr' : '1fr 1fr', gap: 24, alignItems: 'start' }}>
+                            <Card variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
+                                <Tabs
+                                    activeKey={activeSigTab}
+                                    onChange={setActiveSigTab}
+                                    items={[
+                                        {
+                                            key: 'ca',
+                                            label: userSignatureConfig?.provider ? "Chữ ký số Chứng thư số" : "Chữ ký cá nhân",
+                                            children: (
+                                                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : isTablet ? '1fr' : '1fr 1fr', gap: 24, alignItems: 'start', marginTop: 8 }}>
                                 {/* ─── Left Column: Software Selection ─── */}
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                                     <Typography.Text strong style={{ display: 'block' }}>Phương thức ký số thực tế</Typography.Text>
@@ -1727,8 +1771,50 @@ export default function SignatureDetailPage() {
                                             )}
                                         </>
                                     )}
-                                </div>
-                            </div>
+                                                </div>
+                                            </div>
+                                            )
+                                        },
+                                        {
+                                            key: 'image',
+                                            label: 'Ký nháy',
+                                            children: (
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
+                                                    <Typography.Text strong style={{ display: 'block' }}>Ký nháy</Typography.Text>
+                                                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                                        Sử dụng hình ảnh chữ ký cá nhân và chỉ sử dụng cho việc ký nháy.
+                                                    </Typography.Text>
+                                                    {personalSignatureUrl ? (
+                                                        <div 
+                                                            style={{ 
+                                                                height: 120, 
+                                                                display: 'flex', 
+                                                                alignItems: 'center', 
+                                                                justifyContent: 'center', 
+                                                                background: '#fff', 
+                                                                borderRadius: 8, 
+                                                                padding: 12, 
+                                                                border: '1px solid #e2e8f0',
+                                                                overflow: 'hidden',
+                                                                width: 'max-content'
+                                                            }}
+                                                        >
+                                                            <img 
+                                                                src={personalSignatureUrl} 
+                                                                alt="Mock Signature preview" 
+                                                                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} 
+                                                            />
+                                                        </div>
+                                                    ) : (
+                                                        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                                                            Bạn chưa tải ảnh chữ ký cá nhân. Vui lòng cập nhật tại Hồ sơ cá nhân.
+                                                        </Typography.Text>
+                                                    )}
+                                                </div>
+                                            )
+                                        }
+                                    ]}
+                                />
                         </Card>
 
                             {/* ─── PDF attachment list with sign status ─── */}

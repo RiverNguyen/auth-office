@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
   Alert, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
-  TextInput, ActivityIndicator, Switch, Image, ImageSourcePropType, RefreshControl, Modal,
+  TextInput, ActivityIndicator, Switch, Image, ImageSourcePropType, RefreshControl, Modal, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/state/AuthContext';
@@ -28,6 +28,7 @@ export default function ProfileScreen() {
   const colors = isDark ? DarkColors : LightColors;
   const router = useRouter();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const contentWidth = Math.min(width - Spacing.lg * 2, 700);
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('info');
@@ -545,7 +546,7 @@ export default function ProfileScreen() {
       </ScrollView>
 
       <Modal visible={signatureListOpen} animationType="slide" onRequestClose={() => setSignatureListOpen(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, paddingTop: Platform.OS === 'android' ? insets.top : 0 }}>
           {/* Header */}
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
             <TouchableOpacity onPress={() => setSignatureListOpen(false)} style={{ padding: 4 }}>

@@ -70,6 +70,7 @@ const DrawingBoard = ({ onPathsChange, onClearRef }: any) => {
 
   const panResponder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: (evt) => {
       const { locationX, locationY } = evt.nativeEvent;
       setCurrentPath(`M${locationX},${locationY}`);
@@ -86,7 +87,7 @@ const DrawingBoard = ({ onPathsChange, onClearRef }: any) => {
 
   return (
     <View style={styles.drawArea} {...panResponder.panHandlers}>
-      <Svg width="100%" height="100%">
+      <Svg width="100%" height="100%" pointerEvents="none">
         {paths.map((p, i) => (
           <Path key={i} d={p} stroke="#1e1e1e" strokeWidth={3} fill="none" strokeLinecap="round" strokeLinejoin="round" />
         ))}
@@ -95,7 +96,7 @@ const DrawingBoard = ({ onPathsChange, onClearRef }: any) => {
         ) : null}
       </Svg>
       {paths.length === 0 && !currentPath && (
-        <Text style={styles.drawPlaceholder}>Ký vào đây</Text>
+        <Text style={styles.drawPlaceholder} pointerEvents="none">Ký vào đây</Text>
       )}
     </View>
   );

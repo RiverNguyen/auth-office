@@ -54,12 +54,12 @@
                              "infoPlist":  {
                                                "ITSAppUsesNonExemptEncryption":  false,
                                                "LSApplicationQueriesSchemes":  [
-                                                                                  "misaesign",
-                                                                                  "vnptsmartca",
-                                                                                  "viettelca",
-                                                                                  "fptca",
-                                                                                  "bkavca"
-                                                                              ],
+                                                                                   "misaesign",
+                                                                                   "vnptsmartca",
+                                                                                   "viettelca",
+                                                                                   "fptca",
+                                                                                   "bkavca"
+                                                                               ],
                                                "NSAppTransportSecurity":  {
                                                                               "NSAllowsArbitraryLoads":  true,
                                                                               "NSAllowsLocalNetworking":  true,
@@ -79,7 +79,7 @@
                                            }
                          },
                  "android":  {
-                                 "versionCode":  8,
+                                 "versionCode":  12,
                                  "adaptiveIcon":  {
                                                       "foregroundImage":  "./assets/icon-mobile.png",
                                                       "backgroundColor":  "#ffffff"

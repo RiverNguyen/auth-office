@@ -105,7 +105,7 @@ export default function SignaturesPendingScreen() {
           <Ionicons name="document-text-outline" size={14} color={colors.primary} />
           <Text style={[s.docNumber, { color: colors.primary }]}>{doc?.documentNumber ?? `VB-${item.documentId}`}</Text>
           {doc?.DocumentType?.name ? <Text style={[s.dotDivider, { color: colors.border }]}>•</Text> : null}
-          {doc?.DocumentType?.name ? <Text style={[s.docType, { color: colors.textSecondary }]}>{doc.DocumentType.name}</Text> : null}
+          {doc?.DocumentType?.name ? <Text style={[s.docType, { color: colors.textSecondary, flexShrink: 1 }]} numberOfLines={1}>{doc.DocumentType.name}</Text> : null}
         </View>
 
         <View style={s.cardMainRow}>

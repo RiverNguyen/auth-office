@@ -277,7 +277,7 @@ const ProfilePage: React.FC = () => {
         () => getAllowedSignatureExtensions(generalSettings?.allowedExts),
         [generalSettings],
     );
-    const allowedAvatarLabel = useMemo(() => formatExtList(allowedAvatarExts), [allowedAvatarExts]);
+
     const allowedSignatureLabel = useMemo(() => formatExtList(allowedSignatureExts), [allowedSignatureExts]);
     const [uploadingSignature, setUploadingSignature] = useState(false);
     const { theme, setTheme, density, setDensity } = useUIStore();
@@ -546,11 +546,6 @@ const ProfilePage: React.FC = () => {
                             </div>
                             <p className="profile-name">{displayName}</p>
                             <p className="profile-pos">{pos}</p>
-                            {allowedAvatarExts.length > 0 ? (
-                                <p className="profile-avatar-ext-hint" style={{ fontSize: 11, color: 'var(--gray-500)', marginTop: 4, marginBottom: 0 }}>
-                                    Ảnh đại diện: {allowedAvatarLabel} (tối đa 5MB)
-                                </p>
-                            ) : null}
                             <div className="profile-meta">
                                 <div className="profile-meta-row">
                                     <MailOutlined />

@@ -186,6 +186,7 @@ export default function PdfViewerScreen() {
 
   const [signatureType, setSignatureType] = useState<'INTERNAL' | 'INITIAL'>(isInitialMode ? 'INITIAL' : 'INTERNAL');
   const [signatureLibraryOpen, setSignatureLibraryOpen] = useState(false);
+  const [signatureLibraryTab, setSignatureLibraryTab] = useState<'digital' | 'initial'>('digital');
   const [selectedSignatureUri, setSelectedSignatureUri] = useState<string>('');
   const [selectedSignatureKey, setSelectedSignatureKey] = useState<string>('');
   const [pdfSize, setPdfSize] = useState({ width: 0, height: 0 });
@@ -1524,75 +1525,117 @@ export default function PdfViewerScreen() {
           </View>
         </View>
       </Modal>
-      <Modal visible={signatureLibraryOpen} transparent animationType="fade" onRequestClose={() => setSignatureLibraryOpen(false)}>
-         <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { backgroundColor: colors.card, width: '90%', maxWidth: 500 }]}>
+      <Modal visible={signatureLibraryOpen} transparent animationType="slide" onRequestClose={() => setSignatureLibraryOpen(false)}>
+        <View style={s.optionsOverlay}>
+          <View style={[s.optionsContainer, { backgroundColor: colors.card, width: '100%' }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 }}>
               <Text style={[s.modalTitle, { color: colors.textPrimary }]}>Danh sách chữ ký</Text>
               <TouchableOpacity onPress={() => setSignatureLibraryOpen(false)}>
-                <Ionicons name="close-outline" size={20} color={colors.textSecondary} />
+                <Ionicons name="close-outline" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
-            <Text style={{ fontSize: 12, color: colors.textSecondary, marginBottom: 10 }}>
-              Bấm + để chọn nhà cung cấp và tải chữ ký thực qua API.
-            </Text>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.signatureGrid}>
+            <View style={{ flexDirection: 'row', backgroundColor: colors.bg, borderRadius: 8, padding: 4, marginBottom: 15 }}>
               <TouchableOpacity
-                style={[s.addSignatureCard, { backgroundColor: isDark ? 'rgba(59,130,246,0.1)' : '#eff6ff', borderColor: isDark ? colors.primary : '#dbeafe' }]}
-                onPress={() => {
-                  if (providers.length === 0) void loadProviders();
-                  setProviderPickForLibrary(true);
-                  setProviderPickerOpen(true);
-                }}
+                style={{ flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 6, backgroundColor: signatureLibraryTab === 'digital' ? colors.card : 'transparent', shadowColor: signatureLibraryTab === 'digital' ? '#000' : 'transparent', shadowOpacity: 0.1, shadowRadius: 4, elevation: signatureLibraryTab === 'digital' ? 2 : 0 }}
+                onPress={() => setSignatureLibraryTab('digital')}
               >
-                <Ionicons name="add" size={36} color={colors.primary} />
-                <Text style={[s.addSignatureText, { color: colors.primary }]}>Chọn NCC</Text>
+                <Text style={{ fontSize: 13, fontWeight: signatureLibraryTab === 'digital' ? '700' : '500', color: signatureLibraryTab === 'digital' ? colors.primary : colors.textSecondary }}>Chữ ký số</Text>
               </TouchableOpacity>
-              {activeLibraryProvider ? (
-                <View style={[s.providerActiveHint, { borderColor: colors.border, backgroundColor: colors.bg }]}>
-                  <Text style={[s.providerActiveHintText, { color: colors.textSecondary }]} numberOfLines={2}>
-                    Đang chọn: {activeLibraryProviderLabel || activeLibraryProvider}
-                  </Text>
-                </View>
-              ) : null}
-              {signatureOptions.length === 0 ? (
-                <View style={[s.addSignatureCard, { borderStyle: 'dashed', justifyContent: 'center', backgroundColor: colors.bg, borderColor: colors.border }]}>
-                  <Text style={{ fontSize: 11, color: colors.textSecondary, textAlign: 'center', paddingHorizontal: 8 }}>
-                    Chưa có chữ ký. Bấm + để lấy từ MISA.
-                  </Text>
-                </View>
-              ) : null}
-              {signatureOptions.map((opt) => (
+              <TouchableOpacity
+                style={{ flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 6, backgroundColor: signatureLibraryTab === 'initial' ? colors.card : 'transparent', shadowColor: signatureLibraryTab === 'initial' ? '#000' : 'transparent', shadowOpacity: 0.1, shadowRadius: 4, elevation: signatureLibraryTab === 'initial' ? 2 : 0 }}
+                onPress={() => setSignatureLibraryTab('initial')}
+              >
+                <Text style={{ fontSize: 13, fontWeight: signatureLibraryTab === 'initial' ? '700' : '500', color: signatureLibraryTab === 'initial' ? colors.primary : colors.textSecondary }}>Ký nháy</Text>
+              </TouchableOpacity>
+            </View>
+
+            {signatureLibraryTab === 'digital' ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.signatureGrid}>
                 <TouchableOpacity
-                  key={opt.key}
-                  style={[s.signatureCard, { backgroundColor: colors.bg, borderColor: colors.border }, selectedSignatureKey === opt.key ? { borderColor: colors.primary, borderWidth: 2, backgroundColor: isDark ? 'rgba(59,130,246,0.1)' : '#eff6ff' } : null]}
+                  style={[s.addSignatureCard, { backgroundColor: isDark ? 'rgba(59,130,246,0.1)' : '#eff6ff', borderColor: isDark ? colors.primary : '#dbeafe' }]}
                   onPress={() => {
-                    setSelectedSignatureUri(opt.uri);
-                    setSelectedSignatureKey(opt.key);
-                    placeSignatureAtBestZone(opt.uri, opt.key);
-                    setSignatureLibraryOpen(false);
+                    if (providers.length === 0) void loadProviders();
+                    setProviderPickForLibrary(true);
+                    setProviderPickerOpen(true);
                   }}
                 >
-                  <Image source={{ uri: opt.uri }} style={s.signatureThumb} resizeMode="contain" />
-                  {opt.certSubject ? (
-                    <Text style={[s.certMetaTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                      {opt.certSubject}
-                    </Text>
-                  ) : null}
-                  {opt.certExpiry ? (
-                    <Text style={[s.certMetaSub, { color: colors.textSecondary }]} numberOfLines={2}>
-                      Hạn CTS: {opt.certExpiry}
-                    </Text>
-                  ) : null}
-                  {opt.certIssuer ? (
-                    <Text style={[s.certMetaSub, { color: colors.textMuted }]} numberOfLines={1}>
-                      {opt.certIssuer}
-                    </Text>
-                  ) : null}
+                  <Ionicons name="add" size={36} color={colors.primary} />
+                  <Text style={[s.addSignatureText, { color: colors.primary }]}>Chọn NCC</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
+                {activeLibraryProvider ? (
+                  <View style={[s.providerActiveHint, { borderColor: colors.border, backgroundColor: colors.bg }]}>
+                    <Text style={[s.providerActiveHintText, { color: colors.textSecondary }]} numberOfLines={2}>
+                      Đang chọn: {activeLibraryProviderLabel || activeLibraryProvider}
+                    </Text>
+                  </View>
+                ) : null}
+                {signatureOptions.filter(opt => opt.key !== 'server:me').length === 0 ? (
+                  <View style={[s.addSignatureCard, { borderStyle: 'dashed', justifyContent: 'center', backgroundColor: colors.bg, borderColor: colors.border }]}>
+                    <Text style={{ fontSize: 11, color: colors.textSecondary, textAlign: 'center', paddingHorizontal: 8 }}>
+                      Chưa có chữ ký. Bấm + để lấy từ MISA.
+                    </Text>
+                  </View>
+                ) : null}
+                {signatureOptions.filter(opt => opt.key !== 'server:me').map((opt) => (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[s.signatureCard, { backgroundColor: colors.bg, borderColor: colors.border }, selectedSignatureKey === opt.key ? { borderColor: colors.primary, borderWidth: 2, backgroundColor: isDark ? 'rgba(59,130,246,0.1)' : '#eff6ff' } : null]}
+                    onPress={() => {
+                      setSelectedSignatureUri(opt.uri);
+                      setSelectedSignatureKey(opt.key);
+                      placeSignatureAtBestZone(opt.uri, opt.key);
+                      setSignatureLibraryOpen(false);
+                    }}
+                  >
+                    <Image source={{ uri: opt.uri }} style={s.signatureThumb} resizeMode="contain" />
+                    {opt.certSubject ? (
+                      <Text style={[s.certMetaTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                        {opt.certSubject}
+                      </Text>
+                    ) : null}
+                    {opt.certExpiry ? (
+                      <Text style={[s.certMetaSub, { color: colors.textSecondary }]} numberOfLines={2}>
+                        Hạn CTS: {opt.certExpiry}
+                      </Text>
+                    ) : null}
+                    {opt.certIssuer ? (
+                      <Text style={[s.certMetaSub, { color: colors.textMuted }]} numberOfLines={1}>
+                        {opt.certIssuer}
+                      </Text>
+                    ) : null}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.signatureGrid}>
+                {mySignatureUri ? (
+                  <TouchableOpacity
+                    style={[s.signatureCard, { backgroundColor: colors.bg, borderColor: colors.border }, selectedSignatureKey === 'server:me' ? { borderColor: colors.primary, borderWidth: 2, backgroundColor: isDark ? 'rgba(59,130,246,0.1)' : '#eff6ff' } : null]}
+                    onPress={() => {
+                      setSelectedSignatureUri(mySignatureUri);
+                      setSelectedSignatureKey('server:me');
+                      placeSignatureAtBestZone(mySignatureUri, 'server:me', 'INITIAL');
+                      setSignatureLibraryOpen(false);
+                    }}
+                  >
+                    <Image source={{ uri: mySignatureUri }} style={s.signatureThumb} resizeMode="contain" />
+                    <Text style={[s.certMetaTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                      Ảnh chữ ký cá nhân
+                    </Text>
+                    <Text style={[s.certMetaSub, { color: colors.textSecondary }]} numberOfLines={2}>
+                      Ký nháy (từ hồ sơ)
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={[s.addSignatureCard, { borderStyle: 'dashed', justifyContent: 'center', backgroundColor: colors.bg, borderColor: colors.border }]}>
+                    <Text style={{ fontSize: 11, color: colors.textSecondary, textAlign: 'center', paddingHorizontal: 8 }}>
+                      Chưa có chữ ký cá nhân. Vui lòng cập nhật trong Hồ sơ.
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+            )}
           </View>
         </View>
       </Modal>
