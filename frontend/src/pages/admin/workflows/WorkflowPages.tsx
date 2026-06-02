@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Table, Button, Tag, Space, Form, Input, Select, InputNumber, Modal, Popconfirm, message, Tooltip, Divider, Spin, Switch, Card, Pagination, Popover, Alert } from 'antd';
+import { Table, Button, Tag, Space, Form, Input, Select, InputNumber, Modal, Popconfirm, message, Tooltip, Divider, Spin, Switch, Card, Pagination, Popover, Alert, Checkbox } from 'antd';
 import {
     PlusOutlined,
     EditOutlined,
@@ -36,6 +36,10 @@ import departmentService from '../../../services/departmentService';
 import type { Department } from '../../../services/departmentService';
 import userService, { BackendUser } from '../../../services/userService';
 import customerService, { Customer } from '../../../services/customerService';
+import {
+    canConfigureInitialSignForAction,
+    isWorkflowStepInitialSignOnly,
+} from '@/utils/workflowStepSigning';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
 
@@ -492,6 +496,8 @@ interface FlowStep {
     condition?: string;
     subAssignees?: FlowSubAssignee[];
     sendBackToStep?: number;
+    /** Người nhận bước chỉ thấy giao diện ký nháy (ảnh), không ký số CA */
+    initialSignOnly?: boolean;
     /** Raw JSON stored on workflow step (used for notifications, triggers, etc.) */
     conditions?: any;
     /** Convenience array of recipients for email notifications (format: "type:id") */
@@ -551,6 +557,7 @@ const ACTION_CFG: Record<string, { label: string; color: string; bg: string; bor
     review: { label: 'Xét duyệt', color: '#3b82f6', bg: '#eff6ff', border: '#bfdbfe', icon: <SyncOutlined /> },
     approve: { label: 'Ký duyệt', color: '#10b981', bg: '#ecfdf5', border: '#a7f3d0', icon: <CheckCircleOutlined /> },
     sign: { label: 'Ký số', color: '#4f46e5', bg: '#eef2ff', border: '#c7d2fe', icon: <SafetyCertificateOutlined /> },
+    initial_sign: { label: 'Ký nháy', color: '#6366f1', bg: '#eef2ff', border: '#c7d2fe', icon: <SafetyCertificateOutlined /> },
     publish: { label: 'Ban hành', color: '#8b5cf6', bg: '#f5f3ff', border: '#ddd6fe', icon: <SendOutlined /> },
     reject: { label: 'Từ chối', color: '#ef4444', bg: '#fef2f2', border: '#fecaca', icon: <CloseCircleOutlined /> },
     request: { label: 'Yêu cầu TT', color: '#f59e0b', bg: '#fffbeb', border: '#fde68a', icon: <QuestionCircleOutlined /> },
@@ -800,6 +807,10 @@ export const WorkflowCreatePage: React.FC = () => {
                     allowDelegate: sa.allowDelegate ?? false,
                 }));
                 const recipients = getNotificationRecipientsFromConditions(s.conditions);
+                const initialSignOnly = isWorkflowStepInitialSignOnly({
+                    actionType: s.actionType,
+                    conditions: s.conditions,
+                });
                 return {
                     id: String(s.id),
                     order: s.stepOrder,
@@ -811,6 +822,7 @@ export const WorkflowCreatePage: React.FC = () => {
                     allowDelegate: s.allowDelegate ?? false,
                     subAssignees: subs.length > 0 ? subs : undefined,
                     sendBackToStep: s.sendBackToStep ?? undefined,
+                    initialSignOnly,
                     conditions: s.conditions,
                     notificationRecipients: recipients.length ? recipients : undefined,
                 };
@@ -920,7 +932,8 @@ export const WorkflowCreatePage: React.FC = () => {
         stepForm.setFieldsValue({ 
             deadline: 24, 
             notificationRecipients: [],
-            allowDelegate: false // Mặc định tắt, sẽ tự bật nếu chọn Ký/Duyệt
+            allowDelegate: false, // Mặc định tắt, sẽ tự bật nếu chọn Ký/Duyệt
+            initialSignOnly: false,
         });
         setSubAssigneesList([]);
         setEnableSendBack(false);
@@ -936,6 +949,7 @@ export const WorkflowCreatePage: React.FC = () => {
             notificationRecipients: s.notificationRecipients ?? [],
             minValue: s.conditions?.minValue,
             allowDelegate: s.allowDelegate ?? false,
+            initialSignOnly: s.initialSignOnly ?? false,
         });
         setSubAssigneesList(s.subAssignees ?? []);
         setEnableSendBack(!!s.sendBackToStep);
@@ -959,6 +973,25 @@ export const WorkflowCreatePage: React.FC = () => {
             [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
             return arr.map((s, i) => ({ ...s, order: i + 1 }));
         });
+    };
+
+    const setStepInitialSignOnly = (stepId: string, checked: boolean) => {
+        setSteps((prev) =>
+            prev.map((s) => {
+                if (s.id !== stepId) return s;
+                const conditions =
+                    s.conditions && typeof s.conditions === 'object'
+                        ? { ...(s.conditions as Record<string, unknown>) }
+                        : {};
+                if (checked) conditions.initialSignOnly = true;
+                else delete conditions.initialSignOnly;
+                return {
+                    ...s,
+                    initialSignOnly: checked,
+                    conditions: Object.keys(conditions).length ? conditions : undefined,
+                };
+            }),
+        );
     };
 
     const saveStep = () => {
@@ -1003,12 +1036,26 @@ export const WorkflowCreatePage: React.FC = () => {
                 assigneeId: aId,
             };
 
-            // Cập nhật danh sách nhận email (chỉ ghim cho bước cuối)
+            // Cập nhật danh sách nhận email + ký nháy
             const selectedRecipients: string[] = vals.notificationRecipients || [];
+            const prevConditions =
+                editingStep?.conditions && typeof editingStep.conditions === 'object'
+                    ? { ...(editingStep.conditions as Record<string, unknown>) }
+                    : {};
+            const initialSignOnly = Boolean(vals.initialSignOnly);
+            extras.initialSignOnly = initialSignOnly;
             extras.conditions = {
-                ...(selectedRecipients.length ? { notifications: { email: { recipients: selectedRecipients } } } : {}),
+                ...prevConditions,
+                ...(selectedRecipients.length
+                    ? { notifications: { email: { recipients: selectedRecipients } } }
+                    : {}),
                 ...(vals.minValue ? { minValue: Number(vals.minValue) } : {}),
             };
+            if (initialSignOnly) {
+                (extras.conditions as Record<string, unknown>).initialSignOnly = true;
+            } else {
+                delete (extras.conditions as Record<string, unknown>).initialSignOnly;
+            }
             if (Object.keys(extras.conditions).length === 0) extras.conditions = undefined;
 
             // Cập nhật ký tuần tự: nếu người dùng xóa hết thì cũng xóa hẳn khỏi step
@@ -1158,7 +1205,15 @@ export const WorkflowCreatePage: React.FC = () => {
                     deadlineHours: s.deadline > 0 ? s.deadline : undefined,
                     allowDelegate: s.allowDelegate ?? false,
                     sendBackToStep: s.sendBackToStep || undefined,
-                    conditions: s.conditions,
+                    conditions: (() => {
+                        const base =
+                            s.conditions && typeof s.conditions === 'object'
+                                ? { ...(s.conditions as Record<string, unknown>) }
+                                : {};
+                        if (s.initialSignOnly) base.initialSignOnly = true;
+                        else delete base.initialSignOnly;
+                        return Object.keys(base).length ? base : undefined;
+                    })(),
                     assignees: s.subAssignees?.length
                         ? s.subAssignees.map(sa => ({
                             signOrder: sa.signOrder,
@@ -1429,6 +1484,11 @@ export const WorkflowCreatePage: React.FC = () => {
                                                                         </Tag>
                                                                     </Tooltip>
                                                                 ) : null}
+                                                                {step.initialSignOnly ? (
+                                                                    <Tag color="gold" style={{ fontSize: 10, padding: '0 6px', margin: 0 }}>
+                                                                        Ký nháy
+                                                                    </Tag>
+                                                                ) : null}
                                                             </div>
                                                             <div style={{ display: 'flex', gap: 12, fontSize: 11, color: '#64748b', flexWrap: 'wrap' }}>
                                                                 <span style={{ display: 'flex', alignItems: 'center', gap: 3, minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -1440,7 +1500,18 @@ export const WorkflowCreatePage: React.FC = () => {
                                                             </div>
                                                         </div>
 
-                                                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 2 }}>
+                                                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', rowGap: 2, columnGap: 4 }}>
+                                                            {canConfigureInitialSignForAction(step.action) && (
+                                                                <Tooltip title="Người nhận chỉ thấy giao diện ký nháy (ảnh), không ký số CA">
+                                                                    <Checkbox
+                                                                        checked={!!step.initialSignOnly}
+                                                                        onChange={(e) => setStepInitialSignOnly(step.id, e.target.checked)}
+                                                                        style={{ fontSize: 11, whiteSpace: 'nowrap' }}
+                                                                    >
+                                                                        Ký nháy
+                                                                    </Checkbox>
+                                                                </Tooltip>
+                                                            )}
                                                             <Tooltip title="Lên"><Button type="text" size="small" icon={<ArrowUpOutlined style={{ fontSize: 12 }} />} disabled={idx === 0} onClick={() => moveStep(step.id, 'up')} /></Tooltip>
                                                             <Tooltip title="Xuống"><Button type="text" size="small" icon={<ArrowDownOutlined style={{ fontSize: 12 }} />} disabled={idx === steps.length - 1} onClick={() => moveStep(step.id, 'down')} /></Tooltip>
                                                             <Tooltip title="Sửa"><Button type="text" size="small" icon={<EditOutlined style={{ fontSize: 12 }} />} onClick={() => openEdit(step)} /></Tooltip>
@@ -1676,6 +1747,22 @@ export const WorkflowCreatePage: React.FC = () => {
 
                         {/* Right Column: Advanced Assignees & Logic */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                            {canConfigureInitialSignForAction(modalAction) && (
+                                <div style={{ background: '#fffbeb', borderRadius: 12, border: '1px solid #fde68a', padding: '12px 16px' }}>
+                                    <Form.Item
+                                        name="initialSignOnly"
+                                        valuePropName="checked"
+                                        style={{ marginBottom: 0 }}
+                                    >
+                                        <Checkbox>
+                                            <span style={{ fontWeight: 600 }}>Ký nháy</span>
+                                            <span style={{ display: 'block', fontSize: 11, color: '#92400e', fontWeight: 400, marginTop: 2 }}>
+                                                Người nhận bước này chỉ thấy ô ký nháy (ảnh), không hiện ký số / CA.
+                                            </span>
+                                        </Checkbox>
+                                    </Form.Item>
+                                </div>
+                            )}
                             {/* Sub-assignees: multiple sequential signers (chỉ cho Ký duyệt / Ký số) */}
                             {['approve', 'sign'].includes(modalAction) && (
                                 <div style={{ background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0', padding: '16px', flex: 1 }}>

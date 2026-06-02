@@ -13,8 +13,6 @@ import {
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
-import ReactQuill from 'react-quill';
-import 'react-quill/dist/quill.snow.css';
 import documentTypeService, { DocumentType } from '@/services/documentTypeService';
 import workflowService, { Workflow, WorkflowStep } from '@/services/workflowService';
 import documentService from '@/services/documentService';
@@ -22,15 +20,16 @@ import departmentService, { Department } from '@/services/departmentService';
 import roleService, { Role } from '@/services/roleService';
 import userService, { BackendUser } from '@/services/userService';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { finalizeTemplateEditorHtml, prepareTemplateHtmlForSubmit } from '@/utils/documentTemplateHtml';
-import { applyTableAwareAlignment, injectQuillPickerSearch, toggleTableInsertGrid, toggleTableQuickMenu, setupTableKeyboardHandlers, setupAutoPagination } from '@/utils/quillUtils';
-import { registerQuillFormatsOnce, QUILL_FONT_WHITELIST, QUILL_SIZE_WHITELIST, QUILL_LINE_HEIGHT_WHITELIST } from '@/config/quillEditorSetup';
+import {
+    fillTemplateCurrentDate,
+    finalizeTemplateForTiptapEditor,
+    prepareTemplateHtmlForSubmit,
+} from '@/utils/documentTemplateHtml';
 import PDFZoneEditor, { SignatureZone } from '@/components/pdf-signing/PDFZoneEditor';
+import DocumentTemplateEditor from '@/components/editor/DocumentTemplateEditor';
 import settingsService from '@/services/settingsService';
 
 const { Option } = Select;
-
-registerQuillFormatsOnce();
 
 const WORKFLOW_COLORS = ['#3b82f6', '#8b5cf6', '#f59e0b', '#10b981', '#ef4444'];
 const URGENCY_MAP: Record<string, string> = { normal: 'thuong', urgent: 'khan', express: 'hoa_toc' };
@@ -83,7 +82,6 @@ const DocumentCreatePage: React.FC = () => {
     const [zoneEditorAttachmentId, setZoneEditorAttachmentId] = useState<number | null>(null);
     const [zoneEditorDocumentId, setZoneEditorDocumentId] = useState<number | null>(null);
     const [pendingSignatureZones, setPendingSignatureZones] = useState<Record<string, SignatureZone[]>>({});
-    const reactQuillRef = useRef<ReactQuill>(null);
     const [templateZoneDraftId, setTemplateZoneDraftId] = useState<number | null>(null);
 
     const [generalSettings, setGeneralSettings] = useState<any>(null);
@@ -255,24 +253,6 @@ const DocumentCreatePage: React.FC = () => {
         uploadBase,
     ]);
 
-    // ─── Searchable Font Pickers ────────────────────────────────────────────
-    useEffect(() => {
-        if (contentTab === 'template') {
-            const timer = setTimeout(() => {
-                injectQuillPickerSearch();
-                if (reactQuillRef.current) {
-                    const quill = reactQuillRef.current.getEditor();
-                    if (!quill.root?.dataset?.tableKeysSet) {
-                        setupTableKeyboardHandlers(quill);
-                        setupAutoPagination(quill);
-                        if (quill.root) quill.root.dataset.tableKeysSet = '1';
-                    }
-                }
-            }, 500);
-            return () => clearTimeout(timer);
-        }
-    }, [contentTab]);
-
     const directorRoleId = roles.find(r => r.code === 'ROLE_DIRECTOR')?.id;
     const managerRoleId = roles.find(r => r.code === 'ROLE_MANAGER')?.id;
     const secretaryRoleId = roles.find(r => r.code === 'ROLE_SECRETARY')?.id;
@@ -286,33 +266,6 @@ const DocumentCreatePage: React.FC = () => {
         });
     }, []);
 
-    // ─── Quill configuration ────────────────────────────────────────────────
-    const quillModules = React.useMemo(() => ({
-        toolbar: {
-            container: [
-                [{ font: QUILL_FONT_WHITELIST }, { size: QUILL_SIZE_WHITELIST }],
-                ['bold', 'italic', 'underline', 'strike'],
-                [{ color: [] }, { background: [] }],
-                [{ align: '' }, { align: 'center' }, { align: 'right' }, { align: 'justify' }, { lineheight: QUILL_LINE_HEIGHT_WHITELIST }],
-                [{ list: 'ordered' }, { list: 'bullet' }, { indent: '-1' }, { indent: '+1' }],
-                ['blockquote', 'code-block'],
-                ['link'],
-                ['table', 'table-options'],
-                ['clean'],
-            ],
-            handlers: {
-                align: function (this: any, value: any) {
-                    applyTableAwareAlignment(this.quill, value);
-                },
-                table: function (this: any) {
-                    toggleTableInsertGrid(this.quill);
-                },
-                'table-options': function (this: any) {
-                    toggleTableQuickMenu(this.quill);
-                },
-            },
-        },
-    }), []);
     useEffect(() => {
         setLoadingOpts(true);
         Promise.all([
@@ -641,7 +594,7 @@ const DocumentCreatePage: React.FC = () => {
 
     const loadTemplateToEditor = React.useCallback((templateHtml: string | undefined | null) => {
         const raw = templateHtml ?? '';
-        const editorSafe = finalizeTemplateEditorHtml(raw);
+        const editorSafe = fillTemplateCurrentDate(finalizeTemplateForTiptapEditor(raw));
         form.setFieldsValue({ content: editorSafe });
 
         // Keep sanitized value even if Quill drops unsupported parts.
@@ -655,14 +608,7 @@ const DocumentCreatePage: React.FC = () => {
     }, [form]);
 
     const getTemplateContentFromEditor = React.useCallback((): string => {
-        const fromForm = (form.getFieldValue('content') as string | undefined) ?? '';
-        const quill = reactQuillRef.current?.getEditor?.();
-        const liveHtml = (quill?.root?.innerHTML ?? '').trim();
-
-        if (!liveHtml || liveHtml === '<p><br></p>') {
-            return fromForm;
-        }
-        return liveHtml;
+        return (form.getFieldValue('content') as string | undefined) ?? '';
     }, [form]);
 
     useEffect(() => {
@@ -1729,16 +1675,11 @@ const DocumentCreatePage: React.FC = () => {
                                                         name="content"
                                                         style={{ marginBottom: 0 }}
                                                     >
-                                                        <ReactQuill
-                                                            ref={reactQuillRef}
-                                                            className="word-mode"
-                                                            theme="snow"
+                                                        <DocumentTemplateEditor
+                                                            embedded
                                                             placeholder="Điền nội dung vào các chỗ trống theo biểu mẫu..."
-                                                            style={{
-                                                                color: 'var(--gray-800)',
-                                                                background: '#fff',
-                                                            }}
-                                                            modules={quillModules}
+                                                            previewMinHeight={740}
+                                                            previewMaxHeight={780}
                                                         />
                                                     </Form.Item>
                                                 </div>

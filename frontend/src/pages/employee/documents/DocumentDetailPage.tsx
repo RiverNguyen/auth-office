@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Button, Tag, Descriptions, Timeline, Steps, Space, Modal, Input, message, Tooltip, Spin, Select, DatePicker, Drawer } from 'antd';
 import dayjs from 'dayjs';
 import {
@@ -31,6 +31,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import publishingService from '@/services/publishingService';
 import aiService from '@/services/aiService';
 import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
+import { prepareDocumentContentForReadOnlyView } from '@/utils/documentTemplateHtml';
 
 type DocStatus = 'draft' | 'submitted' | 'reviewing' | 'approved' | 'initial_signing' | 'signing' | 'signed' | 'publishing' | 'published' | 'rejected' | 'cancelled' | 'withdrawn' | 'overdue';
 
@@ -261,6 +262,12 @@ const DocumentDetailPage: React.FC = () => {
             document.removeEventListener('visibilitychange', refreshIfVisible);
         };
     }, [id]);
+
+    const documentContentPreviewHtml = useMemo(() => {
+        const raw = (doc?.content ?? '').toString().trim();
+        if (!raw) return '';
+        return prepareDocumentContentForReadOnlyView(doc.content);
+    }, [doc?.content]);
 
     if (loading) {
         return (
@@ -1100,24 +1107,19 @@ const DocumentDetailPage: React.FC = () => {
                                 </span>
                             </div>
                         </div>
-                        <div
-                            style={{
-                                background: 'rgba(248, 250, 252, 0.5)',
-                                borderRadius: 8,
-                                border: '1px solid var(--border-color)',
-                                padding: '20px 24px',
-                                fontSize: 14,
-                                lineHeight: 1.8,
-                                color: 'var(--gray-800)',
-                                minHeight: 120,
-                                maxHeight: 500,
-                                overflowY: 'auto',
-                                overflowX: 'hidden',
-                                overflowWrap: 'anywhere',
-                                wordBreak: 'break-word',
-                            }}
-                            dangerouslySetInnerHTML={{ __html: doc.content || '<i style="color: #94a3b8">Không có mô tả chi tiết</i>' }}
-                        />
+                        {documentContentPreviewHtml ? (
+                            <div className="document-detail-content-preview">
+                                <div className="document-detail-content-preview__shell template-html-preview">
+                                    <div className="document-detail-content-preview__page a4-preview-page">
+                                        <div dangerouslySetInnerHTML={{ __html: documentContentPreviewHtml }} />
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="document-detail-content-preview document-detail-content-preview--empty">
+                                <i style={{ color: '#94a3b8' }}>Không có mô tả chi tiết</i>
+                            </div>
+                        )}
                     </div>
                 </div>
 

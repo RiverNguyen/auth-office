@@ -15,6 +15,7 @@ import { ApproveDocumentDto } from './dto/approve-document.dto';
 import { DelegateDocumentDto } from './dto/delegate-document.dto';
 import { RejectDocumentDto } from './dto/reject-document.dto';
 import { SendBackDocumentDto } from './dto/send-back-document.dto';
+import { resolveSigningStatusKey } from '../workflows/workflow-step-signing.util';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -459,7 +460,9 @@ export class ApprovalsService {
         : null;
 
       const nextStatus = nextStep
-        ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+        ? (STATUS_MAP[
+            resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)
+          ] ?? 'approved')
         : (FINAL_STATUS_MAP[currentStep?.actionType ?? ''] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
       const isCompleted = !nextStep;
@@ -767,7 +770,10 @@ export class ApprovalsService {
       select: { fullName: true },
     });
 
-    const targetStatus = STATUS_MAP[targetStep.actionType] ?? 'reviewing';
+    const targetStatus =
+      STATUS_MAP[
+        resolveSigningStatusKey(targetStep.actionType, targetStep.conditions)
+      ] ?? 'reviewing';
 
     // When sending back, we must create waiting approval for the actor who
     // previously handled `targetStep` (latest done approval).

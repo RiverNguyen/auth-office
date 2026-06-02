@@ -18,6 +18,7 @@ import {
   FINAL_STATUS_MAP,
   NOTIF_TYPE_MAP,
 } from '../approvals/approvals.service';
+import { resolveSigningStatusKey } from '../workflows/workflow-step-signing.util';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
 import { PDFDocument } from 'pdf-lib';
@@ -790,7 +791,7 @@ export class SignaturesService {
       : null;
 
     const nextStatus = nextStep
-      ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+      ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
       : (FINAL_STATUS_MAP[currentSignStep?.actionType ?? ''] ?? 'approved');
     const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -1845,7 +1846,7 @@ export class SignaturesService {
       );
       const isCompleted = !nextStep;
       const nextStatus = nextStep
-        ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+        ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
         : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -1963,7 +1964,7 @@ export class SignaturesService {
         const isCompleted = !nextStep;
         const totalPdfCount = doc.DocAttachments.length;
         const nextStatus = nextStep
-          ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+          ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
           : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
         const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -2088,7 +2089,7 @@ export class SignaturesService {
         );
         const isCompleted = !nextStep;
         const nextStatus = nextStep
-          ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+          ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
           : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
         const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -2575,7 +2576,7 @@ export class SignaturesService {
 
       const isCompleted = !nextStep;
       const nextStatus = nextStep
-        ? (STATUS_MAP[nextStep.actionType] ?? 'approved')
+        ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
         : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 

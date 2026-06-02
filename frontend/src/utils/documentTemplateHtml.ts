@@ -56,6 +56,67 @@ function looksLikeDate(text: string): boolean {
     return false;
 }
 
+/** Tách địa danh trước cụm "ngày … tháng … năm …" (vd. "Hà Nội, ngày 2 tháng 6 năm 2026"). */
+function extractLocationFromDateLine(text: string): string | undefined {
+    const m = /^([^,]{1,48}),\s*ngày\b/i.exec(text.trim());
+    return m?.[1]?.trim() || undefined;
+}
+
+/** Dòng địa điểm, thời gian chuẩn công văn VN. */
+export function formatVietnameseDocumentDateLine(referenceDate: Date, location?: string): string {
+    const day = referenceDate.getDate();
+    const month = referenceDate.getMonth() + 1;
+    const year = referenceDate.getFullYear();
+    const datePart = `ngày ${day} tháng ${month} năm ${year}`;
+    const loc = location?.trim();
+    if (loc) return `${loc}, ${datePart}`;
+    const capped = datePart.charAt(0).toUpperCase() + datePart.slice(1);
+    return capped;
+}
+
+/**
+ * Điền ngày hiện tại vào dòng địa điểm/thời gian khi nạp biểu mẫu soạn văn bản.
+ * Giữ địa danh trong mẫu; nội dung vẫn sửa được trong editor (không khóa field).
+ */
+export function fillTemplateCurrentDate(
+    html: string | undefined | null,
+    referenceDate: Date = new Date(),
+): string {
+    const input = (html ?? '').toString();
+    if (!input || typeof document === 'undefined') return input;
+
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = input;
+
+    const dateParagraphs = Array.from(
+        wrapper.querySelectorAll<HTMLElement>('p[data-vn-layout="date"]'),
+    );
+
+    if (dateParagraphs.length === 0) {
+        let filled = 0;
+        const maxFill = 2;
+        for (const el of Array.from(wrapper.querySelectorAll('p')) as HTMLElement[]) {
+            if (filled >= maxFill) break;
+            if (el.getAttribute('data-vn-layout')) continue;
+            const t = plainText(el);
+            if (!looksLikeDate(t)) continue;
+            const location = extractLocationFromDateLine(t);
+            el.textContent = formatVietnameseDocumentDateLine(referenceDate, location);
+            el.setAttribute('style', mergeTextAlign(el.getAttribute('style'), 'right'));
+            el.setAttribute('data-vn-layout', 'date');
+            filled++;
+        }
+    } else {
+        dateParagraphs.forEach((el) => {
+            const t = plainText(el);
+            const location = extractLocationFromDateLine(t);
+            el.textContent = formatVietnameseDocumentDateLine(referenceDate, location);
+        });
+    }
+
+    return wrapper.innerHTML;
+}
+
 function isHeaderLine(text: string): boolean {
     const t = text.trim();
     if (t.length > 220) return false;
@@ -925,6 +986,68 @@ export function finalizeTemplateHtml(html: string | undefined | null): string {
     }
 }
 
+const QUILL_FONT_CLASS_TO_FAMILY: Record<string, string> = {
+    'ql-font-arial': 'Arial, sans-serif',
+    'ql-font-times-new-roman': '"Times New Roman", Times, serif',
+    'ql-font-calibri': 'Calibri, sans-serif',
+    'ql-font-roboto': 'Roboto, sans-serif',
+    'ql-font-tahoma': 'Tahoma, sans-serif',
+    'ql-font-verdana': 'Verdana, sans-serif',
+    'ql-font-georgia': 'Georgia, serif',
+    'ql-font-garamond': 'Garamond, serif',
+    'ql-font-palatino': '"Palatino Linotype", Palatino, serif',
+    'ql-font-courier-new': '"Courier New", Courier, monospace',
+    'ql-font-helvetica': 'Helvetica, Arial, sans-serif',
+    'ql-font-segoe-ui': '"Segoe UI", sans-serif',
+};
+
+/** Biểu mẫu cũ lưu bằng Quill (class ql-font-*, ql-size-*) → inline style để Tiptap đọc được. */
+export function migrateQuillMarkupToInlineStyles(html: string | undefined | null): string {
+    const input = (html ?? '').toString();
+    if (!input || !/\bql-(font|size)-/i.test(input)) return input;
+    if (typeof document === 'undefined') return input;
+
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = input;
+
+    wrapper.querySelectorAll<HTMLElement>('[class*="ql-"]').forEach((el) => {
+        const classes = (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+        let style = el.getAttribute('style') ?? '';
+
+        for (const cls of classes) {
+            if (QUILL_FONT_CLASS_TO_FAMILY[cls]) {
+                style = style.replace(/font-family\s*:\s*[^;]+;?/gi, '').trim();
+                style = style ? `${style}; font-family: ${QUILL_FONT_CLASS_TO_FAMILY[cls]}` : `font-family: ${QUILL_FONT_CLASS_TO_FAMILY[cls]}`;
+            }
+            const sizeMatch = /^ql-size-(\d+(?:\.\d+)?px)$/i.exec(cls);
+            if (sizeMatch) {
+                style = style.replace(/font-size\s*:\s*[^;]+;?/gi, '').trim();
+                style = style ? `${style}; font-size: ${sizeMatch[1]}` : `font-size: ${sizeMatch[1]}`;
+            }
+        }
+
+        const kept = classes.filter((c) => !c.startsWith('ql-font-') && !c.startsWith('ql-size-'));
+        if (style) el.setAttribute('style', style);
+        if (kept.length > 0) el.setAttribute('class', kept.join(' '));
+        else el.removeAttribute('class');
+    });
+
+    return wrapper.innerHTML;
+}
+
+/**
+ * Nạp biểu mẫu vào Tiptap — giữ font/style/bảng như admin (không rebuild ô bảng thành text thuần).
+ */
+export function finalizeTemplateForTiptapEditor(html: string | undefined | null): string {
+    const migrated = migrateQuillMarkupToInlineStyles(html);
+    const safe = finalizeTemplateHtml(migrated);
+    try {
+        return applyVietnameseFormTemplateLayout(safe);
+    } catch {
+        return safe;
+    }
+}
+
 /**
  * Editor-only formatter:
  * - applies safe text/date/title alignment
@@ -999,4 +1122,10 @@ export function finalizeTemplatePreviewHtml(html: string | undefined | null): st
     } catch {
         return step1;
     }
+}
+
+/** Xem chi tiết văn bản / preview chỉ đọc — giữ bố cục hành chính VN như khi soạn thảo. */
+export function prepareDocumentContentForReadOnlyView(html: string | undefined | null): string {
+    const migrated = migrateQuillMarkupToInlineStyles(html);
+    return finalizeTemplatePreviewHtml(migrated);
 }

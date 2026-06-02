@@ -45,6 +45,8 @@ type Props = {
     delegateCandidates?: { id: number; fullName: string; roleName?: string }[];
     allowReject?: boolean;
     allowDelegate?: boolean;
+    /** Chỉ cho phép đặt chữ ký nháy (ẩn ký nội bộ / CA). */
+    initialSignOnly?: boolean;
 };
 
 const INTERNAL_BOX_PX = { w: 180, h: 72 };
@@ -273,6 +275,7 @@ export default function PDFSigningModal({
     allowReject = false,
     allowDelegate = false,
     signerSequence,
+    initialSignOnly = false,
 }: Props) {
     const { darkMode } = useUIStore();
     const active = attachment;
@@ -296,11 +299,16 @@ export default function PDFSigningModal({
     const [pageFitWidth, setPageFitWidth] = useState<number>(860);
     const [currentPage, setCurrentPage] = useState(1);
     const [selectedSignatureId, setSelectedSignatureId] = useState<string | null>(null);
-    const [signatureType, setSignatureType] = useState<'INTERNAL' | 'INITIAL'>('INTERNAL');
+    const [signatureType, setSignatureType] = useState<'INTERNAL' | 'INITIAL'>(
+        initialSignOnly ? 'INITIAL' : 'INTERNAL',
+    );
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => isSidebarCompact);
     useEffect(() => {
         if (isSidebarCompact) setSidebarCollapsed(true);
     }, [isSidebarCompact]);
+    useEffect(() => {
+        if (initialSignOnly) setSignatureType('INITIAL');
+    }, [initialSignOnly, open]);
 
     const apiBase = (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_API_URL || '';
     const uploadBase = apiBase
@@ -1521,6 +1529,7 @@ export default function PDFSigningModal({
                                             children: (
                                                 <>
                                                     <div style={{ display: 'grid', gap: 12 }}>
+                                                        {!initialSignOnly ? (
                                                         <div style={{ marginBottom: 4 }}>
                                                             <div style={{ fontSize: 11, color: darkMode ? '#94a3b8' : '#64748b', marginBottom: 6, fontWeight: 600 }}>Loại chữ ký:</div>
                                                             <Segmented
@@ -1561,6 +1570,9 @@ export default function PDFSigningModal({
                                                                 }}
                                                             />
                                                         </div>
+                                                        ) : (
+                                                            <Tag color="gold" style={{ marginBottom: 8 }}>Chế độ ký nháy</Tag>
+                                                        )}
                                                 {/* Real user signature from backend */}
                                                 {mySignatureSrc ? (
                                                     (() => {

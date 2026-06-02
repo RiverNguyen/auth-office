@@ -58,8 +58,8 @@ export class WorkflowStepDto {
   @IsNotEmpty()
   stepName: string;
 
-  @ApiProperty({ enum: ['submit', 'review', 'approve', 'sign', 'publish'] })
-  @IsEnum(['submit', 'review', 'approve', 'sign', 'publish'])
+  @ApiProperty({ enum: ['submit', 'review', 'approve', 'sign', 'initial_sign', 'publish'] })
+  @IsEnum(['submit', 'review', 'approve', 'sign', 'initial_sign', 'publish'])
   actionType: string;
 
   @ApiProperty({

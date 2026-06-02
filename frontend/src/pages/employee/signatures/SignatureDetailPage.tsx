@@ -26,6 +26,7 @@ import {
     unwrapApiEnvelope,
     unwrapMisaCertList,
 } from '@/utils/misaSigningToken';
+import { isWorkflowStepInitialSignOnly } from '@/utils/workflowStepSigning';
 
 const URGENCY: Record<string, { color: string; label: string }> = {
     thuong: { color: 'default', label: 'Thường' },
@@ -1177,6 +1178,7 @@ export default function SignatureDetailPage() {
         : null;
     const currentActionType = currentStepData?.actionType;
     const isInitialSign = useMemo(() => {
+        if (isWorkflowStepInitialSignOnly(currentStepData ?? undefined)) return true;
         const seqStr = pendingApproval?.sequence !== undefined ? String(pendingApproval.sequence) : null;
         if (seqStr && doc?.DocAttachments) {
             for (const att of doc.DocAttachments as any[]) {
@@ -1195,7 +1197,7 @@ export default function SignatureDetailPage() {
             }
         }
         return currentActionType === 'initial_sign' || doc?.status === 'initial_signing';
-    }, [doc?.DocAttachments, pendingApproval?.sequence, currentActionType, doc?.status]);
+    }, [currentStepData, doc?.DocAttachments, pendingApproval?.sequence, currentActionType, doc?.status]);
 
     useEffect(() => {
         if (doc) {
@@ -1490,10 +1492,13 @@ export default function SignatureDetailPage() {
                         <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : isTablet ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
                             <Card variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
                                 <Tabs
-                                    activeKey={activeSigTab}
-                                    onChange={setActiveSigTab}
+                                    activeKey={isInitialSign ? 'image' : activeSigTab}
+                                    onChange={(key) => {
+                                        if (isInitialSign) return;
+                                        setActiveSigTab(key);
+                                    }}
                                     items={[
-                                        {
+                                        ...(isInitialSign ? [] : [{
                                             key: 'ca',
                                             label: userSignatureConfig?.provider ? "Chữ ký số Chứng thư số" : "Chữ ký cá nhân",
                                             children: (
@@ -1774,7 +1779,7 @@ export default function SignatureDetailPage() {
                                                 </div>
                                             </div>
                                             )
-                                        },
+                                        }]),
                                         {
                                             key: 'image',
                                             label: 'Ký nháy',
@@ -2030,6 +2035,7 @@ export default function SignatureDetailPage() {
                 }))}
                 allowReject={allowReject}
                 allowDelegate={allowDelegate}
+                initialSignOnly={isInitialSign}
             />
 
             <Modal

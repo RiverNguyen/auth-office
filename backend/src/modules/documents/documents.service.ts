@@ -15,6 +15,7 @@ import { readFile, writeFile } from 'fs/promises';
 import { randomBytes } from 'crypto';
 import puppeteer from 'puppeteer';
 import pdfParse from 'pdf-parse';
+import { resolveSigningStatusKey } from '../workflows/workflow-step-signing.util';
 
 @Injectable()
 export class DocumentsService {
@@ -1517,7 +1518,9 @@ export class DocumentsService {
       sign: 'signing',
       publish: 'publishing',
     };
-    const nextStatus = statusMap[nextStep.actionType] ?? 'submitted';
+    const nextStatus =
+      statusMap[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ??
+      'submitted';
 
     const txOps: any[] = [
       this.prisma.document.update({
