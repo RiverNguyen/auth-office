@@ -33,6 +33,8 @@ const PermissionMatrixPage: React.FC = () => {
     const isMobile = useMediaQuery('(max-width: 768px)');
     const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
     const isCompact = isMobile || isTablet;
+    const user = useAuthStore((s) => s.user);
+    const canManagePermissions = user?.role === 'ADMIN' || user?.role === 'ROLE_ADMIN';
     const [, setPermissions] = useState<Permission[]>([]);
     const [roles, setRoles] = useState<RoleMatrixEntry[]>([]);
     const [loading, setLoading] = useState(false);
@@ -85,6 +87,10 @@ const PermissionMatrixPage: React.FC = () => {
     useEffect(load, []);
 
     const toggle = (permId: number, roleId: number, r: PermRow) => {
+        if (!canManagePermissions) {
+            message.warning('Chỉ tài khoản Quản trị viên mới được chỉnh phân quyền.');
+            return;
+        }
         const role = roles.find(x => x.roleId === roleId);
         const permCode = r.permissionCode;
         const roleCode = role?.roleCode || '';
@@ -127,6 +133,10 @@ const PermissionMatrixPage: React.FC = () => {
     };
 
     const handleSave = async () => {
+        if (!canManagePermissions) {
+            message.warning('Chỉ tài khoản Quản trị viên mới được chỉnh phân quyền.');
+            return;
+        }
         setSaving(true);
         try {
             await Promise.all(
@@ -181,10 +191,8 @@ const PermissionMatrixPage: React.FC = () => {
                 const permId = r.permissionId!;
                 const checked = assignments[roleId]?.has(permId) ?? false;
 
-                
-                // Block system role edits entirely
-                const isDisabled = role.isSystem;
-                
+                const isDisabled = !canManagePermissions;
+
                 const checkbox = (
                     <Checkbox 
                         checked={checked} 
@@ -193,20 +201,18 @@ const PermissionMatrixPage: React.FC = () => {
                     />
                 );
 
-                if (isDisabled) {
-                    return (
-                        <Tooltip title="Vai trò hệ thống: Quyền hạn đã được cố định theo quy định">
-                            <div style={{ textAlign: 'center' as const, opacity: 0.5, cursor: 'not-allowed' }}>
+                return (
+                    isDisabled ? (
+                        <Tooltip title="Chỉ Quản trị viên được chỉnh phân quyền">
+                            <div style={{ textAlign: 'center' as const, opacity: 0.6, cursor: 'not-allowed' }}>
                                 {checkbox}
                             </div>
                         </Tooltip>
-                    );
-                }
-
-                return (
-                    <div style={{ textAlign: 'center' as const }}>
-                        {checkbox}
-                    </div>
+                    ) : (
+                        <div style={{ textAlign: 'center' as const }}>
+                            {checkbox}
+                        </div>
+                    )
                 );
             }
         })),
@@ -257,9 +263,8 @@ const PermissionMatrixPage: React.FC = () => {
                                                 const permId = row.permissionId!;
                                                 const checked = roleId ? (assignments[roleId]?.has(permId) ?? false) : false;
 
-                                                
-                                                const isDisabled = mobileSelectedRole?.isSystem;
-                                                
+                                                const isDisabled = !canManagePermissions;
+
                                                 const checkbox = (
                                                     <Checkbox
                                                         key="chk"
@@ -277,7 +282,7 @@ const PermissionMatrixPage: React.FC = () => {
                                                         style={{ padding: '8px 0', opacity: isDisabled ? 0.6 : 1, cursor: isDisabled ? 'not-allowed' : 'default' }}
                                                         actions={[
                                                             isDisabled ? (
-                                                                <Tooltip key="tip" title="Hệ thống: Quyền hạn đã được cố định">
+                                                                <Tooltip key="tip" title="Chỉ Quản trị viên được chỉnh phân quyền">
                                                                     {checkbox}
                                                                 </Tooltip>
                                                             ) : checkbox
@@ -320,8 +325,8 @@ const PermissionMatrixPage: React.FC = () => {
                 }}>
                     <Space size="middle" direction={isCompact ? 'vertical' : 'horizontal'} style={isCompact ? { width: '100%' } : undefined}>
                         <Button icon={<ReloadOutlined />} onClick={handleReset} loading={loading} block={isCompact}>Reset</Button>
-                        <Tooltip title={!dirty ? 'Không có thay đổi' : ''}>
-                            <Button className="btn-premium-add" type="primary" icon={<SaveOutlined />} disabled={!dirty}
+                        <Tooltip title={!canManagePermissions ? 'Chỉ Quản trị viên được lưu thay đổi' : (!dirty ? 'Không có thay đổi' : '')}>
+                            <Button className="btn-premium-add" type="primary" icon={<SaveOutlined />} disabled={!canManagePermissions || !dirty}
                                 loading={saving} onClick={handleSave} block={isCompact}>
                                 Lưu thay đổi
                             </Button>

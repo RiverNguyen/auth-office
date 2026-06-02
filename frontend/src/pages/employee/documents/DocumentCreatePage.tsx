@@ -350,100 +350,40 @@ const DocumentCreatePage: React.FC = () => {
         return blockId;
     }, [user?.departmentId, departments]);
 
-    /** Filter workflows by the first step's assignee matching the current user and their domains */
+    /** Filter workflows by selected document type + receiver department/domain. */
     const filteredWorkflows = useMemo(() => {
-        if (!user) return workflows;
-        const userRoleCode = `ROLE_${user.role}`;
-        const userId = Number(user.id);
+        const selectedDocTypeId = watchedDocType ? Number(watchedDocType) : null;
+        const selectedReceiverDeptId = watchedReceiverDepartmentId ? Number(watchedReceiverDepartmentId) : null;
+        const receiverDept = selectedReceiverDeptId
+            ? departments.find((d) => d.id === selectedReceiverDeptId) ?? null
+            : null;
+        const receiverDomainIds = new Set<number>(
+            (receiverDept?.Domains ?? [])
+                .map((dm: any) => dm?.Domain?.id)
+                .filter((id: unknown): id is number => typeof id === 'number'),
+        );
 
-        // Get domains managed by the user (as Block Head OR Dept Manager)
-        const managedDepts = departments.filter(d => d.managerId === userId);
+        return workflows.filter((wf) => {
+            if (!selectedDocTypeId) return true;
+            // Show workflows that are generic (no documentTypeId) or mapped to selected doc type.
+            const docTypeMatch = !wf.documentTypeId || wf.documentTypeId === selectedDocTypeId;
+            if (!docTypeMatch) return false;
 
-        // Split into Direct Departments and Blocks
-        const directManagedDomainIds = Array.from(new Set(
-            managedDepts
-                .filter(d => d.type !== 'block')
-                .flatMap(d => d.Domains?.map(dm => dm.Domain?.id).filter(Boolean) ?? [])
-        ));
+            // If receiver department isn't selected yet, don't restrict by domain.
+            if (!receiverDept) return true;
 
-        const blockManagedDomainIds = Array.from(new Set(
-            managedDepts
-                .filter(d => d.type === 'block')
-                .flatMap(d => d.Domains?.map(dm => dm.Domain?.id).filter(Boolean) ?? [])
-        ));
+            // Generic workflow (no domain) applies to all departments.
+            if (!wf.DomainId) return true;
 
-        const userManagedDomainIds = Array.from(new Set([...directManagedDomainIds, ...blockManagedDomainIds]));
-
-        return workflows.filter(wf => {
-            const steps = wf.WorkflowSteps ?? [];
-            if (steps.length === 0) return true;
-
-            const sortedSteps = [...steps].sort((a, b) => a.stepOrder - b.stepOrder);
-            const firstStep = sortedSteps[0];
-            const nextStep = sortedSteps[1];
-            if (!firstStep) return true;
-
-            // Strict filter for dual-role users (Block Head + Manager like Mr Nhật)
-            if (wf.DomainId && userManagedDomainIds.length > 0) {
-                // If it's a Manager submission (Step 2 is Block Head)
-                if (nextStep?.assigneeType === 'block_head') {
-                    if (!directManagedDomainIds.includes(wf.DomainId)) return false;
-                }
-                // If it's a Block Head submission (Step 2 is PTGD/TGD)
-                else if (['ptgd', 'tgd'].includes(nextStep?.assigneeType || '')) {
-                    if (!blockManagedDomainIds.includes(wf.DomainId)) return false;
-                }
-                // Fallback: general domain check
-                else if (!userManagedDomainIds.includes(wf.DomainId)) {
-                    return false;
-                }
+            // If department has mapped domains, workflow domain must match.
+            if (receiverDomainIds.size > 0) {
+                return receiverDomainIds.has(wf.DomainId);
             }
 
-            const aType = (firstStep as any).assigneeType;
-            const aId = (firstStep as any).assigneeId;
-
-            if (aType === 'role' && aId) {
-                const matchRole = roles.find(r => r.id === aId);
-                const roleMatch = matchRole ? matchRole.code.toUpperCase() === userRoleCode.toUpperCase() : true;
-
-                if (roleMatch && matchRole?.code === 'ROLE_MANAGER') {
-                    return true;
-                }
-                return roleMatch;
-            }
-            if (aType === 'department_head' && aId) {
-                const dept = departments.find(d => d.id === aId);
-                return dept?.managerId === userId;
-            }
-            if (aType === 'user' && aId) {
-                return aId === userId;
-            }
-
-            // Leadership & Block roles
-            if (['block_head', 'ptgd', 'tgd'].includes(aType)) {
-                if (aId) {
-                    const dept = departments.find(d => d.id === aId);
-                    return dept?.managerId === userId;
-                } else {
-                    if (aType === 'block_head') {
-                        return departments.some(d => d.type === 'block' && d.managerId === userId);
-                    }
-                    if (aType === 'ptgd') {
-                        return departments.some(d => d.code?.startsWith('DEPT_PTGD') && d.managerId === userId);
-                    }
-                    if (aType === 'tgd') {
-                        return departments.some(d => d.code === 'DEPT_TGD' && d.managerId === userId);
-                    }
-                    if (aType === 'ptgd' || aType === 'tgd') {
-                        return !!(directorRoleId && roles.find(r => r.id === directorRoleId)?.code === userRoleCode);
-                    }
-                    return false;
-                }
-            }
-
-            return true;
+            // Department has no domain mapping -> only allow generic workflows.
+            return false;
         });
-    }, [workflows, user, roles, departments, directorRoleId]);
+    }, [workflows, watchedDocType, watchedReceiverDepartmentId, departments]);
 
     const wfData = selectedWf !== null ? workflows.find(w => w.id === selectedWf) ?? null : null;
 
@@ -1932,7 +1872,7 @@ const DocumentCreatePage: React.FC = () => {
                                             }}>
                                                 {filteredWorkflows.length === 0 && !loadingOpts && (
                                                     <div style={{ textAlign: 'center', padding: '20px 0', color: '#94a3b8', fontSize: 13 }}>
-                                                        Không có quy trình phù hợp với vai trò của bạn
+                                                        Không có quy trình phù hợp với loại văn bản hoặc phòng ban đã chọn
                                                     </div>
                                                 )}
                                                 {filteredWorkflows.map((wf, idx) => {

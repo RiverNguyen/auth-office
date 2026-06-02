@@ -130,10 +130,10 @@ const App: React.FC = () => {
                             <Route path="/admin/permissions" element={<ProtectedRoute roles={A} permissions={['PERM_MANAGE']}><PermissionMatrixPage /></ProtectedRoute>} />
 
                             {/* ─── ADMIN: Workflow ─── */}
-                            <Route path="/admin/workflows" element={<ProtectedRoute roles={A} permissions={['WORKFLOW_MANAGE']}><WorkflowListPage /></ProtectedRoute>} />
-                            <Route path="/admin/workflows/create" element={<ProtectedRoute roles={A} permissions={['WORKFLOW_MANAGE']}><WorkflowCreatePage /></ProtectedRoute>} />
-                            <Route path="/admin/workflows/:id" element={<ProtectedRoute roles={A} permissions={['WORKFLOW_MANAGE']}><WorkflowDetailPage /></ProtectedRoute>} />
-                            <Route path="/admin/workflows/:id/edit" element={<ProtectedRoute roles={A} permissions={['WORKFLOW_MANAGE']}><WorkflowCreatePage /></ProtectedRoute>} />
+                            <Route path="/admin/workflows" element={<ProtectedRoute permissions={['WORKFLOW_MANAGE']}><WorkflowListPage /></ProtectedRoute>} />
+                            <Route path="/admin/workflows/create" element={<ProtectedRoute permissions={['WORKFLOW_MANAGE']}><WorkflowCreatePage /></ProtectedRoute>} />
+                            <Route path="/admin/workflows/:id" element={<ProtectedRoute permissions={['WORKFLOW_MANAGE']}><WorkflowDetailPage /></ProtectedRoute>} />
+                            <Route path="/admin/workflows/:id/edit" element={<ProtectedRoute permissions={['WORKFLOW_MANAGE']}><WorkflowCreatePage /></ProtectedRoute>} />
 
                             {/* ─── ADMIN: Settings & Logs ─── */}
                             <Route path="/admin/settings" element={<ProtectedRoute roles={A} permissions={['PERM_MANAGE']}><SettingsPage /></ProtectedRoute>} />

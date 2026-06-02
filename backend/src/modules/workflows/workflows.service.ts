@@ -187,6 +187,7 @@ export class WorkflowsService {
           WorkflowSteps: { where: { stepOrder: { gt: 0 } }, ...STEP_INCLUDE },
           _count: { select: { Documents: true } },
           Domain: true,
+          Creator: { select: { id: true, fullName: true, username: true } },
         },
         orderBy: { name: 'asc' },
         skip,

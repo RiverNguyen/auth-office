@@ -135,20 +135,38 @@ const AppLayout: React.FC = () => {
             .catch(() => { /* ignore */ });
     }, [user?.id]);
 
-    // Always refetch permissions from backend — keeps them fresh after admin changes
+    // Keep permissions fresh so sidebar/routes reflect admin changes without requiring re-login.
     useEffect(() => {
         if (!user) return;
-        authService.getMyPermissions()
-            .then((perms) => {
-                const current = user.permissions;
-                const changed = !current
-                    || current.length !== perms.length
-                    || !perms.every((p) => current.includes(p));
-                if (changed) {
-                    setUser({ ...user, permissions: perms });
-                }
-            })
-            .catch(() => { /* ignore */ });
+        const syncPermissions = () => {
+            authService.getMyPermissions()
+                .then((perms) => {
+                    const latestUser = useAuthStore.getState().user;
+                    if (!latestUser) return;
+                    const current = latestUser.permissions ?? [];
+                    const changed = current.length !== perms.length || !perms.every((p) => current.includes(p));
+                    if (changed) {
+                        setUser({ ...latestUser, permissions: perms });
+                    }
+                })
+                .catch(() => { /* ignore */ });
+        };
+
+        syncPermissions();
+        const intervalId = window.setInterval(syncPermissions, 15000);
+        const onFocus = () => syncPermissions();
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'visible') syncPermissions();
+        };
+
+        window.addEventListener('focus', onFocus);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+
+        return () => {
+            window.clearInterval(intervalId);
+            window.removeEventListener('focus', onFocus);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+        };
     }, [user?.id]);
 
     useEffect(() => {

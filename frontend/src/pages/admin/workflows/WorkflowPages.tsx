@@ -43,6 +43,7 @@ type WorkflowStatus = 'active' | 'draft' | 'inactive';
 interface Workflow {
     id: number; name: string; code: string; docType: string; steps: number;
     status: WorkflowStatus; createdAt: string; usedCount: number;
+    createdByName?: string;
     description?: string;
     documentTypeId?: number;
     DomainId?: number | null;
@@ -107,6 +108,7 @@ export const WorkflowListPage: React.FC = () => {
             const workflowsData = wfRes.data || [];
             const mapped = workflowsData.map(w => {
                 const domain = w.Domain;
+                const creatorName = w.Creator?.fullName?.trim() || w.Creator?.username?.trim() || '—';
                 return {
                     id: w.id,
                     name: w.name,
@@ -115,6 +117,7 @@ export const WorkflowListPage: React.FC = () => {
                     steps: w.WorkflowSteps?.length ?? 0,
                     status: (w.status as WorkflowStatus) || 'active',
                     createdAt: new Date(w.createdAt).toLocaleDateString('vi-VN'),
+                    createdByName: creatorName,
                     usedCount: w._count?.Documents ?? 0,
                     description: w.description,
                     documentTypeId: w.documentTypeId,
@@ -234,6 +237,7 @@ export const WorkflowListPage: React.FC = () => {
         { title: 'Số bước', dataIndex: 'steps', width: 90, render: (v: number) => <Tag color="blue">{v} bước</Tag> },
         { title: 'Đã dùng', dataIndex: 'usedCount', width: 90, render: (v: number) => <span className={v > 0 ? 'font-semibold' : 'text-gray-400'}>{v}</span> },
         { title: 'Trạng thái', dataIndex: 'status', width: 110, render: (s: WorkflowStatus) => <Tag color={STATUS_MAP[s]?.color}>{STATUS_MAP[s]?.label}</Tag> },
+        { title: 'Người tạo', dataIndex: 'createdByName', width: 160, render: (v?: string) => v || '—' },
         { title: 'Ngày tạo', dataIndex: 'createdAt', width: 110 },
         {
             title: 'Thao tác', width: 140, render: (_: unknown, r: Workflow) => (
@@ -372,6 +376,9 @@ export const WorkflowListPage: React.FC = () => {
                                                     </div>
 
                                                     <div style={{ marginTop: 8, color: 'var(--gray-500)', fontSize: 12 }}>
+                                                        Người tạo: {r.createdByName || '—'}
+                                                    </div>
+                                                    <div style={{ marginTop: 4, color: 'var(--gray-500)', fontSize: 12 }}>
                                                         Ngày tạo: {r.createdAt}
                                                     </div>
                                                 </div>

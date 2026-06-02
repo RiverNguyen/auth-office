@@ -132,6 +132,7 @@ function filterByPermissions(items: MenuItem[], permSet: Set<string>): MenuItem[
 
 export function getMenuByRole(role: Role, userPermissions?: string[]): MenuItem[] {
     const normalizedRole = role.toUpperCase();
+    const permSet = new Set(userPermissions || []);
     const systemRoleMenus: Record<string, MenuItem[]> = {
         ADMIN: ADMIN_MENU,
         DIRECTOR: DIRECTOR_MENU,
@@ -145,18 +146,28 @@ export function getMenuByRole(role: Role, userPermissions?: string[]): MenuItem[
         ? COMMON_BOTTOM.filter(item => item.key !== 'notifications')
         : COMMON_BOTTOM;
 
-    // 1. If it's a standard system role, return the original hardcoded menu (plus common items)
+    // 1. If it's a standard system role, use base menu + merge extra items allowed by permissions.
     if (systemRoleMenus[normalizedRole]) {
         let systemMenu = systemRoleMenus[normalizedRole];
         // AI Chat removal for Admin as requested earlier
         if (normalizedRole === 'ADMIN') {
             systemMenu = systemMenu.filter(m => m.key !== 'ai-chat');
         }
-        return [...systemMenu, ...common];
+        const filteredSystemMenu = filterByPermissions(systemMenu, permSet);
+        const authorizedFunctionalItems = filterByPermissions(MASTER_FUNCTIONAL_MENU, permSet);
+
+        // Keep role-specific ordering first, then append permission-driven extras.
+        const merged = new Map<string, MenuItem>();
+        filteredSystemMenu.forEach((item) => merged.set(item.key, item));
+        authorizedFunctionalItems.forEach((item) => {
+            if (!merged.has(item.key)) merged.set(item.key, item);
+        });
+
+        const finalSystemItems = Array.from(merged.values());
+        return [...finalSystemItems, ...common];
     }
 
     // 2. If it's a Custom Role, use the dynamic hybrid logic
-    const permSet = new Set(userPermissions || []);
     const authorizedFunctionalItems = filterByPermissions(MASTER_FUNCTIONAL_MENU, permSet);
 
     // Merge logic for custom roles: Dashboard (dynamic) + Authorized items

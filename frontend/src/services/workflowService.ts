@@ -44,6 +44,7 @@ export interface Workflow {
   updatedAt: string;
   WorkflowSteps: WorkflowStep[];
   _count?: { Documents: number };
+  Creator?: { id: number; fullName?: string | null; username?: string | null } | null;
 }
 
 export interface WorkflowStepAssigneePayload {
