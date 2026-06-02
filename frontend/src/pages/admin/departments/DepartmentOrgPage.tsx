@@ -445,7 +445,7 @@ const DepartmentOrgPage: React.FC<Props> = ({ depts, blockEmployeeCounts, totalE
                             tag={n.dept.type === 'board' ? 'BAN LÃNH ĐẠO' : n.dept.type === 'block' ? 'KHỐI' : 'PHÒNG BAN'}
                             title={n.dept.name}
                             subtitle={n.dept.code === 'DEPT_HDQT' ? undefined : `${n.dept.type === 'board' ? 'Đại diện' : n.dept.type === 'block' ? 'Trưởng khối' : 'Trưởng phòng'}: ${n.dept.Head?.fullName ?? 'Chưa phân công'}`}
-                            count={n.dept.type === 'block' ? countTotalUsersDeep(n.dept.id) : undefined}
+                            count={countTotalUsersDeep(n.dept.id)}
                             width={n.nodeW}
                         />
                     </div>

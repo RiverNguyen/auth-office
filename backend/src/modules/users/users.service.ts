@@ -42,6 +42,7 @@ export class UsersService {
     ]);
 
     if (!dept || !role) return;
+    if (dept.name.toUpperCase() === 'HỘI ĐỒNG QUẢN TRỊ') return;
     if (!dept.managerId || dept.managerId === currentUserId) return;
 
     // Department: chỉ 1 người đại diện (ROLE_MANAGER hoặc ROLE_DIRECTOR)
@@ -75,7 +76,7 @@ export class UsersService {
     const [dept, role] = await Promise.all([
       this.prisma.department.findUnique({
         where: { id: departmentId },
-        select: { type: true },
+        select: { name: true, type: true },
       }),
       this.prisma.role.findUnique({
         where: { id: roleId },
@@ -84,6 +85,7 @@ export class UsersService {
     ]);
 
     if (!dept || !role) return;
+    if (dept.name.toUpperCase() === 'HỘI ĐỒNG QUẢN TRỊ') return;
 
     const isManager =
       dept.type === 'department' &&

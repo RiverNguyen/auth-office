@@ -300,15 +300,17 @@ const DepartmentListPage: React.FC = () => {
         return (blockId: number) => collectDesc(blockId).size;
     }, [deptChildrenByParentId, deptEmployeeUserIds]);
 
-    const blockEmployeeCountMap = useMemo(() => {
+    const allEmployeeCountMap = useMemo(() => {
         const out: Record<number, number> = {};
-        (depts || [])
-            .filter((d) => d.type === 'block')
-            .forEach((d) => {
+        (depts || []).forEach((d) => {
+            if (d.type === 'block') {
                 out[d.id] = blockEmployeeCount(d.id);
-            });
+            } else {
+                out[d.id] = deptEmployeeCount(d.id);
+            }
+        });
         return out;
-    }, [depts, blockEmployeeCount]);
+    }, [depts, blockEmployeeCount, deptEmployeeCount]);
 
     const totalEmployeesInOrg = useMemo(() => {
         return (allUsers || []).filter((u: any) => {
@@ -603,7 +605,8 @@ const DepartmentListPage: React.FC = () => {
         { title: 'Mã', dataIndex: 'code', width: 90, render: (t: string) => <code style={{ color: 'var(--primary)', fontWeight: 600 }}>{t}</code> },
         { title: 'Ban / Vị trí', dataIndex: 'name', width: 220, render: (t: string, r: Department) => (<span className="text-clamp-2 font-semibold text-gray-800" style={{ cursor: 'pointer' }} onClick={() => setViewing(r)} title={t}>{t}</span>) },
         { title: 'Cấp trên', width: 150, render: (_: unknown, r: Department) => <span className="text-clamp-1 text-sm text-gray-500">{r.Parent?.name ?? '—'}</span> },
-        { title: 'Người đại diện', width: 180, render: (_: unknown, r: Department) => <span className="text-clamp-1 text-sm text-gray-800 font-bold">{r.Head?.fullName ?? '—'}</span> },
+        { title: 'Người đại diện', width: 180, render: (_: unknown, r: Department) => <span className="text-clamp-1 text-sm text-gray-800 font-bold">{r.name.toUpperCase() === 'HỘI ĐỒNG QUẢN TRỊ' ? '—' : (r.Head?.fullName ?? '—')}</span> },
+        { title: 'Nhân viên', width: 90, render: (_: unknown, r: Department) => <Tag icon={<TeamOutlined />} color="blue">{deptEmployeeCount(r.id)}</Tag> },
         { title: 'Định mức', width: 90, render: (_: unknown, r: Department) => <Tag color="blue">{r.quota ?? 0}</Tag> },
         { title: 'Trạng thái', dataIndex: 'isActive', width: 120, render: (v: boolean) => <span className={`status-badge ${v ? 'active' : 'inactive'}`}>{v ? 'Hoạt động' : 'Ngừng'}</span> },
         { title: '', width: 80, render: (_: unknown, r: Department) => renderActions(r) },
@@ -720,7 +723,7 @@ const DepartmentListPage: React.FC = () => {
     };
 
     const getTabData = (key: string): Department[] => {
-        if (key === 'board') return filtered.filter(d => d.type === 'board' && (d as any).parentId !== null);
+        if (key === 'board') return filtered.filter(d => d.type === 'board');
         if (key === 'block') return filtered.filter(d => d.type === 'block');
         return filtered.filter(d => d.type !== 'board' && d.type !== 'block' && d.type !== 'group' && (d as any).parentId !== null);
     };
@@ -743,7 +746,7 @@ const DepartmentListPage: React.FC = () => {
                                     <div style={{ color: 'var(--gray-500)', fontSize: 13, marginTop: 6 }}>Khối: <span style={{ color: 'var(--gray-800)', fontWeight: 600 }}>{(r as any).Parent?.name ?? '—'}</span></div>
                                 )}
                                 {(key === 'block' || key === 'list') && <div style={{ marginTop: 8 }}>{renderDomainLvTagMobile(r)}</div>}
-                                <div style={{ color: 'var(--gray-500)', fontSize: 13, marginTop: 6 }}>Trưởng phòng: <span style={{ color: 'var(--gray-800)', fontWeight: 600 }}>{(r as any).Head?.fullName ?? '—'}</span></div>
+                                <div style={{ color: 'var(--gray-500)', fontSize: 13, marginTop: 6 }}>Trưởng phòng: <span style={{ color: 'var(--gray-800)', fontWeight: 600 }}>{r.name.toUpperCase() === 'HỘI ĐỒNG QUẢN TRỊ' ? '—' : ((r as any).Head?.fullName ?? '—')}</span></div>
                                 <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                                     <Tag icon={<TeamOutlined />} color="blue" style={{ margin: 0 }}>{key === 'block' ? blockEmployeeCount(r.id) : deptEmployeeCount(r.id)} NV</Tag>
                                     <span className={`status-badge ${(r as any).isActive ? 'active' : 'inactive'}`}>{(r as any).isActive ? 'Hoạt động' : 'Ngừng'}</span>
@@ -1037,7 +1040,7 @@ const DepartmentListPage: React.FC = () => {
                         {
                             key: 'org', label: <span><ApartmentOutlined /> Sơ đồ tổ chức</span>, children: (
                                 <div style={{ borderTop: '1px solid var(--border-color)', margin: isCompact ? '0 -12px' : '0 -24px' }}>
-                                    <DepartmentOrgPage depts={depts} users={userOptions} loading={loading} blockEmployeeCounts={blockEmployeeCountMap} totalEmployees={totalEmployeesInOrg} />
+                                    <DepartmentOrgPage depts={depts} users={userOptions} loading={loading} blockEmployeeCounts={allEmployeeCountMap} totalEmployees={totalEmployeesInOrg} />
                                 </div>
                             )
                         },
