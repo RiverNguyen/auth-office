@@ -1425,8 +1425,190 @@ body {
   background: radial-gradient(circle at top right, rgba(148, 163, 184, 0.08), transparent 42%), #ffffff !important;
 }
 
+.template-admin-editor-stack {
+  width: 100%;
+  max-width: 210mm;
+  margin: 0 auto;
+}
+
+.template-margin-ruler-wrap {
+  margin-bottom: 0;
+}
+
+.template-margin-ruler__track {
+  position: relative;
+  height: 30px;
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  border: 1px solid #dbe3ee;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
+}
+
+.template-margin-ruler__shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #e8edf3;
+  pointer-events: none;
+}
+
+.template-margin-ruler__shade--left {
+  left: 0;
+}
+
+.template-margin-ruler__shade--right {
+  right: 0;
+}
+
+.template-margin-ruler__writable {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  border-left: 1px solid #94a3b8;
+  border-right: 1px solid #94a3b8;
+}
+
+.template-margin-ruler__tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+  color: #64748b;
+}
+
+.template-margin-ruler__tick--major {
+  height: 100%;
+  border-left: 1px solid #cbd5e1;
+  padding-left: 4px;
+  padding-top: 2px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.template-margin-ruler__tick--minor {
+  height: 10px;
+  border-left: 1px solid #dbe3ee;
+}
+
+.template-margin-ruler__handle {
+  position: absolute;
+  top: 10px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: ew-resize;
+  transform: translateX(-50%);
+  z-index: 2;
+  touch-action: none;
+}
+
+.template-margin-ruler__handle::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 10px solid #2563eb;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.2));
+}
+
+.template-margin-ruler__handle--firstLine::before {
+  border-top-color: #7c3aed;
+}
+
+.template-margin-ruler__handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 10px;
+  background: #2563eb;
+}
+
+.template-margin-ruler__handle--firstLine::after {
+  background: #7c3aed;
+}
+
+.template-margin-ruler__handle:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.template-margin-ruler__legend {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.template-admin-sheet {
+  width: 100%;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+}
+
+.template-admin-sheet .template-admin-tiptap {
+  min-height: 920px;
+  padding: var(--page-margin-top, 20mm) var(--page-margin-right, 20mm)
+    var(--page-margin-bottom, 20mm) var(--page-margin-left, 30mm);
+  background: #fff;
+  outline: none;
+  font-family: "Times New Roman", Times, serif;
+  line-height: 1.5;
+}
+
+.template-admin-sheet .ProseMirror {
+  min-height: inherit;
+  outline: none;
+}
+
 .template-admin-preview-pages {
   border-radius: 12px;
+}
+
+.template-admin-tiptap table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.template-admin-tiptap th,
+.template-admin-tiptap td {
+  border: none;
+  padding: 6px 8px;
+  vertical-align: top;
+}
+
+.template-admin-tiptap th {
+  background: transparent;
+  font-weight: 700;
+}
+
+.template-admin-tiptap .selectedCell::after {
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.template-admin-tiptap table[data-border-mode="none"] {
+  border: none !important;
+}
+
+.template-admin-tiptap table[data-border-mode="none"] th,
+.template-admin-tiptap table[data-border-mode="none"] td {
+  border: none !important;
 }
 
 .template-admin-empty .ant-empty-description {
@@ -1475,6 +1657,15 @@ body {
 
 [data-theme='dark'] .template-admin-preview-pages {
   background: #111f33 !important;
+}
+
+[data-theme='dark'] .template-admin-tiptap th,
+[data-theme='dark'] .template-admin-tiptap td {
+  border-color: transparent;
+}
+
+[data-theme='dark'] .template-admin-tiptap th {
+  background: transparent;
 }
 
 [data-theme='dark'] .template-html-preview {
@@ -5047,4 +5238,24 @@ button.ql-table::before {
 
 [data-density='comfortable'] .ant-form-item {
   margin-bottom: 24px !important;
+}
+
+/* Force-hide borders for Tiptap tables when toggled off.
+   Keep this at file end to win over legacy table rules. */
+.template-admin-tiptap table.table-border-none,
+.template-admin-tiptap table[data-border-mode="none"] {
+  border: none !important;
+  border-color: transparent !important;
+}
+
+.template-admin-tiptap table.table-border-none tr,
+.template-admin-tiptap table.table-border-none th,
+.template-admin-tiptap table.table-border-none td,
+.template-admin-tiptap table[data-border-mode="none"] tr,
+.template-admin-tiptap table[data-border-mode="none"] th,
+.template-admin-tiptap table[data-border-mode="none"] td {
+  border: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
 }

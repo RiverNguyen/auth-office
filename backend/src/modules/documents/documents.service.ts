@@ -22,7 +22,75 @@ export class DocumentsService {
     private readonly prisma: PrismaService,
     private readonly systemLog: SystemLogService,
     private readonly departments: DepartmentsService,
-  ) { }
+  ) {}
+
+  private async generateDocumentNumberByRule(
+    branchId: number,
+    documentTypeId: number,
+    createdBy: number,
+  ): Promise<string> {
+    const [documentType, creator] = await Promise.all([
+      this.prisma.documentType.findUnique({
+        where: { id: documentTypeId },
+        select: { code: true, branchId: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: createdBy },
+        select: {
+          departmentId: true,
+          Department: { select: { code: true } },
+        },
+      }),
+    ]);
+
+    if (!documentType) {
+      throw new BadRequestException('Loại văn bản không tồn tại');
+    }
+    const unitCode = String(creator?.Department?.code || '')
+      .trim()
+      .toUpperCase();
+    if (!unitCode) {
+      throw new BadRequestException(
+        'Không tìm thấy mã phòng ban của người tạo để sinh số hiệu',
+      );
+    }
+
+    const year = new Date().getFullYear();
+    const startOfYear = new Date(year, 0, 1);
+    const startOfNextYear = new Date(year + 1, 0, 1);
+    const docTypeCode = String(documentType.code || '')
+      .trim()
+      .toUpperCase();
+
+    if (!docTypeCode) {
+      throw new BadRequestException(
+        'Loại văn bản chưa có mã. Vui lòng cấu hình mã loại văn bản.',
+      );
+    }
+
+    const prefix = `${docTypeCode}/${year}/${unitCode}/`;
+    const rows = await this.prisma.document.findMany({
+      where: {
+        branchId,
+        documentTypeId,
+        createdAt: { gte: startOfYear, lt: startOfNextYear },
+        documentNumber: { startsWith: prefix },
+      },
+      select: { documentNumber: true },
+    });
+
+    let maxSeq = 0;
+    for (const row of rows) {
+      const raw = String(row.documentNumber || '');
+      const suffix = raw.slice(prefix.length);
+      if (/^\d+$/.test(suffix)) {
+        maxSeq = Math.max(maxSeq, Number(suffix));
+      }
+    }
+
+    const nextSeq = String(maxSeq + 1).padStart(3, '0');
+    return `${prefix}${nextSeq}`;
+  }
 
   private resolveChromeExecutablePath(): string | undefined {
     const fromEnv = String(process.env.CHROME_EXECUTABLE_PATH ?? '').trim();
@@ -30,9 +98,14 @@ export class DocumentsService {
       return fromEnv;
     }
 
-    const candidates: string[] = process.platform === 'win32'
-      ? ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
-      : ['/usr/bin/chromium-browser', '/usr/bin/chromium', '/usr/bin/google-chrome'];
+    const candidates: string[] =
+      process.platform === 'win32'
+        ? ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
+        : [
+            '/usr/bin/chromium-browser',
+            '/usr/bin/chromium',
+            '/usr/bin/google-chrome',
+          ];
 
     return candidates.find((p) => existsSync(p));
   }
@@ -51,7 +124,8 @@ export class DocumentsService {
     documentNumber?: string | null;
     title?: string | null;
   }) {
-    const { documentId, userId, branchId, html, documentNumber, title } = params;
+    const { documentId, userId, branchId, html, documentNumber, title } =
+      params;
 
     // Some frontend payloads may accidentally contain Quill UI (toolbar/container).
     // For HTML -> PDF render we only want the document content.
@@ -67,9 +141,18 @@ export class DocumentsService {
 
       // 2) Remove any remaining Quill UI fragments (best-effort).
       s = s
-        .replace(/<div[^>]*class=(["']).*?ql-toolbar.*?\1[^>]*>[\s\S]*?<\/div>/gi, '')
-        .replace(/<div[^>]*class=(["']).*?ql-container.*?\1[^>]*>[\s\S]*?<\/div>/gi, '')
-        .replace(/<div[^>]*class=(["']).*?ql-snow.*?\1[^>]*>[\s\S]*?<\/div>/gi, '')
+        .replace(
+          /<div[^>]*class=(["']).*?ql-toolbar.*?\1[^>]*>[\s\S]*?<\/div>/gi,
+          '',
+        )
+        .replace(
+          /<div[^>]*class=(["']).*?ql-container.*?\1[^>]*>[\s\S]*?<\/div>/gi,
+          '',
+        )
+        .replace(
+          /<div[^>]*class=(["']).*?ql-snow.*?\1[^>]*>[\s\S]*?<\/div>/gi,
+          '',
+        )
         // Also remove direct toolbar nodes if they appear as spans/buttons.
         .replace(/class=(["']).*?ql-toolbar.*?\1/gi, '');
 
@@ -310,7 +393,9 @@ export class DocumentsService {
 
       const safeNumber = toSafePart(documentNumber);
       const safeTitle = toSafePart(title);
-      const displayBaseName = [safeNumber, safeTitle].filter(Boolean).join(' - ');
+      const displayBaseName = [safeNumber, safeTitle]
+        .filter(Boolean)
+        .join(' - ');
       const displayFileName = `${displayBaseName || `VB-${documentId}`}.pdf`;
 
       const storageBase = displayBaseName || `doc-html-${documentId}`;
@@ -372,15 +457,22 @@ export class DocumentsService {
 
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
-      include: { DocAttachments: { where: { deletedAt: null, fileType: 'pdf' } } },
+      include: {
+        DocAttachments: { where: { deletedAt: null, fileType: 'pdf' } },
+      },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
 
-    if (!htmlOverride && doc.DocAttachments?.length && doc.DocAttachments.length > 0) {
+    if (
+      !htmlOverride &&
+      doc.DocAttachments?.length &&
+      doc.DocAttachments.length > 0
+    ) {
       // Prefer the most recently created attachment.
       const latest = [...doc.DocAttachments].sort((a, b) =>
         (b as any).uploadedAt && (a as any).uploadedAt
-          ? Number(new Date((b as any).uploadedAt)) - Number(new Date((a as any).uploadedAt))
+          ? Number(new Date((b as any).uploadedAt)) -
+            Number(new Date((a as any).uploadedAt))
           : b.id - a.id,
       )[0];
       return latest;
@@ -471,7 +563,8 @@ export class DocumentsService {
     if (!combined) return;
 
     // Giới hạn để tránh payload quá lớn cho DB/Ai.
-    const limited = combined.length > 30000 ? combined.slice(0, 30000) : combined;
+    const limited =
+      combined.length > 30000 ? combined.slice(0, 30000) : combined;
     await this.prisma.document.update({
       where: { id: documentId },
       data: { contentText: limited },
@@ -510,8 +603,7 @@ export class DocumentsService {
       });
 
       const isCompanyWide =
-        me?.Role?.code === 'ROLE_ADMIN' ||
-        me?.Position?.code === 'POS_TGD';
+        me?.Role?.code === 'ROLE_ADMIN' || me?.Position?.code === 'POS_TGD';
 
       const isIntermediateManager =
         me?.Position?.code === 'POS_PTGD' ||
@@ -581,34 +673,36 @@ export class DocumentsService {
               new Set([userId, ...managedUsers.map((u) => u.id)]),
             );
 
-            const [createdDocs, receivedDocs, approvalDocs] = await Promise.all([
-              this.prisma.document.findMany({
-                where: {
-                  branchId: branchId ?? undefined,
-                  deletedAt: null,
-                  createdBy: { in: managedUserIds },
-                },
-                select: { id: true },
-              }),
-              this.prisma.document.findMany({
-                where: {
-                  branchId: branchId ?? undefined,
-                  deletedAt: null,
-                  receiverDepartmentId: { in: scopedDeptIds },
-                },
-                select: { id: true },
-              }),
-              this.prisma.docApproval.findMany({
-                where: {
-                  approverId: { in: managedUserIds },
-                  Document: {
+            const [createdDocs, receivedDocs, approvalDocs] = await Promise.all(
+              [
+                this.prisma.document.findMany({
+                  where: {
                     branchId: branchId ?? undefined,
                     deletedAt: null,
+                    createdBy: { in: managedUserIds },
                   },
-                },
-                select: { documentId: true },
-              }),
-            ]);
+                  select: { id: true },
+                }),
+                this.prisma.document.findMany({
+                  where: {
+                    branchId: branchId ?? undefined,
+                    deletedAt: null,
+                    receiverDepartmentId: { in: scopedDeptIds },
+                  },
+                  select: { id: true },
+                }),
+                this.prisma.docApproval.findMany({
+                  where: {
+                    approverId: { in: managedUserIds },
+                    Document: {
+                      branchId: branchId ?? undefined,
+                      deletedAt: null,
+                    },
+                  },
+                  select: { documentId: true },
+                }),
+              ],
+            );
 
             const scopedDocIds = Array.from(
               new Set([
@@ -651,7 +745,8 @@ export class DocumentsService {
               ancestors.forEach((id) => targetDeptIds.add(id));
 
               if (isIntermediateManager) {
-                const descendants = await this.departments.getDescendantIds(myDeptId);
+                const descendants =
+                  await this.departments.getDescendantIds(myDeptId);
                 descendants.forEach((id) => targetDeptIds.add(id));
               }
             }
@@ -896,7 +991,11 @@ export class DocumentsService {
             createdAt: true,
             Signer: { select: { fullName: true } },
           },
-          orderBy: [{ documentId: 'asc' }, { signTime: 'desc' }, { createdAt: 'desc' }],
+          orderBy: [
+            { documentId: 'asc' },
+            { signTime: 'desc' },
+            { createdAt: 'desc' },
+          ],
         }),
         this.prisma.docPublish.findMany({
           where: { documentId: { in: docIds } },
@@ -940,24 +1039,24 @@ export class DocumentsService {
         }),
         userId
           ? this.prisma.docApproval.findMany({
-            where: {
-              documentId: { in: docIds },
-              approverId: userId,
-              status: { in: ['done', 'delegated'] },
-            },
-            select: {
-              documentId: true,
-              actedAt: true,
-              createdAt: true,
-              action: true,
-              WorkflowStep: { select: { stepName: true, actionType: true } },
-            },
-            orderBy: [
-              { documentId: 'asc' },
-              { actedAt: 'desc' },
-              { createdAt: 'desc' },
-            ],
-          })
+              where: {
+                documentId: { in: docIds },
+                approverId: userId,
+                status: { in: ['done', 'delegated'] },
+              },
+              select: {
+                documentId: true,
+                actedAt: true,
+                createdAt: true,
+                action: true,
+                WorkflowStep: { select: { stepName: true, actionType: true } },
+              },
+              orderBy: [
+                { documentId: 'asc' },
+                { actedAt: 'desc' },
+                { createdAt: 'desc' },
+              ],
+            })
           : Promise.resolve([] as any[]),
       ]);
 
@@ -967,9 +1066,7 @@ export class DocumentsService {
       ) => {
         const normalized = String(actionType ?? '').toLowerCase();
         if (normalized === 'sign') {
-          return stepName
-            ? `Thời điểm ký số (${stepName})`
-            : 'Thời điểm ký số';
+          return stepName ? `Thời điểm ký số (${stepName})` : 'Thời điểm ký số';
         }
 
         if (normalized === 'approve' || normalized === 'review') {
@@ -1123,7 +1220,9 @@ export class DocumentsService {
         } else if (status === 'overdue') {
           actionAt = overdueAt ?? pendingOverdueInfo?.deadline ?? null;
           actionBy =
-            pendingOverdueInfo?.approverName ?? overdueInfo?.actorName ?? 'Hệ thống';
+            pendingOverdueInfo?.approverName ??
+            overdueInfo?.actorName ??
+            'Hệ thống';
           actionLabel = pendingOverdueInfo?.stepName
             ? `Quá hạn tại bước: ${pendingOverdueInfo.stepName}`
             : 'Thời điểm quá hạn';
@@ -1210,10 +1309,17 @@ export class DocumentsService {
   }
 
   async create(dto: CreateDocumentDto, createdBy: number, branchId: number) {
-    // Auto-generate document number
-    const year = new Date().getFullYear();
-    const count = await this.prisma.document.count({ where: { branchId } });
-    const documentNumber = `VB-${year}-${String(count + 1).padStart(4, '0')}`;
+    const manualNumber = String(dto.documentNumber ?? '').trim();
+    let documentNumber = manualNumber;
+
+    // Auto-generate document number only when user leaves it blank.
+    if (!documentNumber) {
+      documentNumber = await this.generateDocumentNumberByRule(
+        branchId,
+        dto.documentTypeId,
+        createdBy,
+      );
+    }
 
     const doc = await this.prisma.document.create({
       data: {
@@ -1367,8 +1473,8 @@ export class DocumentsService {
       if (conds?.minValue && contractValue < conds.minValue) {
         throw new BadRequestException(
           `Văn bản không thỏa mãn điều kiện để chuyển sang bước "${step.stepName}". ` +
-          `Giá trị hợp đồng (${contractValue.toLocaleString('vi-VN')} VNĐ) phải lớn hơn hoặc bằng ` +
-          `${Number(conds.minValue).toLocaleString('vi-VN')} VNĐ.`,
+            `Giá trị hợp đồng (${contractValue.toLocaleString('vi-VN')} VNĐ) phải lớn hơn hoặc bằng ` +
+            `${Number(conds.minValue).toLocaleString('vi-VN')} VNĐ.`,
         );
       }
     }
@@ -1556,11 +1662,11 @@ export class DocumentsService {
         receiverDepartmentId ??
         (creatorId
           ? (
-            await this.prisma.user.findUnique({
-              where: { id: creatorId },
-              select: { departmentId: true },
-            })
-          )?.departmentId
+              await this.prisma.user.findUnique({
+                where: { id: creatorId },
+                select: { departmentId: true },
+              })
+            )?.departmentId
           : null);
 
       if (targetDepartmentId) {
@@ -1598,11 +1704,11 @@ export class DocumentsService {
       // phải ưu tiên assigneeId trước để không bị ghi đè theo nơi nhận/phòng ban người tạo.
       const creatorDeptId = creatorId
         ? (
-          await this.prisma.user.findUnique({
-            where: { id: creatorId },
-            select: { departmentId: true },
-          })
-        )?.departmentId
+            await this.prisma.user.findUnique({
+              where: { id: creatorId },
+              select: { departmentId: true },
+            })
+          )?.departmentId
         : null;
       const deptId =
         step.assigneeId ?? receiverDepartmentId ?? creatorDeptId ?? null;
@@ -1619,11 +1725,11 @@ export class DocumentsService {
     if (step.assigneeType === 'block_head') {
       const creatorDeptId = creatorId
         ? (
-          await this.prisma.user.findUnique({
-            where: { id: creatorId },
-            select: { departmentId: true },
-          })
-        )?.departmentId
+            await this.prisma.user.findUnique({
+              where: { id: creatorId },
+              select: { departmentId: true },
+            })
+          )?.departmentId
         : null;
 
       // If admin configured a specific block head department (step.assigneeId),

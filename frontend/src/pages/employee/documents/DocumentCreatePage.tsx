@@ -191,6 +191,7 @@ const DocumentCreatePage: React.FC = () => {
             if (!docId) {
                 const draft = await documentService.createDraft({
                     title: values.title,
+                    documentNumber: values.number?.trim() || undefined,
                     documentTypeId: Number(values.docType),
                     workflowId: values.workflow ? Number(values.workflow) : undefined,
                     content: submitContent,
@@ -206,6 +207,7 @@ const DocumentCreatePage: React.FC = () => {
             } else {
                 await documentService.updateDraft(docId, {
                     title: values.title,
+                    documentNumber: values.number?.trim() || undefined,
                     documentTypeId: Number(values.docType),
                     workflowId: Number(values.workflow),
                     content: submitContent,
@@ -701,6 +703,7 @@ const DocumentCreatePage: React.FC = () => {
             try {
                 const draft = await documentService.createDraft({
                     title: values.title,
+                    documentNumber: values.number?.trim() || undefined,
                     documentTypeId: Number(values.docType),
                     workflowId: workflowId ? Number(workflowId) : undefined,
                     content: contentTab === 'template' ? getTemplateContentFromEditor() : (values.content ?? ''),
@@ -821,6 +824,7 @@ const DocumentCreatePage: React.FC = () => {
                 let draft;
                 const draftData = {
                     title: values.title,
+                    documentNumber: values.number?.trim() || undefined,
                     documentTypeId: Number(values.docType),
                     workflowId: Number(values.workflow),
                     content: submitContent,

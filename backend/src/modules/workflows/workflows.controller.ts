@@ -33,8 +33,18 @@ export class WorkflowsController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('documentTypeId') documentTypeId?: string,
+    @Query('domain') domain?: string,
   ) {
-    return this.workflowsService.findAll(user, { page, limit, search });
+    return this.workflowsService.findAll(user, {
+      page,
+      limit,
+      search,
+      status,
+      documentTypeId,
+      domain,
+    });
   }
 
   @Get(':id')

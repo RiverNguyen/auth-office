@@ -73,8 +73,12 @@ export const WorkflowListPage: React.FC = () => {
     const pageSize = Number(searchParams.get('limit')) || 10;
     const search = searchParams.get('q') || '';
     const statusFilter = (searchParams.get('status') as 'all' | WorkflowStatus) || 'all';
+    const docTypeFilter = Number(searchParams.get('docType')) || 0;
+    const domainFilter = searchParams.get('domain') || 'all';
     const [searchInput, setSearchInput] = useState(search);
     const [isSearchComposing, setIsSearchComposing] = useState(false);
+    const [docTypeOptions, setDocTypeOptions] = useState<DocumentType[]>([]);
+    const [domainOptions, setDomainOptions] = useState<Domain[]>([]);
 
     const updateParams = (updates: Record<string, string | number | undefined>) => {
         const newParams = new URLSearchParams(searchParams);
@@ -88,22 +92,35 @@ export const WorkflowListPage: React.FC = () => {
         setSearchParams(newParams, { replace: true });
     };
 
-    const fetchWorkflows = async (p = page, ps = pageSize, q = search, status = statusFilter) => {
+    const fetchWorkflows = async (
+        p = page,
+        ps = pageSize,
+        q = search,
+        status = statusFilter,
+        docType = docTypeFilter,
+        domain = domainFilter,
+    ) => {
         try {
             setLoading(true);
-            const [wfRes, dtRes] = await Promise.all([
+            const [wfRes, dtRes, dmRes] = await Promise.all([
                 workflowService.getWorkflows({ 
                     page: p, 
                     limit: ps, 
-                    search: q.trim() || undefined 
+                    search: q.trim() || undefined,
+                    status: status !== 'all' ? status : undefined,
+                    documentTypeId: docType > 0 ? docType : undefined,
+                    domain: domain !== 'all' ? domain : undefined,
                 }),
                 documentTypeService.getDocTypes({ limit: 100 }),
+                domainService.getDomains({ limit: 200 }),
             ]);
 
             const dtListRaw: any = dtRes as any;
             const dtInner: any = Array.isArray(dtListRaw?.data) ? dtListRaw.data : dtListRaw;
             const dtList: DocumentType[] = Array.isArray(dtInner) ? dtInner : (dtInner?.data ?? []);
+            setDocTypeOptions(dtList.filter((d) => d.status === 'active'));
             const dtMap = new Map(dtList.map(dt => [dt.id, dt.name]));
+            setDomainOptions((dmRes.data || []).filter((d) => d.status === 'active'));
 
             const workflowsData = wfRes.data || [];
             const mapped = workflowsData.map(w => {
@@ -127,11 +144,8 @@ export const WorkflowListPage: React.FC = () => {
                 };
             });
 
-            // Client-side filtering for status if needed (backend doesn't filter by status yet)
-            const finalData = status === 'all' ? mapped : mapped.filter(w => w.status === status);
-
-            setWorkflows(finalData);
-            setTotal(wfRes.metadata?.total || finalData.length);
+            setWorkflows(mapped);
+            setTotal(wfRes.metadata?.total || mapped.length);
         } catch (err) {
             console.error('Load workflows failed:', err);
             setWorkflows([]);
@@ -142,8 +156,8 @@ export const WorkflowListPage: React.FC = () => {
     };
 
     useEffect(() => {
-        fetchWorkflows(page, pageSize, search, statusFilter);
-    }, [page, pageSize, search, statusFilter]);
+        fetchWorkflows(page, pageSize, search, statusFilter, docTypeFilter, domainFilter);
+    }, [page, pageSize, search, statusFilter, docTypeFilter, domainFilter]);
 
     useEffect(() => {
         if (!isSearchComposing) {
@@ -176,6 +190,12 @@ export const WorkflowListPage: React.FC = () => {
 
     const handleStatusChange = (val: 'all' | WorkflowStatus) => {
         updateParams({ status: val, page: 1 });
+    };
+    const handleDocTypeChange = (val?: number) => {
+        updateParams({ docType: val || undefined, page: 1 });
+    };
+    const handleDomainChange = (val: string) => {
+        updateParams({ domain: val === 'all' ? undefined : val, page: 1 });
     };
 
     const handleView = (r: Workflow) => navigate(`/admin/workflows/${r.id}`, { state: r });
@@ -316,6 +336,24 @@ export const WorkflowListPage: React.FC = () => {
                                 { value: 'draft', label: 'Nháp' },
                                 { value: 'active', label: 'Hoạt động' },
                                 { value: 'inactive', label: 'Ngừng' },
+                            ]}
+                        />
+                        <Select
+                            value={docTypeFilter || undefined}
+                            onChange={handleDocTypeChange}
+                            style={{ width: isCompact ? '100%' : 180 }}
+                            placeholder="Tất cả loại VB"
+                            allowClear
+                            options={docTypeOptions.map((d) => ({ value: d.id, label: d.name }))}
+                        />
+                        <Select
+                            value={domainFilter}
+                            onChange={handleDomainChange}
+                            style={{ width: isCompact ? '100%' : 180 }}
+                            options={[
+                                { value: 'all', label: 'Tất cả lĩnh vực' },
+                                { value: 'common', label: 'Dùng chung' },
+                                ...domainOptions.map((d) => ({ value: String(d.id), label: d.name })),
                             ]}
                         />
                     </Space>

@@ -140,7 +140,7 @@ const App: React.FC = () => {
                             <Route path="/admin/logs" element={<ProtectedRoute roles={A} permissions={['SYSTEM_LOG']}><LogPage /></ProtectedRoute>} />
 
                             {/* ─── ADMIN: Doc Types ─── */}
-                            <Route path="/admin/document-types" element={<ProtectedRoute roles={A} permissions={['WORKFLOW_MANAGE']}><DocumentTypesPage /></ProtectedRoute>} />
+                            <Route path="/admin/document-types" element={<ProtectedRoute permissions={['WORKFLOW_MANAGE']}><DocumentTypesPage /></ProtectedRoute>} />
 
                             {/* ─── EMPLOYEE: Documents ─── */}
                             <Route path="/documents" element={<ProtectedRoute permissions={['DOC_VIEW']}><DocumentListPage /></ProtectedRoute>} />

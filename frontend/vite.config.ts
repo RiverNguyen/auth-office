@@ -1,36 +1,41 @@
 /// <reference types="vitest" />
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import path from 'path';
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import path from "path";
 
 export default defineConfig({
-    plugins: [react()],
-    resolve: {
-        alias: {
-            '@': path.resolve(__dirname, './src'),
-            'eventemitter3': path.resolve(__dirname, 'node_modules', 'eventemitter3', 'index.mjs'),
-        },
-        dedupe: ['react', 'react-dom', 'pdfjs-dist', 'eventemitter3'],
+  plugins: [react()],
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+      eventemitter3: path.resolve(
+        __dirname,
+        "node_modules",
+        "eventemitter3",
+        "index.mjs",
+      ),
     },
-    server: {
-        port: 3000,
-        proxy: {
-            '/api': {
-                target: 'http://localhost:4000',
-                changeOrigin: true,
-            },
-            '/uploads': {
-                target: 'http://localhost:4000',
-                changeOrigin: true,
-            },
-        },
+    dedupe: ["react", "react-dom", "pdfjs-dist", "eventemitter3"],
+  },
+  server: {
+    port: 3000,
+    proxy: {
+      "/api": {
+        target: "http://localhost:4000",
+        changeOrigin: true,
+      },
+      "/uploads": {
+        target: "http://localhost:4000",
+        changeOrigin: true,
+      },
     },
-    optimizeDeps: {
-        include: ['eventemitter3', 'recharts', 'file-saver', 'mammoth'],
-    },
-    test: {
-        globals: true,
-        environment: 'jsdom',
-        css: true,
-    },
+  },
+  optimizeDeps: {
+    include: ["eventemitter3", "recharts", "file-saver", "mammoth"],
+  },
+  test: {
+    globals: true,
+    environment: "jsdom",
+    css: true,
+  },
 });

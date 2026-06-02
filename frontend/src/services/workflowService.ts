@@ -80,7 +80,7 @@ export interface WorkflowPayload {
 
 const workflowService = {
   /** Danh sách luồng trình ký (mọi trạng thái; UI lập văn bản nên lọc `active`) */
-  getWorkflows: (params?: { page?: number; limit?: number; search?: string }) =>
+  getWorkflows: (params?: { page?: number; limit?: number; search?: string; status?: 'draft' | 'active' | 'inactive'; documentTypeId?: number; domain?: string }) =>
     apiClient.get('/api/v1/workflows', { params }).then(r => {
       const body = r.data;
       const inner: any = body?.data ?? body;

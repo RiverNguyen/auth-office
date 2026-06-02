@@ -119,12 +119,24 @@ export class WorkflowsService {
 
   async findAll(
     currentUser: JwtUser,
-    query?: { page?: number; limit?: number; search?: string },
+    query?: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      status?: string;
+      documentTypeId?: string;
+      domain?: string;
+    },
   ) {
     const page = Number(query?.page) || 1;
     const limit = Number(query?.limit) || 10;
     const skip = (page - 1) * limit;
     const search = query?.search?.trim();
+    const status = String(query?.status ?? '').trim().toLowerCase();
+    const documentTypeId = query?.documentTypeId
+      ? Number(query.documentTypeId)
+      : NaN;
+    const domain = String(query?.domain ?? '').trim();
 
     // Admin cần thấy cả nháp / ngừng để tiếp tục chỉnh sửa; màn hình chọn luồng khi lập văn bản sẽ lọc `active` ở FE.
     const where: any = {};
@@ -147,38 +159,25 @@ export class WorkflowsService {
       }
     }
 
-    // Lọc theo lĩnh vực cho nhân viên (không phải admin)
-    const isAdmin = [
-      'admin',
-      'superadmin',
-      'role_admin',
-      'role_superadmin',
-    ].includes(currentUser.roleCode.toLowerCase());
-    if (!isAdmin) {
-      // Lấy thông tin user để biết phòng ban
-      const user = await this.prisma.user.findUnique({
-        where: { id: currentUser.sub },
-        select: { departmentId: true },
-      });
+    if (['draft', 'active', 'inactive'].includes(status)) {
+      where.status = status;
+    }
 
-      if (user?.departmentId) {
-        const deptDomains = await this.prisma.departmentDomain.findMany({
-          where: { departmentId: user.departmentId },
-          select: { domainId: true },
-        });
-        const domainIds = deptDomains.map((dd) => dd.domainId);
+    if (!Number.isNaN(documentTypeId) && documentTypeId > 0) {
+      where.documentTypeId = documentTypeId;
+    }
 
-        // Quy trình thuộc lĩnh vực của phòng ban OR quy trình dùng chung (DomainId IS NULL)
-        const domainWhere = {
-          OR: [{ DomainId: { in: domainIds } }, { DomainId: null }],
-        };
-        if (where.AND) {
-          where.AND.push(domainWhere);
-        } else {
-          where.AND = [domainWhere];
-        }
+    if (domain === 'common') {
+      where.DomainId = null;
+    } else {
+      const domainId = Number(domain);
+      if (!Number.isNaN(domainId) && domainId > 0) {
+        where.DomainId = domainId;
       }
     }
+
+    // Bảng quản trị luồng trình ký phải hiển thị đầy đủ trong phạm vi branch
+    // (không lọc theo phòng ban/lĩnh vực của người đăng nhập).
 
     const [workflows, total] = await Promise.all([
       this.prisma.workflow.findMany({

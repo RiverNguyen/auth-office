@@ -18,6 +18,14 @@ export class CreateDocumentDto {
   @IsString()
   title: string;
 
+  @ApiPropertyOptional({
+    description: 'Số/Ký hiệu văn bản (nếu để trống hệ thống sẽ tự sinh)',
+    example: 'VB-2026-0012',
+  })
+  @IsOptional()
+  @IsString()
+  documentNumber?: string;
+
   @ApiProperty({ description: 'ID loại văn bản' })
   @IsInt()
   documentTypeId: number;

@@ -41,6 +41,7 @@ export interface DocumentListResponse {
 
 export interface CreateDocumentPayload {
   title: string;
+  documentNumber?: string;
   documentTypeId: number;
   workflowId?: number;
   content?: string;
