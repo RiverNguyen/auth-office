@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
-    Button, Card, Divider, Space, Spin, Tag, Typography, message, Tooltip, Layout, Timeline, Modal, Dropdown, Input, Select, Drawer, Tabs,
+    Alert,
+    Button,
+    Card,
+    Divider,
+    Space,
+    Spin,
+    Tag,
+    Typography,
+    message,
+    Tooltip,
+    Layout,
+    Timeline,
+    Modal,
+    Dropdown,
+    Input,
+    Select,
+    Drawer,
+    Tabs,
 } from 'antd';
 import {
     FileProtectOutlined, LeftOutlined, CheckCircleFilled, SafetyCertificateOutlined, LoadingOutlined, DownloadOutlined, FileZipOutlined,
@@ -66,6 +83,7 @@ export default function SignatureDetailPage() {
     const [activeFileToSign, setActiveFileToSign] = useState<PdfAttachmentLite | null>(null);
     const [finalizing, setFinalizing] = useState(false);
     const [finalizedDone, setFinalizedDone] = useState(false);
+    const [completedSigningMode, setCompletedSigningMode] = useState<'initial' | 'digital' | null>(null);
     const [signatureError, setSignatureError] = useState(false);
     const [users, setUsers] = useState<BackendUser[]>([]);
     const [providers, setProviders] = useState<SigningProviderItem[]>([]);
@@ -635,11 +653,18 @@ export default function SignatureDetailPage() {
                 : (providerSessionId
                     ? await signatureService.finalizeWithSession(docId, providerSessionId)
                     : await signatureService.finalize(docId));
-            message.success(res?.message ?? 'Đã thực hiện xác nhận ký.');
+            const signingMode = (res as { signingMode?: string })?.signingMode;
+            const wasInitial =
+                isInitialSign || signingMode === 'initial';
+            message.success(
+                res?.message ??
+                    (wasInitial ? 'Ký nháy thành công.' : 'Đã thực hiện xác nhận ký.'),
+            );
             setActiveFileToSign(null);
             // Refresh document status
             const updatedDocRes = await documentService.getDocumentById(docId);
             setDoc(updatedDocRes.data);
+            setCompletedSigningMode(wasInitial ? 'initial' : 'digital');
             setFinalizedDone(true);
             setMisaData(null);
             resetMisaCertPicker();
@@ -1199,11 +1224,35 @@ export default function SignatureDetailPage() {
         return currentActionType === 'initial_sign' || doc?.status === 'initial_signing';
     }, [currentStepData, doc?.DocAttachments, pendingApproval?.sequence, currentActionType, doc?.status]);
 
+    const userCompletedInitialStep = useMemo(() => {
+        if (!userId || !doc?.DocApprovals || !doc?.Workflow?.WorkflowSteps) return false;
+        const doneApproval = doc.DocApprovals.find(
+            (a: any) => a.approverId === userId && a.status === 'done',
+        );
+        if (!doneApproval?.stepId) return false;
+        const step = doc.Workflow.WorkflowSteps.find((s: any) => s.id === doneApproval.stepId);
+        return isWorkflowStepInitialSignOnly(step);
+    }, [doc?.DocApprovals, doc?.Workflow?.WorkflowSteps, userId]);
+
+    const showSigningWorkspace = Boolean(pendingApproval) && !finalizedDone;
+    const showInitialSignDonePanel =
+        !showSigningWorkspace &&
+        (completedSigningMode === 'initial' || userCompletedInitialStep);
+    const completionTagLabel =
+        completedSigningMode === 'initial' || userCompletedInitialStep
+            ? 'Đã ký nháy'
+            : 'Đã ký số';
+
     useEffect(() => {
         if (doc) {
             setActiveSigTab(isInitialSign ? 'image' : 'ca');
         }
     }, [doc, isInitialSign]);
+
+    useEffect(() => {
+        setCompletedSigningMode(null);
+        setFinalizedDone(false);
+    }, [docId]);
 
     // UI: cho phép ký hộ cho các bước phê duyệt/ký số/xét duyệt/ký nháy
     const allowDelegate = Boolean(
@@ -1222,18 +1271,35 @@ export default function SignatureDetailPage() {
         providerSessionId && (!providerRequireFinalizeSession || providerSessionStatus === 'success'),
     );
     const finalizeDisabled = finalizing || (
-        !providerSessionReadyForFinalize &&
         !isDelegateConfirm &&
         !allSigned &&
-        totalPdfCount > 0
+        totalPdfCount > 0 &&
+        (isInitialSign ? false : !providerSessionReadyForFinalize)
     );
-    const finalizeTooltip = providerSessionId
-        ? (providerRequireFinalizeSession && providerSessionStatus !== 'success'
-            ? 'Vui lòng hoàn tất ký trên phần mềm CA rồi xác nhận phiên ký trước khi finalize.'
+    const finalizeTooltip = isInitialSign
+        ? (!isDelegateConfirm && !allSigned && totalPdfCount > 0
+            ? `Cần đặt chữ ký nháy đủ ${totalPdfCount} file PDF (đã đặt: ${signedCount})`
             : '')
-        : (!isDelegateConfirm && !allSigned && totalPdfCount > 0
-            ? `Cần ký đủ ${totalPdfCount} file PDF (đã ký: ${signedCount})`
-            : '');
+        : providerSessionId
+            ? (providerRequireFinalizeSession && providerSessionStatus !== 'success'
+                ? 'Vui lòng hoàn tất ký trên phần mềm CA rồi xác nhận phiên ký trước khi finalize.'
+                : '')
+            : (!isDelegateConfirm && !allSigned && totalPdfCount > 0
+                ? `Cần ký đủ ${totalPdfCount} file PDF (đã ký: ${signedCount})`
+                : '');
+    const finalizeButtonLabel = finalizing
+        ? 'Đang thực hiện...'
+        : isDelegateConfirm
+            ? 'Xác nhận ký hộ'
+            : isInitialSign
+                ? (totalPdfCount > 0
+                    ? `Xác nhận ký nháy (${signedCount}/${totalPdfCount})`
+                    : 'Xác nhận ký nháy')
+                : providerSessionId
+                    ? 'Xác nhận ký số CA'
+                    : (totalPdfCount > 0
+                        ? `Xác nhận ký số (${signedCount}/${totalPdfCount})`
+                        : 'Xác nhận phê duyệt');
     const delegateCandidates = (users || []).filter(
         (u: BackendUser) =>
             u.id !== Number(user?.id) &&
@@ -1340,8 +1406,16 @@ export default function SignatureDetailPage() {
                 style={isCompact ? { flexDirection: 'column', alignItems: 'stretch', gap: 12 } : undefined}
             >
                 <div>
-                    <h1 className="page-title">Chi tiết ký số</h1>
-                    <p className="page-subtitle">Xem & đặt chữ ký — dữ liệu thật từ hệ thống</p>
+                    <h1 className="page-title">
+                        {showInitialSignDonePanel || isInitialSign ? 'Chi tiết ký nháy' : 'Chi tiết ký số'}
+                    </h1>
+                    <p className="page-subtitle">
+                        {showInitialSignDonePanel
+                            ? 'Bạn đã hoàn thành ký nháy cho bước này'
+                            : isInitialSign
+                                ? 'Xem & đặt chữ ký nháy trên PDF'
+                                : 'Xem & đặt chữ ký — dữ liệu thật từ hệ thống'}
+                    </p>
                 </div>
                 <Space
                     direction={isMobile ? 'vertical' : 'horizontal'}
@@ -1359,7 +1433,7 @@ export default function SignatureDetailPage() {
                         >
                             Tóm tắt AI
                         </Button>
-                    {isSigningAction && !isFinalized && !finalizedDone && pendingApproval && (
+                    {showSigningWorkspace && (
                         <Tooltip
                             title={finalizeTooltip}
                         >
@@ -1380,13 +1454,7 @@ export default function SignatureDetailPage() {
                                             : undefined,
                                 }}
                             >
-                                {finalizing
-                                    ? 'Đang thực hiện...'
-                                    : (isDelegateConfirm
-                                        ? 'Xác nhận ký hộ'
-                                        : (providerSessionId
-                                            ? 'Xác nhận ký số CA'
-                                            : (totalPdfCount > 0 ? `Xác nhận Ký số (${signedCount}/${totalPdfCount})` : 'Xác nhận Phê duyệt')))}
+                                {finalizeButtonLabel}
                             </Button>
                         </Tooltip>
                     )}
@@ -1449,7 +1517,7 @@ export default function SignatureDetailPage() {
                                 color: '#fff'
                             }}
                         >
-                            Đã ký số
+                            {completionTagLabel}
                         </Tag>
                     )}
                 </Space>
@@ -1490,6 +1558,16 @@ export default function SignatureDetailPage() {
                         <Divider style={{ margin: '12px 0' }} />
 
                         <div className="grid" style={{ gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : isTablet ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16 }}>
+                            {showInitialSignDonePanel ? (
+                                <Card variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
+                                    <Alert
+                                        type="success"
+                                        showIcon
+                                        message="Đã hoàn thành ký nháy"
+                                        description="Văn bản đã chuyển sang bước tiếp theo trong luồng. Bạn không cần thao tác ký số trên màn hình này — có thể quay lại danh sách chờ ký."
+                                    />
+                                </Card>
+                            ) : showSigningWorkspace ? (
                             <Card variant="outlined" style={{ borderRadius: 14 }} styles={{ body: { padding: 16 } }}>
                                 <Tabs
                                     activeKey={isInitialSign ? 'image' : activeSigTab}
@@ -1821,6 +1899,7 @@ export default function SignatureDetailPage() {
                                     ]}
                                 />
                         </Card>
+                            ) : null}
 
                             {/* ─── PDF attachment list with sign status ─── */}
                             <Card
@@ -1862,7 +1941,7 @@ export default function SignatureDetailPage() {
                                                     {isConfirmed && (
                                                         <CheckCircleFilled style={{ color: '#fff', fontSize: 18 }} />
                                                     )}
-                                                    {isSigningAction && !isFinalized && pendingApproval && (
+                                                    {showSigningWorkspace && (
                                                         <Space>
                                                             <Button
                                                                 size="small"

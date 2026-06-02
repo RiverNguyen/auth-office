@@ -18,7 +18,10 @@ import {
   FINAL_STATUS_MAP,
   NOTIF_TYPE_MAP,
 } from '../approvals/approvals.service';
-import { resolveSigningStatusKey } from '../workflows/workflow-step-signing.util';
+import {
+  isWorkflowStepInitialSignOnly,
+  resolveSigningStatusKey,
+} from '../workflows/workflow-step-signing.util';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
 import { PDFDocument } from 'pdf-lib';
@@ -2653,21 +2656,25 @@ export class SignaturesService {
       // Note: delegate_confirm is intentionally NOT created anymore.
       // Delegated signer advances the workflow directly.
 
+      const stepWasInitialOnly = isWorkflowStepInitialSignOnly(currentSignStep);
+      const historyAction = stepWasInitialOnly ? 'initial_sign' : 'sign';
+      const successVerb = stepWasInitialOnly ? 'Ký nháy' : 'Ký số';
+
       txOps.push(
         this.prisma.docHistory.create({
           data: {
             branchId: doc.branchId,
             documentId,
             userId: signerId,
-            action: 'sign',
+            action: historyAction,
             description: isDelegatedToUser
               ? isCompleted
                 ? `Ký hộ văn bản thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
                 : `Ký hộ văn bản thành công (${totalPdfCount} file PDF), chuyển sang bước "${nextStep?.stepName}"`
               : canAdvanceWorkflow
                 ? isCompleted
-                  ? `Ký số văn bản thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
-                  : `Ký số văn bản thành công (${totalPdfCount} file PDF), chuyển sang bước "${nextStep?.stepName}"`
+                  ? `${successVerb} thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
+                  : `${successVerb} thành công (${totalPdfCount} file PDF), chuyển sang bước "${nextStep?.stepName}"`
                 : `Ký hộ thành công (${totalPdfCount} file PDF).`,
             newData: {
               signatures: draftSignatures.map((s) => ({
@@ -2707,10 +2714,14 @@ export class SignaturesService {
             userId: doc.createdBy,
             title: isDelegatedToUser
               ? `Văn bản đã được ký hộ: ${doc.documentNumber}`
-              : `Văn bản đã được ký số: ${doc.documentNumber}`,
+              : stepWasInitialOnly
+                ? `Văn bản đã được ký nháy: ${doc.documentNumber}`
+                : `Văn bản đã được ký số: ${doc.documentNumber}`,
             message: isDelegatedToUser
               ? `Văn bản "${doc.title}" đã được ký hộ thành công (${totalPdfCount} file). Chuyển sang bước tiếp theo.`
-              : `Văn bản "${doc.title}" đã được ký số thành công (${totalPdfCount} file).`,
+              : stepWasInitialOnly
+                ? `Văn bản "${doc.title}" đã được ký nháy thành công (${totalPdfCount} file).`
+                : `Văn bản "${doc.title}" đã được ký số thành công (${totalPdfCount} file).`,
             type: 'signature',
             referenceType: 'document',
             referenceId: documentId,
@@ -2764,7 +2775,12 @@ export class SignaturesService {
 
       return isDelegatedToUser
         ? { message: `Ký hộ thành công ${totalPdfCount} file PDF` }
-        : { message: `Ký số thành công ${totalPdfCount} file PDF` };
+        : {
+            message: stepWasInitialOnly
+              ? `Ký nháy thành công ${totalPdfCount} file PDF`
+              : `Ký số thành công ${totalPdfCount} file PDF`,
+            signingMode: stepWasInitialOnly ? 'initial' : 'digital',
+          };
     } catch (err) {
       await this.prisma.docApproval.update({
         where: { id: activeSignatureApproval.id },

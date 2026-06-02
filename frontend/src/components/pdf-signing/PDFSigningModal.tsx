@@ -1768,6 +1768,7 @@ export default function PDFSigningModal({
                                                     );
                                                 })}
                                             </div>
+                                            {!initialSignOnly ? (
                                             <div style={{
                                                 marginTop: 16,
                                                 padding: '14px 16px',
@@ -1907,6 +1908,7 @@ export default function PDFSigningModal({
                                                 `}</style>
 
                                                     </div>
+                                            ) : null}
 
                                                     {!isSidebarCompact && currentSignatures.length > 0 && (
                                                         <div style={{ marginTop: 16 }}>
