@@ -29,7 +29,15 @@ const PERM_MODULES: Record<string, string> = {
     settings: 'Cài đặt hệ thống',
 };
 
-const PermissionMatrixPage: React.FC = () => {
+type PermissionMatrixPageProps = {
+    /** Nếu có: chỉ các module này được bật/tắt; các module khác chỉ xem. */
+    editableModules?: string[];
+};
+
+const isModuleEditable = (module: string, editableModules?: string[]) =>
+    !editableModules || editableModules.includes(module);
+
+const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableModules }) => {
     const isMobile = useMediaQuery('(max-width: 768px)');
     const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
     const isCompact = isMobile || isTablet;
@@ -91,6 +99,9 @@ const PermissionMatrixPage: React.FC = () => {
             message.warning('Chỉ tài khoản Quản trị viên mới được chỉnh phân quyền.');
             return;
         }
+        if (!isModuleEditable(r.module, editableModules)) {
+            return;
+        }
         const role = roles.find(x => x.roleId === roleId);
         const permCode = r.permissionCode;
         const roleCode = role?.roleCode || '';
@@ -104,11 +115,11 @@ const PermissionMatrixPage: React.FC = () => {
             }
         }
 
-        // 2. Phân quyền chi tiết cho Xét duyệt (Văn thư)
+        // 2. Phân quyền chi tiết cho Xét duyệt (Pháp chế / Lãnh đạo — không bắt buộc Văn thư)
         if (permCode === 'DOC_APPROVE') {
-            const allowedRoles = ['ROLE_SECRETARY'];
+            const allowedRoles = ['ROLE_DIRECTOR', 'ROLE_MANAGER', 'ROLE_EMPLOYEE', 'ROLE_SECRETARY'];
             if (!allowedRoles.includes(roleCode)) {
-                message.error(`Quyền "Xét duyệt" chỉ dành cho riêng vai trò Văn thư. Không thể gán cho vai trò này.`);
+                message.error(`Quyền "Xét duyệt" chỉ dành cho Lãnh đạo, Trưởng phòng, Nhân viên (Pháp chế) hoặc Văn thư. Không thể gán cho vai trò này.`);
                 return;
             }
         }
@@ -191,7 +202,11 @@ const PermissionMatrixPage: React.FC = () => {
                 const permId = r.permissionId!;
                 const checked = assignments[roleId]?.has(permId) ?? false;
 
-                const isDisabled = !canManagePermissions;
+                const rowEditable = isModuleEditable(r.module, editableModules);
+                const isDisabled = !canManagePermissions || !rowEditable;
+                const disabledTip = !canManagePermissions
+                    ? 'Chỉ Quản trị viên được chỉnh phân quyền'
+                    : 'Chỉ được chỉnh quyền Luồng trình ký';
 
                 const checkbox = (
                     <Checkbox 
@@ -203,8 +218,8 @@ const PermissionMatrixPage: React.FC = () => {
 
                 return (
                     isDisabled ? (
-                        <Tooltip title="Chỉ Quản trị viên được chỉnh phân quyền">
-                            <div style={{ textAlign: 'center' as const, opacity: 0.6, cursor: 'not-allowed' }}>
+                        <Tooltip title={disabledTip}>
+                            <div style={{ textAlign: 'center' as const, opacity: 0.45, cursor: 'not-allowed' }}>
                                 {checkbox}
                             </div>
                         </Tooltip>
@@ -245,7 +260,7 @@ const PermissionMatrixPage: React.FC = () => {
                             </div>
 
                             <Collapse
-                                defaultActiveKey={[]}
+                                defaultActiveKey={editableModules?.map((m) => `group_${m}`) ?? []}
                                 items={treeData.map((g) => ({
                                     key: g.key,
                                     label: (
@@ -263,7 +278,11 @@ const PermissionMatrixPage: React.FC = () => {
                                                 const permId = row.permissionId!;
                                                 const checked = roleId ? (assignments[roleId]?.has(permId) ?? false) : false;
 
-                                                const isDisabled = !canManagePermissions;
+                                                const rowEditable = isModuleEditable(row.module, editableModules);
+                                                const isDisabled = !canManagePermissions || !rowEditable;
+                                                const disabledTip = !canManagePermissions
+                                                    ? 'Chỉ Quản trị viên được chỉnh phân quyền'
+                                                    : 'Chỉ được chỉnh quyền Luồng trình ký';
 
                                                 const checkbox = (
                                                     <Checkbox
@@ -279,10 +298,10 @@ const PermissionMatrixPage: React.FC = () => {
 
                                                 return (
                                                     <List.Item
-                                                        style={{ padding: '8px 0', opacity: isDisabled ? 0.6 : 1, cursor: isDisabled ? 'not-allowed' : 'default' }}
+                                                        style={{ padding: '8px 0', opacity: isDisabled ? 0.45 : 1, cursor: isDisabled ? 'not-allowed' : 'default' }}
                                                         actions={[
                                                             isDisabled ? (
-                                                                <Tooltip key="tip" title="Chỉ Quản trị viên được chỉnh phân quyền">
+                                                                <Tooltip key="tip" title={disabledTip}>
                                                                     {checkbox}
                                                                 </Tooltip>
                                                             ) : checkbox
@@ -306,9 +325,21 @@ const PermissionMatrixPage: React.FC = () => {
                                 key={`matrix_table_${treeData.length}`}
                                 pagination={false}
                                 size="middle"
-                                expandable={{ defaultExpandAllRows: false }}
+                                expandable={{
+                                    defaultExpandAllRows: false,
+                                    defaultExpandedRowKeys: editableModules?.map((m) => `group_${m}`),
+                                }}
                                 scroll={{ x: Math.max(1500, 260 + roles.length * 150) }}
-                                rowClassName={(r) => r.isGroup ? 'perm-group-row' : ''}
+                                rowClassName={(r) => {
+                                    if (r.isGroup) {
+                                        const locked = editableModules && !isModuleEditable(r.module, editableModules);
+                                        return locked ? 'perm-group-row perm-group-row--locked' : 'perm-group-row';
+                                    }
+                                    if (editableModules && !isModuleEditable(r.module, editableModules)) {
+                                        return 'perm-row--locked';
+                                    }
+                                    return '';
+                                }}
                                 className="perm-matrix-table"
                             />
                         </div>
@@ -348,6 +379,13 @@ const PermissionMatrixPage: React.FC = () => {
                 }
                 .perm-group-row {
                     background-color: var(--gray-50);
+                }
+                .perm-group-row--locked,
+                .perm-row--locked {
+                    opacity: 0.55;
+                }
+                .perm-row--locked .ant-checkbox-inner {
+                    background-color: var(--gray-100) !important;
                 }
             `}</style>
         </div>

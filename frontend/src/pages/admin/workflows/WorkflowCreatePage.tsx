@@ -178,23 +178,35 @@ const WorkflowCreatePage: React.FC = () => {
     };
 
     const assigneeOptions = () => {
-        // If action is review, filter for Secretary roles only
         const isReview = selectedAction === 'review';
-        
+
         const roleOpts = roles
-            .filter(r => !isReview || r.code === 'ROLE_SECRETARY' || r.name.toLowerCase().includes('văn thư'))
+            .filter(r => !isReview || (r.code !== 'ROLE_SECRETARY' && !r.name.toLowerCase().includes('văn thư')))
             .map(r => ({ label: `Vai trò: ${r.name}`, value: `role:${r.id}` }));
-        
-        const deptOpts = isReview ? [] : departments.map(d => ({ label: `Trưởng phòng: ${d.name}`, value: `dept:${d.id}` }));
-        
+
+        const legalDept = departments.find(
+            d => d.code === 'DEPT_PC' || d.name.toLowerCase().includes('pháp chế'),
+        );
+        const deptOpts = isReview
+            ? [
+                ...(legalDept ? [{ label: `Trưởng phòng Pháp chế: ${legalDept.name}`, value: `dept:${legalDept.id}` }] : []),
+                ...departments.map(d => ({ label: `Trưởng phòng: ${d.name}`, value: `dept:${d.id}` })),
+            ]
+            : departments.map(d => ({ label: `Trưởng phòng: ${d.name}`, value: `dept:${d.id}` }));
+
         const userOpts = users
-            .filter(u => !isReview || u.Role?.code === 'ROLE_SECRETARY')
+            .filter(u => {
+                if (!isReview) return true;
+                if (u.Role?.code === 'ROLE_SECRETARY') return false;
+                const dept = u.Department;
+                return dept?.code === 'DEPT_PC' || dept?.name?.toLowerCase().includes('pháp chế');
+            })
             .map(u => ({ label: `Cá nhân: ${u.fullName}`, value: `user:${u.id}` }));
 
         return [
             { label: 'Vai trò', options: roleOpts },
             { label: 'Phòng ban (Trưởng phòng)', options: deptOpts },
-            { label: 'Người dùng cụ thể', options: userOpts }
+            { label: isReview ? 'Nhân viên Pháp chế' : 'Người dùng cụ thể', options: userOpts },
         ];
     };
 
@@ -305,7 +317,7 @@ const WorkflowCreatePage: React.FC = () => {
                             <div className="flex gap-2">
                                 <InfoCircleOutlined style={{ color: '#3b82f6', marginTop: 3 }} />
                                 <div>
-                                    <strong>Hành động "Xét duyệt":</strong> Chỉ áp dụng cho vai trò <b>Văn thư</b> để kiểm tra tính hợp lệ trước khi trình lãnh đạo.
+                                    <strong>Hành động "Xét duyệt":</strong> Giao cho <b>Pháp chế</b> kiểm tra nội dung (không qua Văn thư).
                                 </div>
                             </div>
                             <div className="flex gap-2">
@@ -366,7 +378,7 @@ const WorkflowCreatePage: React.FC = () => {
                                     // Tự động bật/tắt ủy quyền dựa trên hành động
                                     stepForm.setFieldsValue({
                                         assigneeContainer: undefined,
-                                        allowDelegate: ['approve', 'sign', 'initial_sign'].includes(val)
+                                        allowDelegate: ['approve', 'sign'].includes(val)
                                     });
                                 }}
 

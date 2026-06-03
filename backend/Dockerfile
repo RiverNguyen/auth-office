@@ -50,7 +50,8 @@ RUN apk add --no-cache \
 ENV CHROME_EXECUTABLE_PATH=/usr/bin/chromium
 
 COPY package*.json ./
-RUN npm install --only=production
+# prisma CLI is required for migrate deploy in docker-entrypoint.sh
+RUN npm install --only=production && npm install prisma@^5.22.0 --no-save
 
 COPY --from=build /usr/src/app/dist ./dist
 COPY --from=build /usr/src/app/prisma ./prisma

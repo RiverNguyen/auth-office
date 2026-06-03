@@ -344,7 +344,10 @@ export const DocumentTemplateToolbar: React.FC<Props> = ({
         open={customTableOpen}
         onCancel={() => setCustomTableOpen(false)}
         onOk={() => {
-          insertTable(Math.max(1, customRows || 1), Math.max(1, customCols || 1));
+          insertTable(
+            Math.max(1, customRows || 1),
+            Math.max(1, customCols || 1),
+          );
           setCustomTableOpen(false);
         }}
         okText="Tạo bảng"

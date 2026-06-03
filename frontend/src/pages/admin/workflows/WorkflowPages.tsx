@@ -39,6 +39,7 @@ import customerService, { Customer } from '../../../services/customerService';
 import {
     canConfigureInitialSignForAction,
     isWorkflowStepInitialSignOnly,
+    normalizeWorkflowStepAction,
 } from '@/utils/workflowStepSigning';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
@@ -648,10 +649,37 @@ export const WorkflowCreatePage: React.FC = () => {
             ];
         }
         if (action === 'review') {
-            // Xét duyệt: Ưu tiên Văn thư, nhưng cho phép cả quản lý/lãnh đạo nếu được phân quyền
-            const filtered = roleGroup.filter(r => ['ROLE_SECRETARY', 'ROLE_MANAGER', 'ROLE_DIRECTOR'].includes(r.roleCode));
+            // Xét duyệt: Pháp chế kiểm tra — không gán Văn thư
+            const filtered = roleGroup.filter(r =>
+                r.roleCode !== 'ROLE_SECRETARY' &&
+                ['ROLE_EMPLOYEE', 'ROLE_MANAGER', 'ROLE_DIRECTOR'].includes(r.roleCode),
+            );
+            const legalDept = departments.find(
+                d => d.code === 'DEPT_PC' || d.name.toLowerCase().includes('pháp chế'),
+            );
+            const legalDeptHeadOpts = legalDept
+                ? [{ label: `TP. ${legalDept.name}`, value: `dept:${legalDept.id}` }]
+                : [];
+            const legalUserOpts = stripRoleCode(
+                userGroup.filter(u => {
+                    const uid = Number(String(u.value).split(':')[1]);
+                    const user = users.find(x => x.id === uid);
+                    const dept = user?.Department;
+                    return (
+                        dept?.code === 'DEPT_PC' ||
+                        dept?.name?.toLowerCase().includes('pháp chế')
+                    );
+                }),
+            );
             return [
+                ...(legalDeptHeadOpts.length
+                    ? [{ label: 'Pháp chế', options: legalDeptHeadOpts }]
+                    : []),
+                { label: 'Trưởng phòng cụ thể', options: deptGroup },
                 { label: 'Vai trò có quyền xét duyệt', options: stripRoleCode(filtered) },
+                ...(legalUserOpts.length
+                    ? [{ label: 'Nhân viên Pháp chế', options: legalUserOpts }]
+                    : [{ label: 'Người dùng cụ thể', options: stripRoleCode(userGroup) }]),
             ];
         }
         if (action === 'approve') {
@@ -811,11 +839,12 @@ export const WorkflowCreatePage: React.FC = () => {
                     actionType: s.actionType,
                     conditions: s.conditions,
                 });
+                const action = normalizeWorkflowStepAction(s.actionType);
                 return {
                     id: String(s.id),
                     order: s.stepOrder,
                     name: s.stepName,
-                    action: s.actionType,
+                    action,
                     assigneeType: s.assigneeType as StepAssigneeType,
                     assigneeId: s.assigneeId,
                     deadline: s.deadlineHours ?? 0,
@@ -942,9 +971,11 @@ export const WorkflowCreatePage: React.FC = () => {
     };
 
     const openEdit = (s: FlowStep) => {
+        const action = normalizeWorkflowStepAction(s.action);
         setEditingStep(s);
         stepForm.setFieldsValue({
             ...s,
+            action,
             assigneeValue: encodeAssignee(s.assigneeType, s.assigneeId),
             notificationRecipients: s.notificationRecipients ?? [],
             minValue: s.conditions?.minValue,
@@ -953,7 +984,7 @@ export const WorkflowCreatePage: React.FC = () => {
         });
         setSubAssigneesList(s.subAssignees ?? []);
         setEnableSendBack(!!s.sendBackToStep);
-        setModalAction(s.action);
+        setModalAction(action);
         if (s.sendBackToStep) stepForm.setFieldsValue({ sendBackToStep: s.sendBackToStep });
         setStepModal(true);
     };
@@ -1042,6 +1073,7 @@ export const WorkflowCreatePage: React.FC = () => {
                 editingStep?.conditions && typeof editingStep.conditions === 'object'
                     ? { ...(editingStep.conditions as Record<string, unknown>) }
                     : {};
+            const stepAction = normalizeWorkflowStepAction(vals.action);
             const initialSignOnly = Boolean(vals.initialSignOnly);
             extras.initialSignOnly = initialSignOnly;
             extras.conditions = {
@@ -1068,7 +1100,7 @@ export const WorkflowCreatePage: React.FC = () => {
 
             if (editingStep) {
                 setSteps(prev => {
-                    let arr = prev.map(s => s.id === editingStep.id ? { ...editingStep, ...vals, ...extras } : s);
+                    let arr = prev.map(s => s.id === editingStep.id ? { ...editingStep, ...vals, action: stepAction, ...extras } : s);
                     if (vals.order !== editingStep.order) {
                         const targetIdx = Math.max(0, Math.min(arr.length - 1, vals.order - 1));
                         const currentIdx = arr.findIndex(s => s.id === editingStep.id);
@@ -1085,7 +1117,7 @@ export const WorkflowCreatePage: React.FC = () => {
                         id: Date.now().toString(),
                         order: vals.order,
                         name: vals.name,
-                        action: vals.action,
+                        action: stepAction,
                         assigneeType: aType,
                         assigneeId: aId,
                         deadline: vals.deadline ?? 0,
@@ -1196,10 +1228,13 @@ export const WorkflowCreatePage: React.FC = () => {
                 documentTypeId: values.documentTypeId,
                 domainId: values.DomainId ?? undefined,
                 status: values.status,
-                steps: steps.map((s, i) => ({
+                steps: steps.map((s, i) => {
+                    const action = normalizeWorkflowStepAction(s.action);
+                    const actionType = validActions.includes(action) ? action : 'review';
+                    return {
                     stepOrder: i + 1,
                     stepName: s.name,
-                    actionType: validActions.includes(s.action) ? s.action : 'review',
+                    actionType,
                     assigneeType: s.assigneeType,
                     assigneeId: s.assigneeId,
                     deadlineHours: s.deadline > 0 ? s.deadline : undefined,
@@ -1210,7 +1245,8 @@ export const WorkflowCreatePage: React.FC = () => {
                             s.conditions && typeof s.conditions === 'object'
                                 ? { ...(s.conditions as Record<string, unknown>) }
                                 : {};
-                        if (s.initialSignOnly) base.initialSignOnly = true;
+                        const initialOnly = s.initialSignOnly;
+                        if (initialOnly) base.initialSignOnly = true;
                         else delete base.initialSignOnly;
                         return Object.keys(base).length ? base : undefined;
                     })(),
@@ -1223,7 +1259,8 @@ export const WorkflowCreatePage: React.FC = () => {
                             allowDelegate: sa.allowDelegate,
                         }))
                         : undefined,
-                })),
+                };
+                }),
             };
 
             setSaving(true);
@@ -1661,14 +1698,16 @@ export const WorkflowCreatePage: React.FC = () => {
                                     <Select
                                         placeholder="Chọn hành động"
                                         onChange={(v: string) => {
-                                            setModalAction(v);
+                                            const action = normalizeWorkflowStepAction(v);
+                                            setModalAction(action);
                                             stepForm.setFieldsValue({ 
                                                 assigneeValue: undefined,
-                                                allowDelegate: ['approve', 'sign', 'initial_sign'].includes(v)
+                                                allowDelegate: ['approve', 'sign'].includes(action),
+                                                initialSignOnly: false,
                                             });
                                         }}
                                     >
-                                        {Object.entries(ACTION_CFG).filter(([key]) => !['reject', 'request'].includes(key)).map(([key, cfg]) => (
+                                        {Object.entries(ACTION_CFG).filter(([key]) => !['reject', 'request', 'initial_sign'].includes(key)).map(([key, cfg]) => (
                                             <Select.Option key={key} value={key}>
                                                 <span style={{ color: cfg.color, display: 'flex', alignItems: 'center', gap: 6 }}>
                                                     {cfg.icon} {cfg.label}
@@ -1691,9 +1730,9 @@ export const WorkflowCreatePage: React.FC = () => {
                                     modalAction === 'submit'
                                         ? <span style={{ color: '#0ea5e9', fontSize: 11 }}>Trình ký: mọi vai trò đều có thể thực hiện</span>
                                         : modalAction === 'review'
-                                            ? <span style={{ color: '#3b82f6', fontSize: 11 }}>Xét duyệt: chỉ Văn thư thực hiện</span>
+                                            ? <span style={{ color: '#3b82f6', fontSize: 11 }}>Xét duyệt: Pháp chế kiểm tra (không qua Văn thư)</span>
                                             : modalAction === 'approve'
-                                                ? <span style={{ color: '#10b981', fontSize: 11 }}>Ký duyệt: Trưởng phòng hoặc Giám đốc (có thể ký tuần tự)</span>
+                                                ? <span style={{ color: '#10b981', fontSize: 11 }}>Ký duyệt: Trưởng phòng hoặc Giám đốc (có thể ký tuần tự; bật Ký nháy nếu chỉ cần ô ảnh)</span>
                                                 : modalAction === 'sign'
                                                     ? <span style={{ color: '#4f46e5', fontSize: 11 }}>Ký số: Giám đốc / PTGD / Trưởng khối (có thể ký tuần tự)</span>
                                                     : modalAction === 'publish'
@@ -1710,7 +1749,7 @@ export const WorkflowCreatePage: React.FC = () => {
                                 />
                             </Form.Item>
 
-                            {['approve', 'sign', 'initial_sign'].includes(modalAction) && (
+                            {['approve', 'sign'].includes(modalAction) && (
                                 <Form.Item 
                                     name="allowDelegate" 
                                     label={

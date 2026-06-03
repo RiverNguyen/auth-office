@@ -89,11 +89,6 @@ export class WorkflowsService {
 
       const perms = rolePermsMap.get(aId);
       if (perms && !perms.has(requiredPerm)) {
-        // Specific message for Review (Xét duyệt) as requested by the user
-        if (action === 'review') {
-          return 'Bước xét duyệt chỉ được gán cho vai trò văn thư thực hiện.';
-        }
-
         const roleName = roleNamesMap.get(aId) || `#${aId}`;
         let permLabel = 'Duyệt văn bản';
         if (requiredPerm === 'DOC_SIGN') permLabel = 'Ký văn bản';

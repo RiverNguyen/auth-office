@@ -1582,6 +1582,25 @@ body {
   margin-top: 0 !important;
   width: 100% !important;
   border-collapse: collapse !important;
+  table-layout: fixed !important;
+}
+
+.template-html-preview table[data-vn-layout="org-national"] col:first-child,
+.template-admin-tiptap table[data-vn-layout="org-national"] col:first-child,
+.template-html-preview table[data-vn-layout="org-national"] td:first-child,
+.template-admin-tiptap table[data-vn-layout="org-national"] td:first-child,
+.template-html-preview table[data-vn-layout="org-national"] th:first-child,
+.template-admin-tiptap table[data-vn-layout="org-national"] th:first-child {
+  width: 32% !important;
+}
+
+.template-html-preview table[data-vn-layout="org-national"] col:last-child,
+.template-admin-tiptap table[data-vn-layout="org-national"] col:last-child,
+.template-html-preview table[data-vn-layout="org-national"] td:last-child,
+.template-admin-tiptap table[data-vn-layout="org-national"] td:last-child,
+.template-html-preview table[data-vn-layout="org-national"] th:last-child,
+.template-admin-tiptap table[data-vn-layout="org-national"] th:last-child {
+  width: 68% !important;
 }
 
 .template-html-preview
@@ -1827,12 +1846,6 @@ body {
 .word-like-editor-shell .ql-editor p[data-vn-layout="sig-single"],
 .word-mode p[data-vn-layout="sig-single"],
 .template-html-preview p[data-vn-layout="sig-single"] {
-  text-align: right !important;
-}
-
-.word-like-editor-shell .ql-editor p[data-vn-layout="date"],
-.word-mode p[data-vn-layout="date"],
-.template-html-preview p[data-vn-layout="date"] {
   text-align: right !important;
 }
 
@@ -2132,10 +2145,6 @@ body {
 }
 
 .word-mode .ql-editor p[data-vn-layout="sig-single"] {
-  text-align: right !important;
-}
-
-.word-mode .ql-editor p[data-vn-layout="date"] {
   text-align: right !important;
 }
 
@@ -4037,6 +4046,19 @@ button.ql-table::before {
 .word-mode .ql-editor table[data-vn-layout="org-national"],
 .ql-editor table[data-vn-layout="org-national"] {
   margin-top: 0 !important;
+  table-layout: fixed !important;
+}
+
+.ql-editor table[data-vn-layout="org-national"] col:first-child,
+.ql-editor table[data-vn-layout="org-national"] td:first-child,
+.ql-editor table[data-vn-layout="org-national"] th:first-child {
+  width: 32% !important;
+}
+
+.ql-editor table[data-vn-layout="org-national"] col:last-child,
+.ql-editor table[data-vn-layout="org-national"] td:last-child,
+.ql-editor table[data-vn-layout="org-national"] th:last-child {
+  width: 68% !important;
 }
 
 .word-mode

@@ -379,7 +379,8 @@ model Document {
   deletedAt            DateTime?         @map("deleted_at")
   receiverDepartmentId Int?              @map("receiver_department_id")
   contractValue        Float?            @map("contract_value")
-  specificAssignees    Json?             @map("specific_assignees")
+  specificAssignees         Json?             @map("specific_assignees")
+  stepInitialSignOverrides  Json?             @map("step_initial_sign_overrides")
   AISearchIndex        AISearchIndex?
   DocApprovals         DocApproval[]
   DocAttachments       DocAttachment[]

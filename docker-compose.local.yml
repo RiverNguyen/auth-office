@@ -23,6 +23,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=4000
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
       # - REDIS_HOST=redis
       # - REDIS_PORT=6379
       # - JWT_SECRET=${JWT_SECRET:-please_change_this_secret_in_real_production}

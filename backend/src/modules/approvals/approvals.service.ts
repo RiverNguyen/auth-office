@@ -15,7 +15,10 @@ import { ApproveDocumentDto } from './dto/approve-document.dto';
 import { DelegateDocumentDto } from './dto/delegate-document.dto';
 import { RejectDocumentDto } from './dto/reject-document.dto';
 import { SendBackDocumentDto } from './dto/send-back-document.dto';
-import { resolveSigningStatusKey } from '../workflows/workflow-step-signing.util';
+import {
+  getDocumentStepInitialSignOverrides,
+  resolveSigningStatusKey,
+} from '../workflows/workflow-step-signing.util';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -192,7 +195,10 @@ export class ApprovalsService {
         approverId,
         doc.branchId,
       ),
-      this.notificationsService.isStepArrivalSmsEnabled(approverId, doc.branchId),
+      this.notificationsService.isStepArrivalSmsEnabled(
+        approverId,
+        doc.branchId,
+      ),
     ]);
 
     const txOps: any[] = [
@@ -434,7 +440,9 @@ export class ApprovalsService {
 
           await this.prisma.$transaction(txOps);
           if (inAppEnabled) {
-            void this.notificationsService.dispatchPushForUsers([nextAssigneeId]);
+            void this.notificationsService.dispatchPushForUsers([
+              nextAssigneeId,
+            ]);
           }
           if (smsEnabled) {
             void this.notificationsService.dispatchSmsForUsers(
@@ -461,7 +469,12 @@ export class ApprovalsService {
 
       const nextStatus = nextStep
         ? (STATUS_MAP[
-            resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)
+            resolveSigningStatusKey(
+              nextStep.actionType,
+              nextStep.conditions,
+              getDocumentStepInitialSignOverrides(doc),
+              nextStep.id,
+            )
           ] ?? 'approved')
         : (FINAL_STATUS_MAP[currentStep?.actionType ?? ''] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
@@ -608,26 +621,45 @@ export class ApprovalsService {
       }
 
       await this.prisma.$transaction(txOps);
-      const pushUsers = await this.collectPushUsers(documentId, [doc.createdBy]);
+      const pushUsers = await this.collectPushUsers(documentId, [
+        doc.createdBy,
+      ]);
       void this.notificationsService.dispatchPushForUsers(pushUsers);
-      
+
       // Notify creator via SMS if doc is completed or approved
-      const creatorTitle = isCompleted ? 'Văn bản đã hoàn tất phê duyệt' : 'Văn bản đã được duyệt';
-      const creatorMsg = isCompleted 
-        ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.` 
+      const creatorTitle = isCompleted
+        ? 'Văn bản đã hoàn tất phê duyệt'
+        : 'Văn bản đã được duyệt';
+      const creatorMsg = isCompleted
+        ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`
         : `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`;
-      void this.notificationsService.dispatchSmsForUsers([doc.createdBy], creatorTitle, creatorMsg);
-      
+      void this.notificationsService.dispatchSmsForUsers(
+        [doc.createdBy],
+        creatorTitle,
+        creatorMsg,
+      );
+
       // Notify next approvers via SMS if exists
       if (nextStep) {
-        const nextApproverId = await this.resolveAssignee(nextStep, doc.branchId, doc.createdBy, doc.receiverDepartmentId, doc.specificAssignees);
+        const nextApproverId = await this.resolveAssignee(
+          nextStep,
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees,
+        );
         if (nextApproverId) {
-          const smsEnabled = await this.notificationsService.isStepArrivalSmsEnabled(
-            nextApproverId,
-            doc.branchId,
-          );
+          const smsEnabled =
+            await this.notificationsService.isStepArrivalSmsEnabled(
+              nextApproverId,
+              doc.branchId,
+            );
           if (smsEnabled) {
-            void this.notificationsService.dispatchSmsForUsers([nextApproverId], `Văn bản cần ${nextStep.stepName}`, `Văn bản "${doc.title}" đang chờ bạn xử lý`);
+            void this.notificationsService.dispatchSmsForUsers(
+              [nextApproverId],
+              `Văn bản cần ${nextStep.stepName}`,
+              `Văn bản "${doc.title}" đang chờ bạn xử lý`,
+            );
           }
         }
       }
@@ -772,7 +804,12 @@ export class ApprovalsService {
 
     const targetStatus =
       STATUS_MAP[
-        resolveSigningStatusKey(targetStep.actionType, targetStep.conditions)
+        resolveSigningStatusKey(
+          targetStep.actionType,
+          targetStep.conditions,
+          getDocumentStepInitialSignOverrides(doc),
+          targetStep.id,
+        )
       ] ?? 'reviewing';
 
     // When sending back, we must create waiting approval for the actor who
@@ -1018,8 +1055,6 @@ export class ApprovalsService {
       );
     }
 
-
-
     if (dto.toUserId === userId)
       throw new BadRequestException('Không thể chuyển ký hộ cho chính mình');
 
@@ -1203,9 +1238,12 @@ export class ApprovalsService {
         : urgencyRaw.includes('khan')
           ? '🟠'
           : '🔵';
-    const needLeaderSign = ['sign', 'approve', 'review', 'initial_sign'].includes(
-      stepAction,
-    );
+    const needLeaderSign = [
+      'sign',
+      'approve',
+      'review',
+      'initial_sign',
+    ].includes(stepAction);
     const notifTitle =
       notifOverride?.title ??
       (needLeaderSign
@@ -1217,10 +1255,11 @@ export class ApprovalsService {
         ? `Dạ thưa anh/chị, văn bản "${doc.title}" đang chờ anh/chị ký duyệt.`
         : `Văn bản "${doc.title}" đang chờ bạn ${actionLabel}`);
 
-    const inAppEnabled = await this.notificationsService.isStepArrivalInAppEnabled(
-      assigneeId,
-      doc.branchId,
-    );
+    const inAppEnabled =
+      await this.notificationsService.isStepArrivalInAppEnabled(
+        assigneeId,
+        doc.branchId,
+      );
 
     txOps.push(
       this.prisma.docApproval.create({

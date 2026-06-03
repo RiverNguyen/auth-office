@@ -19,7 +19,8 @@ import {
   NOTIF_TYPE_MAP,
 } from '../approvals/approvals.service';
 import {
-  isWorkflowStepInitialSignOnly,
+  getDocumentStepInitialSignOverrides,
+  resolveDocumentStepInitialSignOnly,
   resolveSigningStatusKey,
 } from '../workflows/workflow-step-signing.util';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
@@ -38,7 +39,10 @@ import archiver from 'archiver';
 @Injectable()
 export class SignaturesService {
   private readonly logger = new Logger(SignaturesService.name);
-  private readonly signOtps = new Map<string, { otp: string; expiresAt: number }>();
+  private readonly signOtps = new Map<
+    string,
+    { otp: string; expiresAt: number }
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -90,7 +94,9 @@ export class SignaturesService {
     if (['success', 'ok', 'completed', 'done', 'verified'].includes(text)) {
       return 'success';
     }
-    if (['failed', 'error', 'cancelled', 'canceled', 'timeout'].includes(text)) {
+    if (
+      ['failed', 'error', 'cancelled', 'canceled', 'timeout'].includes(text)
+    ) {
       return 'failed';
     }
     return 'pending';
@@ -200,10 +206,14 @@ export class SignaturesService {
     });
 
     if (!session) {
-      throw new BadRequestException('Không tìm thấy phiên ký số hợp lệ cho văn bản này');
+      throw new BadRequestException(
+        'Không tìm thấy phiên ký số hợp lệ cho văn bản này',
+      );
     }
     if (new Date(session.expiresAt).getTime() <= now.getTime()) {
-      throw new BadRequestException('Phiên ký số đã hết hạn, vui lòng thực hiện lại thao tác ký');
+      throw new BadRequestException(
+        'Phiên ký số đã hết hạn, vui lòng thực hiện lại thao tác ký',
+      );
     }
 
     let status = this.normalizeSessionStatus(session.status);
@@ -260,7 +270,11 @@ export class SignaturesService {
     };
   }
 
-  async completeSigningSession(sessionId: string, userId: number, branchId: number) {
+  async completeSigningSession(
+    sessionId: string,
+    userId: number,
+    branchId: number,
+  ) {
     const session = await (this.prisma as any).signingSession.findFirst({
       where: { id: sessionId, userId, branchId },
     });
@@ -325,11 +339,7 @@ export class SignaturesService {
         typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
           ? String(v)
           : '';
-      headers[k] = this.renderTemplate(
-        raw,
-        vars,
-        `initApiHeaders.${k}`,
-      );
+      headers[k] = this.renderTemplate(raw, vars, `initApiHeaders.${k}`);
     }
     if (!headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
@@ -469,9 +479,7 @@ export class SignaturesService {
         OR: [{ branchId: null }, { branchId }],
         isEnabled: true,
       },
-      orderBy: [
-        { branchId: 'desc' },
-      ],
+      orderBy: [{ branchId: 'desc' }],
     });
 
     let urlTemplate = '';
@@ -513,7 +521,11 @@ export class SignaturesService {
     };
     const configVars = Object.fromEntries(
       Object.entries(appConfig).map(([k, v]) => {
-        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        if (
+          typeof v === 'string' ||
+          typeof v === 'number' ||
+          typeof v === 'boolean'
+        ) {
           return [k, String(v)];
         }
         return [k, ''];
@@ -794,7 +806,14 @@ export class SignaturesService {
       : null;
 
     const nextStatus = nextStep
-      ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
+      ? (STATUS_MAP[
+          resolveSigningStatusKey(
+            nextStep.actionType,
+            nextStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            nextStep.id,
+          )
+        ] ?? 'approved')
       : (FINAL_STATUS_MAP[currentSignStep?.actionType ?? ''] ?? 'approved');
     const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -1298,7 +1317,9 @@ export class SignaturesService {
   }
 
   /** Ảnh chữ ký MISA đã lưu trên hồ sơ (JSON). */
-  private parseMisaSignatureImagePaths(raw: unknown): Array<{ filePath: string }> {
+  private parseMisaSignatureImagePaths(
+    raw: unknown,
+  ): Array<{ filePath: string }> {
     if (!Array.isArray(raw)) return [];
     return raw
       .map((item: any) => {
@@ -1342,7 +1363,9 @@ export class SignaturesService {
       }
     }
 
-    const misaImages = this.parseMisaSignatureImagePaths(signer.misaSignatureImages);
+    const misaImages = this.parseMisaSignatureImagePaths(
+      signer.misaSignatureImages,
+    );
     for (const img of misaImages) {
       const rel = img.filePath.replace(/^\/+/, '');
       const candidates = rel.startsWith('uploads/')
@@ -1539,19 +1562,27 @@ export class SignaturesService {
               crop.width > 0 &&
               crop.height > 0
             ) {
-              box = { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
+              box = {
+                x: crop.x,
+                y: crop.y,
+                width: crop.width,
+                height: crop.height,
+              };
             }
           } catch {}
 
           const pageWidth = box.width;
           const pageHeight = box.height;
-          const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-          const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
+          const wPercent =
+            draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+          const hPercent =
+            draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
 
           sigWidth = wPercent * pageWidth;
           sigHeight = hPercent * pageHeight;
           x = box.x + (draft.xPercent ?? 0) * pageWidth;
-          y = box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+          y =
+            box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
         } else {
           // WEB: restore legacy behavior (fixed size, MediaBox)
           // pageWidth/Height are the MediaBox dimensions
@@ -1727,14 +1758,14 @@ export class SignaturesService {
     );
 
     const confirmedAttachmentIds = new Set(
-      signatures
-        .filter((s) => s.isConfirmed)
-        .map((s) => s.attachmentId),
+      signatures.filter((s) => s.isConfirmed).map((s) => s.attachmentId),
     );
 
     const currentUserConfirmedIds = new Set(
       signatures
-        .filter((s) => s.signerId === currentUserId && (s.isConfirmed || s.isDraft))
+        .filter(
+          (s) => s.signerId === currentUserId && (s.isConfirmed || s.isDraft),
+        )
         .map((s) => s.attachmentId),
     );
 
@@ -1816,9 +1847,15 @@ export class SignaturesService {
       const rawSignatureHash = dto.misaData.signatureHash;
       const transactionId = dto.misaData.transactionId;
 
-      const certSerial = rawCertSerial ? String(rawCertSerial).slice(0, 100) : null;
-      const certSubject = rawCertSubject ? String(rawCertSubject).slice(0, 200) : null;
-      const signatureHash = rawSignatureHash ? String(rawSignatureHash).slice(0, 128) : '';
+      const certSerial = rawCertSerial
+        ? String(rawCertSerial).slice(0, 100)
+        : null;
+      const certSubject = rawCertSubject
+        ? String(rawCertSubject).slice(0, 200)
+        : null;
+      const signatureHash = rawSignatureHash
+        ? String(rawSignatureHash).slice(0, 128)
+        : '';
 
       const steps = doc.Workflow?.WorkflowSteps ?? [];
       const currentSignStep = signatureCurrentStep;
@@ -1849,7 +1886,14 @@ export class SignaturesService {
       );
       const isCompleted = !nextStep;
       const nextStatus = nextStep
-        ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
+        ? (STATUS_MAP[
+            resolveSigningStatusKey(
+            nextStep.actionType,
+            nextStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            nextStep.id,
+          )
+          ] ?? 'approved')
         : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -1895,7 +1939,8 @@ export class SignaturesService {
           },
           data: {
             status: 'done',
-            action: currentSignStep.actionType === 'sign' ? 'signed' : 'approved',
+            action:
+              currentSignStep.actionType === 'sign' ? 'signed' : 'approved',
             actedAt: new Date(),
           },
         }),
@@ -1967,7 +2012,14 @@ export class SignaturesService {
         const isCompleted = !nextStep;
         const totalPdfCount = doc.DocAttachments.length;
         const nextStatus = nextStep
-          ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
+          ? (STATUS_MAP[
+              resolveSigningStatusKey(
+            nextStep.actionType,
+            nextStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            nextStep.id,
+          )
+            ] ?? 'approved')
           : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
         const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -2092,7 +2144,14 @@ export class SignaturesService {
         );
         const isCompleted = !nextStep;
         const nextStatus = nextStep
-          ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
+          ? (STATUS_MAP[
+              resolveSigningStatusKey(
+            nextStep.actionType,
+            nextStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            nextStep.id,
+          )
+            ] ?? 'approved')
           : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
         const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -2104,7 +2163,9 @@ export class SignaturesService {
               signerId,
               signMethod: 'provider_ca',
               signatureHash:
-                verifiedSession.providerTxId || verifiedSession.id || 'provider_ca',
+                verifiedSession.providerTxId ||
+                verifiedSession.id ||
+                'provider_ca',
               ipAddress,
               status: 'success',
               signTime: new Date(),
@@ -2164,7 +2225,11 @@ export class SignaturesService {
         ];
 
         if (nextStep) {
-          await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+          await this.approvalsService.createApprovalForStep(
+            txOps,
+            nextStep,
+            doc,
+          );
         }
 
         // Phiên CA trong ngày: không đánh consumedAt để tái sử dụng cho văn bản khác.
@@ -2433,19 +2498,30 @@ export class SignaturesService {
                 crop.width > 0 &&
                 crop.height > 0
               ) {
-                box = { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
+                box = {
+                  x: crop.x,
+                  y: crop.y,
+                  width: crop.width,
+                  height: crop.height,
+                };
               }
             } catch {}
 
             const pageWidth = box.width;
             const pageHeight = box.height;
-            const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-            const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
+            const wPercent =
+              draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+            const hPercent =
+              draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
 
             sigWidth = wPercent * pageWidth;
             sigHeight = hPercent * pageHeight;
             x = box.x + (draft.xPercent ?? 0) * pageWidth;
-            y = box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+            y =
+              box.y +
+              pageHeight -
+              (draft.yPercent ?? 0) * pageHeight -
+              sigHeight;
           } else {
             // WEB: restore legacy behavior (fixed size, MediaBox)
             const pageWidth = media.width;
@@ -2579,7 +2655,14 @@ export class SignaturesService {
 
       const isCompleted = !nextStep;
       const nextStatus = nextStep
-        ? (STATUS_MAP[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ?? 'approved')
+        ? (STATUS_MAP[
+            resolveSigningStatusKey(
+            nextStep.actionType,
+            nextStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            nextStep.id,
+          )
+          ] ?? 'approved')
         : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
@@ -2656,7 +2739,10 @@ export class SignaturesService {
       // Note: delegate_confirm is intentionally NOT created anymore.
       // Delegated signer advances the workflow directly.
 
-      const stepWasInitialOnly = isWorkflowStepInitialSignOnly(currentSignStep);
+      const stepWasInitialOnly = resolveDocumentStepInitialSignOnly(
+        currentSignStep,
+        getDocumentStepInitialSignOverrides(doc),
+      );
       const historyAction = stepWasInitialOnly ? 'initial_sign' : 'sign';
       const successVerb = stepWasInitialOnly ? 'Ký nháy' : 'Ký số';
 
@@ -2837,7 +2923,9 @@ export class SignaturesService {
     );
 
     if (!emailSent) {
-      this.logger.warn(`Không gửi được email OTP ký số tới: ${user.email} (Có thể do SMTP chưa cấu hình). OTP hiện tại: ${otp}`);
+      this.logger.warn(
+        `Không gửi được email OTP ký số tới: ${user.email} (Có thể do SMTP chưa cấu hình). OTP hiện tại: ${otp}`,
+      );
       return {
         message: `Mã OTP đã được tạo (Gửi mail thất bại do cấu hình SMTP). Vui lòng kiểm tra log backend để lấy mã.`,
         email: user.email,
@@ -2862,16 +2950,22 @@ export class SignaturesService {
     const stored = this.signOtps.get(key);
 
     if (!stored) {
-      throw new BadRequestException('Không tìm thấy phiên yêu cầu OTP hoặc mã đã hết hạn. Vui lòng gửi lại OTP.');
+      throw new BadRequestException(
+        'Không tìm thấy phiên yêu cầu OTP hoặc mã đã hết hạn. Vui lòng gửi lại OTP.',
+      );
     }
 
     if (stored.expiresAt < Date.now()) {
       this.signOtps.delete(key);
-      throw new BadRequestException('Mã OTP đã hết hạn (quá 5 phút). Vui lòng gửi lại OTP mới.');
+      throw new BadRequestException(
+        'Mã OTP đã hết hạn (quá 5 phút). Vui lòng gửi lại OTP mới.',
+      );
     }
 
     if (stored.otp !== otp) {
-      throw new BadRequestException('Mã xác thực OTP không chính xác. Vui lòng thử lại.');
+      throw new BadRequestException(
+        'Mã xác thực OTP không chính xác. Vui lòng thử lại.',
+      );
     }
 
     this.signOtps.delete(key);

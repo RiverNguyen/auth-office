@@ -782,7 +782,7 @@ const SettingsPage: React.FC = () => {
                                 key: 'permissions', label: '🔑 Phân quyền', children: (
                                     <div className="tab-scroll-content">
                                         <h3 style={{ marginBottom: 24, fontWeight: 600 }}>Ma trận phân quyền</h3>
-                                        <PermissionMatrixPage />
+                                        <PermissionMatrixPage editableModules={['workflows']} />
                                     </div>
                                 )
                             },

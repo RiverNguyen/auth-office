@@ -79,4 +79,13 @@ export class CreateDocumentDto {
   @IsOptional()
   @IsObject()
   specificAssignees?: Record<string, number>;
+
+  @ApiPropertyOptional({
+    description:
+      'Ghi đè ký nháy theo bước khi tạo văn bản, dạng map stepId -> true/false',
+    type: Object,
+  })
+  @IsOptional()
+  @IsObject()
+  stepInitialSignOverrides?: Record<string, boolean>;
 }

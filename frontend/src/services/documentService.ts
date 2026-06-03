@@ -2,12 +2,22 @@
  * M12 — Documents Service
  * API: /api/v1/documents
  */
-import apiClient from './apiClient';
+import apiClient from "./apiClient";
 
 export type DocStatus =
-  | 'draft' | 'submitted' | 'reviewing' | 'approved'
-  | 'initial_signing' | 'signing' | 'signed' | 'publishing' | 'published'
-  | 'rejected' | 'cancelled' | 'withdrawn' | 'overdue';
+  | "draft"
+  | "submitted"
+  | "reviewing"
+  | "approved"
+  | "initial_signing"
+  | "signing"
+  | "signed"
+  | "publishing"
+  | "published"
+  | "rejected"
+  | "cancelled"
+  | "withdrawn"
+  | "overdue";
 
 export interface Document {
   id: number;
@@ -17,8 +27,8 @@ export interface Document {
   documentTypeId: number;
   workflowId?: number;
   createdBy: number;
-  urgency: 'thuong' | 'khan' | 'hoa_toc';
-  confidentiality: 'cong_khai' | 'mat' | 'toi_mat';
+  urgency: "thuong" | "khan" | "hoa_toc";
+  confidentiality: "cong_khai" | "mat" | "toi_mat";
   content?: string;
   status: DocStatus;
   currentStep?: number;
@@ -30,6 +40,7 @@ export interface Document {
   updatedAt: string;
   contractValue?: number;
   specificAssignees?: any;
+  stepInitialSignOverrides?: Record<string, boolean>;
   DocumentType?: { id: number; name: string; code: string; template?: string };
   Creator?: { id: number; fullName: string };
 }
@@ -45,82 +56,109 @@ export interface CreateDocumentPayload {
   documentTypeId: number;
   workflowId?: number;
   content?: string;
-  urgency?: 'thuong' | 'khan' | 'hoa_toc';
-  confidentiality?: 'cong_khai' | 'mat' | 'toi_mat';
+  urgency?: "thuong" | "khan" | "hoa_toc";
+  confidentiality?: "cong_khai" | "mat" | "toi_mat";
   notes?: string;
   receiverDepartmentId?: number;
   contractValue?: number;
   specificAssignees?: any;
+  stepInitialSignOverrides?: Record<string, boolean>;
 }
 
 const documentService = {
   /** Lấy danh sách văn bản */
-  getDocuments: (params?: { page?: number; limit?: number; status?: DocStatus; keyword?: string; filterType?: string }) =>
-    apiClient.get('/api/v1/documents', { params }).then(r => r.data),
+  getDocuments: (params?: {
+    page?: number;
+    limit?: number;
+    status?: DocStatus;
+    keyword?: string;
+    filterType?: string;
+  }) => apiClient.get("/api/v1/documents", { params }).then((r) => r.data),
 
   /** Xem chi tiết văn bản (kèm lịch sử, chữ ký, file đính kèm) */
   getDocumentById: (id: number) =>
-    apiClient.get(`/api/v1/documents/${id}`).then(r => r.data),
+    apiClient.get(`/api/v1/documents/${id}`).then((r) => r.data),
 
   /** Tạo bản nháp văn bản mới */
   createDraft: (payload: CreateDocumentPayload) =>
-    apiClient.post('/api/v1/documents', payload).then(r => r.data),
+    apiClient.post("/api/v1/documents", payload).then((r) => r.data),
 
   /** Cập nhật văn bản (chỉ được sửa khi draft/rejected) */
   updateDraft: (id: number, payload: Partial<CreateDocumentPayload>) =>
-    apiClient.put(`/api/v1/documents/${id}`, payload).then(r => r.data),
+    apiClient.put(`/api/v1/documents/${id}`, payload).then((r) => r.data),
 
   /** Xóa văn bản (soft delete, chỉ khi draft) */
   deleteDocument: (id: number) =>
-    apiClient.delete(`/api/v1/documents/${id}`).then(r => r.data),
+    apiClient.delete(`/api/v1/documents/${id}`).then((r) => r.data),
 
   /** Trình ký — chuyển trạng thái từ draft → submitted */
   submitDoc: (id: number) =>
-    apiClient.post(`/api/v1/documents/${id}/submit`).then(r => r.data),
+    apiClient.post(`/api/v1/documents/${id}/submit`).then((r) => r.data),
 
   /** Đảm bảo docApproval waiting cho bước publish (dùng cho UI bật nút Ban hành/Từ chối). */
   ensurePublishPending: (id: number) =>
-    apiClient.post(`/api/v1/approvals/${id}/ensure-publish-pending`).then(r => r.data),
+    apiClient
+      .post(`/api/v1/approvals/${id}/ensure-publish-pending`)
+      .then((r) => r.data),
 
   /** Phê duyệt văn bản */
   approveDoc: (documentId: number, comment?: string) =>
-    apiClient.post(`/api/v1/approvals/${documentId}/approve`, { comment }).then(r => r.data),
+    apiClient
+      .post(`/api/v1/approvals/${documentId}/approve`, { comment })
+      .then((r) => r.data),
 
   /** Chuyển ký hộ cho GĐ/TP khác */
   delegateDoc: (documentId: number, toUserId: number) =>
-    apiClient.post(`/api/v1/approvals/${documentId}/delegate`, { toUserId }).then(r => r.data),
+    apiClient
+      .post(`/api/v1/approvals/${documentId}/delegate`, { toUserId })
+      .then((r) => r.data),
 
   /** Gửi lại văn bản về bước trước theo cấu hình sendBackToStep */
-  sendBackDoc: (documentId: number, data: { comment?: string; attachmentId?: number }) =>
+  sendBackDoc: (
+    documentId: number,
+    data: { comment?: string; attachmentId?: number },
+  ) =>
     apiClient
       .post(`/api/v1/approvals/${documentId}/send-back`, data)
-      .then(r => r.data),
+      .then((r) => r.data),
 
   /** Từ chối văn bản */
   rejectDoc: (documentId: number, reason: string) =>
-    apiClient.post(`/api/v1/approvals/${documentId}/reject`, { reason }).then(r => r.data),
+    apiClient
+      .post(`/api/v1/approvals/${documentId}/reject`, { reason })
+      .then((r) => r.data),
 
   /** Lấy danh sách phê duyệt đang chờ */
   getPendingApprovals: () =>
-    apiClient.get('/api/v1/approvals/pending').then(r => r.data),
+    apiClient.get("/api/v1/approvals/pending").then((r) => r.data),
 
   /** Tải lên tệp đính kèm văn bản */
-  uploadAttachments: (documentId: number, files: File[], zonesMap?: Record<string, any[]>) => {
+  uploadAttachments: (
+    documentId: number,
+    files: File[],
+    zonesMap?: Record<string, any[]>,
+  ) => {
     const formData = new FormData();
-    files.forEach(file => formData.append('files', file));
-    
+    files.forEach((file) => formData.append("files", file));
+
     // Add zones metadata if provided
     if (zonesMap) {
       Object.entries(zonesMap).forEach(([fileName, zones]) => {
         formData.append(`zones_${fileName}`, JSON.stringify(zones));
       });
     }
-    
-    return apiClient.post<{ message: string; count: number }>(`/api/v1/documents/${documentId}/attachments`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    }).then(r => r.data);
+
+    return apiClient
+      .post<{ message: string; count: number }>(
+        `/api/v1/documents/${documentId}/attachments`,
+        formData,
+        {
+          headers: {
+            "Content-Type": "multipart/form-data",
+          },
+        },
+      )
+      .then((r) => r.data);
   },
 
   /** Lưu vùng ký trên file đính kèm PDF */
@@ -130,9 +168,16 @@ const documentService = {
       .then((r) => r.data),
 
   /** Lưu vùng ký cho attachment thuộc document */
-  saveAttachmentSignatureZones: (documentId: number, attachmentId: number, zones: any[]) =>
+  saveAttachmentSignatureZones: (
+    documentId: number,
+    attachmentId: number,
+    zones: any[],
+  ) =>
     apiClient
-      .patch(`/api/v1/documents/${documentId}/attachments/${attachmentId}/signature-zones`, { zones })
+      .patch(
+        `/api/v1/documents/${documentId}/attachments/${attachmentId}/signature-zones`,
+        { zones },
+      )
       .then((r) => r.data),
 };
 

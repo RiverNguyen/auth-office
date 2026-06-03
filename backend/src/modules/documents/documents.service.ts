@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
@@ -15,7 +16,10 @@ import { readFile, writeFile } from 'fs/promises';
 import { randomBytes } from 'crypto';
 import puppeteer from 'puppeteer';
 import pdfParse from 'pdf-parse';
-import { resolveSigningStatusKey } from '../workflows/workflow-step-signing.util';
+import {
+  getDocumentStepInitialSignOverrides,
+  resolveSigningStatusKey,
+} from '../workflows/workflow-step-signing.util';
 
 @Injectable()
 export class DocumentsService {
@@ -73,7 +77,6 @@ export class DocumentsService {
     const rows = await this.prisma.document.findMany({
       where: {
         branchId,
-        documentTypeId,
         createdAt: { gte: startOfYear, lt: startOfNextYear },
         documentNumber: { startsWith: prefix },
       },
@@ -91,6 +94,34 @@ export class DocumentsService {
 
     const nextSeq = String(maxSeq + 1).padStart(3, '0');
     return `${prefix}${nextSeq}`;
+  }
+
+  private isDocumentNumberTakenError(err: unknown): boolean {
+    return (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002' &&
+      String(err.meta?.target ?? '').includes('document_number')
+    );
+  }
+
+  private async assertDocumentNumberAvailable(
+    branchId: number,
+    documentNumber: string,
+    excludeDocumentId?: number,
+  ): Promise<void> {
+    const existing = await this.prisma.document.findFirst({
+      where: {
+        branchId,
+        documentNumber,
+        ...(excludeDocumentId ? { id: { not: excludeDocumentId } } : {}),
+      },
+      select: { id: true, title: true, status: true },
+    });
+    if (existing) {
+      throw new BadRequestException(
+        `Số/ký hiệu văn bản "${documentNumber}" đã được sử dụng (văn bản #${existing.id}: ${existing.title}). Vui lòng chọn số khác hoặc để trống để hệ thống tự sinh.`,
+      );
+    }
   }
 
   private resolveChromeExecutablePath(): string | undefined {
@@ -226,6 +257,13 @@ export class DocumentsService {
         word-break: inherit;
       }
 
+      .pdf-content table td,
+      .pdf-content table th,
+      .ql-editor table td,
+      .ql-editor table th {
+        white-space: normal !important;
+      }
+
       .ql-editor p,
       .ql-editor h1,
       .ql-editor h2,
@@ -313,15 +351,61 @@ export class DocumentsService {
         word-break: break-word;
         overflow-wrap: break-word;
         line-height: 1.4 !important;
+        white-space: normal;
       }
 
-      /* Support better-table nested structure */
+      /* Header công văn VN — khớp editor (.ql-editor org-national) */
+      table[data-vn-layout="org-national"],
+      table.vn-org-national-table {
+        table-layout: fixed !important;
+        width: 100% !important;
+        border-collapse: collapse !important;
+        margin-top: 0 !important;
+      }
+      table[data-vn-layout="org-national"] col:first-child,
+      table.vn-org-national-table col:first-child,
+      table[data-vn-layout="org-national"] td:first-child,
+      table.vn-org-national-table td:first-child,
+      table[data-vn-layout="org-national"] th:first-child,
+      table.vn-org-national-table th:first-child {
+        width: 32% !important;
+      }
+      table[data-vn-layout="org-national"] col:last-child,
+      table.vn-org-national-table col:last-child,
+      table[data-vn-layout="org-national"] td:last-child,
+      table.vn-org-national-table td:last-child,
+      table[data-vn-layout="org-national"] th:last-child,
+      table.vn-org-national-table th:last-child {
+        width: 68% !important;
+      }
+      table[data-vn-layout="org-national"] tr:first-child td:first-child,
+      table.vn-org-national-table tr:first-child td:first-child {
+        text-align: center !important;
+        font-weight: 700 !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+      }
+      table[data-vn-layout="org-national"] tr:first-child td:last-child,
+      table.vn-org-national-table tr:first-child td:last-child {
+        text-align: center !important;
+        font-weight: 700 !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+      }
+      table[data-vn-layout="org-national"] tr:nth-child(2) td:first-child,
+      table.vn-org-national-table tr:nth-child(2) td:first-child {
+        text-align: left !important;
+      }
+      table[data-vn-layout="org-national"] tr:nth-child(2) td:last-child,
+      table.vn-org-national-table tr:nth-child(2) td:last-child {
+        text-align: right !important;
+      }
+
       .quill-better-table-cell-line {
         margin: 0;
         padding: 0;
       }
 
-      /* Specialized layouts */
       table.vn-signature-table,
       table[data-vn-layout="sig-table"] {
         margin-top: 20px;
@@ -331,10 +415,6 @@ export class DocumentsService {
       table[data-vn-layout="sig-table"] td {
         text-align: center !important;
         background: transparent !important;
-      }
-
-      table[data-vn-layout="org-national"] td {
-        font-weight: bold;
       }
 
       /* Support template authors to explicitly paginate */
@@ -479,11 +559,34 @@ export class DocumentsService {
       return latest;
     }
 
+    const htmlForPdf = (htmlOverride ?? doc.content ?? '').toString();
+    const normalizeHtmlForCompare = (input: string) =>
+      input.replace(/\s+/g, ' ').trim();
+
+    if (doc.DocAttachments?.length && doc.DocAttachments.length > 0) {
+      const latest = [...doc.DocAttachments].sort((a, b) =>
+        (b as any).uploadedAt && (a as any).uploadedAt
+          ? Number(new Date((b as any).uploadedAt)) -
+            Number(new Date((a as any).uploadedAt))
+          : b.id - a.id,
+      )[0];
+      if (
+        normalizeHtmlForCompare(htmlForPdf) ===
+        normalizeHtmlForCompare(doc.content ?? '')
+      ) {
+        return latest;
+      }
+      await this.prisma.docAttachment.updateMany({
+        where: { documentId, deletedAt: null, fileType: 'pdf' },
+        data: { deletedAt: new Date() },
+      });
+    }
+
     await this.ensurePdfAttachmentFromHtml({
       documentId,
       userId,
       branchId,
-      html: (htmlOverride ?? doc.content ?? '').toString(),
+      html: htmlForPdf,
       documentNumber: (doc as any).documentNumber ?? null,
       title: (doc as any).title ?? null,
     });
@@ -1311,41 +1414,62 @@ export class DocumentsService {
 
   async create(dto: CreateDocumentDto, createdBy: number, branchId: number) {
     const manualNumber = String(dto.documentNumber ?? '').trim();
-    let documentNumber = manualNumber;
+    const autoGenerate = !manualNumber;
 
-    // Auto-generate document number only when user leaves it blank.
-    if (!documentNumber) {
-      documentNumber = await this.generateDocumentNumberByRule(
-        branchId,
-        dto.documentTypeId,
-        createdBy,
-      );
+    if (manualNumber) {
+      await this.assertDocumentNumberAvailable(branchId, manualNumber);
     }
 
-    const doc = await this.prisma.document.create({
-      data: {
-        ...dto,
-        documentNumber,
-        createdBy,
-        branchId,
-        status: 'draft',
-      },
-    });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const documentNumber = autoGenerate
+        ? await this.generateDocumentNumberByRule(
+            branchId,
+            dto.documentTypeId,
+            createdBy,
+          )
+        : manualNumber;
 
-    void this.systemLog
-      .createLog({
-        userId: createdBy,
-        branchId,
-        action: 'DOC_CREATE',
-        module: 'documents',
-        description: `Tạo văn bản mới #${doc.id}: ${doc.title}`,
-        severity: 'info',
-        requestMethod: 'POST',
-        requestUrl: '/api/v1/documents',
-      })
-      .catch(() => undefined);
+      try {
+        const doc = await this.prisma.document.create({
+          data: {
+            ...dto,
+            documentNumber,
+            createdBy,
+            branchId,
+            status: 'draft',
+          },
+        });
 
-    return doc;
+        void this.systemLog
+          .createLog({
+            userId: createdBy,
+            branchId,
+            action: 'DOC_CREATE',
+            module: 'documents',
+            description: `Tạo văn bản mới #${doc.id}: ${doc.title}`,
+            severity: 'info',
+            requestMethod: 'POST',
+            requestUrl: '/api/v1/documents',
+          })
+          .catch(() => undefined);
+
+        return doc;
+      } catch (err) {
+        if (autoGenerate && this.isDocumentNumberTakenError(err)) {
+          continue;
+        }
+        if (this.isDocumentNumberTakenError(err)) {
+          throw new BadRequestException(
+            `Số/ký hiệu văn bản "${manualNumber}" đã tồn tại trong hệ thống. Vui lòng chọn số khác hoặc để trống để tự sinh.`,
+          );
+        }
+        throw err;
+      }
+    }
+
+    throw new BadRequestException(
+      'Không thể sinh số văn bản mới do trùng lặp. Vui lòng thử lại sau vài giây.',
+    );
   }
 
   async update(id: number, dto: UpdateDocumentDto) {
@@ -1355,10 +1479,30 @@ export class DocumentsService {
         'Chỉ được sửa văn bản ở trạng thái Nháp hoặc Bị từ chối',
       );
     }
-    const updated = await this.prisma.document.update({
-      where: { id },
-      data: dto,
-    });
+    if (dto.documentNumber !== undefined) {
+      const nextNumber = String(dto.documentNumber ?? '').trim();
+      if (nextNumber && nextNumber !== doc.documentNumber) {
+        await this.assertDocumentNumberAvailable(
+          doc.branchId,
+          nextNumber,
+          id,
+        );
+      }
+    }
+    let updated;
+    try {
+      updated = await this.prisma.document.update({
+        where: { id },
+        data: dto,
+      });
+    } catch (err) {
+      if (this.isDocumentNumberTakenError(err)) {
+        throw new BadRequestException(
+          `Số/ký hiệu văn bản "${String(dto.documentNumber ?? '').trim()}" đã tồn tại trong hệ thống.`,
+        );
+      }
+      throw err;
+    }
 
     void this.systemLog
       .createLog({
@@ -1519,8 +1663,14 @@ export class DocumentsService {
       publish: 'publishing',
     };
     const nextStatus =
-      statusMap[resolveSigningStatusKey(nextStep.actionType, nextStep.conditions)] ??
-      'submitted';
+      statusMap[
+        resolveSigningStatusKey(
+          nextStep.actionType,
+          nextStep.conditions,
+          getDocumentStepInitialSignOverrides(doc),
+          nextStep.id,
+        )
+      ] ?? 'submitted';
 
     const txOps: any[] = [
       this.prisma.document.update({

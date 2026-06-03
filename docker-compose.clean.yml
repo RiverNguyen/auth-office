@@ -17,6 +17,8 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=4000
+      # Compose expands ${...} from .env; env_file alone does not substitute DATABASE_URL
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
     volumes:
       - eoffice_uploads_prod:/usr/src/app/uploads
     depends_on:
