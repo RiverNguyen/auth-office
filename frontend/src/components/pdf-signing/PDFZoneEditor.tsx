@@ -37,6 +37,8 @@ type Props = {
     embedded?: boolean;
     /** Độ rộng hiển thị trang PDF (px). Mặc định embedded 520, full 600. */
     pageWidth?: number;
+    /** Chỉ vẽ vùng ký nháy (ẩn Ký nội bộ). */
+    initialSignOnly?: boolean;
 };
 
 const PDFZoneEditor: React.FC<Props> = ({
@@ -46,6 +48,7 @@ const PDFZoneEditor: React.FC<Props> = ({
     onClose,
     embedded = false,
     pageWidth,
+    initialSignOnly = false,
 }) => {
     const [numPages, setNumPages] = useState(1);
     const [currentPage, setCurrentPage] = useState(1);
@@ -57,6 +60,10 @@ const PDFZoneEditor: React.FC<Props> = ({
     const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [drawType, setDrawType] = useState<'signature' | 'initial'>('initial');
+
+    useEffect(() => {
+        if (initialSignOnly) setDrawType('initial');
+    }, [initialSignOnly]);
 
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -345,7 +352,7 @@ const PDFZoneEditor: React.FC<Props> = ({
                     ]}
                 />
 
-                {mode === 'draw' && (
+                {mode === 'draw' && !initialSignOnly && (
                     <Segmented
                         size="small"
                         value={drawType}
@@ -355,6 +362,11 @@ const PDFZoneEditor: React.FC<Props> = ({
                             { label: 'Ký nháy', value: 'initial', icon: <CheckOutlined /> },
                         ]}
                     />
+                )}
+                {mode === 'draw' && initialSignOnly && (
+                    <span style={{ fontSize: 12, fontWeight: 600, color: '#6366f1' }}>
+                        Loại vùng: Ký nháy
+                    </span>
                 )}
 
                 <Space split={<span style={{ color: 'var(--border-color)' }}>|</span>}>

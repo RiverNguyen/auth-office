@@ -13,9 +13,11 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { WorkflowsService } from './workflows.service';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
+import { CloneWorkflowForDocumentDto } from './dto/clone-workflow-for-document.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
+import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
@@ -35,7 +37,6 @@ export class WorkflowsController {
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('documentTypeId') documentTypeId?: string,
-    @Query('domain') domain?: string,
   ) {
     return this.workflowsService.findAll(user, {
       page,
@@ -43,8 +44,25 @@ export class WorkflowsController {
       search,
       status,
       documentTypeId,
-      domain,
     });
+  }
+
+  @Post('clone-for-document')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({
+    summary:
+      'Nhân bản luồng riêng cho văn bản (không sửa mẫu gốc, dùng khi trình ký)',
+  })
+  cloneForDocument(
+    @Body() dto: CloneWorkflowForDocumentDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.workflowsService.cloneForDocument(
+      dto.sourceWorkflowId,
+      dto.steps,
+      user,
+      dto.label,
+    );
   }
 
   @Get(':id')
@@ -54,14 +72,14 @@ export class WorkflowsController {
   }
 
   @Post()
-  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @RequirePermissions('WORKFLOW_MANAGE')
   @ApiOperation({ summary: 'Tạo luồng trình ký mới' })
   create(@Body() dto: CreateWorkflowDto, @CurrentUser() user: JwtUser) {
     return this.workflowsService.create(dto, user);
   }
 
   @Put(':id')
-  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @RequirePermissions('WORKFLOW_MANAGE')
   @ApiOperation({ summary: 'Cập nhật luồng trình ký (tăng version)' })
   update(
     @Param('id', ParseIntPipe) id: number,

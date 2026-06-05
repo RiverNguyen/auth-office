@@ -89,18 +89,6 @@ const REVERSE_SECURITY_MAP: Record<string, string> = {
   toi_mat: "top_secret",
 };
 
-// Smart Placeholder Validation: Checks for "..." (3+ dots) or "___" (3+ underscores)
-const checkIncompleteFields = (html: string): string[] => {
-  if (!html) return [];
-  const plain = stripHtmlToPlain(html);
-  // Bắt placeholder dạng ... / . . . / ___ khi đứng độc lập, tránh bắt nhầm từ/chuỗi thông thường.
-  const placeholderRegex =
-    /(?:^|[^0-9A-Za-zÀ-ỹ])((?:\.{3,}|(?:\.\s*){3,}|\u2026{2,}|_{3,}))(?=[^0-9A-Za-zÀ-ỹ]|$)/gm;
-  return Array.from(plain.matchAll(placeholderRegex)).map((m) =>
-    m[1].replace(/\s+/g, ""),
-  );
-};
-
 const stripHtmlToPlain = (html: string): string => {
   if (!html || typeof html !== "string") return "";
   let s = html
@@ -1004,14 +992,6 @@ const DocumentEditPage: React.FC = () => {
 
         if (contentTab === "template") {
           const htmlContent = getTemplateContentFromEditor();
-          const incomplete = checkIncompleteFields(htmlContent);
-          if (incomplete.length > 0) {
-            messageApi.warning(
-              "Bạn chưa nhập vào các chỗ cần điền, không thể trình ký.",
-            );
-            return;
-          }
-
           const plain = stripHtmlToPlain(htmlContent);
           if (plain.length === 0) {
             messageApi.warning("Vui lòng nhập nội dung soạn thảo văn bản.");
@@ -1748,14 +1728,6 @@ const DocumentEditPage: React.FC = () => {
                         }
                       } else {
                         const htmlContent = getTemplateContentFromEditor();
-                        const incomplete = checkIncompleteFields(htmlContent);
-                        if (incomplete.length > 0) {
-                          messageApi.warning(
-                            "Bạn chưa nhập vào các chỗ cần điền, không thể chuyển qua bước tiếp theo.",
-                          );
-                          return;
-                        }
-
                         const plain = stripHtmlToPlain(htmlContent);
                         if (plain.length === 0) {
                           messageApi.warning(
@@ -3187,15 +3159,6 @@ const DocumentEditPage: React.FC = () => {
                       }
                     } else {
                       const htmlContent = getTemplateContentFromEditor();
-                      const incomplete = checkIncompleteFields(htmlContent);
-
-                      if (incomplete.length > 0) {
-                        message.error(
-                          `Văn bản vẫn còn ${incomplete.length} vị trí chưa điền nội dung (ký hiệu "..." hoặc "___"). Vui lòng kiểm tra lại.`,
-                        );
-                        return;
-                      }
-
                       const plain = stripHtmlToPlain(htmlContent);
                       if (plain.length === 0) {
                         message.warning(

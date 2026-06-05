@@ -20,6 +20,11 @@ import {
   getDocumentStepInitialSignOverrides,
   resolveSigningStatusKey,
 } from '../workflows/workflow-step-signing.util';
+import {
+  findNextWorkflowStepForSubmitter,
+  loadSubmitterStepFilterContext,
+  shouldSkipWorkflowStepForSubmitter,
+} from '../workflows/workflow-submitter-steps.util';
 
 @Injectable()
 export class DocumentsService {
@@ -1366,7 +1371,7 @@ export class DocumentsService {
     };
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, options?: { skipRepair?: boolean }) {
     const doc = await this.prisma.document.findUnique({
       where: { id },
       include: {
@@ -1385,6 +1390,8 @@ export class DocumentsService {
             id: true,
             fullName: true,
             email: true,
+            departmentId: true,
+            Role: { select: { id: true, code: true, name: true } },
             Department: { select: { name: true } },
           },
         },
@@ -1409,6 +1416,12 @@ export class DocumentsService {
       },
     });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
+    if (!options?.skipRepair) {
+      const repaired = await this.repairSubmitterDuplicateWaitingStep(id);
+      if (repaired) {
+        return this.findOne(id, { skipRepair: true });
+      }
+    }
     return doc;
   }
 
@@ -1482,11 +1495,7 @@ export class DocumentsService {
     if (dto.documentNumber !== undefined) {
       const nextNumber = String(dto.documentNumber ?? '').trim();
       if (nextNumber && nextNumber !== doc.documentNumber) {
-        await this.assertDocumentNumberAvailable(
-          doc.branchId,
-          nextNumber,
-          id,
-        );
+        await this.assertDocumentNumberAvailable(doc.branchId, nextNumber, id);
       }
     }
     let updated;
@@ -1645,7 +1654,26 @@ export class DocumentsService {
 
     const steps = doc.Workflow.WorkflowSteps;
     const submitStep = steps.find((s) => s.actionType === 'submit') ?? steps[0];
-    const nextStep = steps.find((s) => s.stepOrder > submitStep.stepOrder);
+    const roleCtx = await loadSubmitterStepFilterContext(this.prisma, userId);
+    const nextStep = await findNextWorkflowStepForSubmitter(
+      steps,
+      submitStep.stepOrder,
+      {
+        createdBy: userId,
+        specificAssignees: (doc as any).specificAssignees as
+          | Record<string, number>
+          | undefined,
+        roleCtx,
+      },
+      (step) =>
+        this.resolveAssignee(
+          step,
+          branchId!,
+          userId,
+          doc.receiverDepartmentId,
+          (doc as any).specificAssignees,
+        ),
+    );
 
     branchId = doc.branchId;
 
@@ -1759,7 +1787,7 @@ export class DocumentsService {
           branchId: doc.branchId,
           userId: assigneeId,
           title: `Văn bản cần ${nextStep.stepName}${subLabel}`,
-          message: `Văn bản "${doc.title}" đang chờ bạn ${nextStep.stepName.toLowerCase()}`,
+          message: `Văn bản "${doc.title}" đang chờ bạn ${(nextStep.stepName ?? nextStep.actionType).toLowerCase()}`,
           type: notifTypeMap[nextStep.actionType] ?? 'info',
           referenceType: 'document',
           referenceId: id,
@@ -2016,5 +2044,199 @@ export class DocumentsService {
    */
   async syncPdfTextToDocument(documentId: number): Promise<void> {
     await this.syncContentTextFromPdfAttachments(documentId);
+  }
+
+  /**
+   * Văn bản đang kẹt ở bước trùng người trình ký (tạo trước khi có logic bỏ qua) —
+   * tự chuyển bước khi mở chi tiết.
+   */
+  private async repairSubmitterDuplicateWaitingStep(
+    documentId: number,
+  ): Promise<boolean> {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: {
+        Workflow: {
+          include: {
+            WorkflowSteps: {
+              where: { stepOrder: { gt: 0 } },
+              orderBy: { stepOrder: 'asc' },
+              include: { Assignees: { orderBy: { signOrder: 'asc' } } },
+            },
+          },
+        },
+        DocApprovals: { where: { status: 'waiting' } },
+      },
+    });
+    if (!doc?.Workflow?.WorkflowSteps?.length) return false;
+    if (
+      ![
+        'submitted',
+        'reviewing',
+        'initial_signing',
+        'signing',
+        'publishing',
+      ].includes(doc.status)
+    ) {
+      return false;
+    }
+
+    const steps = doc.Workflow.WorkflowSteps;
+    const currentStep = steps.find((s) => s.stepOrder === doc.currentStep);
+    if (!currentStep) return false;
+
+    const waiting = doc.DocApprovals.find((a) => a.stepId === currentStep.id);
+    if (!waiting) return false;
+
+    const roleCtx = await loadSubmitterStepFilterContext(
+      this.prisma,
+      doc.createdBy,
+    );
+    const resolved = await this.resolveAssignee(
+      currentStep,
+      doc.branchId,
+      doc.createdBy,
+      doc.receiverDepartmentId,
+      doc.specificAssignees as Record<string, number> | null,
+    );
+    if (
+      !shouldSkipWorkflowStepForSubmitter(
+        currentStep,
+        doc.createdBy,
+        resolved,
+        doc.specificAssignees as Record<string, number> | null,
+        roleCtx,
+      )
+    ) {
+      return false;
+    }
+
+    const nextStep = await findNextWorkflowStepForSubmitter(
+      steps,
+      currentStep.stepOrder,
+      {
+        createdBy: doc.createdBy,
+        specificAssignees: doc.specificAssignees as Record<string, number> | null,
+        roleCtx,
+      },
+      (step) =>
+        this.resolveAssignee(
+          step,
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees as Record<string, number> | null,
+        ),
+    );
+
+    const statusMap: Record<string, string> = {
+      review: 'reviewing',
+      approve: 'reviewing',
+      initial_sign: 'initial_signing',
+      sign: 'signing',
+      publish: 'publishing',
+    };
+    const nextStatus = nextStep
+      ? (statusMap[
+          resolveSigningStatusKey(
+            nextStep.actionType,
+            nextStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            nextStep.id,
+          )
+        ] ?? 'reviewing')
+      : 'approved';
+
+    const txOps: any[] = [
+      this.prisma.docApproval.update({
+        where: { id: waiting.id },
+        data: {
+          action: 'approved',
+          status: 'done',
+          actedAt: new Date(),
+          comment: 'Tự động bỏ qua — trùng người trình ký',
+        },
+      }),
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: {
+          status: nextStatus,
+          currentStep: nextStep?.stepOrder ?? doc.currentStep,
+          ...(nextStep ? {} : { completedAt: new Date() }),
+        },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId: doc.createdBy,
+          action: 'auto_skip',
+          description: nextStep
+            ? `Bỏ qua bước "${currentStep.stepName}" (người trình ký), chuyển sang "${nextStep.stepName}"`
+            : `Bỏ qua bước "${currentStep.stepName}" (người trình ký)`,
+        },
+      }),
+    ];
+
+    if (nextStep) {
+      const subAssignees = nextStep.Assignees ?? [];
+      let assigneeId: number | null = null;
+      let deadlineHours: number | null | undefined;
+
+      if (subAssignees.length > 0) {
+        const firstSub = subAssignees[0];
+        assigneeId = await this.resolveAssignee(
+          { ...firstSub, id: nextStep.id },
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees as Record<string, number> | null,
+        );
+        deadlineHours = firstSub.deadlineHours;
+      } else {
+        assigneeId = await this.resolveAssignee(
+          nextStep,
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees as Record<string, number> | null,
+        );
+        deadlineHours = nextStep.deadlineHours;
+      }
+
+      if (!assigneeId) return false;
+
+      const deadline = deadlineHours
+        ? new Date(Date.now() + deadlineHours * 60 * 60 * 1000)
+        : null;
+
+      txOps.push(
+        this.prisma.docApproval.create({
+          data: {
+            branchId: doc.branchId,
+            documentId,
+            stepId: nextStep.id,
+            approverId: assigneeId,
+            action: 'pending',
+            status: 'waiting',
+            deadline,
+          },
+        }),
+        this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            userId: assigneeId,
+            title: `Văn bản cần ${nextStep.stepName}`,
+            message: `Văn bản "${doc.title}" đang chờ bạn ${(nextStep.stepName ?? nextStep.actionType).toLowerCase()}`,
+            type: 'approval',
+            referenceType: 'document',
+            referenceId: documentId,
+          },
+        }),
+      );
+    }
+
+    await this.prisma.$transaction(txOps);
+    return true;
   }
 }

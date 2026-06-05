@@ -30,7 +30,47 @@ const ACTION_LABEL: Record<string, string> = {
 
 @Injectable()
 export class WorkflowsService {
-  constructor(private prisma: PrismaService) { }
+  constructor(private prisma: PrismaService) {}
+
+  /** Lĩnh vực gắn với phòng ban của user (department_domains). */
+  private async getUserDepartmentDomainIds(userId: number): Promise<number[]> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        Department: {
+          select: {
+            Domains: { select: { domainId: true } },
+          },
+        },
+      },
+    });
+    const links = user?.Department?.Domains ?? [];
+    return links.map((d) => d.domainId);
+  }
+
+  /** Luồng dùng chung (DomainId null) + luồng thuộc lĩnh vực của phòng ban user. */
+  private buildDomainScopeWhere(domainIds: number[]) {
+    if (domainIds.length > 0) {
+      return {
+        OR: [{ DomainId: null }, { DomainId: { in: domainIds } }],
+      };
+    }
+    return { DomainId: null };
+  }
+
+  private applyDomainScopeToWhere(where: Record<string, unknown>, domainIds: number[]) {
+    const domainScopeWhere = this.buildDomainScopeWhere(domainIds);
+    if (where.AND && Array.isArray(where.AND)) {
+      where.AND.push(domainScopeWhere);
+      return;
+    }
+    if (where.OR) {
+      where.AND = [{ OR: where.OR }, domainScopeWhere];
+      delete where.OR;
+      return;
+    }
+    Object.assign(where, domainScopeWhere);
+  }
 
   private async validateStepAssignees(steps: CreateWorkflowDto['steps']) {
     const roleIds = new Set<number>();
@@ -120,21 +160,21 @@ export class WorkflowsService {
       search?: string;
       status?: string;
       documentTypeId?: string;
-      domain?: string;
     },
   ) {
     const page = Number(query?.page) || 1;
     const limit = Number(query?.limit) || 10;
     const skip = (page - 1) * limit;
     const search = query?.search?.trim();
-    const status = String(query?.status ?? '').trim().toLowerCase();
+    const status = String(query?.status ?? '')
+      .trim()
+      .toLowerCase();
     const documentTypeId = query?.documentTypeId
       ? Number(query.documentTypeId)
       : NaN;
-    const domain = String(query?.domain ?? '').trim();
 
     // Admin cần thấy cả nháp / ngừng để tiếp tục chỉnh sửa; màn hình chọn luồng khi lập văn bản sẽ lọc `active` ở FE.
-    const where: any = {};
+    const where: Record<string, unknown> = {};
     if (currentUser.branchId) {
       where.OR = [{ branchId: currentUser.branchId }, { branchId: null }];
     }
@@ -162,17 +202,8 @@ export class WorkflowsService {
       where.documentTypeId = documentTypeId;
     }
 
-    if (domain === 'common') {
-      where.DomainId = null;
-    } else {
-      const domainId = Number(domain);
-      if (!Number.isNaN(domainId) && domainId > 0) {
-        where.DomainId = domainId;
-      }
-    }
-
-    // Bảng quản trị luồng trình ký phải hiển thị đầy đủ trong phạm vi branch
-    // (không lọc theo phòng ban/lĩnh vực của người đăng nhập).
+    const userDomainIds = await this.getUserDepartmentDomainIds(currentUser.sub);
+    this.applyDomainScopeToWhere(where, userDomainIds);
 
     const [workflows, total] = await Promise.all([
       this.prisma.workflow.findMany({
@@ -265,16 +296,16 @@ export class WorkflowsService {
             conditions: step.conditions,
             ...(step.assignees?.length
               ? {
-                Assignees: {
-                  create: step.assignees.map((a) => ({
-                    signOrder: a.signOrder,
-                    assigneeType: a.assigneeType,
-                    assigneeId: a.assigneeId,
-                    deadlineHours: a.deadlineHours,
-                    allowDelegate: a.allowDelegate ?? false,
-                  })),
-                },
-              }
+                  Assignees: {
+                    create: step.assignees.map((a) => ({
+                      signOrder: a.signOrder,
+                      assigneeType: a.assigneeType,
+                      assigneeId: a.assigneeId,
+                      deadlineHours: a.deadlineHours,
+                      allowDelegate: a.allowDelegate ?? false,
+                    })),
+                  },
+                }
               : {}),
           })),
         },
@@ -372,16 +403,16 @@ export class WorkflowsService {
               conditions: step.conditions,
               ...(step.assignees?.length
                 ? {
-                  Assignees: {
-                    create: step.assignees.map((a) => ({
-                      signOrder: a.signOrder,
-                      assigneeType: a.assigneeType,
-                      assigneeId: a.assigneeId,
-                      deadlineHours: a.deadlineHours,
-                      allowDelegate: a.allowDelegate ?? false,
-                    })),
-                  },
-                }
+                    Assignees: {
+                      create: step.assignees.map((a) => ({
+                        signOrder: a.signOrder,
+                        assigneeType: a.assigneeType,
+                        assigneeId: a.assigneeId,
+                        deadlineHours: a.deadlineHours,
+                        allowDelegate: a.allowDelegate ?? false,
+                      })),
+                    },
+                  }
                 : {}),
             })),
           },
@@ -396,6 +427,95 @@ export class WorkflowsService {
     });
 
     return { message: 'Cập nhật luồng trình ký thành công', data: updated };
+  }
+
+  /**
+   * Nhân bản luồng riêng cho một văn bản (trình ký).
+   * Không cập nhật mẫu gốc — tránh lỗi "có văn bản đang xử lý".
+   */
+  async cloneForDocument(
+    sourceWorkflowId: number,
+    steps: CreateWorkflowDto['steps'],
+    currentUser: JwtUser,
+    label?: string,
+  ) {
+    const source = await this.prisma.workflow.findUnique({
+      where: { id: sourceWorkflowId },
+    });
+    if (!source) throw new NotFoundException('Luồng trình ký không tồn tại');
+
+    if (!steps?.length) {
+      throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
+    }
+
+    await this.validateStepAssignees(steps);
+
+    const branchId = currentUser.branchId;
+    const stamp = Date.now().toString(36).toUpperCase().slice(-5);
+    let code = `D${source.id}${stamp}`
+      .replace(/[^A-Z0-9]/gi, '')
+      .toUpperCase()
+      .slice(0, 20);
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const exists = await this.prisma.workflow.findFirst({
+        where: { branchId, code },
+      });
+      if (!exists) break;
+      code = `D${source.id}${Math.random().toString(36).slice(2, 7)}`
+        .toUpperCase()
+        .slice(0, 20);
+    }
+
+    const suffix = label?.trim() ? label.trim().slice(0, 60) : 'riêng VB';
+    const name = `${source.name} · ${suffix}`.slice(0, 200);
+
+    const workflow = await this.prisma.workflow.create({
+      data: {
+        branchId,
+        name,
+        code,
+        description: '[document-instance]',
+        documentTypeId: source.documentTypeId,
+        DomainId: source.DomainId,
+        status: 'inactive',
+        createdBy: currentUser.sub,
+        WorkflowSteps: {
+          create: steps.map((step) => ({
+            stepOrder: step.stepOrder,
+            stepName: step.stepName,
+            actionType: step.actionType,
+            assigneeType: step.assigneeType,
+            assigneeId: step.assigneeId,
+            deadlineHours: step.deadlineHours,
+            allowDelegate: step.allowDelegate ?? false,
+            sendBackToStep: step.sendBackToStep,
+            conditions: step.conditions,
+            ...(step.assignees?.length
+              ? {
+                  Assignees: {
+                    create: step.assignees.map((a) => ({
+                      signOrder: a.signOrder,
+                      assigneeType: a.assigneeType,
+                      assigneeId: a.assigneeId,
+                      deadlineHours: a.deadlineHours,
+                      allowDelegate: a.allowDelegate ?? false,
+                    })),
+                  },
+                }
+              : {}),
+          })),
+        },
+      },
+      include: {
+        WorkflowSteps: { where: { stepOrder: { gt: 0 } }, ...STEP_INCLUDE },
+      },
+    });
+
+    return {
+      message: 'Tạo luồng riêng cho văn bản thành công',
+      data: workflow,
+    };
   }
 
   async remove(id: number) {

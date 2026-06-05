@@ -60,3 +60,14 @@ export function normalizeWorkflowStepAction(
   if (!action) return "";
   return action === "initial_sign" ? "approve" : action;
 }
+
+/** Không hiển thị khi thiết kế luồng (initial_sign gộp vào approve + checkbox Ký nháy). */
+export const WORKFLOW_ACTION_KEYS_HIDDEN_IN_DESIGN = new Set([
+  "reject",
+  "request",
+  "initial_sign",
+]);
+
+export function isWorkflowActionSelectableInDesign(actionKey: string): boolean {
+  return !WORKFLOW_ACTION_KEYS_HIDDEN_IN_DESIGN.has(actionKey);
+}

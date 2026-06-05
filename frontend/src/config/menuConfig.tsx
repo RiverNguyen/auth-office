@@ -154,9 +154,12 @@ export function getMenuByRole(role: Role, userPermissions?: string[]): MenuItem[
             systemMenu = systemMenu.filter(m => m.key !== 'ai-chat');
         }
         const filteredSystemMenu = filterByPermissions(systemMenu, permSet);
-        const authorizedFunctionalItems = filterByPermissions(MASTER_FUNCTIONAL_MENU, permSet);
+        // Admin: menu đã gồm mục văn bản theo quyền — không gộp thêm MASTER (tránh trùng / lộn thứ tự).
+        if (normalizedRole === 'ADMIN') {
+            return [...filteredSystemMenu, ...common];
+        }
 
-        // Keep role-specific ordering first, then append permission-driven extras.
+        const authorizedFunctionalItems = filterByPermissions(MASTER_FUNCTIONAL_MENU, permSet);
         const merged = new Map<string, MenuItem>();
         filteredSystemMenu.forEach((item) => merged.set(item.key, item));
         authorizedFunctionalItems.forEach((item) => {

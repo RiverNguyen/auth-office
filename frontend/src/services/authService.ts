@@ -81,7 +81,9 @@ const authService = {
   getMyPermissions: (): Promise<string[]> =>
     apiClient.get('/api/v1/auth/my-permissions').then(r => {
       const body = r.data;
-      return Array.isArray(body) ? body : (body?.data ?? body);
+      if (Array.isArray(body)) return body;
+      if (Array.isArray(body?.data)) return body.data;
+      return [];
     }),
 
   /** Lấy cấu hình chữ ký số */

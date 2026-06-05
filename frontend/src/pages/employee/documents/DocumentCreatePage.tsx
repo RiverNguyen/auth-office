@@ -40,6 +40,17 @@ import {
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
+import { usePermissions } from "@/hooks/usePermissions";
+import WorkflowStepsInlineEditor from "@/components/workflows/WorkflowStepsInlineEditor";
+import WorkflowStepDesignModal from "@/components/workflows/WorkflowStepDesignModal";
+import WorkflowStepAssigneeExtras from "@/components/documents/WorkflowStepAssigneeExtras";
+import {
+  type FlowStep,
+  buildWorkflowStepsPayload,
+  flowStepToWorkflowStepView,
+  mapWfStepsToFlowSteps,
+  remapStepKeyedOverrides,
+} from "@/components/workflows/workflowStepEditorShared";
 import documentTypeService, {
   DocumentType,
 } from "@/services/documentTypeService";
@@ -47,10 +58,15 @@ import workflowService, {
   Workflow,
   WorkflowStep,
 } from "@/services/workflowService";
-import documentService from "@/services/documentService";
+import documentService, {
+  type CreateDocumentPayload,
+} from "@/services/documentService";
 import departmentService, { Department } from "@/services/departmentService";
 import roleService, { Role } from "@/services/roleService";
 import userService, { BackendUser } from "@/services/userService";
+import customerService, { Customer } from "@/services/customerService";
+import { resolveDocumentSubmitter } from "@/utils/workflowRoleHierarchy";
+import { isSubmitterDuplicateWorkflowStep } from "@/utils/workflowSubmitterSteps";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
   fillTemplateCurrentDate,
@@ -67,6 +83,13 @@ import {
   canConfigureInitialSignForAction,
   isWorkflowStepInitialSignOnly,
 } from "@/utils/workflowStepSigning";
+import {
+  getApiErrorMessage,
+  showErrorNotification,
+  showInfoNotification,
+  showSuccessNotification,
+  workflowSaveErrorHint,
+} from "@/utils/notificationUtils";
 
 const { Option } = Select;
 
@@ -102,6 +125,8 @@ const stripHtmlToPlain = (html: string): string => {
 const DocumentCreatePage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
+  const { hasPermission } = usePermissions();
+  const canEditWorkflow = hasPermission("WORKFLOW_MANAGE");
   const [form] = Form.useForm();
   const isMobile = useMediaQuery("(max-width: 768px)");
   const isNarrowMobile = useMediaQuery("(max-width: 480px)");
@@ -214,11 +239,233 @@ const DocumentCreatePage: React.FC = () => {
   const [stepInitialSignOverrides, setStepInitialSignOverrides] = useState<
     Record<string, boolean>
   >({});
+  const [flowEditSteps, setFlowEditSteps] = useState<FlowStep[]>([]);
+  const [savingWorkflowTemplate, setSavingWorkflowTemplate] = useState(false);
+  const [stepModal, setStepModal] = useState(false);
+  const [editingStep, setEditingStep] = useState<FlowStep | null>(null);
+  const [crmCustomers, setCrmCustomers] = useState<Customer[]>([]);
 
   const wfData =
     selectedWf !== null
       ? (workflows.find((w) => w.id === selectedWf) ?? null)
       : null;
+
+  const sortedWfSteps = useMemo(
+    () =>
+      [...(wfData?.WorkflowSteps ?? [])].sort(
+        (a, b) => a.stepOrder - b.stepOrder,
+      ),
+    [wfData?.WorkflowSteps],
+  );
+
+  /** Bước luồng đang chỉnh (gồm bước mới/thay đổi chưa lưu mẫu) — dùng cho dropdown chọn người cụ thể. */
+  const assigneeExtraSteps = useMemo(() => {
+    if (!wfData) return [];
+    if (canEditWorkflow && flowEditSteps.length > 0) {
+      return [...flowEditSteps]
+        .sort((a, b) => a.order - b.order)
+        .map((fs) => {
+          const existing = sortedWfSteps.find((s) => String(s.id) === fs.id);
+          return flowStepToWorkflowStepView(fs, wfData.id, existing);
+        });
+    }
+    return sortedWfSteps;
+  }, [
+    wfData,
+    canEditWorkflow,
+    flowEditSteps,
+    sortedWfSteps,
+  ]);
+
+  useEffect(() => {
+    if (wfData?.WorkflowSteps?.length && canEditWorkflow) {
+      setFlowEditSteps(mapWfStepsToFlowSteps(wfData.WorkflowSteps));
+    } else {
+      setFlowEditSteps([]);
+    }
+  }, [wfData?.id, canEditWorkflow]);
+
+  const workflowTemplateDirty = useMemo(() => {
+    if (!wfData?.WorkflowSteps?.length || !flowEditSteps.length) {
+      return false;
+    }
+    const saved = buildWorkflowStepsPayload(
+      mapWfStepsToFlowSteps(wfData.WorkflowSteps),
+    );
+    const draft = buildWorkflowStepsPayload(flowEditSteps);
+    return JSON.stringify(saved) !== JSON.stringify(draft);
+  }, [wfData?.WorkflowSteps, flowEditSteps]);
+
+  const handleFlowStepsChange = React.useCallback((nextSteps: FlowStep[]) => {
+    setFlowEditSteps(nextSteps);
+  }, []);
+
+  const openAddWorkflowStep = React.useCallback(() => {
+    setEditingStep(null);
+    setStepModal(true);
+  }, []);
+
+  const openEditWorkflowStep = React.useCallback((s: FlowStep) => {
+    setEditingStep(s);
+    setStepModal(true);
+  }, []);
+
+  /** Cập nhật mẫu luồng gốc — chỉ khi bấm 「Lưu luồng trình ký」. */
+  const saveSourceWorkflowTemplate = React.useCallback(async (): Promise<boolean> => {
+    if (!wfData || !canEditWorkflow || !workflowTemplateDirty) {
+      return false;
+    }
+
+    const previousFlowSteps = flowEditSteps;
+    const previousAssignees = { ...specificAssignees };
+    const previousSignOverrides = { ...stepInitialSignOverrides };
+
+    setSavingWorkflowTemplate(true);
+    try {
+      const full = await workflowService.getWorkflowById(wfData.id);
+      await workflowService.updateWorkflow(wfData.id, {
+        name: full.name,
+        code: full.code,
+        description: full.description ?? undefined,
+        documentTypeId: full.documentTypeId ?? undefined,
+        domainId: full.DomainId ?? undefined,
+        status: full.status,
+        steps: buildWorkflowStepsPayload(flowEditSteps),
+      });
+      const updated = await workflowService.getWorkflowById(wfData.id);
+      const savedSteps = updated.WorkflowSteps ?? [];
+      setWorkflows((prev) =>
+        prev.map((w) => (w.id === updated.id ? updated : w)),
+      );
+      setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
+      setSpecificAssignees(
+        remapStepKeyedOverrides(
+          previousFlowSteps,
+          previousAssignees,
+          savedSteps,
+        ),
+      );
+      setStepInitialSignOverrides(
+        remapStepKeyedOverrides(
+          previousFlowSteps,
+          previousSignOverrides,
+          savedSteps,
+        ),
+      );
+      return true;
+    } catch (err: unknown) {
+      const msg = getApiErrorMessage(
+        err,
+        "Không thể lưu thay đổi luồng trình ký",
+      );
+      showErrorNotification(msg, "Không thể lưu thay đổi luồng trình ký", {
+        title: "Không lưu được luồng trình ký",
+        hint: workflowSaveErrorHint(msg),
+      });
+      return false;
+    } finally {
+      setSavingWorkflowTemplate(false);
+    }
+  }, [
+    wfData,
+    canEditWorkflow,
+    workflowTemplateDirty,
+    flowEditSteps,
+    specificAssignees,
+    stepInitialSignOverrides,
+  ]);
+
+  /**
+   * Trình ký / lưu nháp: tạo luồng mới riêng văn bản nếu đã chỉnh bước (không sửa mẫu gốc).
+   */
+  const ensureClonedWorkflowForDocument = React.useCallback(
+    async (
+      documentLabel?: string,
+    ): Promise<{
+      failed?: boolean;
+      workflowId: number;
+      workflowSteps: WorkflowStep[];
+      specificAssignees: Record<string, number>;
+      stepInitialSignOverrides: Record<string, boolean>;
+      cloned: boolean;
+    }> => {
+      const fallbackSteps = wfData?.WorkflowSteps ?? [];
+      const base = {
+        workflowId: wfData?.id ?? 0,
+        workflowSteps: fallbackSteps,
+        specificAssignees,
+        stepInitialSignOverrides,
+        cloned: false,
+      };
+      if (!wfData?.id) {
+        return { ...base, failed: true };
+      }
+      if (!canEditWorkflow || !workflowTemplateDirty) {
+        return base;
+      }
+
+      const previousFlowSteps = flowEditSteps;
+      const previousAssignees = { ...specificAssignees };
+      const previousSignOverrides = { ...stepInitialSignOverrides };
+
+      try {
+        const created = await workflowService.cloneWorkflowForDocument({
+          sourceWorkflowId: wfData.id,
+          steps: buildWorkflowStepsPayload(flowEditSteps),
+          label: documentLabel?.trim() || undefined,
+        });
+        const savedSteps = created.WorkflowSteps ?? [];
+        const nextAssignees = remapStepKeyedOverrides(
+          previousFlowSteps,
+          previousAssignees,
+          savedSteps,
+        );
+        const nextSignOverrides = remapStepKeyedOverrides(
+          previousFlowSteps,
+          previousSignOverrides,
+          savedSteps,
+        );
+        setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
+        setSpecificAssignees(nextAssignees);
+        setStepInitialSignOverrides(nextSignOverrides);
+        return {
+          workflowId: created.id,
+          workflowSteps: savedSteps,
+          specificAssignees: nextAssignees,
+          stepInitialSignOverrides: nextSignOverrides,
+          cloned: true,
+        };
+      } catch (err: unknown) {
+        const msg = getApiErrorMessage(
+          err,
+          "Không thể tạo luồng riêng cho văn bản",
+        );
+        showErrorNotification(msg, "Không thể tạo luồng riêng cho văn bản", {
+          title: "Không trình ký được",
+          hint: "Thử bấm 「Lưu luồng trình ký」để cập nhật mẫu, hoặc chọn luồng khác.",
+        });
+        return { ...base, failed: true };
+      }
+    },
+    [
+      wfData,
+      canEditWorkflow,
+      workflowTemplateDirty,
+      flowEditSteps,
+      specificAssignees,
+      stepInitialSignOverrides,
+    ],
+  );
+
+  const handleSaveWorkflowTemplate = React.useCallback(async () => {
+    if (!workflowTemplateDirty) return;
+    const ok = await saveSourceWorkflowTemplate();
+    if (ok) {
+      showSuccessNotification(
+        "Đã cập nhật mẫu luồng trình ký (áp dụng cho các văn bản sau).",
+      );
+    }
+  }, [workflowTemplateDirty, saveSourceWorkflowTemplate]);
 
   const stepSignPayload = useMemo(
     () =>
@@ -230,6 +477,20 @@ const DocumentCreatePage: React.FC = () => {
         : undefined,
     [stepInitialSignOverrides, wfData],
   );
+
+  /** Vẽ vùng ký trên PDF: nếu mọi bước ký/duyệt đều bật Ký nháy thì chỉ cho vẽ nháy. */
+  const zoneEditorInitialSignOnly = useMemo(() => {
+    const signingSteps = flowEditSteps.filter((s) =>
+      ["review", "approve", "sign", "initial_sign"].includes(s.action),
+    );
+    if (signingSteps.length === 0) return false;
+    return signingSteps.every((s) => {
+      const key = s.id;
+      if (stepInitialSignOverrides[key] === true) return true;
+      if (stepInitialSignOverrides[key] === false) return false;
+      return Boolean(s.initialSignOnly);
+    });
+  }, [flowEditSteps, stepInitialSignOverrides]);
 
   const attachPdfToSignList = React.useCallback(
     (raw: File): boolean => {
@@ -286,7 +547,7 @@ const DocumentCreatePage: React.FC = () => {
   }, [templateZoneDraftId, zoneEditorDocumentId]);
 
   const ensureTemplateZoneDraft = React.useCallback(
-    async (draftPayload: Record<string, unknown>): Promise<number | null> => {
+    async (draftPayload: CreateDocumentPayload): Promise<number | null> => {
       let docId = getExistingTemplateDraftId();
       if (docId) {
         await documentService.updateDraft(docId, draftPayload);
@@ -438,9 +699,31 @@ const DocumentCreatePage: React.FC = () => {
   const directorRoleId = roles.find((r) => r.code === "ROLE_DIRECTOR")?.id;
   const managerRoleId = roles.find((r) => r.code === "ROLE_MANAGER")?.id;
   const secretaryRoleId = roles.find((r) => r.code === "ROLE_SECRETARY")?.id;
+
+  const documentSubmitter = useMemo(
+    () => resolveDocumentSubmitter(user, roles),
+    [user, roles],
+  );
+
+  const workflowAssigneeOptionsParams = useMemo(
+    () =>
+      documentSubmitter.roleId
+        ? { submitterRoleId: documentSubmitter.roleId }
+        : undefined,
+    [documentSubmitter.roleId],
+  );
+
+  const resolveFlowStepAssigneeLabel = React.useCallback(
+    (flowStep: FlowStep): string | undefined => {
+      if (flowStep.order === 1 && flowStep.action === "submit") {
+        return documentSubmitter.label;
+      }
+      return undefined;
+    },
+    [documentSubmitter.label],
+  );
   const stepTopRef = useRef<HTMLDivElement | null>(null);
   const uploadRef = useRef<HTMLDivElement | null>(null);
-
   const scrollToAnchor = React.useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     requestAnimationFrame(() => {
@@ -456,8 +739,11 @@ const DocumentCreatePage: React.FC = () => {
       departmentService.getDepartments(),
       roleService.getRoles().catch(() => []),
       userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
+      customerService
+        .getCustomers({ limit: 10000, status: "active" })
+        .catch(() => ({ data: [] })),
     ])
-      .then(([wfs, dtRes, depts, roleRes, userRes]) => {
+      .then(([wfs, dtRes, depts, roleRes, userRes, custRes]) => {
         const wfList = Array.isArray(wfs) ? wfs : ((wfs as any).data ?? []);
         setWorkflows(wfList.filter((w: any) => w.status === "active"));
         const dtList = Array.isArray(dtRes)
@@ -467,6 +753,10 @@ const DocumentCreatePage: React.FC = () => {
         setDepartments(depts);
         setRoles(Array.isArray(roleRes) ? roleRes : []);
         setUsers(userRes.data || []);
+        const custData = Array.isArray(custRes)
+          ? custRes
+          : ((custRes as { data?: Customer[] }).data ?? []);
+        setCrmCustomers(custData);
       })
       .catch(() =>
         messageApi.error("Không thể tải danh sách loại văn bản / quy trình"),
@@ -929,20 +1219,30 @@ const DocumentCreatePage: React.FC = () => {
       setReceiverInlineAlert(receiverValidationMsg);
     }
 
-    const workflowId = form.getFieldValue("workflow");
     if (!values.title?.trim()) {
       messageApi.warning("Vui lòng nhập tiêu đề văn bản");
       return;
     }
 
     const proceedSave = async () => {
-      setSaving(true);
       try {
+        const flow = await ensureClonedWorkflowForDocument(values.title);
+        if (flow.failed) return;
+        if (flow.cloned) {
+          showInfoNotification(
+            "Đã tạo luồng trình ký riêng cho văn bản này (không đổi mẫu chung).",
+          );
+        }
+        const docStepSignPayload = buildStepInitialSignOverridesPayload(
+          flow.stepInitialSignOverrides,
+          flow.workflowSteps,
+        );
+        setSaving(true);
         const draftPayload = {
           title: values.title,
           documentNumber: values.number?.trim() || undefined,
           documentTypeId: Number(values.docType),
-          workflowId: workflowId ? Number(workflowId) : undefined,
+          workflowId: flow.workflowId,
           content:
             contentTab === "template"
               ? getTemplateContentFromEditor()
@@ -962,8 +1262,8 @@ const DocumentCreatePage: React.FC = () => {
           contractValue: values.contractValue
             ? Number(values.contractValue)
             : undefined,
-          specificAssignees: specificAssignees,
-          stepInitialSignOverrides: stepSignPayload,
+          specificAssignees: flow.specificAssignees,
+          stepInitialSignOverrides: docStepSignPayload,
         };
 
         let docId: number | null = null;
@@ -1061,6 +1361,20 @@ const DocumentCreatePage: React.FC = () => {
           return;
         }
 
+        const workflowSync = await ensureClonedWorkflowForDocument(
+          values.title,
+        );
+        if (workflowSync.failed) return;
+        if (workflowSync.cloned) {
+          showInfoNotification(
+            "Đã tạo luồng trình ký riêng cho văn bản này (không đổi mẫu chung).",
+          );
+        }
+        const docStepSignPayload = buildStepInitialSignOverridesPayload(
+          workflowSync.stepInitialSignOverrides,
+          workflowSync.workflowSteps,
+        );
+
         // Validate same-person conflict between TP approve and Leader sign steps
         const samePersonMsg = getSamePersonConflict();
         if (samePersonMsg) {
@@ -1105,7 +1419,7 @@ const DocumentCreatePage: React.FC = () => {
           title: values.title,
           documentNumber: values.number?.trim() || undefined,
           documentTypeId: Number(values.docType),
-          workflowId: Number(values.workflow),
+          workflowId: workflowSync.workflowId,
           content: submitContent,
           urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
             | "thuong"
@@ -1122,8 +1436,8 @@ const DocumentCreatePage: React.FC = () => {
           contractValue: values.contractValue
             ? Number(values.contractValue)
             : undefined,
-          specificAssignees: specificAssignees,
-          stepInitialSignOverrides: stepSignPayload,
+          specificAssignees: workflowSync.specificAssignees,
+          stepInitialSignOverrides: docStepSignPayload,
         };
 
         reusedDraftBeforeSubmit =
@@ -1171,7 +1485,7 @@ const DocumentCreatePage: React.FC = () => {
         const shouldRollbackDraft =
           createdDraftId &&
           (contentTab !== "template" || !reusedDraftBeforeSubmit);
-        if (shouldRollbackDraft) {
+        if (shouldRollbackDraft && createdDraftId != null) {
           try {
             await documentService.deleteDocument(createdDraftId);
           } catch {
@@ -1301,7 +1615,17 @@ const DocumentCreatePage: React.FC = () => {
   };
 
   const getAssigneeLabel = React.useCallback(
-    (aType: string, aId?: number, stepId?: number, order?: number): string => {
+    (
+      aType: string,
+      aId?: number,
+      stepId?: number,
+      order?: number,
+      actionType?: string,
+    ): string => {
+      if (order === 1 && actionType === "submit") {
+        return documentSubmitter.label;
+      }
+
       if (stepId != null) {
         const pickedId = specificAssignees[String(stepId)];
         if (pickedId) {
@@ -1464,6 +1788,7 @@ const DocumentCreatePage: React.FC = () => {
       creatorDeptResolved,
       tpBoardReceiverMismatch,
       specificAssignees,
+      documentSubmitter,
     ],
   );
 
@@ -1541,27 +1866,25 @@ const DocumentCreatePage: React.FC = () => {
 
   // LeaderType được dùng cho UI chọn lãnh đạo trước đây; hiện UI đã gộp vào 1 dropdown nên không cần giữ type nữa.
 
+  /** Mặc định lãnh đạo bước ký — chỉ lấy từ danh sách TGĐ/PTGD/Trưởng khối (cùng pool với dropdown). */
   const defaultDirectorUserId = useMemo(() => {
-    // Ưu tiên PTGD trước (đúng với yêu cầu UX)
-    const ptgdDepts = departments.filter((d) =>
-      d.code?.startsWith("DEPT_PTGD"),
-    );
-    const ptgdDeptIds = ptgdDepts.map((d) => d.id);
-    const anyPtUser = directorCandidates.find(
-      (u) => u.Department?.id && ptgdDeptIds.includes(u.Department.id),
-    );
-    if (anyPtUser?.id) return anyPtUser.id;
+    const ptgd = getLeadershipCandidates("ptgd");
+    if (ptgd[0]?.id) return ptgd[0].id;
+    const tgd = getLeadershipCandidates("tgd");
+    if (tgd[0]?.id) return tgd[0].id;
+    const block = getLeadershipCandidates("block_head");
+    if (block[0]?.id) return block[0].id;
+    return null;
+  }, [getLeadershipCandidates]);
 
-    const tgdDept = departments.find((d) => d.code === "DEPT_TGD");
-    if (tgdDept?.id) {
-      const anyTgdUser = directorCandidates.find(
-        (u) => u.Department?.id === tgdDept.id,
-      );
-      if (anyTgdUser?.id) return anyTgdUser.id;
-    }
-
-    return directorCandidates[0]?.id ?? null;
-  }, [departments, directorCandidates]);
+  const leadershipPickerUserIds = useMemo(() => {
+    const all = [
+      ...getLeadershipCandidates("tgd"),
+      ...getLeadershipCandidates("ptgd"),
+      ...getLeadershipCandidates("block_head"),
+    ];
+    return new Set(all.map((u) => u.id));
+  }, [getLeadershipCandidates]);
 
   const defaultPtgdUserId = useMemo(() => {
     const anyPt = departments.find((d) => d.code?.startsWith("DEPT_PTGD"));
@@ -1668,15 +1991,64 @@ const DocumentCreatePage: React.FC = () => {
     ],
   );
 
+  const submitterUserId = user?.id ? Number(user.id) : null;
+
+  const submitterStepFilterCtx = useMemo(
+    () => ({
+      submitterRoleCode: documentSubmitter.roleCode,
+      managerRoleId,
+      employeeRoleId: roles.find((r) => r.code === "ROLE_EMPLOYEE")?.id,
+      creatorDepartmentId:
+        creatorDeptResolved?.type === "department"
+          ? creatorDeptResolved.id
+          : undefined,
+    }),
+    [documentSubmitter.roleCode, managerRoleId, roles, creatorDeptResolved],
+  );
+
+  const isWorkflowStepVisibleForSubmitter = React.useCallback(
+    (step: WorkflowStep) =>
+      !isSubmitterDuplicateWorkflowStep(
+        step,
+        submitterUserId,
+        resolveStepAssigneeUserId,
+        specificAssignees,
+        submitterStepFilterCtx,
+      ),
+    [
+      submitterUserId,
+      resolveStepAssigneeUserId,
+      specificAssignees,
+      submitterStepFilterCtx,
+    ],
+  );
+
+  const isFlowStepVisibleForSubmitter = React.useCallback(
+    (flowStep: FlowStep) => {
+      if (!wfData) return true;
+      const existing = sortedWfSteps.find((s) => String(s.id) === flowStep.id);
+      const stepView = flowStepToWorkflowStepView(
+        flowStep,
+        wfData.id,
+        existing,
+      );
+      return isWorkflowStepVisibleForSubmitter(stepView);
+    },
+    [wfData, sortedWfSteps, isWorkflowStepVisibleForSubmitter],
+  );
+
+  const visibleSortedWfSteps = useMemo(
+    () => sortedWfSteps.filter(isWorkflowStepVisibleForSubmitter),
+    [sortedWfSteps, isWorkflowStepVisibleForSubmitter],
+  );
+
   /**
    * Validate that consecutive steps don't have the same person.
    * Returns an error message if conflict found, or null if OK.
    */
   const getSamePersonConflict = React.useCallback((): string | null => {
     if (!wfData) return null;
-    const steps = [...(wfData.WorkflowSteps ?? [])].sort(
-      (a, b) => a.stepOrder - b.stepOrder,
-    );
+    const steps = visibleSortedWfSteps;
 
     for (let i = 0; i < steps.length - 1; i++) {
       const stepA = steps[i];
@@ -1700,11 +2072,11 @@ const DocumentCreatePage: React.FC = () => {
       }
     }
     return null;
-  }, [wfData, resolveStepAssigneeUserId, users]);
+  }, [wfData, visibleSortedWfSteps, resolveStepAssigneeUserId, users]);
 
   const shouldShowLeaderPickerForStep = React.useCallback(
     (step: WorkflowStep) => {
-      // 1. Nếu là vai trò Lãnh đạo/Trưởng khối chung (không ID) => Luôn cho chọn người cụ thể (kể cả bước Trình ký)
+      // 1. Nếu là vai trò Lãnh đạo/Trưởng khối chung (không ID) => Luôn cho chọn người cụ thể
       if (
         directorRoleId != null &&
         step.assigneeType === "role" &&
@@ -1727,7 +2099,7 @@ const DocumentCreatePage: React.FC = () => {
           return true;
       }
 
-      // 3. Mặc định: Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
+      // 3. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
       if (step.actionType === "submit") return false;
 
       return false;
@@ -1735,10 +2107,52 @@ const DocumentCreatePage: React.FC = () => {
     [directorRoleId, managerRoleId, secretaryRoleId],
   );
 
+  const renderWorkflowStepAssigneeExtras = React.useCallback(
+    (step: WorkflowStep, displayStepOrder?: number) => {
+      if (!shouldShowLeaderPickerForStep(step)) return null;
+      return (
+        <WorkflowStepAssigneeExtras
+          step={step}
+          sortedSteps={visibleSortedWfSteps}
+          displayStepOrder={displayStepOrder}
+          specificAssignees={specificAssignees}
+          setSpecificAssignees={setSpecificAssignees}
+          users={users}
+          departments={departments}
+          directorRoleId={directorRoleId}
+          managerRoleId={managerRoleId}
+          secretaryRoleId={secretaryRoleId}
+          getLeadershipCandidates={getLeadershipCandidates}
+          directorCandidates={directorCandidates}
+          managerCandidates={managerCandidates}
+          secretaryCandidates={secretaryCandidates}
+          publisherCandidates={publisherCandidates}
+          resolveStepAssigneeUserId={resolveStepAssigneeUserId}
+        />
+      );
+    },
+    [
+      shouldShowLeaderPickerForStep,
+      visibleSortedWfSteps,
+      specificAssignees,
+      users,
+      departments,
+      directorRoleId,
+      managerRoleId,
+      secretaryRoleId,
+      getLeadershipCandidates,
+      directorCandidates,
+      managerCandidates,
+      secretaryCandidates,
+      publisherCandidates,
+      resolveStepAssigneeUserId,
+    ],
+  );
+
   // Default chọn "lãnh đạo mặc định" để người dùng không phải thao tác nếu không muốn đổi.
   useEffect(() => {
     if (!wfData) return;
-    const steps = wfData.WorkflowSteps ?? [];
+    const steps = assigneeExtraSteps;
 
     setSpecificAssignees((prev) => {
       let changed = false;
@@ -1754,7 +2168,16 @@ const DocumentCreatePage: React.FC = () => {
           step.assigneeType === "role" &&
           step.assigneeId === directorRoleId
         ) {
-          if (defaultDirectorUserId != null) {
+          const cur = next[key];
+          if (cur && !leadershipPickerUserIds.has(cur)) {
+            if (defaultDirectorUserId != null) {
+              next[key] = defaultDirectorUserId;
+              changed = true;
+            } else {
+              delete next[key];
+              changed = true;
+            }
+          } else if (!cur && defaultDirectorUserId != null) {
             next[key] = defaultDirectorUserId;
             changed = true;
           }
@@ -1809,9 +2232,11 @@ const DocumentCreatePage: React.FC = () => {
     });
   }, [
     wfData,
+    assigneeExtraSteps,
     defaultDirectorUserId,
     defaultPtgdUserId,
     defaultBlockHeadUserId,
+    leadershipPickerUserIds,
     shouldShowLeaderPickerForStep,
     directorRoleId,
     managerRoleId,
@@ -2669,6 +3094,7 @@ const DocumentCreatePage: React.FC = () => {
                 display: currentStep === 2 ? "grid" : "none",
                 gridTemplateColumns: isMobile ? "1fr" : "320px 1fr",
                 gap: 20,
+                alignItems: "start",
                 animation: "fadeIn 0.3s ease-in-out",
               }}
             >
@@ -2706,9 +3132,9 @@ const DocumentCreatePage: React.FC = () => {
                           display: "flex",
                           flexDirection: "column",
                           gap: 10,
-                          maxHeight: "400px",
+                          maxHeight: "min(52vh, 480px)",
                           overflowY: "auto",
-                          paddingRight: 8,
+                          paddingRight: 4,
                         }}
                       >
                         {filteredWorkflows.length === 0 && !loadingOpts && (
@@ -2789,11 +3215,151 @@ const DocumentCreatePage: React.FC = () => {
                 {wfData ? (
                   <div
                     style={{
-                      padding: "0 20px",
-                      maxHeight: "400px",
+                      padding: "0 8px 12px 0",
+                      maxHeight: "min(72vh, 680px)",
                       overflowY: "auto",
+                      overflowX: "hidden",
                     }}
                   >
+                    {canEditWorkflow && (
+                      <>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 8,
+                            marginBottom: 12,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          {workflowTemplateDirty ? (
+                            <Tag color="warning">
+                              Chỉnh sửa riêng VB này — trình ký tạo luồng mới;
+                              「Lưu luồng」cập nhật mẫu chung
+                            </Tag>
+                          ) : (
+                            <span />
+                          )}
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            <Button
+                              type="default"
+                              icon={<PlusOutlined />}
+                              onClick={openAddWorkflowStep}
+                            >
+                              Thêm bước
+                            </Button>
+                            <Button
+                              type="primary"
+                              icon={<SaveOutlined />}
+                              loading={savingWorkflowTemplate}
+                              disabled={
+                                !workflowTemplateDirty ||
+                                savingWorkflowTemplate
+                              }
+                              onClick={handleSaveWorkflowTemplate}
+                            >
+                              Lưu luồng trình ký
+                            </Button>
+                          </div>
+                        </div>
+                        <WorkflowStepsInlineEditor
+                          showAddButton={false}
+                          steps={flowEditSteps}
+                          onChange={handleFlowStepsChange}
+                          externalStepEditor
+                          onEditStep={openEditWorkflowStep}
+                          onAddStep={openAddWorkflowStep}
+                          onInitialSignOnlyChange={(stepId, checked) => {
+                            setStepInitialSignOverrides((prev) => ({
+                              ...prev,
+                              [stepId]: checked,
+                            }));
+                            setFlowEditSteps((prev) =>
+                              prev.map((s) => {
+                                if (s.id !== stepId) return s;
+                                const conditions = {
+                                  ...((s.conditions as Record<
+                                    string,
+                                    unknown
+                                  >) ?? {}),
+                                };
+                                if (checked) {
+                                  conditions.initialSignOnly = true;
+                                } else {
+                                  delete conditions.initialSignOnly;
+                                }
+                                return {
+                                  ...s,
+                                  initialSignOnly: checked,
+                                  conditions,
+                                };
+                              }),
+                            );
+                            const stepName =
+                              flowEditSteps.find((s) => s.id === stepId)
+                                ?.name ?? "Bước";
+                            showInfoNotification(
+                              checked
+                                ? `Đã bật Ký nháy — "${stepName}"`
+                                : `Đã tắt Ký nháy — "${stepName}"`,
+                              "Chỉ áp dụng khi trình ký văn bản này, không lưu vào mẫu luồng chung.",
+                            );
+                          }}
+                          initialSignOverrides={stepInitialSignOverrides}
+                          resolveAssigneeDisplayLabel={resolveFlowStepAssigneeLabel}
+                          isStepVisible={isFlowStepVisibleForSubmitter}
+                          renderAfterStep={(flowStep) => {
+                            if (!isFlowStepVisibleForSubmitter(flowStep)) {
+                              return null;
+                            }
+                            if (!wfData) return null;
+                            const existing = sortedWfSteps.find(
+                              (s) => String(s.id) === flowStep.id,
+                            );
+                            const stepView = flowStepToWorkflowStepView(
+                              flowStep,
+                              wfData.id,
+                              existing,
+                            );
+                            const displayOrder =
+                              flowEditSteps
+                                .filter(isFlowStepVisibleForSubmitter)
+                                .sort((a, b) => a.order - b.order)
+                                .findIndex((s) => s.id === flowStep.id) + 1;
+                            return renderWorkflowStepAssigneeExtras(
+                              stepView,
+                              displayOrder > 0 ? displayOrder : undefined,
+                            );
+                          }}
+                          roles={roles}
+                          departments={departments}
+                          users={users}
+                          maxHeight={560}
+                        />
+                        <WorkflowStepDesignModal
+                          open={stepModal}
+                          onClose={() => setStepModal(false)}
+                          steps={flowEditSteps}
+                          editingStep={editingStep}
+                          onStepsChange={handleFlowStepsChange}
+                          roles={roles}
+                          departments={departments}
+                          users={users}
+                          crmCustomers={crmCustomers}
+                          isMobile={isMobile || isTablet}
+                          assigneeOptionsParams={workflowAssigneeOptionsParams}
+                        />
+                      </>
+                    )}
+                    {!canEditWorkflow && (
                     <div
                       style={{
                         display: "flex",
@@ -2816,17 +3382,17 @@ const DocumentCreatePage: React.FC = () => {
                         ● BẮT ĐẦU
                       </div>
                     </div>
+                    )}
 
-                    {wfData.WorkflowSteps.sort(
-                      (a, b) => a.stepOrder - b.stepOrder,
-                    ).map((step, idx, arr) => {
+                    {visibleSortedWfSteps.map((step, idx, arr) => {
                       const cfg =
                         ACTION_CFG[step.actionType] || ACTION_CFG.review;
                       const assigneeLabel = getAssigneeLabel(
                         step.assigneeType || "",
                         step.assigneeId,
                         step.id,
-                        step.stepOrder,
+                        idx + 1,
+                        step.actionType,
                       );
                       const subs = step.Assignees ?? [];
                       const hasSubs = subs.length > 0;
@@ -2837,6 +3403,7 @@ const DocumentCreatePage: React.FC = () => {
 
                       return (
                         <div key={step.id}>
+                          {!canEditWorkflow && (
                           <div
                             style={{
                               display: "flex",
@@ -2867,7 +3434,7 @@ const DocumentCreatePage: React.FC = () => {
                                 boxShadow: `0 2px 10px ${cfg.color}40`,
                               }}
                             >
-                              {step.stepOrder}
+                              {idx + 1}
                             </div>
                             <div style={{ flex: 1 }}>
                               <div
@@ -3001,6 +3568,7 @@ const DocumentCreatePage: React.FC = () => {
                                           sa.assigneeId,
                                           step.id,
                                           step.stepOrder,
+                                          step.actionType,
                                         )}
                                       </Tag>
                                     ))}
@@ -3023,439 +3591,11 @@ const DocumentCreatePage: React.FC = () => {
                               )}
                             </div>
                           </div>
-
-                          {/* Inline Leader Picker: hiển thị ngay dưới bước tương ứng */}
-                          {shouldShowLeaderPickerForStep(step) && (
-                            <div
-                              style={{
-                                marginTop: 10,
-                                padding: "12px 14px",
-                                background: "#f8fafc",
-                                borderRadius: 12,
-                                border: "1px solid #e2e8f0",
-                              }}
-                            >
-                              <div
-                                style={{
-                                  fontWeight: 700,
-                                  fontSize: 12,
-                                  color: "#475569",
-                                  marginBottom: 8,
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 8,
-                                }}
-                              >
-                                <TeamOutlined
-                                  style={{ color: "var(--primary)" }}
-                                />
-                                Chọn lãnh đạo phê duyệt (bước {step.stepOrder})
-                              </div>
-                              {step.assigneeType === "role" &&
-                              directorRoleId != null &&
-                              step.assigneeId === directorRoleId ? (
-                                (() => {
-                                  const stepKey = String(step.id);
-                                  const selectedUid =
-                                    specificAssignees[stepKey];
-                                  const tgdUsers =
-                                    getLeadershipCandidates("tgd");
-                                  const ptgdUsers =
-                                    getLeadershipCandidates("ptgd");
-                                  const blockHeadUsers =
-                                    getLeadershipCandidates("block_head");
-
-                                  // Fallback for displayed name if ID not in options
-                                  const allCandidates = [
-                                    ...tgdUsers,
-                                    ...ptgdUsers,
-                                    ...blockHeadUsers,
-                                  ];
-                                  const missingUser =
-                                    selectedUid &&
-                                    !allCandidates.some(
-                                      (u) => u.id === selectedUid,
-                                    )
-                                      ? users.find((u) => u.id === selectedUid)
-                                      : null;
-
-                                  return (
-                                    <div
-                                      style={{
-                                        display: "flex",
-                                        flexDirection: "column",
-                                        gap: 8,
-                                      }}
-                                    >
-                                      <div
-                                        style={{
-                                          fontWeight: 700,
-                                          fontSize: 12,
-                                          color: "#64748b",
-                                          marginTop: -2,
-                                        }}
-                                      >
-                                        Chọn lãnh đạo (TGD / PTGD / Trưởng khối)
-                                      </div>
-
-                                      <Select
-                                        placeholder="Chọn lãnh đạo phê duyệt"
-                                        style={{ width: "100%" }}
-                                        onChange={(val) =>
-                                          setSpecificAssignees((prev) => ({
-                                            ...prev,
-                                            [stepKey]: val,
-                                          }))
-                                        }
-                                        value={selectedUid}
-                                        showSearch
-                                        optionFilterProp="children"
-                                      >
-                                        {missingUser && (
-                                          <Select.OptGroup label="Hiện tại (Đã gán)">
-                                            <Option
-                                              key={`ext-${missingUser.id}`}
-                                              value={missingUser.id}
-                                            >
-                                              {missingUser.fullName}
-                                            </Option>
-                                          </Select.OptGroup>
-                                        )}
-                                        <Select.OptGroup label="Tổng Giám đốc (TGD)">
-                                          {tgdUsers.map((u) => (
-                                            <Option
-                                              key={`tgd-${u.id}`}
-                                              value={u.id}
-                                            >
-                                              {u.fullName} -{" "}
-                                              {departments.find(
-                                                (d) =>
-                                                  d.managerId === u.id &&
-                                                  d.code === "DEPT_TGD",
-                                              )?.name || "Tổng Giám đốc"}
-                                            </Option>
-                                          ))}
-                                        </Select.OptGroup>
-                                        <Select.OptGroup label="Phó Tổng Giám đốc (PTGD)">
-                                          {ptgdUsers.map((u) => (
-                                            <Option
-                                              key={`ptgd-${u.id}`}
-                                              value={u.id}
-                                            >
-                                              {u.fullName} -{" "}
-                                              {departments.find(
-                                                (d) =>
-                                                  d.managerId === u.id &&
-                                                  d.code?.startsWith(
-                                                    "DEPT_PTGD",
-                                                  ),
-                                              )?.name || "Phó Tổng Giám đốc"}
-                                            </Option>
-                                          ))}
-                                        </Select.OptGroup>
-                                        <Select.OptGroup label="Trưởng khối">
-                                          {blockHeadUsers.map((u) => (
-                                            <Option
-                                              key={`block-${u.id}`}
-                                              value={u.id}
-                                            >
-                                              {u.fullName} -{" "}
-                                              {departments.find(
-                                                (d) =>
-                                                  d.type === "block" &&
-                                                  d.managerId === u.id,
-                                              )?.name || "—"}
-                                            </Option>
-                                          ))}
-                                        </Select.OptGroup>
-                                      </Select>
-                                    </div>
-                                  );
-                                })()
-                              ) : step.assigneeType === "ptgd" ? (
-                                (() => {
-                                  const ptgdUsers =
-                                    getLeadershipCandidates("ptgd");
-                                  const selectedId =
-                                    specificAssignees[String(step.id)];
-                                  const missingUser =
-                                    selectedId &&
-                                    !ptgdUsers.some((u) => u.id === selectedId)
-                                      ? users.find((u) => u.id === selectedId)
-                                      : null;
-                                  return (
-                                    <Select
-                                      placeholder="Chọn Phó Tổng Giám đốc (PTGD)"
-                                      style={{ width: "100%" }}
-                                      onChange={(val) =>
-                                        setSpecificAssignees((prev) => ({
-                                          ...prev,
-                                          [String(step.id)]: val,
-                                        }))
-                                      }
-                                      value={selectedId}
-                                    >
-                                      {missingUser && (
-                                        <Option
-                                          key={`ext-${missingUser.id}`}
-                                          value={missingUser.id}
-                                        >
-                                          {missingUser.fullName} -{" "}
-                                          {missingUser.Department?.name || "—"}{" "}
-                                          (Đã gán)
-                                        </Option>
-                                      )}
-                                      {ptgdUsers.map((u) => (
-                                        <Option
-                                          key={`ptgd-${u.id}`}
-                                          value={u.id}
-                                        >
-                                          {u.fullName} -{" "}
-                                          {u.Department?.name || "—"}
-                                        </Option>
-                                      ))}
-                                    </Select>
-                                  );
-                                })()
-                              ) : step.assigneeType === "tgd" ? (
-                                (() => {
-                                  const tgdUsers =
-                                    getLeadershipCandidates("tgd");
-                                  const selectedId =
-                                    specificAssignees[String(step.id)];
-                                  const missingUser =
-                                    selectedId &&
-                                    !tgdUsers.some((u) => u.id === selectedId)
-                                      ? users.find((u) => u.id === selectedId)
-                                      : null;
-                                  return (
-                                    <Select
-                                      placeholder="Chọn Tổng Giám đốc (TGD)"
-                                      style={{ width: "100%" }}
-                                      onChange={(val) =>
-                                        setSpecificAssignees((prev) => ({
-                                          ...prev,
-                                          [String(step.id)]: val,
-                                        }))
-                                      }
-                                      value={selectedId}
-                                    >
-                                      {missingUser && (
-                                        <Option
-                                          key={`ext-${missingUser.id}`}
-                                          value={missingUser.id}
-                                        >
-                                          {missingUser.fullName} -{" "}
-                                          {missingUser.Department?.name || "—"}{" "}
-                                          (Đã gán)
-                                        </Option>
-                                      )}
-                                      {tgdUsers.map((u) => (
-                                        <Option
-                                          key={`tgd-${u.id}`}
-                                          value={u.id}
-                                        >
-                                          {u.fullName} -{" "}
-                                          {u.Department?.name || "—"}
-                                        </Option>
-                                      ))}
-                                    </Select>
-                                  );
-                                })()
-                              ) : step.assigneeType === "block_head" ? (
-                                (() => {
-                                  const blockUsers =
-                                    getLeadershipCandidates("block_head");
-                                  const selectedId =
-                                    specificAssignees[String(step.id)];
-                                  const missingUser =
-                                    selectedId &&
-                                    !blockUsers.some((u) => u.id === selectedId)
-                                      ? users.find((u) => u.id === selectedId)
-                                      : null;
-                                  return (
-                                    <Select
-                                      placeholder="Chọn Trưởng khối"
-                                      style={{ width: "100%" }}
-                                      onChange={(val) =>
-                                        setSpecificAssignees((prev) => ({
-                                          ...prev,
-                                          [String(step.id)]: val,
-                                        }))
-                                      }
-                                      value={selectedId}
-                                    >
-                                      {missingUser && (
-                                        <Option
-                                          key={`ext-${missingUser.id}`}
-                                          value={missingUser.id}
-                                        >
-                                          {missingUser.fullName} -{" "}
-                                          {missingUser.Department?.name || "—"}{" "}
-                                          (Đã gán)
-                                        </Option>
-                                      )}
-                                      {blockUsers.map((u) => (
-                                        <Option
-                                          key={`block-${u.id}`}
-                                          value={u.id}
-                                        >
-                                          {u.fullName} -{" "}
-                                          {departments.find(
-                                            (d) =>
-                                              d.type === "block" &&
-                                              d.managerId === u.id,
-                                          )?.name || "—"}
-                                        </Option>
-                                      ))}
-                                    </Select>
-                                  );
-                                })()
-                              ) : step.actionType === "publish" ? (
-                                (() => {
-                                  const stepKey = String(step.id);
-                                  const selectedId = specificAssignees[stepKey];
-
-                                  // Determine proper candidate group based on configuration
-                                  let candidates = publisherCandidates;
-                                  let title =
-                                    "Chọn người ban hành (Văn thư / Trưởng phòng / Lãnh đạo)";
-
-                                  if (step.assigneeId === directorRoleId) {
-                                    candidates = directorCandidates;
-                                    title = "Chọn lãnh đạo ban hành";
-                                  } else if (
-                                    step.assigneeId === managerRoleId
-                                  ) {
-                                    candidates = managerCandidates;
-                                    title = "Chọn trưởng phòng ban hành";
-                                  } else if (
-                                    step.assigneeId === secretaryRoleId
-                                  ) {
-                                    candidates = secretaryCandidates;
-                                    title = "Chọn văn thư ban hành";
-                                  }
-
-                                  const missingUser =
-                                    selectedId &&
-                                    !candidates.some((u) => u.id === selectedId)
-                                      ? users.find((u) => u.id === selectedId)
-                                      : null;
-
-                                  return (
-                                    <div
-                                      style={{
-                                        display: "flex",
-                                        flexDirection: "column",
-                                        gap: 8,
-                                      }}
-                                    >
-                                      <div
-                                        style={{
-                                          fontWeight: 700,
-                                          fontSize: 12,
-                                          color: "#64748b",
-                                          marginTop: -2,
-                                        }}
-                                      >
-                                        {title}
-                                      </div>
-                                      <Select
-                                        placeholder="Chọn người thực hiện ban hành"
-                                        style={{ width: "100%" }}
-                                        onChange={(val) =>
-                                          setSpecificAssignees((prev) => ({
-                                            ...prev,
-                                            [stepKey]: val,
-                                          }))
-                                        }
-                                        value={selectedId}
-                                        showSearch
-                                        optionFilterProp="children"
-                                      >
-                                        {missingUser && (
-                                          <Option
-                                            key={`ext-${missingUser.id}`}
-                                            value={missingUser.id}
-                                          >
-                                            {missingUser.fullName} -{" "}
-                                            {missingUser.Role?.name} (
-                                            {missingUser.Department?.name ||
-                                              "—"}
-                                            ) (Đã gán)
-                                          </Option>
-                                        )}
-                                        {candidates.map((u) => (
-                                          <Option
-                                            key={`pub-${u.id}`}
-                                            value={u.id}
-                                          >
-                                            {u.fullName} - {u.Role?.name} (
-                                            {u.Department?.name || "—"})
-                                          </Option>
-                                        ))}
-                                      </Select>
-                                    </div>
-                                  );
-                                })()
-                              ) : (
-                                <div style={{ color: "#94a3b8", fontSize: 12 }}>
-                                  —
-                                </div>
-                              )}
-                            </div>
                           )}
 
-                          {/* Same-person conflict warning */}
-                          {(() => {
-                            if (!shouldShowLeaderPickerForStep(step))
-                              return null;
-                            // Check if this step (sign) conflicts with previous step (approve)
-                            const prevStep = arr.find(
-                              (s) => s.stepOrder === step.stepOrder - 1,
-                            );
-                            if (!prevStep) return null;
-                            const isApproveStep = [
-                              "approve",
-                              "review",
-                            ].includes(prevStep.actionType);
-                            const isSignStep = step.actionType === "sign";
-                            if (!isApproveStep || !isSignStep) return null;
-
-                            const prevUserId =
-                              resolveStepAssigneeUserId(prevStep);
-                            const thisUserId = resolveStepAssigneeUserId(step);
-                            if (
-                              !prevUserId ||
-                              !thisUserId ||
-                              prevUserId !== thisUserId
-                            )
-                              return null;
-
-                            const userName =
-                              users.find((u) => u.id === prevUserId)
-                                ?.fullName ?? "";
-                            return (
-                              <div
-                                style={{
-                                  marginTop: 8,
-                                  padding: "8px 12px",
-                                  background: "#fef2f2",
-                                  border: "1px solid #fecaca",
-                                  borderRadius: 8,
-                                  fontSize: 12,
-                                  color: "#dc2626",
-                                  fontWeight: 600,
-                                }}
-                              >
-                                ⚠️ Bước {prevStep.stepOrder} (
-                                {prevStep.stepName}) và Bước {step.stepOrder} (
-                                {step.stepName}) đang cùng 1 người: &quot;
-                                {userName}&quot;. Vui lòng chọn lãnh đạo khác.
-                              </div>
-                            );
-                          })()}
-                          {idx < arr.length - 1 && (
+                          {!canEditWorkflow &&
+                            renderWorkflowStepAssigneeExtras(step, idx + 1)}
+                          {!canEditWorkflow && idx < arr.length - 1 && (
                             <div
                               style={{
                                 display: "flex",
@@ -3490,7 +3630,7 @@ const DocumentCreatePage: React.FC = () => {
                             </div>
                           )}
 
-                          {idx === arr.length - 1 && (
+                          {!canEditWorkflow && idx === arr.length - 1 && (
                             <div
                               style={{
                                 display: "flex",
@@ -3849,6 +3989,7 @@ const DocumentCreatePage: React.FC = () => {
         {selectedAttachmentUrl && selectedFileName ? (
           <PDFZoneEditor
             pdfUrl={selectedAttachmentUrl}
+            initialSignOnly={zoneEditorInitialSignOnly}
             onSaveZones={async (zones) => {
               try {
                 if (zoneEditorDocumentId && zoneEditorAttachmentId) {

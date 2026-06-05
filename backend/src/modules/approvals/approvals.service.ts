@@ -19,6 +19,10 @@ import {
   getDocumentStepInitialSignOverrides,
   resolveSigningStatusKey,
 } from '../workflows/workflow-step-signing.util';
+import {
+  findNextWorkflowStepForSubmitter,
+  loadSubmitterStepFilterContext,
+} from '../workflows/workflow-submitter-steps.util';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -462,9 +466,13 @@ export class ApprovalsService {
         };
       }
 
-      // Normal flow: advance to next step
+      // Normal flow: advance to next step (bỏ qua bước trùng người trình ký)
       const nextStep = currentStep
-        ? steps.find((s) => s.stepOrder > currentStep.stepOrder)
+        ? await this.findNextStepSkippingSubmitterDuplicates(
+            steps,
+            currentStep.stepOrder,
+            doc,
+          )
         : null;
 
       const nextStatus = nextStep
@@ -1148,6 +1156,41 @@ export class ApprovalsService {
     await this.prisma.$transaction(txOps);
     void this.notificationsService.dispatchPushForUsers([dto.toUserId]);
     return { message: `Đã chuyển cho ${toUser.fullName} ký hộ` };
+  }
+
+  /** Bước kế tiếp sau `afterStepOrder`, không gồm bước trùng người/vai trò trình ký. */
+  public async findNextStepSkippingSubmitterDuplicates(
+    steps: any[],
+    afterStepOrder: number,
+    doc: {
+      createdBy: number;
+      branchId: number;
+      receiverDepartmentId?: number | null;
+      specificAssignees?: unknown;
+    },
+  ) {
+    const roleCtx = await loadSubmitterStepFilterContext(
+      this.prisma,
+      doc.createdBy,
+    );
+    return findNextWorkflowStepForSubmitter(
+      steps,
+      afterStepOrder,
+      {
+        createdBy: doc.createdBy,
+        specificAssignees:
+          (doc.specificAssignees as Record<string, number> | null) ?? undefined,
+        roleCtx,
+      },
+      (step) =>
+        this.resolveAssignee(
+          step,
+          doc.branchId,
+          doc.createdBy,
+          doc.receiverDepartmentId,
+          doc.specificAssignees,
+        ),
+    );
   }
 
   /**

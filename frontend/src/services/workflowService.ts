@@ -2,13 +2,19 @@
  * Workflows Service
  * API: /api/v1/workflows
  */
-import apiClient from './apiClient';
+import apiClient from "./apiClient";
 
 export interface WorkflowStepAssignee {
   id: number;
   stepId: number;
   signOrder: number;
-  assigneeType: 'role' | 'user' | 'department_head' | 'tgd' | 'ptgd' | 'block_head';
+  assigneeType:
+    | "role"
+    | "user"
+    | "department_head"
+    | "tgd"
+    | "ptgd"
+    | "block_head";
   assigneeId?: number;
   deadlineHours?: number;
   allowDelegate?: boolean;
@@ -19,8 +25,20 @@ export interface WorkflowStep {
   workflowId: number;
   stepOrder: number;
   stepName: string;
-  actionType: 'submit' | 'review' | 'approve' | 'sign' | 'publish' | 'initial_sign';
-  assigneeType: 'role' | 'user' | 'department_head' | 'tgd' | 'ptgd' | 'block_head';
+  actionType:
+    | "submit"
+    | "review"
+    | "approve"
+    | "sign"
+    | "publish"
+    | "initial_sign";
+  assigneeType:
+    | "role"
+    | "user"
+    | "department_head"
+    | "tgd"
+    | "ptgd"
+    | "block_head";
   assigneeId?: number;
   deadlineHours?: number;
   allowDelegate?: boolean;
@@ -39,12 +57,16 @@ export interface Workflow {
   DomainId?: number | null;
   /** Quan hệ kèm theo khi API include Domain */
   Domain?: { id: number; name: string; code?: string } | null;
-  status: 'active' | 'draft' | 'inactive';
+  status: "active" | "draft" | "inactive";
   createdAt: string;
   updatedAt: string;
   WorkflowSteps: WorkflowStep[];
   _count?: { Documents: number };
-  Creator?: { id: number; fullName?: string | null; username?: string | null } | null;
+  Creator?: {
+    id: number;
+    fullName?: string | null;
+    username?: string | null;
+  } | null;
 }
 
 export interface WorkflowStepAssigneePayload {
@@ -74,14 +96,21 @@ export interface WorkflowPayload {
   documentTypeId?: number;
   /** Backend DTO: domainId (camelCase) */
   domainId?: number | null;
-  status?: 'active' | 'draft' | 'inactive';
+  status?: "active" | "draft" | "inactive";
   steps: WorkflowStepPayload[];
 }
 
 const workflowService = {
   /** Danh sách luồng trình ký (mọi trạng thái; UI lập văn bản nên lọc `active`) */
-  getWorkflows: (params?: { page?: number; limit?: number; search?: string; status?: 'draft' | 'active' | 'inactive'; documentTypeId?: number; domain?: string }) =>
-    apiClient.get('/api/v1/workflows', { params }).then(r => {
+  getWorkflows: (params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    status?: "draft" | "active" | "inactive";
+    documentTypeId?: number;
+    domain?: string;
+  }) =>
+    apiClient.get("/api/v1/workflows", { params }).then((r) => {
       const body = r.data;
       const inner: any = body?.data ?? body;
 
@@ -89,7 +118,12 @@ const workflowService = {
       if (body?.metadata) {
         return {
           data: (body.data || []) as Workflow[],
-          metadata: body.metadata as { total: number; page: number; limit: number; totalPages: number }
+          metadata: body.metadata as {
+            total: number;
+            page: number;
+            limit: number;
+            totalPages: number;
+          },
         };
       }
 
@@ -111,28 +145,41 @@ const workflowService = {
 
       return {
         data: list as Workflow[],
-        metadata: { total: list.length, page: 1, limit: 100, totalPages: 1 }
+        metadata: { total: list.length, page: 1, limit: 100, totalPages: 1 },
       };
     }),
 
   /** Chi tiết luồng trình ký kèm các bước */
   getWorkflowById: (id: number) =>
-    apiClient.get(`/api/v1/workflows/${id}`).then(r => {
+    apiClient.get(`/api/v1/workflows/${id}`).then((r) => {
       const body = r.data;
       return (body?.data ?? body) as Workflow;
     }),
 
   /** Tạo luồng trình ký mới */
   createWorkflow: (dto: WorkflowPayload) =>
-    apiClient.post('/api/v1/workflows', dto).then(r => r.data),
+    apiClient.post("/api/v1/workflows", dto).then((r) => r.data),
 
   /** Cập nhật luồng trình ký */
   updateWorkflow: (id: number, dto: WorkflowPayload) =>
-    apiClient.put(`/api/v1/workflows/${id}`, dto).then(r => r.data),
+    apiClient.put(`/api/v1/workflows/${id}`, dto).then((r) => r.data),
+
+  /** Nhân bản luồng riêng cho một văn bản (không sửa mẫu gốc) */
+  cloneWorkflowForDocument: (payload: {
+    sourceWorkflowId: number;
+    steps: WorkflowStepPayload[];
+    label?: string;
+  }) =>
+    apiClient
+      .post("/api/v1/workflows/clone-for-document", payload)
+      .then((r) => {
+        const body = r.data;
+        return (body?.data ?? body) as Workflow;
+      }),
 
   /** Xóa luồng trình ký (soft delete) */
   deleteWorkflow: (id: number) =>
-    apiClient.delete(`/api/v1/workflows/${id}`).then(r => r.data),
+    apiClient.delete(`/api/v1/workflows/${id}`).then((r) => r.data),
 };
 
 export default workflowService;

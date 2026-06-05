@@ -32,6 +32,7 @@ import publishingService from '@/services/publishingService';
 import aiService from '@/services/aiService';
 import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
 import { prepareDocumentContentForReadOnlyView } from '@/utils/documentTemplateHtml';
+import { isSubmitterRoleDuplicateStep } from '@/utils/workflowSubmitterSteps';
 
 type DocStatus = 'draft' | 'submitted' | 'reviewing' | 'approved' | 'initial_signing' | 'signing' | 'signed' | 'publishing' | 'published' | 'rejected' | 'cancelled' | 'withdrawn' | 'overdue';
 
@@ -289,6 +290,21 @@ const DocumentDetailPage: React.FC = () => {
 
     const canRecall = ['submitted', 'reviewing'].includes(status) && doc.createdBy === currentUser?.id;
     const workflowSteps: any[] = doc.Workflow?.WorkflowSteps ?? [];
+    const submitterFilterCtx = {
+        submitterRoleCode: doc.Creator?.Role?.code,
+        managerRoleId:
+            doc.Creator?.Role?.code === 'ROLE_MANAGER'
+                ? doc.Creator.Role.id
+                : null,
+        employeeRoleId:
+            doc.Creator?.Role?.code === 'ROLE_EMPLOYEE'
+                ? doc.Creator.Role.id
+                : null,
+        creatorDepartmentId: doc.Creator?.departmentId ?? null,
+    };
+    const visibleWorkflowSteps = workflowSteps.filter(
+        (s) => !isSubmitterRoleDuplicateStep(s, submitterFilterCtx),
+    );
     const docApprovals: any[] = doc.DocApprovals ?? [];
     const docSignatures: any[] = doc.DocSignatures ?? [];
     const docHistories: any[] = doc.DocHistories ?? [];
@@ -297,7 +313,9 @@ const DocumentDetailPage: React.FC = () => {
     const getApprovalsForStep = (stepId: number) =>
         docApprovals.filter((a: any) => a.stepId === stepId);
 
-    const publishStep = workflowSteps.find((s: any) => s.actionType === 'publish');
+    const publishStep = visibleWorkflowSteps.find(
+        (s: any) => s.actionType === 'publish',
+    );
     const hasPublishStep = !!publishStep;
     const publishStepApprovals = publishStep ? getApprovalsForStep(publishStep.id) : [];
     const hasPublishCompletionRecord = publishStepApprovals.some((a: any) =>
@@ -347,8 +365,8 @@ const DocumentDetailPage: React.FC = () => {
     };
 
     const currentStepIdx = COMPLETED_STATUSES.includes(displayStatus)
-        ? workflowSteps.length
-        : (displayStatus === 'rejected' ? 0 : workflowSteps.findIndex((s, i) => {
+        ? visibleWorkflowSteps.length
+        : (displayStatus === 'rejected' ? 0 : visibleWorkflowSteps.findIndex((s, i) => {
             const st = getStepStatus(s, i);
             return st === 'current' || st === 'rejected';
         }));
@@ -725,7 +743,7 @@ const DocumentDetailPage: React.FC = () => {
             </div>
 
             {/* Workflow Roadmap */}
-            {workflowSteps.length > 0 && (
+            {visibleWorkflowSteps.length > 0 && (
                 <div className="content-card" style={{ padding: '24px 32px', margin: '0 0 24px 0' }}>
                     <style>{`
                         .roadmap-steps .ant-steps-item-tail::after {
@@ -779,9 +797,9 @@ const DocumentDetailPage: React.FC = () => {
                     <Steps
                         className="roadmap-steps"
                         direction={isCompact ? 'vertical' : 'horizontal'}
-                        current={currentStepIdx >= 0 ? currentStepIdx : (COMPLETED_STATUSES.includes(displayStatus) ? workflowSteps.length : 0)}
+                        current={currentStepIdx >= 0 ? currentStepIdx : (COMPLETED_STATUSES.includes(displayStatus) ? visibleWorkflowSteps.length : 0)}
                         size="small"
-                        items={workflowSteps.map((step: any, idx: number) => {
+                        items={visibleWorkflowSteps.map((step: any, idx: number) => {
                             const stepStatus = getStepStatus(step, idx);
                             const stepApprovals = getApprovalsForStep(step.id);
                             const doneApproval = stepApprovals.find((a: any) => a.status === 'done');

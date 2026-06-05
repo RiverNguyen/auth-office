@@ -802,7 +802,11 @@ export class SignaturesService {
     }
 
     const nextStep = currentSignStep
-      ? steps.find((s) => s.stepOrder > currentSignStep.stepOrder)
+      ? await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+          steps,
+          currentSignStep.stepOrder,
+          doc,
+        )
       : null;
 
     const nextStatus = nextStep
@@ -1881,8 +1885,10 @@ export class SignaturesService {
           )
         : [];
 
-      const nextStep = steps.find(
-        (s) => s.stepOrder > currentSignStep.stepOrder,
+      const nextStep = await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+        steps,
+        currentSignStep.stepOrder,
+        doc,
       );
       const isCompleted = !nextStep;
       const nextStatus = nextStep
@@ -2006,9 +2012,12 @@ export class SignaturesService {
           throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
         }
 
-        const nextStep = steps.find(
-          (s) => s.stepOrder > currentSignStep.stepOrder,
-        );
+        const nextStep =
+          await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+            steps,
+            currentSignStep.stepOrder,
+            doc,
+          );
         const isCompleted = !nextStep;
         const totalPdfCount = doc.DocAttachments.length;
         const nextStatus = nextStep
@@ -2139,9 +2148,12 @@ export class SignaturesService {
           throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
         }
 
-        const nextStep = steps.find(
-          (s) => s.stepOrder > currentSignStep.stepOrder,
-        );
+        const nextStep =
+          await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+            steps,
+            currentSignStep.stepOrder,
+            doc,
+          );
         const isCompleted = !nextStep;
         const nextStatus = nextStep
           ? (STATUS_MAP[
@@ -2649,8 +2661,10 @@ export class SignaturesService {
         );
       }
 
-      const nextStep = steps.find(
-        (s) => s.stepOrder > currentSignStep.stepOrder,
+      const nextStep = await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+        steps,
+        currentSignStep.stepOrder,
+        doc,
       );
 
       const isCompleted = !nextStep;

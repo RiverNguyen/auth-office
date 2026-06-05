@@ -55,10 +55,7 @@ import {
   unwrapApiEnvelope,
   unwrapMisaCertList,
 } from "@/utils/misaSigningToken";
-import {
-  isWorkflowStepInitialSignOnly,
-  resolveDocumentStepInitialSign,
-} from "@/utils/workflowStepSigning";
+import { resolveDocumentStepInitialSign } from "@/utils/workflowStepSigning";
 
 const URGENCY: Record<string, { color: string; label: string }> = {
   thuong: { color: "default", label: "Thường" },
@@ -711,7 +708,7 @@ export default function SignatureDetailPage() {
 
   // ─── finalize ───
   const handleFinalize = async () => {
-    if (activeSigTab === "image") {
+    if (isInitialSign || activeSigTab === "image") {
       await handleFinalizeInternal();
       return;
     }
@@ -1379,50 +1376,30 @@ export default function SignatureDetailPage() {
     | Record<string, boolean>
     | undefined;
 
+  /** Chỉ ký nháy khi bước đang chờ thực sự cấu hình ký nháy — không suy từ vùng PDF cũ. */
   const isInitialSign = useMemo(() => {
-    if (
-      resolveDocumentStepInitialSign(
-        currentStepData ?? undefined,
-        docStepSignOverrides,
-      )
-    )
-      return true;
-    const seqStr =
-      pendingApproval?.sequence !== undefined
-        ? String(pendingApproval.sequence)
-        : null;
-    if (seqStr && doc?.DocAttachments) {
-      for (const att of doc.DocAttachments as any[]) {
-        const zones = parseDocAttachmentSignatureZones(
-          att.signatureZones ?? att.signature_zones,
-        );
-        if (zones && zones.length > 0) {
-          for (const z of zones) {
-            const name = z.assigneeName || "";
-            if (name.includes("Ký nháy")) {
-              const match = name.match(/\d+/);
-              if (
-                (match && match[0] === seqStr) ||
-                (!match && seqStr === "1")
-              ) {
-                return true;
-              }
-            }
-          }
-        }
-      }
+    if (currentActionType === "initial_sign") return true;
+    if (doc?.status === "initial_signing") return true;
+
+    if (!currentStepData) {
+      return doc?.status === "initial_signing";
     }
-    return (
-      currentActionType === "initial_sign" || doc?.status === "initial_signing"
+
+    const stepWantsInitial = resolveDocumentStepInitialSign(
+      currentStepData,
+      docStepSignOverrides,
     );
-  }, [
-    currentStepData,
-    docStepSignOverrides,
-    doc?.DocAttachments,
-    pendingApproval?.sequence,
-    currentActionType,
-    doc?.status,
-  ]);
+
+    // Bước ký số / ký duyệt CA: không bật「Ký nháy」trên luồng → luôn giao diện ký số
+    if (
+      ["sign", "approve", "review"].includes(currentStepData.actionType ?? "") &&
+      !stepWantsInitial
+    ) {
+      return false;
+    }
+
+    return stepWantsInitial;
+  }, [currentStepData, docStepSignOverrides, currentActionType, doc?.status]);
 
   const userCompletedInitialStep = useMemo(() => {
     if (!userId || !doc?.DocApprovals || !doc?.Workflow?.WorkflowSteps)

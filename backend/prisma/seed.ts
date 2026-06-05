@@ -505,13 +505,10 @@ async function main() {
   const allPerms = await prisma.permission.findMany();
   console.log('✅ Permissions:', allPerms.length, 'total');
 
-  // Assign MANAGEMENT permissions to ROLE_ADMIN (Exclude DOC_* perms)
-  const adminExcludedPrefixes = ['DOC_'];
-  const adminPerms = allPerms.filter(p => !adminExcludedPrefixes.some(prefix => p.code.startsWith(prefix)));
-  
+  // ROLE_ADMIN: toàn bộ quyền (gồm văn bản) — đồng bộ với seed-prod
   await prisma.rolePermission.deleteMany({ where: { roleId: roleAdmin.id } });
   await prisma.rolePermission.createMany({
-    data: adminPerms.map(p => ({ roleId: roleAdmin.id, permissionId: p.id })),
+    data: allPerms.map(p => ({ roleId: roleAdmin.id, permissionId: p.id })),
   });
   // Assign document permissions to ROLE_EMPLOYEE
   const employeePermCodes = ['DOC_VIEW', 'DOC_CREATE'];

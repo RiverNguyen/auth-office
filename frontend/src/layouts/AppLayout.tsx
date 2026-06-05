@@ -143,8 +143,12 @@ const AppLayout: React.FC = () => {
                 .then((perms) => {
                     const latestUser = useAuthStore.getState().user;
                     if (!latestUser) return;
+                    if (!Array.isArray(perms)) return;
                     const current = latestUser.permissions ?? [];
-                    const changed = current.length !== perms.length || !perms.every((p) => current.includes(p));
+                    const changed =
+                        current.length !== perms.length ||
+                        !perms.every((p) => current.includes(p)) ||
+                        !current.every((p) => perms.includes(p));
                     if (changed) {
                         setUser({ ...latestUser, permissions: perms });
                     }

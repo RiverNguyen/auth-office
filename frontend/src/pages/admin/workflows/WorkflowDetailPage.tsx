@@ -16,7 +16,7 @@ const STEP_ACTION_LABEL: Record<string, string> = {
     review: 'Xét duyệt',
     approve: 'Phê duyệt',
     sign: 'Ký số',
-    initial_sign: 'Ký nháy',
+    initial_sign: 'Ký duyệt (ký nháy)',
     publish: 'Ban hành',
 };
 
@@ -28,7 +28,7 @@ const ACTION_CFG: Record<
     review: { label: 'Xét duyệt', color: '#3b82f6', bg: '#eff6ff', border: '#bfdbfe', icon: <SyncOutlined /> },
     approve: { label: 'Phê duyệt', color: '#10b981', bg: '#ecfdf5', border: '#a7f3d0', icon: <CheckCircleOutlined /> },
     sign: { label: 'Ký số', color: '#4f46e5', bg: '#eef2ff', border: '#c7d2fe', icon: <SafetyCertificateOutlined /> },
-    initial_sign: { label: 'Ký nháy', color: '#6366f1', bg: '#eff6ff', border: '#c7d2fe', icon: <SafetyCertificateOutlined /> },
+    initial_sign: { label: 'Ký duyệt (ký nháy)', color: '#10b981', bg: '#ecfdf5', border: '#a7f3d0', icon: <CheckCircleOutlined /> },
     publish: { label: 'Ban hành', color: '#8b5cf6', bg: '#f5f3ff', border: '#ddd6fe', icon: <SendOutlined /> },
     reject: { label: 'Từ chối', color: '#ef4444', bg: '#fef2f2', border: '#fecaca', icon: <CloseCircleOutlined /> },
     request: { label: 'Yêu cầu TT', color: '#f59e0b', bg: '#fffbeb', border: '#fde68a', icon: <QuestionCircleOutlined /> },
