@@ -1,18 +1,91 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateDomainDto, UpdateDomainDto } from './dto/domain.dto';
+import { BravoDepartmentService } from '../sync/bravo-department.service';
 
 @Injectable()
 export class DomainsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private bravoDepartments: BravoDepartmentService,
+  ) {}
+
+  private normalizeBravoDepartmentIds(value: unknown): number[] {
+    if (Array.isArray(value)) {
+      return Array.from(
+        new Set(
+          value
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0),
+        ),
+      );
+    }
+    return [];
+  }
+
+  private async enrichDomainsWithBravoDepartments<
+    T extends { bravoDepartmentIds?: unknown },
+  >(domains: T[]) {
+    if (!this.bravoDepartments.isConfigured() || domains.length === 0) {
+      return domains.map((domain) => ({
+        ...domain,
+        bravoDepartmentIds: this.normalizeBravoDepartmentIds(
+          domain.bravoDepartmentIds,
+        ),
+      }));
+    }
+
+    const allIds = new Set<number>();
+    for (const domain of domains) {
+      for (const id of this.normalizeBravoDepartmentIds(
+        domain.bravoDepartmentIds,
+      )) {
+        allIds.add(id);
+      }
+    }
+
+    const nameById = new Map<number, string>();
+    if (allIds.size > 0) {
+      await Promise.all(
+        Array.from(allIds).map(async (id) => {
+          try {
+            const dept = await this.bravoDepartments.findById(id);
+            if (dept?.Name) nameById.set(id, dept.Name.trim());
+          } catch {
+            // ignore lookup errors
+          }
+        }),
+      );
+    }
+
+    return domains.map((domain) => {
+      const deptIds = this.normalizeBravoDepartmentIds(
+        domain.bravoDepartmentIds,
+      );
+      const names = deptIds
+        .map((id) => nameById.get(id))
+        .filter(Boolean) as string[];
+
+      return {
+        ...domain,
+        bravoDepartmentIds: deptIds,
+        bravoDepartmentNames: names,
+      };
+    });
+  }
 
   async create(branchId: number, createDomainDto: CreateDomainDto) {
-    return this.prisma.domain.create({
+    const { bravoDepartmentIds, ...rest } = createDomainDto;
+    const created = await this.prisma.domain.create({
       data: {
-        ...createDomainDto,
+        ...rest,
         branchId,
+        bravoDepartmentIds: this.normalizeBravoDepartmentIds(bravoDepartmentIds),
       },
     });
+
+    const [enriched] = await this.enrichDomainsWithBravoDepartments([created]);
+    return enriched;
   }
 
   async findAll(
@@ -38,22 +111,17 @@ export class DomainsService {
       ];
     }
 
-    const [data, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       this.prisma.domain.findMany({
         where,
-        include: {
-          Departments: {
-            include: {
-              Department: true,
-            },
-          },
-        },
         orderBy: { name: 'asc' },
         skip,
         take: limit,
       }),
       this.prisma.domain.count({ where }),
     ]);
+
+    const data = await this.enrichDomainsWithBravoDepartments(rows);
 
     return {
       data,
@@ -67,27 +135,35 @@ export class DomainsService {
   }
 
   async findOne(id: number) {
-    return this.prisma.domain.findUnique({
+    const domain = await this.prisma.domain.findUnique({
       where: { id },
-      include: {
-        Departments: {
-          include: {
-            Department: true,
-          },
-        },
-      },
     });
+    if (!domain) return null;
+
+    const [enriched] = await this.enrichDomainsWithBravoDepartments([domain]);
+    return enriched;
   }
 
   async update(id: number, updateDomainDto: UpdateDomainDto) {
-    return this.prisma.domain.update({
+    const { bravoDepartmentIds, ...rest } = updateDomainDto;
+    const data: UpdateDomainDto & { bravoDepartmentIds?: number[] } = {
+      ...rest,
+    };
+    if (bravoDepartmentIds !== undefined) {
+      data.bravoDepartmentIds =
+        this.normalizeBravoDepartmentIds(bravoDepartmentIds);
+    }
+
+    const updated = await this.prisma.domain.update({
       where: { id },
-      data: updateDomainDto,
+      data,
     });
+
+    const [enriched] = await this.enrichDomainsWithBravoDepartments([updated]);
+    return enriched;
   }
 
   async remove(id: number) {
-    // 1. Check if domain is active
     const domain = await this.prisma.domain.findUnique({ where: { id } });
     if (!domain) {
       throw new BadRequestException('Lĩnh vực không tồn tại.');
@@ -98,7 +174,6 @@ export class DomainsService {
       );
     }
 
-    // 2. Check if domain is used by any workflows
     const workflowCount = await this.prisma.workflow.count({
       where: { DomainId: id },
     });
@@ -108,7 +183,6 @@ export class DomainsService {
       );
     }
 
-    // 3. Check if domain is linked to any departments
     const departmentCount = await this.prisma.departmentDomain.count({
       where: { domainId: id },
     });

@@ -1534,7 +1534,7 @@ export class SignaturesService {
       if (!existsSync(originalPath)) continue;
 
       const pdfBytes = readFileSync(originalPath);
-      const pdfDoc = await PDFDocument.load(pdfBytes);
+      const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
       const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
 
       for (const draft of draftsForAttachment) {
@@ -1885,20 +1885,21 @@ export class SignaturesService {
           )
         : [];
 
-      const nextStep = await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
-        steps,
-        currentSignStep.stepOrder,
-        doc,
-      );
+      const nextStep =
+        await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+          steps,
+          currentSignStep.stepOrder,
+          doc,
+        );
       const isCompleted = !nextStep;
       const nextStatus = nextStep
         ? (STATUS_MAP[
             resolveSigningStatusKey(
-            nextStep.actionType,
-            nextStep.conditions,
-            getDocumentStepInitialSignOverrides(doc),
-            nextStep.id,
-          )
+              nextStep.actionType,
+              nextStep.conditions,
+              getDocumentStepInitialSignOverrides(doc),
+              nextStep.id,
+            )
           ] ?? 'approved')
         : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
@@ -2023,11 +2024,11 @@ export class SignaturesService {
         const nextStatus = nextStep
           ? (STATUS_MAP[
               resolveSigningStatusKey(
-            nextStep.actionType,
-            nextStep.conditions,
-            getDocumentStepInitialSignOverrides(doc),
-            nextStep.id,
-          )
+                nextStep.actionType,
+                nextStep.conditions,
+                getDocumentStepInitialSignOverrides(doc),
+                nextStep.id,
+              )
             ] ?? 'approved')
           : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
         const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
@@ -2158,11 +2159,11 @@ export class SignaturesService {
         const nextStatus = nextStep
           ? (STATUS_MAP[
               resolveSigningStatusKey(
-            nextStep.actionType,
-            nextStep.conditions,
-            getDocumentStepInitialSignOverrides(doc),
-            nextStep.id,
-          )
+                nextStep.actionType,
+                nextStep.conditions,
+                getDocumentStepInitialSignOverrides(doc),
+                nextStep.id,
+              )
             ] ?? 'approved')
           : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
         const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
@@ -2478,7 +2479,7 @@ export class SignaturesService {
         if (!existsSync(originalPath)) continue;
 
         const pdfBytes = readFileSync(originalPath);
-        const pdfDoc = await PDFDocument.load(pdfBytes);
+        const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
         const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
 
         for (const draft of draftsForAttachment) {
@@ -2661,21 +2662,22 @@ export class SignaturesService {
         );
       }
 
-      const nextStep = await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
-        steps,
-        currentSignStep.stepOrder,
-        doc,
-      );
+      const nextStep =
+        await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
+          steps,
+          currentSignStep.stepOrder,
+          doc,
+        );
 
       const isCompleted = !nextStep;
       const nextStatus = nextStep
         ? (STATUS_MAP[
             resolveSigningStatusKey(
-            nextStep.actionType,
-            nextStep.conditions,
-            getDocumentStepInitialSignOverrides(doc),
-            nextStep.id,
-          )
+              nextStep.actionType,
+              nextStep.conditions,
+              getDocumentStepInitialSignOverrides(doc),
+              nextStep.id,
+            )
           ] ?? 'approved')
         : (FINAL_STATUS_MAP[currentSignStep.actionType] ?? 'approved');
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;

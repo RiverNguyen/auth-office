@@ -58,7 +58,8 @@ type HelpTopic =
 export class AiChatService {
   private openai: OpenAI;
   private readonly hasOpenRouterApiKey: boolean;
-  private recentDocumentCandidates: Map<number, { ts: number; docs: any[] }> = new Map();
+  private recentDocumentCandidates: Map<number, { ts: number; docs: any[] }> =
+    new Map();
 
   private normalizeEnvValue(value?: string | null): string {
     if (typeof value !== 'string') return '';
@@ -93,7 +94,9 @@ export class AiChatService {
               ? String(m.chartTitle).slice(0, 300)
               : undefined,
           chartData: Array.isArray(m?.chartData) ? m.chartData : undefined,
-          summaryMeta: Array.isArray(m?.summaryMeta) ? m.summaryMeta : undefined,
+          summaryMeta: Array.isArray(m?.summaryMeta)
+            ? m.summaryMeta
+            : undefined,
           summarySections: Array.isArray(m?.summarySections)
             ? m.summarySections
             : undefined,
@@ -115,10 +118,14 @@ export class AiChatService {
         const createdAt = Number(s?.createdAt);
         const updatedAt = Number(s?.updatedAt);
         const safeCreated = Number.isFinite(createdAt) ? createdAt : id;
-        const safeUpdated = Number.isFinite(updatedAt) ? updatedAt : safeCreated;
+        const safeUpdated = Number.isFinite(updatedAt)
+          ? updatedAt
+          : safeCreated;
 
         const messages = this.sanitizeHistoryMessages(s?.messages);
-        const fallbackTitle = messages.find((m: any) => m.role === 'user')?.text;
+        const fallbackTitle = messages.find(
+          (m: any) => m.role === 'user',
+        )?.text;
         const title = String(s?.title ?? fallbackTitle ?? 'Cuộc trò chuyện mới')
           .trim()
           .slice(0, 180);
@@ -185,10 +192,15 @@ export class AiChatService {
         );
         const rows = Array.isArray(res?.data) ? res.data : [];
         const norm = (v: string) =>
-          this.normalizeVietnameseText(String(v ?? '')).replace(/[^a-z0-9]+/g, '');
+          this.normalizeVietnameseText(String(v ?? '')).replace(
+            /[^a-z0-9]+/g,
+            '',
+          );
         const target = norm(code);
         const exact = rows.find(
-          (d: any) => norm(d?.documentNumber ?? '') === target && norm(d?.documentNumber ?? ''),
+          (d: any) =>
+            norm(d?.documentNumber ?? '') === target &&
+            norm(d?.documentNumber ?? ''),
         );
         if (exact?.id) return exact;
         if (rows.length === 1 && rows[0]?.id) return rows[0];
@@ -353,7 +365,8 @@ export class AiChatService {
   private isPublishDateIntent(question: string): boolean {
     const q = this.normalizeVietnameseText(question);
     const publishTokens = /(ban\s*hanh|phat\s*hanh)/i;
-    const dateTokens = /(ngay\s*nao|khi\s*nao|luc\s*nao|gio\s*nao|thoi\s*gian|ngay\s*ban\s*hanh)/i;
+    const dateTokens =
+      /(ngay\s*nao|khi\s*nao|luc\s*nao|gio\s*nao|thoi\s*gian|ngay\s*ban\s*hanh)/i;
     return publishTokens.test(q) && dateTokens.test(q);
   }
 
@@ -405,17 +418,29 @@ export class AiChatService {
   }
 
   private async buildDocumentProgressAnswer(detail: any): Promise<string> {
-    const docRef = detail?.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail?.title;
+    const docRef = detail?.documentNumber
+      ? `${detail.documentNumber} - ${detail.title}`
+      : detail?.title;
     const statusLabel = this.getStatusLabel(detail?.status);
-    const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps) ? detail.Workflow.WorkflowSteps : [];
+    const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps)
+      ? detail.Workflow.WorkflowSteps
+      : [];
     const currentStepOrder = Number(detail?.currentStep);
-    const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
-    const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
-    const waitingApprovals = approvals.filter((a: any) => String(a?.status ?? '').toLowerCase() === 'waiting');
+    const currentStep = workflowSteps.find(
+      (s: any) => Number(s?.stepOrder) === currentStepOrder,
+    );
+    const approvals = Array.isArray(detail?.DocApprovals)
+      ? detail.DocApprovals
+      : [];
+    const waitingApprovals = approvals.filter(
+      (a: any) => String(a?.status ?? '').toLowerCase() === 'waiting',
+    );
     const actorNames = Array.from(
       new Set(
         waitingApprovals
-          .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
+          .map(
+            (a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName,
+          )
           .filter((v: any) => typeof v === 'string' && v.trim().length > 0),
       ),
     );
@@ -468,7 +493,11 @@ export class AiChatService {
     const dtFilter = this.parseDateTimeFilter(question);
     const filtered = ownOutgoingDocs.filter((doc: any) => {
       if (!dtFilter.hasDate && !dtFilter.hasTime) return true;
-      const pivot = doc?.submittedAt ? new Date(doc.submittedAt) : (doc?.createdAt ? new Date(doc.createdAt) : null);
+      const pivot = doc?.submittedAt
+        ? new Date(doc.submittedAt)
+        : doc?.createdAt
+          ? new Date(doc.createdAt)
+          : null;
       if (!pivot || Number.isNaN(pivot.getTime())) return false;
 
       if (dtFilter.from && dtFilter.to) {
@@ -477,10 +506,13 @@ export class AiChatService {
       return true;
     });
 
-    const docsOut = this.dedupeDocumentsById(filtered.length > 0 ? filtered : ownOutgoingDocs).slice(0, 10);
+    const docsOut = this.dedupeDocumentsById(
+      filtered.length > 0 ? filtered : ownOutgoingDocs,
+    ).slice(0, 10);
     if (docsOut.length === 0) {
       return {
-        answer: 'Hiện mình chưa thấy văn bản nào phù hợp với phạm vi “văn bản hôm nay tôi vừa gửi”.',
+        answer:
+          'Hiện mình chưa thấy văn bản nào phù hợp với phạm vi “văn bản hôm nay tôi vừa gửi”.',
         documents: [],
       };
     }
@@ -494,7 +526,10 @@ export class AiChatService {
     }
 
     try {
-      this.recentDocumentCandidates.set(userId, { ts: Date.now(), docs: docsOut });
+      this.recentDocumentCandidates.set(userId, {
+        ts: Date.now(),
+        docs: docsOut,
+      });
     } catch {
       // ignore storage errors
     }
@@ -502,7 +537,12 @@ export class AiChatService {
     return {
       answer:
         `Hôm nay bạn vừa gửi ${docsOut.length} văn bản. Bạn hỏi văn bản nào?\n` +
-        docsOut.map((doc: any, idx: number) => `${idx + 1}) [${doc.documentNumber ?? '—'}] ${doc.title}`).join('\n'),
+        docsOut
+          .map(
+            (doc: any, idx: number) =>
+              `${idx + 1}) [${doc.documentNumber ?? '—'}] ${doc.title}`,
+          )
+          .join('\n'),
       documents: docsOut,
     };
   }
@@ -525,31 +565,46 @@ export class AiChatService {
 
   private buildSystemConceptExplanation(question: string): string | null {
     const q = this.normalizeVietnameseText(question);
-    const asksDefinition = /\b(la\s*gi|nghia\s*la\s*gi|la\s*sao|hay\s*sao|khac\s*nhau)\b/i.test(q);
+    const asksDefinition =
+      /\b(la\s*gi|nghia\s*la\s*gi|la\s*sao|hay\s*sao|khac\s*nhau)\b/i.test(q);
     if (!asksDefinition) return null;
 
     const asksOutgoing = /\b(van\s*ban\s*di|vb\s*di)\b/i.test(q);
     const asksIncoming = /\b(van\s*ban\s*den|vb\s*den)\b/i.test(q);
     const asksLookup = /\b(tra\s*cuu|tim\s*kiem)\s*(van\s*ban|vb)?\b/i.test(q);
-    const asksSystem = /\b(e-office|he\s*thong|trinh\s*ky|phe\s*duyet|ban\s*hanh)\b/i.test(q);
+    const asksSystem =
+      /\b(e-office|he\s*thong|trinh\s*ky|phe\s*duyet|ban\s*hanh)\b/i.test(q);
 
-    if (!(asksOutgoing || asksIncoming || asksLookup || asksSystem)) return null;
+    if (!(asksOutgoing || asksIncoming || asksLookup || asksSystem))
+      return null;
 
     const lines: string[] = [];
     lines.push('Giải thích nhanh trong hệ thống E-Office:');
 
     if (asksOutgoing || asksIncoming || /khac\s*nhau/.test(q)) {
-      lines.push('- Văn bản đi: văn bản do bạn/đơn vị bạn tạo và gửi trình, ký duyệt hoặc ban hành.');
-      lines.push('- Văn bản đến: văn bản do đơn vị khác gửi đến để bạn/đơn vị bạn tiếp nhận và xử lý.');
+      lines.push(
+        '- Văn bản đi: văn bản do bạn/đơn vị bạn tạo và gửi trình, ký duyệt hoặc ban hành.',
+      );
+      lines.push(
+        '- Văn bản đến: văn bản do đơn vị khác gửi đến để bạn/đơn vị bạn tiếp nhận và xử lý.',
+      );
     }
 
     if (asksLookup || asksSystem) {
-      lines.push('- Tra cứu văn bản: tìm theo số hiệu, tên văn bản, trạng thái, người xử lý hoặc mốc thời gian.');
-      lines.push('- Trình ký: bước gửi văn bản vào quy trình để cấp có thẩm quyền duyệt/ký.');
-      lines.push('- Hệ thống E-Office hỗ trợ: soạn thảo, trình ký, phê duyệt, ký số, ban hành và lưu trữ tra cứu.');
+      lines.push(
+        '- Tra cứu văn bản: tìm theo số hiệu, tên văn bản, trạng thái, người xử lý hoặc mốc thời gian.',
+      );
+      lines.push(
+        '- Trình ký: bước gửi văn bản vào quy trình để cấp có thẩm quyền duyệt/ký.',
+      );
+      lines.push(
+        '- Hệ thống E-Office hỗ trợ: soạn thảo, trình ký, phê duyệt, ký số, ban hành và lưu trữ tra cứu.',
+      );
     }
 
-    lines.push('Bạn có thể hỏi ví dụ: "Văn bản đi của tôi", "Văn bản đến của tôi", "Văn bản số VB-2026-0011 đang ở bước nào".');
+    lines.push(
+      'Bạn có thể hỏi ví dụ: "Văn bản đi của tôi", "Văn bản đến của tôi", "Văn bản số VB-2026-0011 đang ở bước nào".',
+    );
     return lines.join('\n');
   }
 
@@ -563,11 +618,28 @@ export class AiChatService {
     const role = String(roleCode ?? '').toUpperCase();
     const isAdmin = role === 'ROLE_ADMIN';
     return {
-      canDraft: ['ROLE_EMPLOYEE', 'ROLE_SECRETARY', 'ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN'].includes(role),
+      canDraft: [
+        'ROLE_EMPLOYEE',
+        'ROLE_SECRETARY',
+        'ROLE_MANAGER',
+        'ROLE_DIRECTOR',
+        'ROLE_ADMIN',
+      ].includes(role),
       canSign: ['ROLE_DIRECTOR', 'ROLE_ADMIN'].includes(role),
-      canPublish: ['ROLE_SECRETARY', 'ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN'].includes(role),
-      canApprove: ['ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY', 'ROLE_ADMIN'].includes(role),
-      canManageWorkflow: ['ROLE_MANAGER', 'ROLE_ADMIN'].includes(role) || isAdmin,
+      canPublish: [
+        'ROLE_SECRETARY',
+        'ROLE_MANAGER',
+        'ROLE_DIRECTOR',
+        'ROLE_ADMIN',
+      ].includes(role),
+      canApprove: [
+        'ROLE_MANAGER',
+        'ROLE_DIRECTOR',
+        'ROLE_SECRETARY',
+        'ROLE_ADMIN',
+      ].includes(role),
+      canManageWorkflow:
+        ['ROLE_MANAGER', 'ROLE_ADMIN'].includes(role) || isAdmin,
     };
   }
 
@@ -582,7 +654,11 @@ export class AiChatService {
     if (/(loi|bao\s*loi|su\s*co|khong\s*duoc|that\s*bai)/i.test(q)) {
       return 'error';
     }
-    if (/(soan\s*thao|tao\s*(van\s*ban|vb)|trinh\s*ky\s*(nhu\s*nao|the\s*nao|lam\s*sao)|nop\s*(van\s*ban|vb))/i.test(q)) {
+    if (
+      /(soan\s*thao|tao\s*(van\s*ban|vb)|trinh\s*ky\s*(nhu\s*nao|the\s*nao|lam\s*sao)|nop\s*(van\s*ban|vb))/i.test(
+        q,
+      )
+    ) {
       return 'drafting';
     }
     if (/(ky\s*so|chu\s*ky\s*so|ky\s*dien\s*tu)/i.test(q)) {
@@ -591,13 +667,19 @@ export class AiChatService {
     if (/(ban\s*hanh|phat\s*hanh)/i.test(q)) {
       return 'publishing';
     }
-    if (/(luong\s*ky|luong\s*trinh\s*ky|quy\s*trinh\s*ky|workflow\s*ky)/i.test(q)) {
+    if (
+      /(luong\s*ky|luong\s*trinh\s*ky|quy\s*trinh\s*ky|workflow\s*ky)/i.test(q)
+    ) {
       return 'workflow';
     }
 
     if (
-      /(huong\s*dan|lam\s*sao|nhu\s*nao|the\s*nao|cach\s*(dung|su\s*dung)|su\s*dung)/i.test(q) &&
-      /(van\s*ban|vb|ky\s*so|ban\s*hanh|trinh\s*ky|luong\s*ky|he\s*thong|e-office)/i.test(q)
+      /(huong\s*dan|lam\s*sao|nhu\s*nao|the\s*nao|cach\s*(dung|su\s*dung)|su\s*dung)/i.test(
+        q,
+      ) &&
+      /(van\s*ban|vb|ky\s*so|ban\s*hanh|trinh\s*ky|luong\s*ky|he\s*thong|e-office)/i.test(
+        q,
+      )
     ) {
       return 'general';
     }
@@ -605,7 +687,10 @@ export class AiChatService {
     return null;
   }
 
-  private buildRoleFeatureHelpAnswer(topic: HelpTopic, roleCode?: string): string {
+  private buildRoleFeatureHelpAnswer(
+    topic: HelpTopic,
+    roleCode?: string,
+  ): string {
     const caps = this.getRoleCapabilities(roleCode);
     const permissionNotice =
       'Bạn không có vai trò thực hiện cho hành động này. Tôi sẽ chỉ trả lời hướng dẫn trong phạm vi quyền hành của bạn.';
@@ -734,7 +819,8 @@ export class AiChatService {
       /\btra\s*cuu\s*(theo\s*)?cu\s*phap\s*gi\b/i,
     ];
 
-    const hasDocumentContext = /\b(vb|van\s*ban|cong\s*van|so\s*hieu|ten\s*vb)\b/i.test(q);
+    const hasDocumentContext =
+      /\b(vb|van\s*ban|cong\s*van|so\s*hieu|ten\s*vb)\b/i.test(q);
     const asksGeneralGuide =
       /\b(tra\s*cuu|tim\s*kiem)\b/i.test(q) &&
       /\b(chinh\s*xac|hieu\s*qua|nhanh|de\s*hieu)\b/i.test(q);
@@ -756,7 +842,9 @@ export class AiChatService {
     return false;
   }
 
-  private buildDocumentSearchSyntaxGuide(mode: 'retry' | 'direct' = 'retry'): string {
+  private buildDocumentSearchSyntaxGuide(
+    mode: 'retry' | 'direct' = 'retry',
+  ): string {
     const intro =
       mode === 'direct'
         ? 'Cú pháp tra cứu văn bản (ngắn gọn):'
@@ -779,8 +867,12 @@ export class AiChatService {
     keywords: string[];
   } {
     const qNorm = this.normalizeVietnameseText(question);
-    const explicitIdMatch = qNorm.match(/\b(?:vb|van\s*ban|id)\s*[:#-]?\s*(\d{1,9})\b/);
-    const explicitCodeMatch = qNorm.match(/\b[a-z0-9]+(?:[\/.\-][a-z0-9]+)+\b/i);
+    const explicitIdMatch = qNorm.match(
+      /\b(?:vb|van\s*ban|id)\s*[:#-]?\s*(\d{1,9})\b/,
+    );
+    const explicitCodeMatch = qNorm.match(
+      /\b[a-z0-9]+(?:[\/.\-][a-z0-9]+)+\b/i,
+    );
     const docCodes = this.extractExplicitDocumentCodes(String(question ?? ''));
     const explicitCode = docCodes[0]
       ? docCodes[0]
@@ -836,24 +928,28 @@ export class AiChatService {
     // Patterns: "thứ 2", "thứ hai", "thứ nhất", "văn bản thứ 2", "cái thứ 2"
     const ordMap: Record<string, number> = {
       mot: 1,
-      'một': 1,
+      một: 1,
       nhat: 1,
-      'nhất': 1,
+      nhất: 1,
       hai: 2,
       ba: 3,
       bon: 4,
-      'bốn': 4,
+      bốn: 4,
       nam: 5,
-      'năm': 5,
+      năm: 5,
     } as any;
 
-    const digitMatch = q.match(/(?:thu|thang|thu\s*|văn\s*bản\s*thu|van\s*ban\s*thu)?\s*(?:thu|th)\s*\.?\s*(\d{1,2})/i);
+    const digitMatch = q.match(
+      /(?:thu|thang|thu\s*|văn\s*bản\s*thu|van\s*ban\s*thu)?\s*(?:thu|th)\s*\.?\s*(\d{1,2})/i,
+    );
     if (digitMatch && digitMatch[1]) {
       const n = Number(digitMatch[1]);
       if (Number.isFinite(n) && n >= 1) return n;
     }
 
-    const wordMatch = q.match(/th[u]?\s*(một|mot|nhất|hai|ba|bốn|bon|nam|năm)/i);
+    const wordMatch = q.match(
+      /th[u]?\s*(một|mot|nhất|hai|ba|bốn|bon|nam|năm)/i,
+    );
     if (wordMatch && wordMatch[1]) {
       const key = wordMatch[1].replace(/[^a-z0-9]+/gi, '').toLowerCase();
       const mapped = ordMap[key];
@@ -861,7 +957,9 @@ export class AiChatService {
     }
 
     // simpler patterns like "cái 2" or "số 2" or "thứ 2"
-    const simple = q.match(/(?:cai|cái|so|số|thu|thứ)\s*(?:thu|th)?\s*(\d{1,2})/i);
+    const simple = q.match(
+      /(?:cai|cái|so|số|thu|thứ)\s*(?:thu|th)?\s*(\d{1,2})/i,
+    );
     if (simple && simple[1]) {
       const n = Number(simple[1]);
       if (Number.isFinite(n) && n >= 1) return n;
@@ -871,12 +969,16 @@ export class AiChatService {
   }
 
   private buildDocumentSearchCandidates(question: string): string[] {
-    const raw = String(question ?? '').trim().replace(/\s+/g, ' ');
+    const raw = String(question ?? '')
+      .trim()
+      .replace(/\s+/g, ' ');
     if (!raw) return [];
 
     const candidates = new Set<string>();
     const addCandidate = (value?: string | null) => {
-      const normalized = String(value ?? '').trim().replace(/\s+/g, ' ');
+      const normalized = String(value ?? '')
+        .trim()
+        .replace(/\s+/g, ' ');
       if (normalized.length < 3) return;
       candidates.add(normalized);
     };
@@ -915,7 +1017,10 @@ export class AiChatService {
       const match = raw.match(pattern);
       if (match?.[1]) {
         const cleaned = match[1]
-          .replace(/^(?:là|này|nào|đó|của\s*tôi|của\s*bạn|của\s*em|có\s*tên|tên|số|mã|văn\s*bản|tài\s*liệu|vb|văn\s*ban|tai\s*lieu|hoặc|hoac|và|va)\b\s*/i, '')
+          .replace(
+            /^(?:là|này|nào|đó|của\s*tôi|của\s*bạn|của\s*em|có\s*tên|tên|số|mã|văn\s*bản|tài\s*liệu|vb|văn\s*ban|tai\s*lieu|hoặc|hoac|và|va)\b\s*/i,
+            '',
+          )
           .trim();
         addCandidate(cleaned);
       }
@@ -958,7 +1063,10 @@ export class AiChatService {
         if (Array.isArray(res.data) && res.data.length > 0) {
           // store recent candidates for follow-up reference (10 minutes)
           try {
-            this.recentDocumentCandidates.set(userId, { ts: Date.now(), docs: res.data });
+            this.recentDocumentCandidates.set(userId, {
+              ts: Date.now(),
+              docs: res.data,
+            });
           } catch {
             // ignore storage errors
           }
@@ -974,7 +1082,9 @@ export class AiChatService {
         deletedAt: null,
         OR: [
           { title: { contains: fallbackKeyword, mode: 'insensitive' } },
-          { documentNumber: { contains: fallbackKeyword, mode: 'insensitive' } },
+          {
+            documentNumber: { contains: fallbackKeyword, mode: 'insensitive' },
+          },
         ],
       },
       take: 5,
@@ -1017,7 +1127,11 @@ export class AiChatService {
     if (explicitCode) {
       const codeNorm = this.normalizeVietnameseText(explicitCode);
       if (docNumberNorm === codeNorm) score += 220;
-      else if (docNumberNorm.includes(codeNorm) || codeNorm.includes(docNumberNorm)) score += 160;
+      else if (
+        docNumberNorm.includes(codeNorm) ||
+        codeNorm.includes(docNumberNorm)
+      )
+        score += 160;
     }
 
     if (docNumberNorm && qNorm.includes(docNumberNorm)) {
@@ -1066,7 +1180,15 @@ export class AiChatService {
   }
 
   private atEndOfDay(d: Date): Date {
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+    return new Date(
+      d.getFullYear(),
+      d.getMonth(),
+      d.getDate(),
+      23,
+      59,
+      59,
+      999,
+    );
   }
 
   private startOfWeekMonday(d: Date): Date {
@@ -1095,8 +1217,13 @@ export class AiChatService {
     return new Date(year, startMonth + 3, 0, 23, 59, 59, 999);
   }
 
-  private parseNumericDateToken(token: string, fallbackYear: number): Date | null {
-    const m = String(token ?? '').match(/^(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?$/);
+  private parseNumericDateToken(
+    token: string,
+    fallbackYear: number,
+  ): Date | null {
+    const m = String(token ?? '').match(
+      /^(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?$/,
+    );
     if (!m) return null;
     const d = Number(m[1]);
     const mon = Number(m[2]);
@@ -1148,8 +1275,24 @@ export class AiChatService {
       rangeLabel = 'tháng này';
     } else if (/\bthang\s*truoc\b/.test(q)) {
       const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      from = new Date(prevMonth.getFullYear(), prevMonth.getMonth(), 1, 0, 0, 0, 0);
-      to = new Date(prevMonth.getFullYear(), prevMonth.getMonth() + 1, 0, 23, 59, 59, 999);
+      from = new Date(
+        prevMonth.getFullYear(),
+        prevMonth.getMonth(),
+        1,
+        0,
+        0,
+        0,
+        0,
+      );
+      to = new Date(
+        prevMonth.getFullYear(),
+        prevMonth.getMonth() + 1,
+        0,
+        23,
+        59,
+        59,
+        999,
+      );
       hasDate = true;
       rangeLabel = 'tháng trước';
     } else if (/\bnam\s*nay\b/.test(q)) {
@@ -1213,7 +1356,11 @@ export class AiChatService {
           hasDate = true;
           rangeLabel = `${amount} tuần gần đây`;
         } else if (unit === 'thang') {
-          const start = new Date(now.getFullYear(), now.getMonth() - (amount - 1), 1);
+          const start = new Date(
+            now.getFullYear(),
+            now.getMonth() - (amount - 1),
+            1,
+          );
           from = this.atStartOfDay(start);
           to = this.atEndOfDay(now);
           hasDate = true;
@@ -1233,7 +1380,9 @@ export class AiChatService {
       const quarterToken = q.match(/\bquy\s*(1|2|3|4)(?:\s*nam\s*(\d{4}))?\b/);
       if (quarterToken) {
         const quarter = Number(quarterToken[1]);
-        const year = quarterToken[2] ? Number(quarterToken[2]) : now.getFullYear();
+        const year = quarterToken[2]
+          ? Number(quarterToken[2])
+          : now.getFullYear();
         const quarterIndex = quarter - 1;
         from = this.startOfQuarter(year, quarterIndex);
         to = this.endOfQuarter(year, quarterIndex);
@@ -1244,9 +1393,14 @@ export class AiChatService {
 
     // Explicit from-to date range: "từ 01/04/2026 đến 06/04/2026"
     if (!hasDate) {
-      const rangeByToken = q.match(/\btu\s*(?:ngay\s*)?(\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)\s*(?:den|toi)\s*(?:ngay\s*)?(\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)\b/);
+      const rangeByToken = q.match(
+        /\btu\s*(?:ngay\s*)?(\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)\s*(?:den|toi)\s*(?:ngay\s*)?(\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)\b/,
+      );
       if (rangeByToken) {
-        const left = this.parseNumericDateToken(rangeByToken[1], now.getFullYear());
+        const left = this.parseNumericDateToken(
+          rangeByToken[1],
+          now.getFullYear(),
+        );
         const right = this.parseNumericDateToken(
           rangeByToken[2],
           left ? left.getFullYear() : now.getFullYear(),
@@ -1264,7 +1418,9 @@ export class AiChatService {
 
     // dd/mm/yyyy | dd-mm-yyyy | dd.mm.yyyy
     if (!hasDate) {
-      const numericDate = q.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+      const numericDate = q.match(
+        /\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/,
+      );
       if (numericDate) {
         const parsed = this.parseNumericDateToken(
           `${numericDate[1]}/${numericDate[2]}/${numericDate[3]}`,
@@ -1281,7 +1437,9 @@ export class AiChatService {
 
     // ngay d thang m nam y (year optional)
     if (!hasDate) {
-      const textualDate = q.match(/ngay\s*(\d{1,2})\s*thang\s*(\d{1,2})(?:\s*nam\s*(\d{2,4}))?/);
+      const textualDate = q.match(
+        /ngay\s*(\d{1,2})\s*thang\s*(\d{1,2})(?:\s*nam\s*(\d{2,4}))?/,
+      );
       if (textualDate) {
         const d = Number(textualDate[1]);
         const m = Number(textualDate[2]);
@@ -1303,7 +1461,9 @@ export class AiChatService {
     let timeLabel: string | undefined;
 
     // "luc 14:30" | "vao 14h30" | "14:30"
-    const anchoredTime = q.match(/(?:luc|vao|gio)\s*(\d{1,2})(?:[:h](\d{1,2}))?/);
+    const anchoredTime = q.match(
+      /(?:luc|vao|gio)\s*(\d{1,2})(?:[:h](\d{1,2}))?/,
+    );
     const plainTime = q.match(/\b(\d{1,2}):(\d{1,2})\b/);
     const picked = anchoredTime || plainTime;
     if (picked) {
@@ -1314,7 +1474,9 @@ export class AiChatService {
         hour = h;
         minute = mm;
         minuteSpecified = picked[2] !== undefined;
-        timeLabel = minuteSpecified ? `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}` : `${String(h).padStart(2, '0')}h`;
+        timeLabel = minuteSpecified
+          ? `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+          : `${String(h).padStart(2, '0')}h`;
       }
     }
 
@@ -1475,14 +1637,17 @@ export class AiChatService {
     });
 
     const matchedDeptIds = new Set(matchedDepartments.map((d) => d.id));
-    const matchedDeptNamesNorm = new Set(matchedDepartments.map((d) => this.normalizeVietnameseText(d.name)));
+    const matchedDeptNamesNorm = new Set(
+      matchedDepartments.map((d) => this.normalizeVietnameseText(d.name)),
+    );
 
     const filtered = scopedDocs.filter((doc: any) => {
       const submittedAt = doc?.submittedAt ? new Date(doc.submittedAt) : null;
       // Time-based lookup must follow document submission time, not update time.
-      const pivot = submittedAt && !Number.isNaN(submittedAt.getTime())
-        ? submittedAt
-        : null;
+      const pivot =
+        submittedAt && !Number.isNaN(submittedAt.getTime())
+          ? submittedAt
+          : null;
 
       let datePass = true;
       if ((dtFilter.hasDate || dtFilter.hasTime) && pivot) {
@@ -1502,13 +1667,29 @@ export class AiChatService {
 
       if (matchedDeptIds.size === 0) return true;
 
-      const creatorDeptNorm = this.normalizeVietnameseText(doc?.Creator?.Department?.name ?? '');
-      const receiverDeptNorm = this.normalizeVietnameseText(doc?.ReceiverDepartment?.name ?? '');
-      const distributionIds = this.extractDistributionDepartmentIds(doc?.DocPublish?.distributionList);
+      const creatorDeptNorm = this.normalizeVietnameseText(
+        doc?.Creator?.Department?.name ?? '',
+      );
+      const receiverDeptNorm = this.normalizeVietnameseText(
+        doc?.ReceiverDepartment?.name ?? '',
+      );
+      const distributionIds = this.extractDistributionDepartmentIds(
+        doc?.DocPublish?.distributionList,
+      );
 
-      const byCreatorDept = creatorDeptNorm && Array.from(matchedDeptNamesNorm).some((n) => creatorDeptNorm.includes(n));
-      const byReceiverDept = receiverDeptNorm && Array.from(matchedDeptNamesNorm).some((n) => receiverDeptNorm.includes(n));
-      const byDistribution = distributionIds.some((id) => matchedDeptIds.has(id));
+      const byCreatorDept =
+        creatorDeptNorm &&
+        Array.from(matchedDeptNamesNorm).some((n) =>
+          creatorDeptNorm.includes(n),
+        );
+      const byReceiverDept =
+        receiverDeptNorm &&
+        Array.from(matchedDeptNamesNorm).some((n) =>
+          receiverDeptNorm.includes(n),
+        );
+      const byDistribution = distributionIds.some((id) =>
+        matchedDeptIds.has(id),
+      );
 
       return byCreatorDept || byReceiverDept || byDistribution;
     });
@@ -1516,9 +1697,18 @@ export class AiChatService {
     const criteria: string[] = [];
     criteria.push(flowFilter === 'incoming' ? 'văn bản đến' : 'văn bản đi');
     if (ownOutgoingOnly) criteria.push('chỉ văn bản đi do bạn tạo');
-    if (dtFilter.hasDate) criteria.push(`lọc theo ngày trình ký: ${dtFilter.rangeLabel || 'theo điều kiện ngày'}`);
-    if (dtFilter.hasTime) criteria.push(`lọc theo giờ trình ký: ${dtFilter.timeLabel || 'theo điều kiện giờ'}`);
-    if (matchedDepartments.length > 0) criteria.push(`lọc phòng ban: ${matchedDepartments.map((d) => d.name).join(', ')}`);
+    if (dtFilter.hasDate)
+      criteria.push(
+        `lọc theo ngày trình ký: ${dtFilter.rangeLabel || 'theo điều kiện ngày'}`,
+      );
+    if (dtFilter.hasTime)
+      criteria.push(
+        `lọc theo giờ trình ký: ${dtFilter.timeLabel || 'theo điều kiện giờ'}`,
+      );
+    if (matchedDepartments.length > 0)
+      criteria.push(
+        `lọc phòng ban: ${matchedDepartments.map((d) => d.name).join(', ')}`,
+      );
 
     const docsOut = ownOutgoingOnly ? filtered : filtered.slice(0, 20);
     if (docsOut.length === 0) {
@@ -1591,8 +1781,12 @@ export class AiChatService {
         const aDeadline = deadlineByDocId.get(Number(a?.id));
         const bDeadline = deadlineByDocId.get(Number(b?.id));
 
-        const aTime = aDeadline ? new Date(aDeadline).getTime() : Number.MAX_SAFE_INTEGER;
-        const bTime = bDeadline ? new Date(bDeadline).getTime() : Number.MAX_SAFE_INTEGER;
+        const aTime = aDeadline
+          ? new Date(aDeadline).getTime()
+          : Number.MAX_SAFE_INTEGER;
+        const bTime = bDeadline
+          ? new Date(bDeadline).getTime()
+          : Number.MAX_SAFE_INTEGER;
         return aTime - bTime;
       });
 
@@ -1622,7 +1816,11 @@ export class AiChatService {
     });
 
     const processedDocs = ownOutgoingDocs.filter((doc: any) =>
-      Boolean(doc?.myWorkflowActedAt || doc?.myWorkflowActionType || doc?.myWorkflowStepName),
+      Boolean(
+        doc?.myWorkflowActedAt ||
+        doc?.myWorkflowActionType ||
+        doc?.myWorkflowStepName,
+      ),
     );
 
     if (processedDocs.length === 0) {
@@ -1635,8 +1833,7 @@ export class AiChatService {
 
     const docsOut = processedDocs.slice(0, 20);
     return {
-      answer:
-        `Đã tra cứu văn bản bạn đã xử lý trong mục văn bản đi của bạn. Tìm thấy ${processedDocs.length} văn bản, hiển thị ${docsOut.length} văn bản phù hợp nhất.`,
+      answer: `Đã tra cứu văn bản bạn đã xử lý trong mục văn bản đi của bạn. Tìm thấy ${processedDocs.length} văn bản, hiển thị ${docsOut.length} văn bản phù hợp nhất.`,
       documents: docsOut,
     };
   }
@@ -1662,7 +1859,9 @@ export class AiChatService {
 
     const publishedDocs = ownOutgoingDocs.filter((doc: any) => {
       const status = String(doc?.status ?? '').toLowerCase();
-      return status === 'published' || Boolean(doc?.publishedAt || doc?.publishDate);
+      return (
+        status === 'published' || Boolean(doc?.publishedAt || doc?.publishDate)
+      );
     });
 
     const dtFilter = this.parseDateTimeFilter(question);
@@ -1876,22 +2075,24 @@ export class AiChatService {
       : detail?.title;
 
     const publishInfo = detail?.DocPublish ?? null;
-    const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
-    const publishHistory = historyRows.find((h: any) => h?.action === 'publish');
+    const historyRows = Array.isArray(detail?.DocHistories)
+      ? detail.DocHistories
+      : [];
+    const publishHistory = historyRows.find(
+      (h: any) => h?.action === 'publish',
+    );
     const publishedAt =
       publishInfo?.publishedAt ??
       detail?.publishedAt ??
       publishHistory?.createdAt ??
       null;
-    const publishDate =
-      publishInfo?.publishDate ??
-      detail?.publishDate ??
-      null;
+    const publishDate = publishInfo?.publishDate ?? detail?.publishDate ?? null;
     const publishNumber = publishInfo?.publishNumber ?? null;
 
     if (!publishedAt && !publishDate) {
       const statusLabel = this.getStatusLabel(detail?.status);
-      const isPublished = String(detail?.status ?? '').toLowerCase() === 'published';
+      const isPublished =
+        String(detail?.status ?? '').toLowerCase() === 'published';
       return {
         answer: isPublished
           ? `Văn bản ${docRef} đã ban hành, nhưng chưa ghi nhận ngày ban hành trong dữ liệu. Trạng thái hiện tại: ${statusLabel}.`
@@ -2131,9 +2332,12 @@ export class AiChatService {
         const doc = row?.Document;
         if (!doc?.id || !doc?.title) return null;
 
-        const actionType = String(row?.WorkflowStep?.actionType ?? '').toLowerCase();
+        const actionType = String(
+          row?.WorkflowStep?.actionType ?? '',
+        ).toLowerCase();
         const stepName = String(row?.WorkflowStep?.stepName ?? '').trim();
-        const actionAt = row?.actedAt ?? row?.createdAt ?? doc?.updatedAt ?? null;
+        const actionAt =
+          row?.actedAt ?? row?.createdAt ?? doc?.updatedAt ?? null;
 
         return {
           ...doc,
@@ -2157,7 +2361,8 @@ export class AiChatService {
 
     if (total === 0) {
       return {
-        answer: 'Không tìm thấy văn bản nào của bạn đã được cấp trên phê duyệt hoặc ký duyệt.',
+        answer:
+          'Không tìm thấy văn bản nào của bạn đã được cấp trên phê duyệt hoặc ký duyệt.',
         documents: [],
       };
     }
@@ -2248,18 +2453,24 @@ export class AiChatService {
       (s: any) => Number(s?.stepOrder) === currentStepOrder,
     );
 
-    const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+    const approvals = Array.isArray(detail?.DocApprovals)
+      ? detail.DocApprovals
+      : [];
     const waitingApprovals = approvals.filter(
       (a: any) => String(a?.status ?? '').toLowerCase() === 'waiting',
     );
     const waitingCurrentStep = currentStep
-      ? waitingApprovals.filter((a: any) => Number(a?.stepId) === Number(currentStep?.id))
+      ? waitingApprovals.filter(
+          (a: any) => Number(a?.stepId) === Number(currentStep?.id),
+        )
       : waitingApprovals;
 
     const actorNames = Array.from(
       new Set(
         waitingCurrentStep
-          .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
+          .map(
+            (a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName,
+          )
           .filter((v: any) => typeof v === 'string' && v.trim().length > 0),
       ),
     );
@@ -2271,15 +2482,21 @@ export class AiChatService {
 
     const detailStatus = String(detail?.status ?? '').toLowerCase();
     if (detailStatus === 'overdue') {
-      const answer =
-        currentStep
-          ? `Văn bản ${docRef} theo quy trình đang tại bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), nhưng xử lý đã dừng do quá hạn. Trạng thái hiện tại: ${statusLabel}.`
-          : `Văn bản ${docRef} đã dừng xử lý do quá hạn. Trạng thái hiện tại: ${statusLabel}.`;
+      const answer = currentStep
+        ? `Văn bản ${docRef} theo quy trình đang tại bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}), nhưng xử lý đã dừng do quá hạn. Trạng thái hiện tại: ${statusLabel}.`
+        : `Văn bản ${docRef} đã dừng xử lý do quá hạn. Trạng thái hiện tại: ${statusLabel}.`;
       const enrichedDoc = {
         ...bestDoc,
-        actionAt: detail?.overdueAt ?? detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+        actionAt:
+          detail?.overdueAt ??
+          detail?.updatedAt ??
+          detail?.submittedAt ??
+          detail?.createdAt ??
+          null,
         actionBy: actorNames.length > 0 ? actorNames.join(', ') : null,
-        actionLabel: currentStep ? `Quá hạn tại: ${currentStep.stepName}` : 'Quá hạn xử lý',
+        actionLabel: currentStep
+          ? `Quá hạn tại: ${currentStep.stepName}`
+          : 'Quá hạn xử lý',
         actionKind: 'overdue_step',
       };
       return {
@@ -2392,7 +2609,9 @@ export class AiChatService {
       return { answer: 'Không thể tải chi tiết văn bản.', documents: [] };
     }
 
-    const docRef = detail.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail.title;
+    const docRef = detail.documentNumber
+      ? `${detail.documentNumber} - ${detail.title}`
+      : detail.title;
 
     if (String(detail?.status ?? '').toLowerCase() === 'overdue') {
       const currentStepOrderOv = Number(detail?.currentStep);
@@ -2408,9 +2627,16 @@ export class AiChatService {
         : `Văn bản ${docRef} đã dừng xử lý do quá hạn. Trạng thái: ${statusLabelOv}.`;
       const enrichedOv = {
         ...detail,
-        actionAt: detail?.overdueAt ?? detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+        actionAt:
+          detail?.overdueAt ??
+          detail?.updatedAt ??
+          detail?.submittedAt ??
+          detail?.createdAt ??
+          null,
         actionBy: null,
-        actionLabel: currentStepOv ? `Quá hạn tại: ${currentStepOv.stepName}` : `Trạng thái: ${statusLabelOv}`,
+        actionLabel: currentStepOv
+          ? `Quá hạn tại: ${currentStepOv.stepName}`
+          : `Trạng thái: ${statusLabelOv}`,
         actionKind: 'overdue_step',
       };
       return { answer, documents: [enrichedOv] };
@@ -2421,7 +2647,10 @@ export class AiChatService {
         qNorm,
       );
     const stEarly = String(detail?.status ?? '').toLowerCase();
-    if (asksSignedIntent && ['published', 'publishing', 'signed', 'approved'].includes(stEarly)) {
+    if (
+      asksSignedIntent &&
+      ['published', 'publishing', 'signed', 'approved'].includes(stEarly)
+    ) {
       const currentStepOrder0 = Number(detail?.currentStep);
       const workflowSteps0 = Array.isArray(detail?.Workflow?.WorkflowSteps)
         ? detail.Workflow.WorkflowSteps
@@ -2433,12 +2662,14 @@ export class AiChatService {
       const stepPart = currentStep0
         ? ` Hiện đang ở bước "${currentStep0.stepName}" (bước ${currentStep0.stepOrder}).`
         : '';
-      const answer = `Văn bản ${docRef} đã được ký.${stepPart} Trạng thái hiện tại: ${statusLabel0}.`
-        .replace(/\s+/g, ' ')
-        .trim();
+      const answer =
+        `Văn bản ${docRef} đã được ký.${stepPart} Trạng thái hiện tại: ${statusLabel0}.`
+          .replace(/\s+/g, ' ')
+          .trim();
       const enriched0 = {
         ...detail,
-        actionAt: detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+        actionAt:
+          detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
         actionBy: null,
         actionLabel: currentStep0
           ? `Bước hiện tại: ${currentStep0.stepName}`
@@ -2449,26 +2680,48 @@ export class AiChatService {
     }
 
     // Check digital signatures first
-    const signatures = Array.isArray(detail?.DocSignatures) ? detail.DocSignatures : [];
-    const signedSignatures = signatures.filter((s: any) => String(s?.status ?? '').toLowerCase() === 'signed' || s?.signedAt);
+    const signatures = Array.isArray(detail?.DocSignatures)
+      ? detail.DocSignatures
+      : [];
+    const signedSignatures = signatures.filter(
+      (s: any) =>
+        String(s?.status ?? '').toLowerCase() === 'signed' || s?.signedAt,
+    );
     if (signedSignatures.length > 0) {
-      const signers = Array.from(new Set(signedSignatures.map((s: any) => s?.signedByName || s?.signedByFullName).filter(Boolean)));
-      const signedAt = signedSignatures[0]?.signedAt ?? signedSignatures[0]?.updatedAt ?? null;
-      const signedAtLabel = signedAt ? ` vào ${this.formatDateTime(signedAt)}` : '';
+      const signers = Array.from(
+        new Set(
+          signedSignatures
+            .map((s: any) => s?.signedByName || s?.signedByFullName)
+            .filter(Boolean),
+        ),
+      );
+      const signedAt =
+        signedSignatures[0]?.signedAt ?? signedSignatures[0]?.updatedAt ?? null;
+      const signedAtLabel = signedAt
+        ? ` vào ${this.formatDateTime(signedAt)}`
+        : '';
 
       // Determine current step
       const currentStepOrder = Number(detail?.currentStep);
-      const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps) ? detail.Workflow.WorkflowSteps : [];
-      const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+      const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps)
+        ? detail.Workflow.WorkflowSteps
+        : [];
+      const currentStep = workflowSteps.find(
+        (s: any) => Number(s?.stepOrder) === currentStepOrder,
+      );
 
-      const stepLabel = currentStep ? `Hiện đã chuyển sang bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).` : `Trạng thái hiện tại: ${this.getStatusLabel(detail?.status)}.`;
+      const stepLabel = currentStep
+        ? `Hiện đã chuyển sang bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).`
+        : `Trạng thái hiện tại: ${this.getStatusLabel(detail?.status)}.`;
 
       const answer = `Văn bản ${docRef} đã được ký${signedAtLabel} bởi ${signers.join(', ')}. ${stepLabel}`;
       const enriched = {
         ...detail,
         actionAt: signedAt ?? detail?.updatedAt ?? detail?.submittedAt ?? null,
         actionBy: signers.join(', '),
-        actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : `Trạng thái: ${this.getStatusLabel(detail?.status)}`,
+        actionLabel: currentStep
+          ? `Bước hiện tại: ${currentStep.stepName}`
+          : `Trạng thái: ${this.getStatusLabel(detail?.status)}`,
         actionKind: 'signed_status',
       };
 
@@ -2476,28 +2729,43 @@ export class AiChatService {
     }
 
     // If no digital signatures, check approvals/steps
-    const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
-    const doneApprovals = approvals.filter((a: any) => String(a?.status ?? '').toLowerCase() === 'done');
+    const approvals = Array.isArray(detail?.DocApprovals)
+      ? detail.DocApprovals
+      : [];
+    const doneApprovals = approvals.filter(
+      (a: any) => String(a?.status ?? '').toLowerCase() === 'done',
+    );
 
     const currentStepOrder = Number(detail?.currentStep);
-    const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps) ? detail.Workflow.WorkflowSteps : [];
-    const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+    const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps)
+      ? detail.Workflow.WorkflowSteps
+      : [];
+    const currentStep = workflowSteps.find(
+      (s: any) => Number(s?.stepOrder) === currentStepOrder,
+    );
 
     const statusLabel = this.getStatusLabel(detail?.status);
 
     if (doneApprovals.length > 0) {
       const last = doneApprovals[0];
-      const actor = last?.Approver?.fullName ?? last?.DelegatedToUser?.fullName ?? null;
+      const actor =
+        last?.Approver?.fullName ?? last?.DelegatedToUser?.fullName ?? null;
       const actedAt = last?.actedAt ?? last?.createdAt ?? null;
-      const actedAtLabel = actedAt ? ` vào ${this.formatDateTime(actedAt)}` : '';
+      const actedAtLabel = actedAt
+        ? ` vào ${this.formatDateTime(actedAt)}`
+        : '';
 
-      const stepLabel = currentStep ? `Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder})` : `Trạng thái: ${statusLabel}`;
+      const stepLabel = currentStep
+        ? `Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder})`
+        : `Trạng thái: ${statusLabel}`;
       const answer = `Văn bản ${docRef} vừa được xử lý ${actedAtLabel} bởi ${actor ?? 'người có thẩm quyền'}. ${stepLabel}.`;
       const enriched = {
         ...detail,
         actionAt: actedAt ?? detail?.updatedAt ?? null,
         actionBy: actor,
-        actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : `Trạng thái: ${statusLabel}`,
+        actionLabel: currentStep
+          ? `Bước hiện tại: ${currentStep.stepName}`
+          : `Trạng thái: ${statusLabel}`,
         actionKind: 'approval_status',
       };
       return { answer, documents: [enriched] };
@@ -2507,21 +2775,34 @@ export class AiChatService {
     const actorNames = Array.from(
       new Set(
         approvals
-          .filter((a: any) => String(a?.status ?? '').toLowerCase() === 'waiting')
-          .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
+          .filter(
+            (a: any) => String(a?.status ?? '').toLowerCase() === 'waiting',
+          )
+          .map(
+            (a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName,
+          )
           .filter(Boolean),
       ),
     );
 
-    const waitingLabel = actorNames.length > 0 ? `Người/nhóm đang xử lý: ${actorNames.join(', ')}.` : '';
-    const stepLabel = currentStep ? `Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).` : `Trạng thái hiện tại: ${statusLabel}.`;
+    const waitingLabel =
+      actorNames.length > 0
+        ? `Người/nhóm đang xử lý: ${actorNames.join(', ')}.`
+        : '';
+    const stepLabel = currentStep
+      ? `Hiện đang ở bước "${currentStep.stepName}" (bước ${currentStep.stepOrder}).`
+      : `Trạng thái hiện tại: ${statusLabel}.`;
 
-    const answer = `Văn bản ${docRef} hiện chưa được ký. ${stepLabel} ${waitingLabel}`.trim();
+    const answer =
+      `Văn bản ${docRef} hiện chưa được ký. ${stepLabel} ${waitingLabel}`.trim();
     const enriched = {
       ...detail,
-      actionAt: detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
+      actionAt:
+        detail?.updatedAt ?? detail?.submittedAt ?? detail?.createdAt ?? null,
       actionBy: actorNames.length > 0 ? actorNames.join(', ') : null,
-      actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : `Trạng thái: ${statusLabel}`,
+      actionLabel: currentStep
+        ? `Bước hiện tại: ${currentStep.stepName}`
+        : `Trạng thái: ${statusLabel}`,
       actionKind: 'unsigned_status',
     };
 
@@ -2562,9 +2843,13 @@ export class AiChatService {
   }
 
   private isGreetingQuestion(question: string): boolean {
-    const q = String(question ?? '').trim().toLowerCase();
+    const q = String(question ?? '')
+      .trim()
+      .toLowerCase();
     if (!q) return false;
-    return /^(xin\s*ch[àa]o|ch[àa]o\s*ad|min|chao|hello|hi|hey|alo|alo\s*ad|min|good\s*(morning|afternoon|evening))(\s|[!.?,]|$)/i.test(q);
+    return /^(xin\s*ch[àa]o|ch[àa]o\s*ad|min|chao|hello|hi|hey|alo|alo\s*ad|min|good\s*(morning|afternoon|evening))(\s|[!.?,]|$)/i.test(
+      q,
+    );
   }
 
   private isInOfficeScope(question: string): boolean {
@@ -2619,20 +2904,31 @@ export class AiChatService {
     const body = String(text ?? '');
     if (!body.trim()) return false;
 
-    const numberMatches = body.match(/\b\d{1,3}(?:[.,]\d{3})*(?:[.,]\d+)?\b/g) || [];
-    const indicatorMatches = body.match(/thống kê|so sánh|tăng|giảm|tỷ lệ|phần trăm|%|số lượng|tổng|bình quân|doanh thu|chi phí|kế hoạch|chỉ tiêu/gi) || [];
+    const numberMatches =
+      body.match(/\b\d{1,3}(?:[.,]\d{3})*(?:[.,]\d+)?\b/g) || [];
+    const indicatorMatches =
+      body.match(
+        /thống kê|so sánh|tăng|giảm|tỷ lệ|phần trăm|%|số lượng|tổng|bình quân|doanh thu|chi phí|kế hoạch|chỉ tiêu/gi,
+      ) || [];
 
     return numberMatches.length >= 4 && indicatorMatches.length >= 1;
   }
 
-  private normalizeChartData(points: Array<{ label?: string; value?: number | string | null }>): Array<{ label: string; value: number }> {
+  private normalizeChartData(
+    points: Array<{ label?: string; value?: number | string | null }>,
+  ): Array<{ label: string; value: number }> {
     return points
       .map((p) => {
         const label = String(p?.label ?? '').trim();
         const rawValue = p?.value;
-        const numeric = typeof rawValue === 'number'
-          ? rawValue
-          : Number(String(rawValue ?? '').replace(/\./g, '').replace(',', '.'));
+        const numeric =
+          typeof rawValue === 'number'
+            ? rawValue
+            : Number(
+                String(rawValue ?? '')
+                  .replace(/\./g, '')
+                  .replace(',', '.'),
+              );
 
         return {
           label,
@@ -2665,13 +2961,21 @@ export class AiChatService {
       .filter(Boolean);
 
     const bulletLike = lines
-      .map((l) => l.replace(/^[-*•]\s+/, '').replace(/^\d+[\.)]\s+/, '').trim())
+      .map((l) =>
+        l
+          .replace(/^[-*•]\s+/, '')
+          .replace(/^\d+[\.)]\s+/, '')
+          .trim(),
+      )
       .filter(Boolean);
 
-    const candidates = bulletLike.length >= 2 ? bulletLike : normalizedForList
-      .split(/\n\n+|(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])/u)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
+    const candidates =
+      bulletLike.length >= 2
+        ? bulletLike
+        : normalizedForList
+            .split(/\n\n+|(?<=[.!?])\s+(?=[A-ZÀ-Ỹ])/u)
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
 
     if (!candidates.length) return normalizedForList;
 
@@ -2694,8 +2998,11 @@ export class AiChatService {
   }
 
   private buildSelfDraftFallbackSummary(body: string): string {
-    const compact = String(body ?? '').replace(/\s+/g, ' ').trim();
-    const preview = compact.length > 240 ? `${compact.slice(0, 240)}...` : compact;
+    const compact = String(body ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const preview =
+      compact.length > 240 ? `${compact.slice(0, 240)}...` : compact;
     const safePreview = preview.replace(/"/g, "'");
 
     return [
@@ -2726,7 +3033,11 @@ export class AiChatService {
       .replace(/&gt;/g, '>')
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'");
-    return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/ +/g, ' ').trim();
+    return s
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/ +/g, ' ')
+      .trim();
   }
 
   private resolveAttachmentPath(filePath: string): string | null {
@@ -2741,7 +3052,10 @@ export class AiChatService {
     const fileBase = basename(normalized);
     const legacyUploadsPath = `uploads/documents/${fileBase}`;
     const normalizedWithoutUploads = normalized.replace(/^uploads\//i, '');
-    const normalizedFromDocuments = normalizedWithoutUploads.replace(/^documents\//i, legacyUploadsPath);
+    const normalizedFromDocuments = normalizedWithoutUploads.replace(
+      /^documents\//i,
+      legacyUploadsPath,
+    );
 
     const candidates = [
       resolve(process.cwd(), normalized),
@@ -2898,12 +3212,10 @@ export class AiChatService {
     }
   }
 
-  private async collectPdfSources(documentId: number): Promise<
-    {
-      all: PdfSource[];
-      active: PdfSource[];
-    }
-  > {
+  private async collectPdfSources(documentId: number): Promise<{
+    all: PdfSource[];
+    active: PdfSource[];
+  }> {
     const [attachments, signatures] = await Promise.all([
       this.prisma.docAttachment.findMany({
         where: { documentId },
@@ -2990,7 +3302,10 @@ export class AiChatService {
           const parsed = await parser.getText();
           text = (parsed?.text ?? '').trim();
         } catch (error: any) {
-          console.error('[AiChatService] pdf-parse error:', error?.message || error);
+          console.error(
+            '[AiChatService] pdf-parse error:',
+            error?.message || error,
+          );
         } finally {
           try {
             if (parser) await parser.destroy();
@@ -3004,7 +3319,10 @@ export class AiChatService {
           try {
             text = await this.extractTextWithPdfJs(buf);
           } catch (error: any) {
-            console.error('[AiChatService] pdfjs fallback error:', error?.message || error);
+            console.error(
+              '[AiChatService] pdfjs fallback error:',
+              error?.message || error,
+            );
             text = '';
           }
         }
@@ -3057,8 +3375,7 @@ export class AiChatService {
     const baseURL =
       this.normalizeEnvValue(
         this.configService.get<string>('OPENROUTER_BASE_URL'),
-      ) ||
-      'https://openrouter.ai/api/v1';
+      ) || 'https://openrouter.ai/api/v1';
 
     this.hasOpenRouterApiKey = apiKey.length > 0;
     if (!this.hasOpenRouterApiKey) {
@@ -3163,27 +3480,46 @@ export class AiChatService {
           const chosen = entry.docs[idx];
           if (chosen && chosen.id) {
             try {
-              const detail: any = await this.documentsService.findOne(Number(chosen.id));
+              const detail: any = await this.documentsService.findOne(
+                Number(chosen.id),
+              );
               if (detail) {
                 // reuse logic similar to lookupWorkflowProgress to build answer for the specific doc
-                const workflowSteps = Array.isArray(detail?.Workflow?.WorkflowSteps)
+                const workflowSteps = Array.isArray(
+                  detail?.Workflow?.WorkflowSteps,
+                )
                   ? detail.Workflow.WorkflowSteps
                   : [];
                 const currentStepOrder = Number(detail?.currentStep);
-                const currentStep = workflowSteps.find((s: any) => Number(s?.stepOrder) === currentStepOrder);
+                const currentStep = workflowSteps.find(
+                  (s: any) => Number(s?.stepOrder) === currentStepOrder,
+                );
 
-                const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
-                const waitingApprovals = approvals.filter((a: any) => String(a?.status ?? '').toLowerCase() === 'waiting');
+                const approvals = Array.isArray(detail?.DocApprovals)
+                  ? detail.DocApprovals
+                  : [];
+                const waitingApprovals = approvals.filter(
+                  (a: any) =>
+                    String(a?.status ?? '').toLowerCase() === 'waiting',
+                );
                 const actorNames = Array.from(
                   new Set(
                     waitingApprovals
-                      .map((a: any) => a?.DelegatedToUser?.fullName || a?.Approver?.fullName)
-                      .filter((v: any) => typeof v === 'string' && v.trim().length > 0),
+                      .map(
+                        (a: any) =>
+                          a?.DelegatedToUser?.fullName || a?.Approver?.fullName,
+                      )
+                      .filter(
+                        (v: any) =>
+                          typeof v === 'string' && v.trim().length > 0,
+                      ),
                   ),
                 );
 
                 const statusLabel = this.getStatusLabel(detail?.status);
-                const docRef = detail?.documentNumber ? `${detail.documentNumber} - ${detail.title}` : detail?.title;
+                const docRef = detail?.documentNumber
+                  ? `${detail.documentNumber} - ${detail.title}`
+                  : detail?.title;
 
                 let answer = '';
                 if (currentStep && actorNames.length > 0) {
@@ -3202,8 +3538,11 @@ export class AiChatService {
                     detail?.submittedAt ??
                     detail?.createdAt ??
                     null,
-                  actionBy: actorNames.length > 0 ? actorNames.join(', ') : null,
-                  actionLabel: currentStep ? `Bước hiện tại: ${currentStep.stepName}` : 'Trạng thái xử lý hiện tại',
+                  actionBy:
+                    actorNames.length > 0 ? actorNames.join(', ') : null,
+                  actionLabel: currentStep
+                    ? `Bước hiện tại: ${currentStep.stepName}`
+                    : 'Trạng thái xử lý hiện tại',
                   actionKind: 'workflow_progress',
                 };
 
@@ -3247,25 +3586,38 @@ export class AiChatService {
         branchId,
       );
       if (!resolved.detail) {
-        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+        return {
+          answer: resolved.answer || 'Không thể tải chi tiết văn bản.',
+          documents: [],
+        };
       }
 
       const detail = resolved.detail;
       const docRef = detail?.documentNumber
         ? `${detail.documentNumber} - ${detail.title}`
         : detail?.title;
-      const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
-      const delegateHistory = historyRows.find((h: any) => h?.action === 'delegate');
+      const historyRows = Array.isArray(detail?.DocHistories)
+        ? detail.DocHistories
+        : [];
+      const delegateHistory = historyRows.find(
+        (h: any) => h?.action === 'delegate',
+      );
 
       const delegateDesc = String(delegateHistory?.description ?? '');
-      const delegateMatch = delegateDesc.match(/Chuy\w*n\s+cho\s+(.+?)\s+ky\s+ho/i);
+      const delegateMatch = delegateDesc.match(
+        /Chuy\w*n\s+cho\s+(.+?)\s+ky\s+ho/i,
+      );
       let delegateToName = delegateMatch?.[1]?.trim() ?? null;
       let delegatedByName = delegateHistory?.User?.fullName ?? null;
       let delegatedAt = delegateHistory?.createdAt ?? null;
 
       if (!delegateToName) {
-        const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
-        const delegatedApprovals = approvals.filter((a: any) => a?.delegatedToUserId);
+        const approvals = Array.isArray(detail?.DocApprovals)
+          ? detail.DocApprovals
+          : [];
+        const delegatedApprovals = approvals.filter(
+          (a: any) => a?.delegatedToUserId,
+        );
         if (delegatedApprovals.length > 0) {
           const latest = delegatedApprovals.sort((a: any, b: any) => {
             const aTime = new Date(a?.actedAt ?? a?.createdAt ?? 0).getTime();
@@ -3286,9 +3638,12 @@ export class AiChatService {
       }
 
       const byLine = delegatedByName ? ` bởi ${delegatedByName}` : '';
-      const timeLine = delegatedAt ? ` Thời điểm chuyển ký hộ: ${this.formatDateTime(delegatedAt)}.` : '';
+      const timeLine = delegatedAt
+        ? ` Thời điểm chuyển ký hộ: ${this.formatDateTime(delegatedAt)}.`
+        : '';
       return {
-        answer: `Văn bản ${docRef} được chuyển ký hộ cho ${delegateToName}${byLine}.${timeLine}`.trim(),
+        answer:
+          `Văn bản ${docRef} được chuyển ký hộ cho ${delegateToName}${byLine}.${timeLine}`.trim(),
         documents: [detail],
       };
     }
@@ -3301,7 +3656,10 @@ export class AiChatService {
         branchId,
       );
       if (!resolved.detail) {
-        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+        return {
+          answer: resolved.answer || 'Không thể tải chi tiết văn bản.',
+          documents: [],
+        };
       }
 
       const detail = resolved.detail;
@@ -3309,7 +3667,9 @@ export class AiChatService {
         ? `${detail.documentNumber} - ${detail.title}`
         : detail?.title;
 
-      const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+      const historyRows = Array.isArray(detail?.DocHistories)
+        ? detail.DocHistories
+        : [];
       const rejectActions = new Set([
         'reject',
         'reject_sign',
@@ -3317,7 +3677,9 @@ export class AiChatService {
         'reject_approve',
         'send_back',
       ]);
-      const rejectHistory = historyRows.find((h: any) => rejectActions.has(String(h?.action ?? '')));
+      const rejectHistory = historyRows.find((h: any) =>
+        rejectActions.has(String(h?.action ?? '')),
+      );
 
       if (!rejectHistory) {
         const statusLabel = this.getStatusLabel(detail?.status);
@@ -3337,16 +3699,23 @@ export class AiChatService {
       const reason =
         detail?.rejectionReason ??
         (rejectHistory?.description
-          ? String(rejectHistory.description).split(':').slice(1).join(':').trim()
+          ? String(rejectHistory.description)
+              .split(':')
+              .slice(1)
+              .join(':')
+              .trim()
           : '') ??
         '';
-      const reasonLabel = reason ? `Lý do: ${reason}.` : 'Lý do: không thấy nêu.';
+      const reasonLabel = reason
+        ? `Lý do: ${reason}.`
+        : 'Lý do: không thấy nêu.';
       const timeLabel = rejectHistory?.createdAt
         ? ` Thời điểm từ chối: ${this.formatDateTime(rejectHistory.createdAt)}.`
         : '';
 
       return {
-        answer: `Văn bản ${docRef} bị từ chối bởi ${rejectedBy} tại bước "${rejectStep}". ${reasonLabel}${timeLabel}`.trim(),
+        answer:
+          `Văn bản ${docRef} bị từ chối bởi ${rejectedBy} tại bước "${rejectStep}". ${reasonLabel}${timeLabel}`.trim(),
         documents: [detail],
       };
     }
@@ -3359,7 +3728,10 @@ export class AiChatService {
         branchId,
       );
       if (!resolved.detail) {
-        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+        return {
+          answer: resolved.answer || 'Không thể tải chi tiết văn bản.',
+          documents: [],
+        };
       }
 
       const detail = resolved.detail;
@@ -3367,13 +3739,23 @@ export class AiChatService {
         ? `${detail.documentNumber} - ${detail.title}`
         : detail?.title;
       const publishInfo = detail?.DocPublish ?? null;
-      const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
-      const publishHistory = historyRows.find((h: any) => h?.action === 'publish');
+      const historyRows = Array.isArray(detail?.DocHistories)
+        ? detail.DocHistories
+        : [];
+      const publishHistory = historyRows.find(
+        (h: any) => h?.action === 'publish',
+      );
       const publisherName =
-        publishInfo?.Publisher?.fullName ?? publishHistory?.User?.fullName ?? null;
+        publishInfo?.Publisher?.fullName ??
+        publishHistory?.User?.fullName ??
+        null;
       const publishedAt =
-        publishInfo?.publishedAt ?? detail?.publishedAt ?? publishHistory?.createdAt ?? null;
-      const publishDate = publishInfo?.publishDate ?? detail?.publishDate ?? null;
+        publishInfo?.publishedAt ??
+        detail?.publishedAt ??
+        publishHistory?.createdAt ??
+        null;
+      const publishDate =
+        publishInfo?.publishDate ?? detail?.publishDate ?? null;
 
       if (!publisherName) {
         const statusLabel = this.getStatusLabel(detail?.status);
@@ -3403,7 +3785,10 @@ export class AiChatService {
         branchId,
       );
       if (!resolved.detail) {
-        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+        return {
+          answer: resolved.answer || 'Không thể tải chi tiết văn bản.',
+          documents: [],
+        };
       }
 
       const detail = resolved.detail;
@@ -3411,22 +3796,35 @@ export class AiChatService {
         ? `${detail.documentNumber} - ${detail.title}`
         : detail?.title;
 
-      const signatures = Array.isArray(detail?.DocSignatures) ? detail.DocSignatures : [];
+      const signatures = Array.isArray(detail?.DocSignatures)
+        ? detail.DocSignatures
+        : [];
       const signedSignatures = signatures.filter(
-        (s: any) => String(s?.status ?? '').toLowerCase() === 'signed' || s?.signedAt || s?.signTime,
+        (s: any) =>
+          String(s?.status ?? '').toLowerCase() === 'signed' ||
+          s?.signedAt ||
+          s?.signTime,
       );
 
-      const approvals = Array.isArray(detail?.DocApprovals) ? detail.DocApprovals : [];
+      const approvals = Array.isArray(detail?.DocApprovals)
+        ? detail.DocApprovals
+        : [];
       const approvalSigners = approvals.filter(
         (a: any) =>
           String(a?.status ?? '').toLowerCase() === 'done' &&
-          ['approve', 'review', 'initial_sign'].includes(String(a?.WorkflowStep?.actionType ?? '').toLowerCase()),
+          ['approve', 'review', 'initial_sign'].includes(
+            String(a?.WorkflowStep?.actionType ?? '').toLowerCase(),
+          ),
       );
 
-      const signerEntries = new Map<string, { name: string; kind: string; time?: Date | null }>();
+      const signerEntries = new Map<
+        string,
+        { name: string; kind: string; time?: Date | null }
+      >();
 
       signedSignatures.forEach((s: any) => {
-        const name = s?.signedByName || s?.signedByFullName || s?.Signer?.fullName;
+        const name =
+          s?.signedByName || s?.signedByFullName || s?.Signer?.fullName;
         if (!name) return;
         const time = s?.signedAt ?? s?.signTime ?? s?.createdAt ?? null;
         signerEntries.set(`${name}-digital`, { name, kind: 'Ký số', time });
@@ -3440,17 +3838,32 @@ export class AiChatService {
       });
 
       if (signerEntries.size === 0) {
-        const historyRows = Array.isArray(detail?.DocHistories) ? detail.DocHistories : [];
+        const historyRows = Array.isArray(detail?.DocHistories)
+          ? detail.DocHistories
+          : [];
         const signHistory = historyRows.filter((h: any) =>
-          ['sign', 'confirm_coords', 'delegate_confirm', 'approve', 'review', 'initial_sign'].includes(String(h?.action ?? '')),
+          [
+            'sign',
+            'confirm_coords',
+            'delegate_confirm',
+            'approve',
+            'review',
+            'initial_sign',
+          ].includes(String(h?.action ?? '')),
         );
         signHistory.forEach((h: any) => {
           const name = h?.User?.fullName;
           if (!name) return;
-          const kind = ['sign', 'confirm_coords', 'delegate_confirm'].includes(String(h?.action ?? ''))
+          const kind = ['sign', 'confirm_coords', 'delegate_confirm'].includes(
+            String(h?.action ?? ''),
+          )
             ? 'Ký số'
             : 'Ký duyệt';
-          signerEntries.set(`${name}-${kind}`, { name, kind, time: h?.createdAt ?? null });
+          signerEntries.set(`${name}-${kind}`, {
+            name,
+            kind,
+            time: h?.createdAt ?? null,
+          });
         });
       }
 
@@ -3487,7 +3900,10 @@ export class AiChatService {
         branchId,
       );
       if (!resolved.detail) {
-        return { answer: resolved.answer || 'Không thể tải chi tiết văn bản.', documents: [] };
+        return {
+          answer: resolved.answer || 'Không thể tải chi tiết văn bản.',
+          documents: [],
+        };
       }
 
       const detail = resolved.detail;
@@ -3550,7 +3966,11 @@ export class AiChatService {
     }
 
     if (userId && this.isMyProcessedOutgoingIntent(dto.question)) {
-      return this.lookupMyProcessedOutgoingDocuments(userId, roleCode, branchId);
+      return this.lookupMyProcessedOutgoingDocuments(
+        userId,
+        roleCode,
+        branchId,
+      );
     }
 
     if (userId && this.isApprovedBySuperiorIntent(dto.question)) {
@@ -3564,7 +3984,12 @@ export class AiChatService {
     }
 
     if (userId && this.isRecentOutgoingDocumentsIntent(dto.question)) {
-      return this.lookupRecentOutgoingDocuments(dto.question, userId, roleCode, branchId);
+      return this.lookupRecentOutgoingDocuments(
+        dto.question,
+        userId,
+        roleCode,
+        branchId,
+      );
     }
 
     if (userId && this.isSignedStatusIntent(dto.question)) {
@@ -3713,9 +4138,10 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
       const fromPdfAttachments = pdfInfo.text;
 
       // Prefer the richest text source so uploaded PDF-only documents are summarized reliably.
-      const body = [fromExtracted, fromPdfAttachments, fromHtml]
-        .map((s) => s.trim())
-        .sort((a, b) => b.length - a.length)[0] ?? '';
+      const body =
+        [fromExtracted, fromPdfAttachments, fromHtml]
+          .map((s) => s.trim())
+          .sort((a, b) => b.length - a.length)[0] ?? '';
       const compactBody = body.replace(/\s+/g, ' ').trim();
 
       const storageDeptIds = this.extractDistributionDepartmentIds(
@@ -3801,19 +4227,27 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
             temperature: 0.1,
           });
 
-          const rawChart = String(chartResponse.choices[0]?.message?.content ?? '');
+          const rawChart = String(
+            chartResponse.choices[0]?.message?.content ?? '',
+          );
           const parsed = this.extractJsonBlock(rawChart);
-          const data = this.normalizeChartData(Array.isArray(parsed?.data) ? parsed.data : []);
+          const data = this.normalizeChartData(
+            Array.isArray(parsed?.data) ? parsed.data : [],
+          );
 
           if (data.length >= 2) {
-            const title = String(parsed?.title ?? 'Biểu đồ số liệu chính của văn bản').trim() || 'Biểu đồ số liệu chính của văn bản';
+            const title =
+              String(
+                parsed?.title ?? 'Biểu đồ số liệu chính của văn bản',
+              ).trim() || 'Biểu đồ số liệu chính của văn bản';
             const overview = String(parsed?.overview ?? '').trim();
 
             return {
               format: 'chart',
               summary:
                 `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
-                (overview || 'Đã tổng hợp số liệu chính từ văn bản theo biểu đồ.'),
+                (overview ||
+                  'Đã tổng hợp số liệu chính từ văn bản theo biểu đồ.'),
               chartTitle: title,
               chartType: 'bar',
               chartData: data,
@@ -3839,24 +4273,24 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
           ],
         });
 
-      const rawSummary =
-        response.choices[0]?.message?.content ||
-        'Không thể tạo tóm tắt vào lúc này.';
+        const rawSummary =
+          response.choices[0]?.message?.content ||
+          'Không thể tạo tóm tắt vào lúc này.';
 
-      if (compactBody && this.isAiNoContentSummary(rawSummary)) {
+        if (compactBody && this.isAiNoContentSummary(rawSummary)) {
+          return {
+            format: 'checklist',
+            summary:
+              `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
+              this.buildSelfDraftFallbackSummary(compactBody),
+          };
+        }
+
         return {
           format: 'checklist',
           summary:
             `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
-            this.buildSelfDraftFallbackSummary(compactBody),
-        };
-      }
-
-        return {
-        format: 'checklist',
-        summary:
-          `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
-          this.normalizeSummaryToNumberedList(rawSummary),
+            this.normalizeSummaryToNumberedList(rawSummary),
         };
       } catch (error: any) {
         console.error('[AiChatService] Summarize Error:', error);
@@ -3872,7 +4306,10 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
       if (error instanceof NotFoundException) {
         throw error;
       }
-      console.error('[AiChatService] summarizeDocument unexpected error:', error);
+      console.error(
+        '[AiChatService] summarizeDocument unexpected error:',
+        error,
+      );
       return {
         format: 'checklist',
         summary:

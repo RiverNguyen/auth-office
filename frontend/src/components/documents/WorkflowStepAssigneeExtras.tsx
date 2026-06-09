@@ -1,26 +1,31 @@
-import React from 'react';
-import { Select } from 'antd';
-import { TeamOutlined } from '@ant-design/icons';
-import type { WorkflowStep } from '@/services/workflowService';
-import type { Department } from '@/services/departmentService';
-import type { BackendUser } from '@/services/userService';
+import React from "react";
+import { Select } from "antd";
+import { TeamOutlined } from "@ant-design/icons";
+import type { WorkflowStep } from "@/services/workflowService";
+import type { Department } from "@/services/departmentService";
+import type { Position } from "@/services/positionService";
+import type { BackendUser } from "@/services/userService";
+import {
+  findUsersByPositionId,
+  formatPositionLabel,
+} from "@/components/workflows/workflowStepEditorShared";
 
 const { Option } = Select;
 
 const assigneeBoxStyle: React.CSSProperties = {
   marginTop: 12,
   marginBottom: 16,
-  padding: '20px 20px 22px',
+  padding: "20px 20px 22px",
   minHeight: 132,
-  background: 'linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)',
+  background: "linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)",
   borderRadius: 14,
-  border: '1.5px solid #e2e8f0',
-  boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+  border: "1.5px solid #e2e8f0",
+  boxShadow: "0 2px 8px rgba(15, 23, 42, 0.04)",
 };
 
 const assigneeFieldGap: React.CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
+  display: "flex",
+  flexDirection: "column",
   gap: 12,
   flex: 1,
 };
@@ -28,13 +33,13 @@ const assigneeFieldGap: React.CSSProperties = {
 const assigneeSubtitleStyle: React.CSSProperties = {
   fontWeight: 600,
   fontSize: 13,
-  color: '#64748b',
+  color: "#64748b",
   lineHeight: 1.45,
 };
 
 const selectCommonProps = {
-  size: 'large' as const,
-  style: { width: '100%' },
+  size: "large" as const,
+  style: { width: "100%" },
 };
 
 export type WorkflowStepAssigneeExtrasProps = {
@@ -46,11 +51,12 @@ export type WorkflowStepAssigneeExtrasProps = {
   >;
   users: BackendUser[];
   departments: Department[];
+  positions?: Position[];
   directorRoleId?: number | null;
   managerRoleId?: number | null;
   secretaryRoleId?: number | null;
   getLeadershipCandidates: (
-    type: 'tgd' | 'ptgd' | 'block_head',
+    type: "tgd" | "ptgd" | "block_head",
   ) => BackendUser[];
   directorCandidates: BackendUser[];
   managerCandidates: BackendUser[];
@@ -70,6 +76,7 @@ export const WorkflowStepAssigneeExtras: React.FC<
   setSpecificAssignees,
   users,
   departments,
+  positions = [],
   directorRoleId,
   managerRoleId,
   secretaryRoleId,
@@ -83,24 +90,24 @@ export const WorkflowStepAssigneeExtras: React.FC<
 }) => {
   const stepNo = displayStepOrder ?? step.stepOrder;
   const sectionTitle =
-    step.actionType === 'publish'
+    step.actionType === "publish"
       ? `Chọn người ban hành (bước ${stepNo})`
-      : `Chọn lãnh đạo phê duyệt (bước ${stepNo})`;
+      : step.assigneeType === "position"
+        ? `Chọn người theo chức danh (bước ${stepNo})`
+        : `Chọn lãnh đạo phê duyệt (bước ${stepNo})`;
 
-  const prevStep = sortedSteps.find(
-    (s) => s.stepOrder === step.stepOrder - 1,
-  );
+  const prevStep = sortedSteps.find((s) => s.stepOrder === step.stepOrder - 1);
   const prevUserId = prevStep ? resolveStepAssigneeUserId(prevStep) : null;
   const thisUserId = resolveStepAssigneeUserId(step);
   const showConflict =
     prevStep &&
-    ['approve', 'review'].includes(prevStep.actionType) &&
-    step.actionType === 'sign' &&
+    ["approve", "review"].includes(prevStep.actionType) &&
+    step.actionType === "sign" &&
     prevUserId &&
     thisUserId &&
     prevUserId === thisUserId;
   const conflictUserName =
-    users.find((u) => u.id === prevUserId)?.fullName ?? '';
+    users.find((u) => u.id === prevUserId)?.fullName ?? "";
 
   return (
     <>
@@ -109,25 +116,25 @@ export const WorkflowStepAssigneeExtras: React.FC<
           style={{
             fontWeight: 700,
             fontSize: 14,
-            color: '#334155',
+            color: "#334155",
             marginBottom: 14,
-            display: 'flex',
-            alignItems: 'center',
+            display: "flex",
+            alignItems: "center",
             gap: 10,
           }}
         >
-          <TeamOutlined style={{ color: 'var(--primary)', fontSize: 16 }} />
+          <TeamOutlined style={{ color: "var(--primary)", fontSize: 16 }} />
           {sectionTitle}
         </div>
-        {step.assigneeType === 'role' &&
+        {step.assigneeType === "role" &&
         directorRoleId != null &&
         step.assigneeId === directorRoleId ? (
           (() => {
             const stepKey = String(step.id);
             const selectedUid = specificAssignees[stepKey];
-            const tgdUsers = getLeadershipCandidates('tgd');
-            const ptgdUsers = getLeadershipCandidates('ptgd');
-            const blockHeadUsers = getLeadershipCandidates('block_head');
+            const tgdUsers = getLeadershipCandidates("tgd");
+            const ptgdUsers = getLeadershipCandidates("ptgd");
+            const blockHeadUsers = getLeadershipCandidates("block_head");
             return (
               <div style={assigneeFieldGap}>
                 <div style={assigneeSubtitleStyle}>
@@ -149,33 +156,32 @@ export const WorkflowStepAssigneeExtras: React.FC<
                   <Select.OptGroup label="Tổng Giám đốc (TGD)">
                     {tgdUsers.map((u) => (
                       <Option key={`tgd-${u.id}`} value={u.id}>
-                        {u.fullName} -{' '}
+                        {u.fullName} -{" "}
                         {departments.find(
-                          (d) =>
-                            d.managerId === u.id && d.code === 'DEPT_TGD',
-                        )?.name || 'Tổng Giám đốc'}
+                          (d) => d.managerId === u.id && d.code === "DEPT_TGD",
+                        )?.name || "Tổng Giám đốc"}
                       </Option>
                     ))}
                   </Select.OptGroup>
                   <Select.OptGroup label="Phó Tổng Giám đốc (PTGD)">
                     {ptgdUsers.map((u) => (
                       <Option key={`ptgd-${u.id}`} value={u.id}>
-                        {u.fullName} -{' '}
+                        {u.fullName} -{" "}
                         {departments.find(
                           (d) =>
                             d.managerId === u.id &&
-                            d.code?.startsWith('DEPT_PTGD'),
-                        )?.name || 'Phó Tổng Giám đốc'}
+                            d.code?.startsWith("DEPT_PTGD"),
+                        )?.name || "Phó Tổng Giám đốc"}
                       </Option>
                     ))}
                   </Select.OptGroup>
                   <Select.OptGroup label="Trưởng khối">
                     {blockHeadUsers.map((u) => (
                       <Option key={`block-${u.id}`} value={u.id}>
-                        {u.fullName} -{' '}
+                        {u.fullName} -{" "}
                         {departments.find(
-                          (d) => d.type === 'block' && d.managerId === u.id,
-                        )?.name || '—'}
+                          (d) => d.type === "block" && d.managerId === u.id,
+                        )?.name || "—"}
                       </Option>
                     ))}
                   </Select.OptGroup>
@@ -183,9 +189,9 @@ export const WorkflowStepAssigneeExtras: React.FC<
               </div>
             );
           })()
-        ) : step.assigneeType === 'ptgd' ? (
+        ) : step.assigneeType === "ptgd" ? (
           (() => {
-            const ptgdUsers = getLeadershipCandidates('ptgd');
+            const ptgdUsers = getLeadershipCandidates("ptgd");
             const selectedId = specificAssignees[String(step.id)];
             return (
               <Select
@@ -201,15 +207,15 @@ export const WorkflowStepAssigneeExtras: React.FC<
               >
                 {ptgdUsers.map((u) => (
                   <Option key={`ptgd-${u.id}`} value={u.id}>
-                    {u.fullName} - {u.Department?.name || '—'}
+                    {u.fullName} - {u.Department?.name || "—"}
                   </Option>
                 ))}
               </Select>
             );
           })()
-        ) : step.assigneeType === 'tgd' ? (
+        ) : step.assigneeType === "tgd" ? (
           (() => {
-            const tgdUsers = getLeadershipCandidates('tgd');
+            const tgdUsers = getLeadershipCandidates("tgd");
             const selectedId = specificAssignees[String(step.id)];
             return (
               <Select
@@ -225,15 +231,15 @@ export const WorkflowStepAssigneeExtras: React.FC<
               >
                 {tgdUsers.map((u) => (
                   <Option key={`tgd-${u.id}`} value={u.id}>
-                    {u.fullName} - {u.Department?.name || '—'}
+                    {u.fullName} - {u.Department?.name || "—"}
                   </Option>
                 ))}
               </Select>
             );
           })()
-        ) : step.assigneeType === 'block_head' ? (
+        ) : step.assigneeType === "block_head" ? (
           (() => {
-            const blockUsers = getLeadershipCandidates('block_head');
+            const blockUsers = getLeadershipCandidates("block_head");
             const selectedId = specificAssignees[String(step.id)];
             return (
               <Select
@@ -249,32 +255,68 @@ export const WorkflowStepAssigneeExtras: React.FC<
               >
                 {blockUsers.map((u) => (
                   <Option key={`block-${u.id}`} value={u.id}>
-                    {u.fullName} -{' '}
+                    {u.fullName} -{" "}
                     {departments.find(
-                      (d) => d.type === 'block' && d.managerId === u.id,
-                    )?.name || '—'}
+                      (d) => d.type === "block" && d.managerId === u.id,
+                    )?.name || "—"}
                   </Option>
                 ))}
               </Select>
             );
           })()
-        ) : step.actionType === 'publish' ? (
+        ) : step.assigneeType === "position" && step.assigneeId ? (
+          (() => {
+            const positionId = Number(step.assigneeId);
+            const position = positions.find((p) => p.id === positionId);
+            const candidates = findUsersByPositionId(users, positionId);
+            const stepKey = String(step.id);
+            const selectedId = specificAssignees[stepKey];
+            return (
+              <div style={assigneeFieldGap}>
+                <div style={assigneeSubtitleStyle}>
+                  Chức danh: {formatPositionLabel(position, positionId)}
+                </div>
+                <Select
+                  {...selectCommonProps}
+                  placeholder="Chọn người theo chức danh"
+                  onChange={(val) =>
+                    setSpecificAssignees((prev) => ({
+                      ...prev,
+                      [stepKey]: val,
+                    }))
+                  }
+                  value={selectedId}
+                  showSearch
+                  optionFilterProp="children"
+                  notFoundContent="Chưa có nhân viên active với chức danh này"
+                >
+                  {candidates.map((u) => (
+                    <Option key={`pos-${u.id}`} value={u.id}>
+                      {u.fullName}
+                      {u.Department?.name ? ` — ${u.Department.name}` : ""}
+                    </Option>
+                  ))}
+                </Select>
+              </div>
+            );
+          })()
+        ) : step.actionType === "publish" ? (
           (() => {
             const stepKey = String(step.id);
             const selectedId = specificAssignees[stepKey];
             let candidates = publisherCandidates;
             let title =
-              'Chọn người ban hành (Văn thư / Trưởng phòng / Lãnh đạo)';
+              "Chọn người ban hành (Văn thư / Trưởng phòng / Lãnh đạo)";
 
             if (step.assigneeId === directorRoleId) {
               candidates = directorCandidates;
-              title = 'Chọn lãnh đạo ban hành';
+              title = "Chọn lãnh đạo ban hành";
             } else if (step.assigneeId === managerRoleId) {
               candidates = managerCandidates;
-              title = 'Chọn trưởng phòng ban hành';
+              title = "Chọn trưởng phòng ban hành";
             } else if (step.assigneeId === secretaryRoleId) {
               candidates = secretaryCandidates;
-              title = 'Chọn văn thư ban hành';
+              title = "Chọn văn thư ban hành";
             }
 
             return (
@@ -295,8 +337,8 @@ export const WorkflowStepAssigneeExtras: React.FC<
                 >
                   {candidates.map((u) => (
                     <Option key={`pub-${u.id}`} value={u.id}>
-                      {u.fullName} - {u.Role?.name} (
-                      {u.Department?.name || '—'})
+                      {u.fullName} - {u.Role?.name} ({u.Department?.name || "—"}
+                      )
                     </Option>
                   ))}
                 </Select>
@@ -306,11 +348,11 @@ export const WorkflowStepAssigneeExtras: React.FC<
         ) : (
           <div
             style={{
-              color: '#94a3b8',
+              color: "#94a3b8",
               fontSize: 13,
               minHeight: 48,
-              display: 'flex',
-              alignItems: 'center',
+              display: "flex",
+              alignItems: "center",
             }}
           >
             —
@@ -322,16 +364,16 @@ export const WorkflowStepAssigneeExtras: React.FC<
         <div
           style={{
             marginTop: 8,
-            padding: '8px 12px',
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
+            padding: "8px 12px",
+            background: "#fef2f2",
+            border: "1px solid #fecaca",
             borderRadius: 8,
             fontSize: 12,
-            color: '#dc2626',
+            color: "#dc2626",
             fontWeight: 600,
           }}
         >
-          ⚠️ Bước {prevStep.stepOrder} ({prevStep.stepName}) và Bước{' '}
+          ⚠️ Bước {prevStep.stepOrder} ({prevStep.stepName}) và Bước{" "}
           {step.stepOrder} ({step.stepName}) đang cùng 1 người: &quot;
           {conflictUserName}&quot;. Vui lòng chọn lãnh đạo khác.
         </div>

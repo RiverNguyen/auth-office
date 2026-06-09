@@ -6,6 +6,8 @@ export interface Domain {
     code: string;
     description?: string;
     status: string;
+    bravoDepartmentIds?: number[];
+    bravoDepartmentNames?: string[];
     Departments?: {
         Department: {
             id: number;
@@ -13,6 +15,13 @@ export interface Domain {
             type: string;
         };
     }[];
+}
+
+export interface DomainPayload {
+    name: string;
+    code: string;
+    status?: string;
+    bravoDepartmentIds?: number[];
 }
 
 const domainService = {
@@ -34,10 +43,10 @@ const domainService = {
     getDomain: (id: number) =>
         apiClient.get(`/api/v1/domains/${id}`).then(r => r.data),
 
-    createDomain: (data: Partial<Domain>) =>
+    createDomain: (data: DomainPayload) =>
         apiClient.post('/api/v1/domains', data).then(r => r.data),
 
-    updateDomain: (id: number, data: Partial<Domain>) =>
+    updateDomain: (id: number, data: Partial<DomainPayload>) =>
         apiClient.put(`/api/v1/domains/${id}`, data).then(r => r.data),
 
     deleteDomain: (id: number) =>

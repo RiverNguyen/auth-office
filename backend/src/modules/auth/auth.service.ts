@@ -17,6 +17,9 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { MailerService } from '../mailer/mailer.service';
 import { SmsService } from '../mailer/sms.service';
 import { SystemLogService } from '../system-log/system-log.service';
+import { BravoAccountSyncService } from '../sync/bravo-account-sync.service';
+import { BravoDepartmentService } from '../sync/bravo-department.service';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 @Injectable()
 export class AuthService {
@@ -39,7 +42,164 @@ export class AuthService {
     private systemLog: SystemLogService,
     private mailer: MailerService,
     private sms: SmsService,
+    private bravoAccountSync: BravoAccountSyncService,
+    private bravoEmployees: BravoEmployeeService,
+    private bravoDepartments: BravoDepartmentService,
   ) {}
+
+  private normalizeBravoDepartmentIds(value: unknown): number[] {
+    if (Array.isArray(value)) {
+      return Array.from(
+        new Set(
+          value
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0),
+        ),
+      );
+    }
+    if (typeof value === 'number' && value > 0) return [value];
+    return [];
+  }
+
+  private normalizeStringArray(value: unknown): string[] {
+    if (Array.isArray(value)) {
+      return value.map((item) => String(item).trim()).filter(Boolean);
+    }
+    return [];
+  }
+
+  private attachStoredOrgDisplay(
+    user: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const deptNames = this.normalizeStringArray(user.bravoDepartmentNames);
+    const jobTitle =
+      typeof user.bravoJobTitleName === 'string'
+        ? user.bravoJobTitleName.trim()
+        : '';
+    const position = user.Position as
+      | { id?: number; name?: string; code?: string; level?: number }
+      | null
+      | undefined;
+    const result = { ...user };
+
+    if (deptNames.length > 0) {
+      result.bravoDepartmentNames = deptNames;
+      const ids = this.normalizeBravoDepartmentIds(user.bravoDepartmentIds);
+      if (!result.Department) {
+        result.Department = { id: ids[0] ?? 0, name: deptNames.join(', ') };
+      }
+    }
+
+    if (!position?.name && jobTitle) {
+      result.Position = {
+        id: position?.id ?? 0,
+        name: jobTitle,
+        code: position?.code,
+        level: position?.level,
+      };
+    }
+
+    return result;
+  }
+
+  private resolveDepartmentName(user: Record<string, unknown>): string | null {
+    const department = user.Department as { name?: string } | null | undefined;
+    if (department?.name?.trim()) return department.name.trim();
+    const deptNames = this.normalizeStringArray(user.bravoDepartmentNames);
+    return deptNames.length > 0 ? deptNames.join(', ') : null;
+  }
+
+  private resolvePositionName(user: Record<string, unknown>): string | null {
+    const position = user.Position as { name?: string } | null | undefined;
+    if (position?.name?.trim()) return position.name.trim();
+    const jobTitle =
+      typeof user.bravoJobTitleName === 'string'
+        ? user.bravoJobTitleName.trim()
+        : '';
+    return jobTitle || null;
+  }
+
+  private async lookupBravoDepartmentNames(ids: number[]): Promise<string[]> {
+    if (ids.length === 0 || !this.bravoDepartments.isConfigured()) {
+      return [];
+    }
+
+    const names: string[] = [];
+    for (const id of ids) {
+      try {
+        const dept = await this.bravoDepartments.findById(id);
+        if (dept?.Name?.trim()) names.push(dept.Name.trim());
+      } catch {
+        // ignore lookup errors per department
+      }
+    }
+    return names;
+  }
+
+  private async enrichProfileUser(
+    user: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    let enriched = { ...user };
+    const deptIds = this.normalizeBravoDepartmentIds(enriched.bravoDepartmentIds);
+
+    // Luôn ưu tiên tên phòng ban theo bravoDepartmentIds hiện tại, không dùng label cũ.
+    if (deptIds.length > 0 && this.bravoDepartments.isConfigured()) {
+      try {
+        const names = await this.lookupBravoDepartmentNames(deptIds);
+        if (names.length > 0) {
+          enriched.bravoDepartmentNames = names;
+          enriched.Department = { id: deptIds[0], name: names.join(', ') };
+        } else {
+          enriched = this.attachStoredOrgDisplay(enriched);
+        }
+      } catch {
+        enriched = this.attachStoredOrgDisplay(enriched);
+      }
+    } else {
+      enriched = this.attachStoredOrgDisplay(enriched);
+    }
+
+    if (!this.resolvePositionName(enriched)) {
+      enriched = this.attachStoredOrgDisplay(enriched);
+    }
+
+    const employeeCode =
+      typeof enriched.employeeCode === 'string'
+        ? enriched.employeeCode.trim()
+        : '';
+    if (
+      deptIds.length === 0 &&
+      !this.resolveDepartmentName(enriched) &&
+      employeeCode &&
+      this.bravoEmployees.isConfigured()
+    ) {
+      try {
+        const rows = await this.bravoEmployees.findEmployeesByCodes([
+          employeeCode,
+        ]);
+        const row = rows[0];
+        if (row) {
+          const deptName = row.DeptName0?.trim();
+          const deptId =
+            row.DeptId0 && Number(row.DeptId0) > 0
+              ? Number(row.DeptId0)
+              : 0;
+          if (deptName) {
+            enriched.bravoDepartmentNames = [deptName];
+            enriched.Department = { id: deptId, name: deptName };
+          }
+          if (!this.resolvePositionName(enriched) && row.JobTitleName0?.trim()) {
+            enriched.Position = { id: 0, name: row.JobTitleName0.trim() };
+            enriched.bravoJobTitleName = row.JobTitleName0.trim();
+          }
+        }
+      } catch {
+        // ignore lookup errors
+      }
+    }
+
+    return enriched;
+  }
 
   private async loadLoginPolicy(branchId: number | null) {
     const keys = ['maxLoginAttempts', 'lockDuration'];
@@ -68,7 +228,8 @@ export class AuthService {
 
     for (const row of globalRows) {
       if (row.key === 'maxLoginAttempts' && row.value) {
-        settings.maxLoginAttempts = Number(row.value) || settings.maxLoginAttempts;
+        settings.maxLoginAttempts =
+          Number(row.value) || settings.maxLoginAttempts;
       }
       if (row.key === 'lockDuration' && row.value) {
         settings.lockDuration = Number(row.value) || settings.lockDuration;
@@ -77,7 +238,8 @@ export class AuthService {
 
     for (const row of branchRows) {
       if (row.key === 'maxLoginAttempts' && row.value) {
-        settings.maxLoginAttempts = Number(row.value) || settings.maxLoginAttempts;
+        settings.maxLoginAttempts =
+          Number(row.value) || settings.maxLoginAttempts;
       }
       if (row.key === 'lockDuration' && row.value) {
         settings.lockDuration = Number(row.value) || settings.lockDuration;
@@ -209,13 +371,33 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, req: any) {
-    const user = await this.prisma.user.findFirst({
+    let user = await this.prisma.user.findFirst({
       where: { username: dto.username, deletedAt: null },
       include: { Role: true, Department: true, Position: true },
     });
 
     if (!user) {
+      try {
+        await this.bravoAccountSync.syncAccounts();
+      } catch (error) {
+        console.error('[AuthService] Bravo sync on login skipped:', error);
+      }
+      user = await this.prisma.user.findFirst({
+        where: { username: dto.username, deletedAt: null },
+        include: { Role: true, Department: true, Position: true },
+      });
+    }
+
+    if (!user) {
       throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const bravoLoginAllowed =
+      await this.bravoEmployees.isUsernameLoginAllowedInBravo(user.username);
+    if (bravoLoginAllowed === false) {
+      throw new ForbiddenException(
+        'Tài khoản đã ngừng hoạt động trên Bravo. Vui lòng liên hệ quản trị viên',
+      );
     }
 
     const now = new Date();
@@ -327,6 +509,10 @@ export class AuthService {
       })
       .catch(() => undefined);
 
+    const enrichedUser = await this.enrichProfileUser(
+      user as unknown as Record<string, unknown>,
+    );
+
     return {
       message: 'Đăng nhập thành công',
       data: {
@@ -342,8 +528,8 @@ export class AuthService {
           branchId: user.branchId,
           roleCode: user.Role.code,
           roleName: user.Role.name,
-          departmentName: user.Department?.name ?? null,
-          positionName: user.Position?.name ?? null,
+          departmentName: this.resolveDepartmentName(enrichedUser),
+          positionName: this.resolvePositionName(enrichedUser),
           mustChangePassword: user.mustChangePassword,
         },
       },
@@ -401,7 +587,10 @@ export class AuthService {
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { passwordHash, ...safeUser } = user;
-    return { message: 'Lấy thông tin thành công', data: safeUser };
+    const enriched = await this.enrichProfileUser(
+      safeUser as unknown as Record<string, unknown>,
+    );
+    return { message: 'Lấy thông tin thành công', data: enriched };
   }
 
   async updateProfile(userId: number, dto: UpdateProfileDto) {
@@ -416,6 +605,9 @@ export class AuthService {
     });
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { passwordHash, ...safeUser } = updated;
-    return { message: 'Cập nhật thông tin thành công', data: safeUser };
+    const enriched = await this.enrichProfileUser(
+      safeUser as unknown as Record<string, unknown>,
+    );
+    return { message: 'Cập nhật thông tin thành công', data: enriched };
   }
 }

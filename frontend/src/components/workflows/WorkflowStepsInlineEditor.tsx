@@ -4,7 +4,7 @@ import React, {
   useImperativeHandle,
   useMemo,
   useState,
-} from 'react';
+} from "react";
 import {
   Button,
   Checkbox,
@@ -16,7 +16,7 @@ import {
   Tag,
   Tooltip,
   message,
-} from 'antd';
+} from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -27,42 +27,73 @@ import {
   SafetyCertificateOutlined,
   SendOutlined,
   SyncOutlined,
-} from '@ant-design/icons';
-import type { Department } from '@/services/departmentService';
-import type { Role } from '@/services/roleService';
-import type { BackendUser } from '@/services/userService';
+} from "@ant-design/icons";
+import type { Department } from "@/services/departmentService";
+import type { Position } from "@/services/positionService";
+import type { Role } from "@/services/roleService";
+import type { BackendUser } from "@/services/userService";
 import {
   canConfigureInitialSignForAction,
   isWorkflowActionSelectableInDesign,
   normalizeWorkflowStepAction,
-} from '@/utils/workflowStepSigning';
+} from "@/utils/workflowStepSigning";
 import {
   type FlowStep,
   createAssigneeLabelResolver,
   decodeAssignee,
   encodeAssignee,
-} from './workflowStepEditorShared';
+} from "./workflowStepEditorShared";
+import {
+  buildFilteredAssigneeOptions,
+  isInvalidDepartmentHeadTarget,
+} from "./workflowStepAssigneeOptions";
 
 const ACTION_CFG: Record<
   string,
-  { label: string; color: string; bg: string; border: string; icon: React.ReactNode }
+  {
+    label: string;
+    color: string;
+    bg: string;
+    border: string;
+    icon: React.ReactNode;
+  }
 > = {
-  submit: { label: 'Trình ký', color: '#0ea5e9', bg: '#f0f9ff', border: '#bae6fd', icon: <SendOutlined /> },
-  review: { label: 'Xét duyệt', color: '#3b82f6', bg: '#eff6ff', border: '#bfdbfe', icon: <SyncOutlined /> },
-  approve: { label: 'Ký duyệt', color: '#10b981', bg: '#ecfdf5', border: '#a7f3d0', icon: <CheckCircleOutlined /> },
-  sign: { label: 'Ký số', color: '#4f46e5', bg: '#eef2ff', border: '#c7d2fe', icon: <SafetyCertificateOutlined /> },
-  publish: { label: 'Ban hành', color: '#8b5cf6', bg: '#f5f3ff', border: '#ddd6fe', icon: <SendOutlined /> },
+  submit: {
+    label: "Trình ký",
+    color: "#0ea5e9",
+    bg: "#f0f9ff",
+    border: "#bae6fd",
+    icon: <SendOutlined />,
+  },
+  review: {
+    label: "Xét duyệt",
+    color: "#3b82f6",
+    bg: "#eff6ff",
+    border: "#bfdbfe",
+    icon: <SyncOutlined />,
+  },
+  approve: {
+    label: "Ký duyệt",
+    color: "#10b981",
+    bg: "#ecfdf5",
+    border: "#a7f3d0",
+    icon: <CheckCircleOutlined />,
+  },
+  sign: {
+    label: "Ký số",
+    color: "#4f46e5",
+    bg: "#eef2ff",
+    border: "#c7d2fe",
+    icon: <SafetyCertificateOutlined />,
+  },
+  publish: {
+    label: "Ban hành",
+    color: "#8b5cf6",
+    bg: "#f5f3ff",
+    border: "#ddd6fe",
+    icon: <SendOutlined />,
+  },
 };
-
-const DEPT_HEAD_EXCLUDED = new Set(['DEPT_HDQT', 'DEPT_BGD', 'DEPT_TGD', 'DEPT_PTGD_1', 'DEPT_PTGD_2']);
-
-function isExcludedDept(d: Pick<Department, 'code' | 'name' | 'type'> | undefined) {
-  if (!d) return false;
-  if (d.type === 'board' || d.type === 'block') return true;
-  if (DEPT_HEAD_EXCLUDED.has(String(d.code || ''))) return true;
-  const n = String(d.name || '').toLowerCase();
-  return /hội\s*đồng\s*quản\s*trị/.test(n) || /ban\s*giám\s*đốc/.test(n);
-}
 
 export type WorkflowStepsInlineEditorProps = {
   steps: FlowStep[];
@@ -70,6 +101,7 @@ export type WorkflowStepsInlineEditorProps = {
   roles: Role[];
   departments: Department[];
   users: BackendUser[];
+  positions?: Position[];
   maxHeight?: number;
   showAddButton?: boolean;
   /** Admin: dùng modal chỉnh sửa bước của trang cha */
@@ -99,6 +131,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
     roles,
     departments,
     users,
+    positions = [],
     maxHeight = 480,
     showAddButton = true,
     externalStepEditor = false,
@@ -114,85 +147,31 @@ export const WorkflowStepsInlineEditor = forwardRef<
 ) {
   const [inlineEditId, setInlineEditId] = useState<string | null>(null);
   const [stepForm] = Form.useForm();
-  const [formAction, setFormAction] = useState('');
+  const [formAction, setFormAction] = useState("");
 
   const getAssigneeLabel = useMemo(
-    () => createAssigneeLabelResolver(roles, departments, users),
-    [roles, departments, users],
+    () => createAssigneeLabelResolver(roles, departments, users, positions),
+    [roles, departments, users, positions],
   );
 
-  const assigneeOptions = useMemo(() => {
-    const roleGroup = roles.map((r) => ({
-      label: r.name,
-      value: `role:${r.id}`,
-      roleCode: r.code,
-    }));
-    const deptGroup = departments
-      .filter((d) => d.type === 'department' && !isExcludedDept(d))
-      .map((d) => ({ label: `TP. ${d.name}`, value: `dept:${d.id}` }));
-    const blockGroup = departments
-      .filter((d) => d.type === 'block')
-      .map((d) => ({ label: `Trưởng ${d.name}`, value: `block_head:${d.id}` }));
-    const leadershipGroup = [
-      { label: 'Tổng Giám đốc (TGD)', value: 'tgd' },
-      { label: 'Phó Tổng Giám đốc (PTGD)', value: 'ptgd' },
-      { label: 'Trưởng khối (Phụ trách)', value: 'block_head' },
-    ];
-    const strip = (opts: { label: string; value: string }[]) =>
-      opts.map(({ label, value }) => ({ label, value }));
+  const assigneeOptions = useMemo(
+    () =>
+      buildFilteredAssigneeOptions(
+        formAction,
+        roles,
+        departments,
+        users,
+        positions,
+      ),
+    [formAction, roles, departments, users, positions],
+  );
 
-    const action = formAction;
-    if (action === 'submit') {
-      return [
-        { label: 'Theo vai trò', options: strip(roleGroup) },
-        { label: 'Lãnh đạo', options: leadershipGroup },
-        { label: 'Trưởng khối', options: strip(blockGroup) },
-        { label: 'Trưởng phòng', options: strip(deptGroup) },
-      ];
-    }
-    if (action === 'review') {
-      const filtered = roleGroup.filter(
-        (r) =>
-          r.roleCode !== 'ROLE_SECRETARY' &&
-          ['ROLE_EMPLOYEE', 'ROLE_MANAGER', 'ROLE_DIRECTOR'].includes(r.roleCode),
-      );
-      return [{ label: 'Theo vai trò', options: strip(filtered) }];
-    }
-    if (action === 'approve') {
-      const filtered = roleGroup.filter((r) =>
-        ['ROLE_MANAGER', 'ROLE_DIRECTOR'].includes(r.roleCode),
-      );
-      return [
-        { label: 'Theo vai trò', options: strip(filtered) },
-        { label: 'Trưởng phòng', options: strip(deptGroup) },
-      ];
-    }
-    if (action === 'sign') {
-      const filtered = roleGroup.filter((r) => r.roleCode === 'ROLE_DIRECTOR');
-      return [
-        { label: 'Theo vai trò', options: strip(filtered) },
-        { label: 'Lãnh đạo', options: leadershipGroup },
-        { label: 'Trưởng khối', options: strip(blockGroup) },
-      ];
-    }
-    if (action === 'publish') {
-      const filtered = roleGroup.filter((r) =>
-        ['ROLE_SECRETARY', 'ROLE_MANAGER', 'ROLE_DIRECTOR'].includes(r.roleCode),
-      );
-      return [
-        { label: 'Theo vai trò', options: strip(filtered) },
-        { label: 'Trưởng phòng', options: strip(deptGroup) },
-      ];
-    }
-    return [{ label: 'Theo vai trò', options: strip(roleGroup) }];
-  }, [formAction, roles, departments]);
-
-  const moveStep = (id: string, dir: 'up' | 'down') => {
+  const moveStep = (id: string, dir: "up" | "down") => {
     const idx = steps.findIndex((s) => s.id === id);
-    if (dir === 'up' && idx <= 0) return;
-    if (dir === 'down' && idx >= steps.length - 1) return;
+    if (dir === "up" && idx <= 0) return;
+    if (dir === "down" && idx >= steps.length - 1) return;
     const arr = [...steps];
-    const swap = dir === 'up' ? idx - 1 : idx + 1;
+    const swap = dir === "up" ? idx - 1 : idx + 1;
     [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
     onChange(arr.map((s, i) => ({ ...s, order: i + 1 })));
   };
@@ -202,7 +181,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
       steps.filter((s) => s.id !== id).map((s, i) => ({ ...s, order: i + 1 })),
     );
     if (inlineEditId === id) setInlineEditId(null);
-    message.success('Đã xóa bước');
+    message.success("Đã xóa bước");
   };
 
   const setStepInitialSignOnly = (stepId: string, checked: boolean) => {
@@ -214,7 +193,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
       steps.map((s) => {
         if (s.id !== stepId) return s;
         const conditions =
-          s.conditions && typeof s.conditions === 'object'
+          s.conditions && typeof s.conditions === "object"
             ? { ...(s.conditions as Record<string, unknown>) }
             : {};
         if (checked) conditions.initialSignOnly = true;
@@ -254,11 +233,11 @@ export const WorkflowStepsInlineEditor = forwardRef<
     }
     const newId = `new-${Date.now()}`;
     setInlineEditId(newId);
-    setFormAction('review');
+    setFormAction("review");
     stepForm.setFieldsValue({
-      name: '',
+      name: "",
       order: steps.length + 1,
-      action: 'review',
+      action: "review",
       assigneeValue: undefined,
       deadline: 24,
       allowDelegate: false,
@@ -271,17 +250,27 @@ export const WorkflowStepsInlineEditor = forwardRef<
   const cancelInline = () => {
     setInlineEditId(null);
     stepForm.resetFields();
-    setFormAction('');
+    setFormAction("");
   };
 
   const saveInline = () => {
     stepForm.validateFields().then((vals) => {
       const { type: aType, id: aId } = decodeAssignee(vals.assigneeValue);
       if (
-        (aType === 'role' || aType === 'user' || aType === 'department_head') &&
+        (aType === "role" ||
+          aType === "user" ||
+          aType === "position" ||
+          aType === "department_head") &&
         !aId
       ) {
-        message.error('Vui lòng chọn người thực hiện chính');
+        message.error("Vui lòng chọn người thực hiện chính");
+        return;
+      }
+      if (
+        aType === "department_head" &&
+        isInvalidDepartmentHeadTarget(departments, aId)
+      ) {
+        message.error("Vui lòng chọn phòng ban nghiệp vụ");
         return;
       }
       const stepAction = normalizeWorkflowStepAction(vals.action);
@@ -300,7 +289,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
         conditions: Object.keys(conditions).length ? conditions : undefined,
       };
 
-      const isNew = String(inlineEditId).startsWith('new-');
+      const isNew = String(inlineEditId).startsWith("new-");
       if (isNew) {
         const newStep: FlowStep = {
           id: inlineEditId!,
@@ -318,20 +307,23 @@ export const WorkflowStepsInlineEditor = forwardRef<
         const arr = [...steps];
         arr.splice(targetIdx, 0, newStep);
         onChange(arr.map((s, i) => ({ ...s, order: i + 1 })));
-        message.success('Đã thêm bước');
+        message.success("Đã thêm bước");
       } else {
         let arr = steps.map((s) =>
           s.id === inlineEditId ? { ...s, ...patch, order: vals.order } : s,
         );
         const moved = arr.find((s) => s.id === inlineEditId);
         if (moved && vals.order !== moved.order) {
-          const targetIdx = Math.max(0, Math.min(arr.length - 1, vals.order - 1));
+          const targetIdx = Math.max(
+            0,
+            Math.min(arr.length - 1, vals.order - 1),
+          );
           const currentIdx = arr.findIndex((s) => s.id === inlineEditId);
           const [item] = arr.splice(currentIdx, 1);
           arr.splice(targetIdx, 0, item);
         }
         onChange(arr.map((s, i) => ({ ...s, order: i + 1 })));
-        message.success('Đã cập nhật bước');
+        message.success("Đã cập nhật bước");
       }
       cancelInline();
     });
@@ -342,34 +334,48 @@ export const WorkflowStepsInlineEditor = forwardRef<
     return (
       <div
         style={{
-          margin: '8px 0 16px',
+          margin: "8px 0 16px",
           padding: 16,
           borderRadius: 12,
-          border: '2px solid #3b82f6',
-          background: '#f8fafc',
+          border: "2px solid #3b82f6",
+          background: "#f8fafc",
         }}
       >
-        <div style={{ fontWeight: 700, marginBottom: 12, color: '#1e40af' }}>
-          {String(anchorId).startsWith('new-') ? 'Thêm bước mới' : 'Chỉnh sửa bước'}
+        <div style={{ fontWeight: 700, marginBottom: 12, color: "#1e40af" }}>
+          {String(anchorId).startsWith("new-")
+            ? "Thêm bước mới"
+            : "Chỉnh sửa bước"}
         </div>
         <Form form={stepForm} layout="vertical" size="middle">
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px', gap: 12 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 80px",
+              gap: 12,
+            }}
+          >
             <Form.Item
               label="Tên bước"
               name="name"
-              rules={[{ required: true, message: 'Nhập tên bước' }]}
+              rules={[{ required: true, message: "Nhập tên bước" }]}
             >
               <Input placeholder="VD: Văn thư xem xét" />
             </Form.Item>
             <Form.Item label="Thứ tự" name="order">
-              <InputNumber min={1} max={steps.length + 1} style={{ width: '100%' }} />
+              <InputNumber
+                min={1}
+                max={steps.length + 1}
+                style={{ width: "100%" }}
+              />
             </Form.Item>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div
+            style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}
+          >
             <Form.Item
               label="Hành động"
               name="action"
-              rules={[{ required: true, message: 'Chọn hành động' }]}
+              rules={[{ required: true, message: "Chọn hành động" }]}
             >
               <Select
                 onChange={(v: string) => {
@@ -377,7 +383,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
                   setFormAction(action);
                   stepForm.setFieldsValue({
                     assigneeValue: undefined,
-                    allowDelegate: ['approve', 'sign'].includes(action),
+                    allowDelegate: ["approve", "sign"].includes(action),
                   });
                 }}
               >
@@ -391,13 +397,18 @@ export const WorkflowStepsInlineEditor = forwardRef<
               </Select>
             </Form.Item>
             <Form.Item label="Thời hạn (giờ)" name="deadline">
-              <InputNumber min={0} max={720} style={{ width: '100%' }} placeholder="0 = không giới hạn" />
+              <InputNumber
+                min={0}
+                max={720}
+                style={{ width: "100%" }}
+                placeholder="0 = không giới hạn"
+              />
             </Form.Item>
           </div>
           <Form.Item
             label="Người thực hiện chính"
             name="assigneeValue"
-            rules={[{ required: true, message: 'Chọn người thực hiện' }]}
+            rules={[{ required: true, message: "Chọn người thực hiện" }]}
           >
             <Select
               placeholder="Chọn vai trò / phòng ban / người"
@@ -407,18 +418,23 @@ export const WorkflowStepsInlineEditor = forwardRef<
               disabled={!formAction}
             />
           </Form.Item>
-          {['approve', 'sign'].includes(formAction) && (
-            <Form.Item name="allowDelegate" valuePropName="checked" label="Cho phép ủy quyền">
+          {["approve", "sign"].includes(formAction) && (
+            <Form.Item
+              name="allowDelegate"
+              valuePropName="checked"
+              label="Cho phép ủy quyền"
+            >
               <Switch />
             </Form.Item>
           )}
-          {canConfigureInitialSignForAction(formAction) && !onInitialSignOnlyChange && (
-            <Form.Item name="initialSignOnly" valuePropName="checked">
-              <Checkbox>Ký nháy (chỉ ô ảnh, không ký số CA)</Checkbox>
-            </Form.Item>
-          )}
+          {canConfigureInitialSignForAction(formAction) &&
+            !onInitialSignOnlyChange && (
+              <Form.Item name="initialSignOnly" valuePropName="checked">
+                <Checkbox>Ký nháy (chỉ ô ảnh, không ký số CA)</Checkbox>
+              </Form.Item>
+            )}
         </Form>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <Button onClick={cancelInline}>Hủy</Button>
           <Button type="primary" onClick={saveInline}>
             Lưu bước
@@ -436,22 +452,35 @@ export const WorkflowStepsInlineEditor = forwardRef<
   );
 
   return (
-    <div style={{ maxHeight, overflowY: 'auto', paddingRight: 4 }}>
+    <div style={{ maxHeight, overflowY: "auto", paddingRight: 4 }}>
       {showAddButton && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-          <Button type="dashed" icon={<PlusOutlined />} onClick={openAdd} disabled={stepFormBusy}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginBottom: 12,
+          }}
+        >
+          <Button
+            type="dashed"
+            icon={<PlusOutlined />}
+            onClick={openAdd}
+            disabled={stepFormBusy}
+          >
             Thêm bước
           </Button>
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
+      <div
+        style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}
+      >
         <div
           style={{
-            padding: '4px 14px',
+            padding: "4px 14px",
             borderRadius: 999,
-            background: '#10b981',
-            color: '#fff',
+            background: "#10b981",
+            color: "#fff",
             fontSize: 11,
             fontWeight: 800,
           }}
@@ -461,7 +490,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
       </div>
 
       {visibleSteps.length === 0 && !stepFormBusy && (
-        <div style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>
+        <div style={{ textAlign: "center", color: "#94a3b8", padding: 24 }}>
           Chưa có bước — nhấn Thêm bước
         </div>
       )}
@@ -476,11 +505,11 @@ export const WorkflowStepsInlineEditor = forwardRef<
           <div key={step.id}>
             <div
               style={{
-                display: 'flex',
-                alignItems: 'center',
+                display: "flex",
+                alignItems: "center",
                 gap: 12,
                 borderRadius: 12,
-                padding: '10px 14px',
+                padding: "10px 14px",
                 border: `1.5px solid ${cfg.border}`,
                 background: cfg.bg,
               }}
@@ -491,10 +520,10 @@ export const WorkflowStepsInlineEditor = forwardRef<
                   height: 32,
                   borderRadius: 8,
                   background: cfg.color,
-                  color: '#fff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                   fontWeight: 800,
                   flexShrink: 0,
                 }}
@@ -502,24 +531,44 @@ export const WorkflowStepsInlineEditor = forwardRef<
                 {displayOrder}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{step.name}</span>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>
+                    {step.name}
+                  </span>
                   <Tag style={{ margin: 0, fontSize: 10 }}>{cfg.label}</Tag>
                 </div>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-                  👤 {assigneeLabel} · ⏱ {step.deadline > 0 ? `${step.deadline}h` : 'Không giới hạn'}
+                <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
+                  👤 {assigneeLabel} · ⏱{" "}
+                  {step.deadline > 0 ? `${step.deadline}h` : "Không giới hạn"}
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 2,
+                  flexShrink: 0,
+                }}
+              >
                 {canConfigureInitialSignForAction(step.action) && (
                   <Tooltip title="Ký nháy">
                     <Checkbox
                       checked={
                         onInitialSignOnlyChange
-                          ? (initialSignOverrides?.[step.id] ?? !!step.initialSignOnly)
+                          ? (initialSignOverrides?.[step.id] ??
+                            !!step.initialSignOnly)
                           : !!step.initialSignOnly
                       }
-                      onChange={(e) => setStepInitialSignOnly(step.id, e.target.checked)}
+                      onChange={(e) =>
+                        setStepInitialSignOnly(step.id, e.target.checked)
+                      }
                       style={{ fontSize: 11 }}
                     >
                       Ký nháy
@@ -531,14 +580,14 @@ export const WorkflowStepsInlineEditor = forwardRef<
                   size="small"
                   icon={<ArrowUpOutlined />}
                   disabled={idx === 0 || stepFormBusy}
-                  onClick={() => moveStep(step.id, 'up')}
+                  onClick={() => moveStep(step.id, "up")}
                 />
                 <Button
                   type="text"
                   size="small"
                   icon={<ArrowDownOutlined />}
                   disabled={idx === steps.length - 1 || stepFormBusy}
-                  onClick={() => moveStep(step.id, 'down')}
+                  onClick={() => moveStep(step.id, "down")}
                 />
                 <Button
                   type="text"
@@ -560,7 +609,13 @@ export const WorkflowStepsInlineEditor = forwardRef<
             {renderInlineForm(step.id)}
             {renderAfterStep?.(step)}
             {idx < visibleSteps.length - 1 && (
-              <div style={{ textAlign: 'center', color: '#cbd5e1', padding: '6px 0' }}>
+              <div
+                style={{
+                  textAlign: "center",
+                  color: "#cbd5e1",
+                  padding: "6px 0",
+                }}
+              >
                 ↓
               </div>
             )}
@@ -568,7 +623,7 @@ export const WorkflowStepsInlineEditor = forwardRef<
         );
       })}
 
-      {!externalStepEditor && inlineEditId?.startsWith('new-')
+      {!externalStepEditor && inlineEditId?.startsWith("new-")
         ? renderInlineForm(inlineEditId)
         : null}
     </div>

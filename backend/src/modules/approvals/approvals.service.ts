@@ -23,6 +23,11 @@ import {
   findNextWorkflowStepForSubmitter,
   loadSubmitterStepFilterContext,
 } from '../workflows/workflow-submitter-steps.util';
+import {
+  findUserInDepartmentByRole,
+  resolveDepartmentHeadUserId,
+  resolveUserDepartmentId,
+} from '../../utils/user-org.util';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -1368,30 +1373,54 @@ export class ApprovalsService {
     if (step.assigneeType === 'user') {
       return step.assigneeId;
     }
-    if (step.assigneeType === 'role') {
-      // Use receiverDepartmentId if provided, otherwise use creator's department
+    if (step.assigneeType === 'position') {
       const targetDepartmentId =
         receiverDepartmentId ??
         (creatorId
-          ? (
-              await this.prisma.user.findUnique({
-                where: { id: creatorId },
-                select: { departmentId: true },
-              })
-            )?.departmentId
+          ? await resolveUserDepartmentId(this.prisma, creatorId)
           : null);
 
       if (targetDepartmentId) {
         const sameDeptUser = await this.prisma.user.findFirst({
           where: {
-            roleId: step.assigneeId!,
+            positionId: step.assigneeId!,
             branchId,
             departmentId: targetDepartmentId,
             status: 'active',
           },
+          orderBy: { id: 'asc' },
           select: { id: true },
         });
         if (sameDeptUser) return sameDeptUser.id;
+      }
+
+      const anyBranchPositionUser = await this.prisma.user.findFirst({
+        where: {
+          positionId: step.assigneeId!,
+          branchId,
+          status: 'active',
+        },
+        orderBy: { id: 'asc' },
+        select: { id: true },
+      });
+      return anyBranchPositionUser?.id ?? null;
+    }
+
+    if (step.assigneeType === 'role') {
+      // Use receiverDepartmentId if provided, otherwise use creator's department
+      const targetDepartmentId =
+        receiverDepartmentId ??
+        (creatorId
+          ? await resolveUserDepartmentId(this.prisma, creatorId)
+          : null);
+
+      if (targetDepartmentId) {
+        const sameDeptUser = await findUserInDepartmentByRole(this.prisma, {
+          branchId,
+          roleId: step.assigneeId!,
+          departmentId: targetDepartmentId,
+        });
+        if (sameDeptUser) return sameDeptUser;
       }
 
       // Publishing step (Văn thư ban hành) thường được cấu hình theo vai trò,
@@ -1425,34 +1454,21 @@ export class ApprovalsService {
 
     if (step.assigneeType === 'department_head') {
       const creatorDeptId = creatorId
-        ? (
-            await this.prisma.user.findUnique({
-              where: { id: creatorId },
-              select: { departmentId: true },
-            })
-          )?.departmentId
+        ? await resolveUserDepartmentId(this.prisma, creatorId)
         : null;
       // Ưu tiên "Trưởng phòng cụ thể" được cấu hình trên step (assigneeId = departmentId).
       const deptId =
         step.assigneeId ?? receiverDepartmentId ?? creatorDeptId ?? null;
       if (!deptId) return null;
-      const dept = await this.prisma.department.findUnique({
-        where: { id: deptId },
-        select: { managerId: true, type: true },
+      return resolveDepartmentHeadUserId(this.prisma, {
+        branchId,
+        departmentId: deptId,
       });
-      // Ban lãnh đạo không áp dụng assignee kiểu "department_head".
-      if (dept?.type === 'board') return null;
-      return dept?.managerId ?? null;
     }
 
     if (step.assigneeType === 'block_head') {
       const creatorDeptId = creatorId
-        ? (
-            await this.prisma.user.findUnique({
-              where: { id: creatorId },
-              select: { departmentId: true },
-            })
-          )?.departmentId
+        ? await resolveUserDepartmentId(this.prisma, creatorId)
         : null;
 
       // If admin configured a specific block head department (step.assigneeId),

@@ -57,11 +57,18 @@ export class CreateDocumentDto {
   confidentiality?: string;
 
   @ApiPropertyOptional({
-    description: 'ID phòng ban / đơn vị nhận đơn (Nơi nhận)',
+    description: 'ID phòng ban / đơn vị nhận đơn (Nơi nhận) local',
   })
   @IsOptional()
   @IsInt()
   receiverDepartmentId?: number;
+
+  @ApiPropertyOptional({
+    description: 'ID phòng ban Bravo / đơn vị nhận đơn (Nơi nhận)',
+  })
+  @IsOptional()
+  @IsInt()
+  receiverBravoDepartmentId?: number;
 
   @ApiPropertyOptional({
     description: 'Giá trị hợp đồng (VNĐ), dùng cho điều kiện bước luồng',

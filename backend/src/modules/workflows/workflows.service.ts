@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
+import { DepartmentsService } from '../departments/departments.service';
 
 const STEP_INCLUDE = {
   orderBy: { stepOrder: 'asc' } as const,
@@ -30,46 +31,142 @@ const ACTION_LABEL: Record<string, string> = {
 
 @Injectable()
 export class WorkflowsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly departments: DepartmentsService,
+  ) {}
 
-  /** Lĩnh vực gắn với phòng ban của user (department_domains). */
-  private async getUserDepartmentDomainIds(userId: number): Promise<number[]> {
+  private normalizeBravoDepartmentIds(value: unknown): number[] {
+    if (!Array.isArray(value)) return [];
+    return Array.from(
+      new Set(
+        value
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    );
+  }
+
+  private normalizeBravoDepartmentNames(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.map((name) => String(name).trim()).filter(Boolean);
+  }
+
+  private getEffectiveBravoDepartmentIds(workflow: {
+    bravoDepartmentIds?: unknown;
+    Domain?: { bravoDepartmentIds?: unknown } | null;
+  }): number[] {
+    const direct = this.normalizeBravoDepartmentIds(workflow.bravoDepartmentIds);
+    if (direct.length > 0) return direct;
+    return this.normalizeBravoDepartmentIds(workflow.Domain?.bravoDepartmentIds);
+  }
+
+  private async resolveBravoDepartmentNames(ids: number[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const names = await Promise.all(
+      ids.map((id) => this.departments.resolveBravoDepartmentName(id)),
+    );
+    return names.map((name, index) => name?.trim() || `Phòng ban #${ids[index]}`);
+  }
+
+  private async enrichWorkflow<T extends Record<string, unknown>>(workflow: T) {
+    const bravoDepartmentIds = this.getEffectiveBravoDepartmentIds(
+      workflow as {
+        bravoDepartmentIds?: unknown;
+        Domain?: { bravoDepartmentIds?: unknown } | null;
+      },
+    );
+    let bravoDepartmentNames = this.normalizeBravoDepartmentNames(
+      workflow.bravoDepartmentNames,
+    );
+    if (bravoDepartmentNames.length === 0 && bravoDepartmentIds.length > 0) {
+      bravoDepartmentNames =
+        await this.resolveBravoDepartmentNames(bravoDepartmentIds);
+    }
+    return {
+      ...workflow,
+      bravoDepartmentIds,
+      bravoDepartmentNames,
+    };
+  }
+
+  private async getUserBravoDepartmentIds(userId: number): Promise<number[]> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: {
-        Department: {
-          select: {
-            Domains: { select: { domainId: true } },
-          },
-        },
-      },
+      select: { bravoDepartmentIds: true },
     });
-    const links = user?.Department?.Domains ?? [];
-    return links.map((d) => d.domainId);
+    return this.normalizeBravoDepartmentIds(user?.bravoDepartmentIds);
   }
 
-  /** Luồng dùng chung (DomainId null) + luồng thuộc lĩnh vực của phòng ban user. */
-  private buildDomainScopeWhere(domainIds: number[]) {
-    if (domainIds.length > 0) {
-      return {
-        OR: [{ DomainId: null }, { DomainId: { in: domainIds } }],
-      };
+  /** Luồng áp dụng cho user theo phòng ban Bravo (rỗng = dùng chung). */
+  private async findScopedWorkflowIds(
+    userBravoIds: number[],
+  ): Promise<number[]> {
+    if (userBravoIds.length === 0) {
+      const rows = await this.prisma.$queryRaw<{ id: number }[]>`
+        SELECT w.id
+        FROM workflows w
+        LEFT JOIN domains d ON d.id = w.domain_id
+        WHERE COALESCE(jsonb_array_length(COALESCE(w.bravo_department_ids, '[]'::jsonb)), 0) = 0
+          AND (
+            w.domain_id IS NULL
+            OR COALESCE(jsonb_array_length(COALESCE(d.bravo_department_ids, '[]'::jsonb)), 0) = 0
+          )
+      `;
+      return rows.map((row) => row.id);
     }
-    return { DomainId: null };
+
+    const rows = await this.prisma.$queryRaw<{ id: number }[]>`
+      SELECT w.id
+      FROM workflows w
+      LEFT JOIN domains d ON d.id = w.domain_id
+      WHERE COALESCE(jsonb_array_length(COALESCE(w.bravo_department_ids, '[]'::jsonb)), 0) = 0
+        OR EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements_text(COALESCE(w.bravo_department_ids, '[]'::jsonb)) elem
+          WHERE elem::int = ANY(${userBravoIds}::int[])
+        )
+        OR (
+          COALESCE(jsonb_array_length(COALESCE(w.bravo_department_ids, '[]'::jsonb)), 0) = 0
+          AND w.domain_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements_text(COALESCE(d.bravo_department_ids, '[]'::jsonb)) elem
+            WHERE elem::int = ANY(${userBravoIds}::int[])
+          )
+        )
+    `;
+    return rows.map((row) => row.id);
   }
 
-  private applyDomainScopeToWhere(where: Record<string, unknown>, domainIds: number[]) {
-    const domainScopeWhere = this.buildDomainScopeWhere(domainIds);
+  private applyScopedWorkflowIdsToWhere(
+    where: Record<string, unknown>,
+    scopedIds: number[],
+  ) {
+    const scopeWhere = { id: { in: scopedIds.length > 0 ? scopedIds : [-1] } };
     if (where.AND && Array.isArray(where.AND)) {
-      where.AND.push(domainScopeWhere);
+      where.AND.push(scopeWhere);
       return;
     }
     if (where.OR) {
-      where.AND = [{ OR: where.OR }, domainScopeWhere];
+      where.AND = [{ OR: where.OR }, scopeWhere];
       delete where.OR;
       return;
     }
-    Object.assign(where, domainScopeWhere);
+    Object.assign(where, scopeWhere);
+  }
+
+  private async buildWorkflowBravoPayload(dto: CreateWorkflowDto) {
+    const bravoDepartmentIds = this.normalizeBravoDepartmentIds(
+      dto.bravoDepartmentIds,
+    );
+    const bravoDepartmentNames =
+      await this.resolveBravoDepartmentNames(bravoDepartmentIds);
+    return {
+      bravoDepartmentIds,
+      bravoDepartmentNames,
+      DomainId: null,
+    };
   }
 
   private async validateStepAssignees(steps: CreateWorkflowDto['steps']) {
@@ -84,7 +181,7 @@ export class WorkflowsService {
     }
 
     // Protection: Basic check for presence of required IDs
-    const requireIdFor = new Set(['role', 'user', 'department_head']);
+    const requireIdFor = new Set(['role', 'user', 'position', 'department_head']);
     for (const step of steps) {
       if (requireIdFor.has(step.assigneeType) && !step.assigneeId) {
         throw new BadRequestException(
@@ -160,6 +257,7 @@ export class WorkflowsService {
       search?: string;
       status?: string;
       documentTypeId?: string;
+      scoped?: boolean;
     },
   ) {
     const page = Number(query?.page) || 1;
@@ -202,8 +300,11 @@ export class WorkflowsService {
       where.documentTypeId = documentTypeId;
     }
 
-    const userDomainIds = await this.getUserDepartmentDomainIds(currentUser.sub);
-    this.applyDomainScopeToWhere(where, userDomainIds);
+    if (query?.scoped !== false) {
+      const userBravoIds = await this.getUserBravoDepartmentIds(currentUser.sub);
+      const scopedIds = await this.findScopedWorkflowIds(userBravoIds);
+      this.applyScopedWorkflowIdsToWhere(where, scopedIds);
+    }
 
     const [workflows, total] = await Promise.all([
       this.prisma.workflow.findMany({
@@ -221,9 +322,13 @@ export class WorkflowsService {
       this.prisma.workflow.count({ where }),
     ]);
 
+    const enriched = await Promise.all(
+      workflows.map((workflow) => this.enrichWorkflow(workflow)),
+    );
+
     return {
       message: 'Lấy danh sách luồng trình ký thành công',
-      data: workflows,
+      data: enriched,
       metadata: {
         total,
         page,
@@ -243,7 +348,10 @@ export class WorkflowsService {
       },
     });
     if (!wf) throw new NotFoundException('Luồng trình ký không tồn tại');
-    return { message: 'Lấy thông tin luồng trình ký thành công', data: wf };
+    return {
+      message: 'Lấy thông tin luồng trình ký thành công',
+      data: await this.enrichWorkflow(wf),
+    };
   }
 
   async create(dto: CreateWorkflowDto, currentUser: JwtUser) {
@@ -273,6 +381,8 @@ export class WorkflowsService {
 
     await this.validateStepAssignees(dto.steps);
 
+    const bravoPayload = await this.buildWorkflowBravoPayload(dto);
+
     const workflow = await this.prisma.workflow.create({
       data: {
         branchId,
@@ -280,7 +390,7 @@ export class WorkflowsService {
         code,
         description: dto.description,
         documentTypeId: dto.documentTypeId,
-        DomainId: dto.domainId,
+        ...bravoPayload,
         status: (dto.status as any) ?? 'draft',
         createdBy: currentUser.sub,
         WorkflowSteps: {
@@ -380,6 +490,8 @@ export class WorkflowsService {
         });
       }
 
+      const bravoPayload = await this.buildWorkflowBravoPayload(dto);
+
       return tx.workflow.update({
         where: { id },
         data: {
@@ -387,7 +499,7 @@ export class WorkflowsService {
           code,
           description: dto.description,
           documentTypeId: dto.documentTypeId,
-          DomainId: dto.domainId,
+          ...bravoPayload,
           ...(dto.status ? { status: dto.status as any } : {}),
           version: { increment: 1 },
           WorkflowSteps: {
@@ -477,7 +589,9 @@ export class WorkflowsService {
         code,
         description: '[document-instance]',
         documentTypeId: source.documentTypeId,
-        DomainId: source.DomainId,
+        DomainId: null,
+        bravoDepartmentIds: source.bravoDepartmentIds ?? [],
+        bravoDepartmentNames: source.bravoDepartmentNames ?? [],
         status: 'inactive',
         createdBy: currentUser.sub,
         WorkflowSteps: {

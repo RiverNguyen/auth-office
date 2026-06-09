@@ -60,6 +60,7 @@ export interface CreateDocumentPayload {
   confidentiality?: "cong_khai" | "mat" | "toi_mat";
   notes?: string;
   receiverDepartmentId?: number;
+  receiverBravoDepartmentId?: number;
   contractValue?: number;
   specificAssignees?: any;
   stepInitialSignOverrides?: Record<string, boolean>;

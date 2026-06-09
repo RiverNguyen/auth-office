@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -11,7 +11,7 @@ import {
   Tag,
   Tooltip,
   message,
-} from 'antd';
+} from "antd";
 import {
   MailOutlined,
   MinusCircleOutlined,
@@ -20,30 +20,31 @@ import {
   RollbackOutlined,
   TeamOutlined,
   UserSwitchOutlined,
-} from '@ant-design/icons';
-import type { Department } from '@/services/departmentService';
-import type { Role } from '@/services/roleService';
-import type { BackendUser } from '@/services/userService';
-import type { Customer } from '@/services/customerService';
+} from "@ant-design/icons";
+import type { Department } from "@/services/departmentService";
+import type { Position } from "@/services/positionService";
+import type { Role } from "@/services/roleService";
+import type { BackendUser } from "@/services/userService";
+import type { Customer } from "@/services/customerService";
 import {
   canConfigureInitialSignForAction,
   isWorkflowActionSelectableInDesign,
   normalizeWorkflowStepAction,
-} from '@/utils/workflowStepSigning';
+} from "@/utils/workflowStepSigning";
 import {
   type FlowStep,
   type FlowSubAssignee,
   createAssigneeLabelResolver,
   decodeAssignee,
   encodeAssignee,
-} from './workflowStepEditorShared';
+} from "./workflowStepEditorShared";
 import {
   WORKFLOW_ACTION_CFG,
   buildFilteredAssigneeOptions,
   getAssigneeHelpText,
   isInvalidDepartmentHeadTarget,
   type BuildAssigneeOptionsParams,
-} from './workflowStepAssigneeOptions';
+} from "./workflowStepAssigneeOptions";
 
 export type WorkflowStepDesignModalProps = {
   open: boolean;
@@ -54,13 +55,16 @@ export type WorkflowStepDesignModalProps = {
   roles: Role[];
   departments: Department[];
   users: BackendUser[];
+  positions?: Position[];
   crmCustomers?: Customer[];
   isMobile?: boolean;
   /** Khi soạn văn bản: lọc người xử lý theo cấp người trình ký */
   assigneeOptionsParams?: BuildAssigneeOptionsParams;
 };
 
-export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = ({
+export const WorkflowStepDesignModal: React.FC<
+  WorkflowStepDesignModalProps
+> = ({
   open,
   onClose,
   steps,
@@ -69,18 +73,21 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
   roles,
   departments,
   users,
+  positions = [],
   crmCustomers = [],
   isMobile = false,
   assigneeOptionsParams,
 }) => {
   const [stepForm] = Form.useForm();
-  const [modalAction, setModalAction] = useState('');
-  const [subAssigneesList, setSubAssigneesList] = useState<FlowSubAssignee[]>([]);
+  const [modalAction, setModalAction] = useState("");
+  const [subAssigneesList, setSubAssigneesList] = useState<FlowSubAssignee[]>(
+    [],
+  );
   const [enableSendBack, setEnableSendBack] = useState(false);
 
   const getAssigneeLabel = useMemo(
-    () => createAssigneeLabelResolver(roles, departments, users),
-    [roles, departments, users],
+    () => createAssigneeLabelResolver(roles, departments, users, positions),
+    [roles, departments, users, positions],
   );
 
   const assigneeOptions = useMemo(
@@ -90,15 +97,16 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
         roles,
         departments,
         users,
+        positions,
         assigneeOptionsParams,
       ),
-    [modalAction, roles, departments, users, assigneeOptionsParams],
+    [modalAction, roles, departments, users, positions, assigneeOptionsParams],
   );
 
   const internalEmployeeOptions = useMemo(
     () =>
       users
-        .filter((u) => u.status === 'active' && u.email)
+        .filter((u) => u.status === "active" && u.email)
         .map((u) => ({
           label: `${u.fullName} (${u.email})`,
           value: `user:${u.id}`,
@@ -109,7 +117,7 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
   const crmCustomerOptions = useMemo(
     () =>
       crmCustomers
-        .filter((c) => c.status === 'active')
+        .filter((c) => c.status === "active")
         .map((c) => ({
           label: `${c.fullName} (${c.email})`,
           value: `crm_customer:${c.id}`,
@@ -120,9 +128,9 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
   const customerUserOptions = useMemo(
     () =>
       users
-        .filter((u) => u.Role?.code === 'ROLE_CUSTOMER')
+        .filter((u) => u.Role?.code === "ROLE_CUSTOMER")
         .map((u) => ({
-          label: `${u.fullName} (${u.email || 'chưa có email'}) — tài khoản ngoài`,
+          label: `${u.fullName} (${u.email || "chưa có email"}) — tài khoản ngoài`,
           value: `customer:${u.id}`,
         })),
     [users],
@@ -134,10 +142,10 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
       value: `department:${d.id}`,
     }));
     return [
-      { label: 'Nhân viên trong công ty', options: internalEmployeeOptions },
-      { label: 'Khách hàng (Quản lý khách hàng)', options: crmCustomerOptions },
-      { label: 'Tài khoản người dùng ngoài', options: customerUserOptions },
-      { label: 'Theo phòng ban', options: departmentOptions },
+      { label: "Nhân viên trong công ty", options: internalEmployeeOptions },
+      { label: "Khách hàng (Quản lý khách hàng)", options: crmCustomerOptions },
+      { label: "Tài khoản người dùng ngoài", options: customerUserOptions },
+      { label: "Theo phòng ban", options: departmentOptions },
     ];
   }, [
     crmCustomerOptions,
@@ -147,21 +155,21 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
   ]);
 
   const getNotificationLabel = (rec: string) => {
-    const [type, raw] = rec.split(':');
+    const [type, raw] = rec.split(":");
     const id = Number(raw);
-    if (type === 'crm_customer' || type === 'crm') {
+    if (type === "crm_customer" || type === "crm") {
       const c = crmCustomers.find((x) => x.id === id);
       return c ? `KH (danh bạ): ${c.fullName}` : `KH danh bạ #${id}`;
     }
-    if (type === 'customer') {
+    if (type === "customer") {
       const u = users.find((u) => u.id === id);
       return u ? `TK ngoài: ${u.fullName}` : `TK ngoài #${id}`;
     }
-    if (type === 'department') {
+    if (type === "department") {
       const d = departments.find((d) => d.id === id);
       return d ? `PB: ${d.name}` : `PB #${id}`;
     }
-    if (type === 'user') {
+    if (type === "user") {
       const u = users.find((u) => u.id === id);
       return u ? u.fullName : `Người dùng #${id}`;
     }
@@ -185,7 +193,10 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
         ...editingStep,
         name: editingStep.name,
         action,
-        assigneeValue: encodeAssignee(editingStep.assigneeType, editingStep.assigneeId),
+        assigneeValue: encodeAssignee(
+          editingStep.assigneeType,
+          editingStep.assigneeId,
+        ),
         notificationRecipients: editingStep.notificationRecipients ?? [],
         minValue: (editingStep.conditions as { minValue?: number })?.minValue,
         allowDelegate: editingStep.allowDelegate ?? false,
@@ -193,7 +204,7 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
         sendBackToStep: editingStep.sendBackToStep,
       });
     } else {
-      setModalAction('');
+      setModalAction("");
       setSubAssigneesList([]);
       setEnableSendBack(false);
       stepForm.resetFields();
@@ -207,19 +218,34 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
     }
   }, [open, editingStep, stepForm, steps.length]);
 
-
   const saveStep = () => {
     stepForm.validateFields().then((vals) => {
       const { type: aType, id: aId } = decodeAssignee(vals.assigneeValue);
       if (
-        (aType === 'role' || aType === 'user' || aType === 'department_head') &&
+        (aType === "role" ||
+          aType === "user" ||
+          aType === "position" ||
+          aType === "department_head") &&
         !aId
       ) {
-        message.error('Vui lòng chọn người thực hiện chính');
+        message.error("Vui lòng chọn người thực hiện chính");
         return;
       }
-      if (aType === 'department_head' && isInvalidDepartmentHeadTarget(departments, aId)) {
-        message.error('Vui lòng chọn phòng ban nghiệp vụ');
+      if (
+        aType === "department_head" &&
+        isInvalidDepartmentHeadTarget(departments, aId)
+      ) {
+        message.error("Vui lòng chọn phòng ban nghiệp vụ");
+        return;
+      }
+      const missingSubAssignee = subAssigneesList.find(
+        (sa) =>
+          ["role", "user", "position", "department_head"].includes(
+            sa.assigneeType,
+          ) && !sa.assigneeId,
+      );
+      if (missingSubAssignee) {
+        message.error("Vui lòng chọn đầy đủ người ký tuần tự");
         return;
       }
       const extras: Partial<FlowStep> = {
@@ -228,7 +254,7 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
       };
       const selectedRecipients: string[] = vals.notificationRecipients || [];
       const prevConditions =
-        editingStep?.conditions && typeof editingStep.conditions === 'object'
+        editingStep?.conditions && typeof editingStep.conditions === "object"
           ? { ...(editingStep.conditions as Record<string, unknown>) }
           : {};
       const stepAction = normalizeWorkflowStepAction(vals.action);
@@ -246,8 +272,12 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
       } else {
         delete (extras.conditions as Record<string, unknown>).initialSignOnly;
       }
-      if (Object.keys(extras.conditions as object).length === 0) extras.conditions = undefined;
-      extras.subAssignees = subAssigneesList.map((sa, i) => ({ ...sa, signOrder: i + 1 }));
+      if (Object.keys(extras.conditions as object).length === 0)
+        extras.conditions = undefined;
+      extras.subAssignees = subAssigneesList.map((sa, i) => ({
+        ...sa,
+        signOrder: i + 1,
+      }));
       extras.sendBackToStep =
         enableSendBack && vals.sendBackToStep ? vals.sendBackToStep : undefined;
 
@@ -267,14 +297,17 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
             : s,
         );
         if (vals.order !== editingStep.order) {
-          const targetIdx = Math.max(0, Math.min(arr.length - 1, vals.order - 1));
+          const targetIdx = Math.max(
+            0,
+            Math.min(arr.length - 1, vals.order - 1),
+          );
           const currentIdx = arr.findIndex((s) => s.id === editingStep.id);
           const [moved] = arr.splice(currentIdx, 1);
           arr.splice(targetIdx, 0, moved);
         }
         arr = arr.map((s, i) => ({ ...s, order: i + 1 }));
         onStepsChange(arr);
-        message.success('Đã cập nhật bước');
+        message.success("Đã cập nhật bước");
       } else {
         const newStep: FlowStep = {
           id: Date.now().toString(),
@@ -292,12 +325,11 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
         const arr = [...steps];
         arr.splice(targetIdx, 0, newStep);
         onStepsChange(arr.map((s, i) => ({ ...s, order: i + 1 })));
-        message.success('Đã thêm bước mới');
+        message.success("Đã thêm bước mới");
       }
       onClose();
     });
   };
-
 
   return (
     <>
@@ -337,7 +369,12 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
         okButtonProps={{ size: "large", block: isMobile }}
         cancelButtonProps={{ size: "large", block: isMobile }}
       >
-        <Form form={stepForm} layout="vertical" size="middle" style={{ marginTop: 16 }}>
+        <Form
+          form={stepForm}
+          layout="vertical"
+          size="middle"
+          style={{ marginTop: 16 }}
+        >
           <div
             style={{
               display: "grid",
@@ -399,7 +436,9 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                     }}
                   >
                     {Object.entries(WORKFLOW_ACTION_CFG)
-                      .filter(([key]) => isWorkflowActionSelectableInDesign(key))
+                      .filter(([key]) =>
+                        isWorkflowActionSelectableInDesign(key),
+                      )
                       .map(([key, cfg]) => (
                         <Select.Option key={key} value={key}>
                           <span
@@ -454,7 +493,9 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                 <Form.Item
                   name="allowDelegate"
                   label={
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <div
+                      style={{ display: "flex", alignItems: "center", gap: 6 }}
+                    >
                       <span>Cho phép ký hộ / ủy quyền</span>
                       <Tooltip title="Cho phép người xử lý chuyển văn bản cho người khác ký thay">
                         <UserSwitchOutlined style={{ color: "#64748b" }} />
@@ -524,8 +565,8 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                           marginTop: 2,
                         }}
                       >
-                        Người nhận bước này chỉ thấy ô ký nháy (ảnh), không hiện ký
-                        số / CA.
+                        Người nhận bước này chỉ thấy ô ký nháy (ảnh), không hiện
+                        ký số / CA.
                       </span>
                     </Checkbox>
                   </Form.Item>
@@ -550,7 +591,9 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                       marginBottom: 12,
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div
+                      style={{ display: "flex", alignItems: "center", gap: 8 }}
+                    >
                       <div
                         style={{
                           width: 32,
@@ -567,7 +610,11 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                       </div>
                       <div>
                         <div
-                          style={{ fontWeight: 700, fontSize: 13, color: "#1e293b" }}
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 13,
+                            color: "#1e293b",
+                          }}
                         >
                           Ký tuần tự
                         </div>
@@ -619,17 +666,30 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                           <Select
                             size="small"
                             style={{ flex: 1 }}
-                            value={encodeAssignee(sa.assigneeType, sa.assigneeId)}
+                            value={encodeAssignee(
+                              sa.assigneeType,
+                              sa.assigneeId,
+                            )}
                             placeholder="Chọn..."
                             showSearch
                             optionFilterProp="label"
-                            options={buildFilteredAssigneeOptions(modalAction, roles, departments, users)}
+                            options={buildFilteredAssigneeOptions(
+                              modalAction,
+                              roles,
+                              departments,
+                              users,
+                              positions,
+                            )}
                             onChange={(v) => {
                               const { type, id: newId } = decodeAssignee(v);
                               setSubAssigneesList((prev) =>
                                 prev.map((s, i) =>
                                   i === idx
-                                    ? { ...s, assigneeType: type, assigneeId: newId }
+                                    ? {
+                                        ...s,
+                                        assigneeType: type,
+                                        assigneeId: newId,
+                                      }
                                     : s,
                                 ),
                               );
@@ -719,7 +779,10 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                               >
                                 Ký chính: {getAssigneeLabel(type, id)}
                               </div>
-                              <Tag color="success" style={{ margin: 0, fontSize: 10 }}>
+                              <Tag
+                                color="success"
+                                style={{ margin: 0, fontSize: 10 }}
+                              >
                                 Người thực hiện chính
                               </Tag>
                             </div>
@@ -793,7 +856,11 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                         </div>
                         <div>
                           <div
-                            style={{ fontWeight: 700, fontSize: 13, color: "#0c4a6e" }}
+                            style={{
+                              fontWeight: 700,
+                              fontSize: 13,
+                              color: "#0c4a6e",
+                            }}
                           >
                             Thông báo qua email (bước cuối)
                           </div>
@@ -839,7 +906,9 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                 }}
               </Form.Item>
 
-              <Form.Item shouldUpdate={(prev, curr) => prev.order !== curr.order}>
+              <Form.Item
+                shouldUpdate={(prev, curr) => prev.order !== curr.order}
+              >
                 {() => {
                   const order = stepForm.getFieldValue("order");
                   if (order === 1) return null;
@@ -861,7 +930,13 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                           marginBottom: enableSendBack ? 12 : 0,
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 10,
+                          }}
+                        >
                           <div
                             style={{
                               width: 32,
@@ -878,7 +953,11 @@ export const WorkflowStepDesignModal: React.FC<WorkflowStepDesignModalProps> = (
                           </div>
                           <div>
                             <div
-                              style={{ fontWeight: 700, fontSize: 13, color: "#991b1b" }}
+                              style={{
+                                fontWeight: 700,
+                                fontSize: 13,
+                                color: "#991b1b",
+                              }}
                             >
                               Từ chối
                             </div>

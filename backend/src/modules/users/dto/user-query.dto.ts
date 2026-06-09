@@ -49,4 +49,12 @@ export class UserQueryDto {
   @IsOptional()
   @IsString()
   status?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Gộp thêm nhân viên từ Bravo (mặc định chỉ lấy tài khoản local)',
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  mergeBravo?: boolean;
 }

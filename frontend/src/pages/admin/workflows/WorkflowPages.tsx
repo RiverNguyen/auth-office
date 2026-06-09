@@ -28,7 +28,6 @@ import {
   ExclamationCircleOutlined,
   SyncOutlined,
   SearchOutlined,
-  NodeIndexOutlined,
 } from "@ant-design/icons";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import workflowService from "../../../services/workflowService";
@@ -38,9 +37,10 @@ import type { DocumentType } from "../../../services/documentTypeService";
 import roleService, { Role } from "../../../services/roleService";
 import departmentService from "../../../services/departmentService";
 import type { Department } from "../../../services/departmentService";
+import positionService, { Position } from "../../../services/positionService";
 import userService, { BackendUser } from "../../../services/userService";
 import customerService, { Customer } from "../../../services/customerService";
-import domainService, { Domain } from "../../../services/domainService";
+import { flattenBravoDepartmentSelectOptions } from "@/utils/bravoDepartment";
 import {
   isWorkflowStepInitialSignOnly,
   normalizeWorkflowStepAction,
@@ -67,11 +67,25 @@ interface Workflow {
   createdByName?: string;
   description?: string;
   documentTypeId?: number;
-  DomainId?: number | null;
-  /** Tên lĩnh vực (từ API include Domain) — mỗi luồng tối đa 1 lĩnh vực → hiển thị gọn “1 LV” */
-  domainName?: string | null;
+  bravoDepartmentIds?: number[];
+  bravoDepartmentNames?: string[];
   WorkflowSteps?: WorkflowStep[];
 }
+
+const getWorkflowDepartmentNames = (workflow: {
+  bravoDepartmentNames?: string[];
+  bravoDepartmentIds?: number[];
+}) => {
+  const names = workflow.bravoDepartmentNames ?? [];
+  if (names.length > 0) return names;
+  const ids = workflow.bravoDepartmentIds ?? [];
+  return ids.map((id) => `Phòng ban #${id}`);
+};
+
+const isGlobalWorkflow = (workflow: {
+  bravoDepartmentIds?: number[];
+  bravoDepartmentNames?: string[];
+}) => getWorkflowDepartmentNames(workflow).length === 0;
 
 const STATUS_MAP: Record<WorkflowStatus, { color: string; label: string }> = {
   active: { color: "green", label: "Hoạt động" },
@@ -151,7 +165,6 @@ export const WorkflowListPage: React.FC = () => {
 
       const workflowsData = wfRes.data || [];
       const mapped = workflowsData.map((w) => {
-        const domain = w.Domain;
         const creatorName =
           w.Creator?.fullName?.trim() || w.Creator?.username?.trim() || "—";
         return {
@@ -166,8 +179,8 @@ export const WorkflowListPage: React.FC = () => {
           usedCount: w._count?.Documents ?? 0,
           description: w.description,
           documentTypeId: w.documentTypeId,
-          DomainId: w.DomainId ?? null,
-          domainName: domain?.name ?? null,
+          bravoDepartmentIds: w.bravoDepartmentIds ?? [],
+          bravoDepartmentNames: w.bravoDepartmentNames ?? [],
           WorkflowSteps: w.WorkflowSteps,
         };
       });
@@ -275,21 +288,21 @@ export const WorkflowListPage: React.FC = () => {
     },
     { title: "Loại VB", dataIndex: "docType", width: 120 },
     {
-      title: "Lĩnh vực",
-      width: 100,
+      title: "Phòng ban",
+      width: 180,
       render: (_: unknown, r: Workflow) => {
-        if (!r.DomainId && !r.domainName) {
+        if (isGlobalWorkflow(r)) {
           return (
             <Tag
               style={{ margin: 0, color: "#64748b", borderColor: "#e2e8f0" }}
             >
-              Dùng chung
+              Tất cả
             </Tag>
           );
         }
-        const name = r.domainName ?? `#${r.DomainId}`;
+        const names = getWorkflowDepartmentNames(r);
         const content = (
-          <div style={{ padding: "8px 4px", maxWidth: 280 }}>
+          <div style={{ padding: "8px 4px", maxWidth: 320 }}>
             <div
               style={{
                 fontWeight: 700,
@@ -299,32 +312,41 @@ export const WorkflowListPage: React.FC = () => {
                 paddingBottom: 4,
               }}
             >
-              Lĩnh vực gán cho luồng (1 LV)
+              Phòng ban áp dụng
             </div>
-            <Tag
-              color="orange"
-              style={{ margin: 0, borderRadius: 4, fontWeight: 500 }}
-            >
-              {name}
-            </Tag>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+              {names.map((name) => (
+                <Tag
+                  key={name}
+                  color="cyan"
+                  style={{ margin: 0, borderRadius: 4, fontWeight: 500 }}
+                >
+                  {name}
+                </Tag>
+              ))}
+            </div>
           </div>
         );
+        const preview = names.slice(0, 2).join(", ");
+        const suffix = names.length > 2 ? ` +${names.length - 2}` : "";
         return (
           <Popover content={content} trigger="click" placement="bottomLeft">
             <Tag
-              color="orange"
+              color="cyan"
               style={{
                 cursor: "pointer",
                 borderRadius: 6,
                 padding: "2px 10px",
-                fontWeight: 700,
+                fontWeight: 600,
                 margin: 0,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
+                maxWidth: 170,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
               }}
             >
-              <NodeIndexOutlined style={{ fontSize: 12 }} />1 LV
+              {preview}
+              {suffix}
             </Tag>
           </Popover>
         );
@@ -567,7 +589,7 @@ export const WorkflowListPage: React.FC = () => {
                             }}
                           >
                             <Tag style={{ margin: 0 }}>{r.docType}</Tag>
-                            {!r.DomainId && !r.domainName ? (
+                            {isGlobalWorkflow(r) ? (
                               <Tag
                                 style={{
                                   margin: 0,
@@ -575,40 +597,12 @@ export const WorkflowListPage: React.FC = () => {
                                   borderColor: "#e2e8f0",
                                 }}
                               >
-                                Dùng chung
+                                Tất cả PB
                               </Tag>
                             ) : (
-                              <Popover
-                                content={
-                                  <div style={{ padding: 8, maxWidth: 260 }}>
-                                    <div
-                                      style={{
-                                        fontWeight: 700,
-                                        marginBottom: 8,
-                                      }}
-                                    >
-                                      Lĩnh vực (1 LV)
-                                    </div>
-                                    <Tag color="orange">
-                                      {r.domainName ?? `#${r.DomainId}`}
-                                    </Tag>
-                                  </div>
-                                }
-                                trigger="click"
-                                placement="bottomLeft"
-                              >
-                                <Tag
-                                  color="orange"
-                                  style={{
-                                    cursor: "pointer",
-                                    margin: 0,
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  <NodeIndexOutlined style={{ fontSize: 11 }} />{" "}
-                                  1 LV
-                                </Tag>
-                              </Popover>
+                              <Tag color="cyan" style={{ margin: 0 }}>
+                                {getWorkflowDepartmentNames(r).length} PB
+                              </Tag>
                             )}
                             <Tag color="blue" style={{ margin: 0 }}>
                               {r.steps} bước
@@ -746,6 +740,7 @@ type StepAssigneeType =
   | "role"
   | "department_head"
   | "user"
+  | "position"
   | "block_head"
   | "tgd"
   | "ptgd";
@@ -872,9 +867,12 @@ export const WorkflowCreatePage: React.FC = () => {
   const [roles, setRoles] = useState<Role[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [users, setUsers] = useState<BackendUser[]>([]);
+  const [positions, setPositions] = useState<Position[]>([]);
   /** Khách hàng trong màn Quản lý khách hàng (bảng customers) — dùng email chuẩn cho thông báo */
   const [crmCustomers, setCrmCustomers] = useState<Customer[]>([]);
-  const [domains, setDomains] = useState<Domain[]>([]);
+  const [bravoDepartmentOptions, setBravoDepartmentOptions] = useState<
+    { value: number; label: string }[]
+  >([]);
   const [saving, setSaving] = useState(false);
   const [allWorkflows, setAllWorkflows] = useState<
     import("../../../services/workflowService").Workflow[]
@@ -940,12 +938,13 @@ export const WorkflowCreatePage: React.FC = () => {
       workflowService.getWorkflows({ limit: 1000 }),
       departmentService.getDepartments(),
       userService.getUsers({ limit: 1000 }),
+      positionService.getPositions({ includeInactive: true }).catch(() => []),
       customerService
         .getCustomers({ limit: 10000, status: "active" })
         .catch(() => ({ data: [] })),
-      domainService.getDomains({ limit: 200 }).catch(() => ({ data: [] })),
+      departmentService.getBravoTree().catch(() => ({ data: [] })),
     ])
-      .then(([dtRes, roleRes, wfRes, deptRes, userRes, custRes, domainRes]) => {
+      .then(([dtRes, roleRes, wfRes, deptRes, userRes, positionRes, custRes, bravoRes]) => {
         // Document Types
         const dtData = Array.isArray(dtRes) ? dtRes : (dtRes as any).data || [];
         setDocTypes(dtData.filter((d: any) => d.status === "active"));
@@ -963,17 +962,18 @@ export const WorkflowCreatePage: React.FC = () => {
         // Users
         setUsers(userRes.data || []);
 
+        // Positions
+        setPositions(Array.isArray(positionRes) ? positionRes : []);
+
         // CRM Customers
         const custData = Array.isArray(custRes)
           ? custRes
           : (custRes as any).data || [];
         setCrmCustomers(custData);
 
-        // Domains
-        const domData = Array.isArray(domainRes)
-          ? domainRes
-          : (domainRes as any).data || [];
-        setDomains(domData);
+        setBravoDepartmentOptions(
+          flattenBravoDepartmentSelectOptions(bravoRes?.data ?? []),
+        );
       })
       .catch((err) => {
         console.error("WorkflowCreatePage initial load error:", err);
@@ -992,7 +992,7 @@ export const WorkflowCreatePage: React.FC = () => {
           description: wf.description,
           documentTypeId: wf.documentTypeId,
           status: wf.status,
-          DomainId: wf.DomainId,
+          bravoDepartmentIds: wf.bravoDepartmentIds ?? [],
         });
         const mapped = mapWfStepsToFlowSteps(wf.WorkflowSteps || []);
         setSteps(mapped.length ? mapped : INIT_STEPS);
@@ -1071,6 +1071,7 @@ export const WorkflowCreatePage: React.FC = () => {
         if (
           (s.assigneeType === "role" ||
             s.assigneeType === "user" ||
+            s.assigneeType === "position" ||
             s.assigneeType === "department_head") &&
           !s.assigneeId
         ) {
@@ -1115,6 +1116,7 @@ export const WorkflowCreatePage: React.FC = () => {
           if (
             (sa.assigneeType === "role" ||
               sa.assigneeType === "user" ||
+              sa.assigneeType === "position" ||
               sa.assigneeType === "department_head") &&
             !sa.assigneeId
           ) {
@@ -1165,7 +1167,9 @@ export const WorkflowCreatePage: React.FC = () => {
         code: String(values.code).toUpperCase(),
         description: values.description,
         documentTypeId: values.documentTypeId,
-        domainId: values.DomainId ?? undefined,
+        bravoDepartmentIds: Array.isArray(values.bravoDepartmentIds)
+          ? values.bravoDepartmentIds.map((id: number) => Number(id))
+          : [],
         status: values.status,
         steps: steps.map((s, i) => {
           const action = normalizeWorkflowStepAction(s.action);
@@ -1209,7 +1213,7 @@ export const WorkflowCreatePage: React.FC = () => {
         await workflowService.createWorkflow(payload);
       }
       message.success(isEdit ? "Đã cập nhật quy trình" : "Đã tạo quy trình");
-      navigate(-1);
+      navigate("/admin/workflows");
     } catch (err: unknown) {
       const msg = getApiErrorMessage(err, "Lưu quy trình thất bại");
       showErrorNotification(msg, "Lưu quy trình thất bại", {
@@ -1386,8 +1390,13 @@ export const WorkflowCreatePage: React.FC = () => {
                   <Form.Item
                     label="Trạng thái"
                     name="status"
-                    initialValue="draft"
+                    initialValue={isEdit ? undefined : "active"}
                     style={{ marginBottom: 5 }}
+                    extra={
+                      !isEdit
+                        ? "Chọn “Hoạt động” để luồng hiện khi tạo văn bản"
+                        : undefined
+                    }
                   >
                     <Select
                       options={[
@@ -1399,17 +1408,19 @@ export const WorkflowCreatePage: React.FC = () => {
                   </Form.Item>
                 </div>
                 <Form.Item
-                  label="Lĩnh vực Phân quyền (Domain)"
-                  name="DomainId"
+                  label="Phòng ban áp dụng"
+                  name="bravoDepartmentIds"
+                  initialValue={[]}
                   style={{ marginBottom: 5 }}
+                  extra="Để trống = luồng dùng cho tất cả phòng ban"
                 >
                   <Select
-                    placeholder="Chọn lĩnh vực..."
+                    mode="multiple"
+                    placeholder="Chọn một hoặc nhiều phòng ban Bravo..."
                     allowClear
-                    options={domains.map((d) => ({
-                      value: d.id,
-                      label: d.name,
-                    }))}
+                    showSearch
+                    optionFilterProp="label"
+                    options={bravoDepartmentOptions}
                   />
                 </Form.Item>
                 <Form.Item
@@ -1584,9 +1595,7 @@ export const WorkflowCreatePage: React.FC = () => {
                 (s) => s.order === 1 && s.assigneeType === "block_head",
               ) &&
                 steps.some(
-                  (s) =>
-                    s.action === "sign" &&
-                    s.assigneeType === "tgd",
+                  (s) => s.action === "sign" && s.assigneeType === "tgd",
                 ) && (
                   <Alert
                     message="Cảnh báo: Tiềm ẩn sự trùng lặp vai trò"
@@ -1606,6 +1615,7 @@ export const WorkflowCreatePage: React.FC = () => {
                 roles={roles}
                 departments={departments}
                 users={users}
+                positions={positions}
                 maxHeight={isMobile ? 420 : 640}
               />
             </div>
@@ -1622,11 +1632,12 @@ export const WorkflowCreatePage: React.FC = () => {
         roles={roles}
         departments={departments}
         users={users}
+        positions={positions}
         crmCustomers={crmCustomers}
         isMobile={isMobile}
       />
 
-            {/* Sticky Footer */}
+      {/* Sticky Footer */}
       <div
         style={{
           position: "sticky",

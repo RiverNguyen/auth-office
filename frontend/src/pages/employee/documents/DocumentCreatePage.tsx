@@ -61,11 +61,20 @@ import workflowService, {
 import documentService, {
   type CreateDocumentPayload,
 } from "@/services/documentService";
-import departmentService, { Department } from "@/services/departmentService";
+import departmentService, {
+  type BravoDeptTreeNode,
+  Department,
+} from "@/services/departmentService";
+import positionService, { Position } from "@/services/positionService";
 import roleService, { Role } from "@/services/roleService";
 import userService, { BackendUser } from "@/services/userService";
 import customerService, { Customer } from "@/services/customerService";
 import { resolveDocumentSubmitter } from "@/utils/workflowRoleHierarchy";
+import {
+  findDepartmentHeadUser,
+  resolveUserLocalDepartment,
+  userBelongsToDepartment,
+} from "@/utils/userDepartment";
 import { isSubmitterDuplicateWorkflowStep } from "@/utils/workflowSubmitterSteps";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
@@ -105,6 +114,31 @@ const SECURITY_MAP: Record<string, string> = {
   top_secret: "toi_mat",
 };
 
+interface BravoDepartmentOption {
+  value: number;
+  label: string;
+  node: BravoDeptTreeNode;
+}
+
+const flattenBravoDepartmentOptions = (
+  nodes: BravoDeptTreeNode[],
+  depth = 0,
+): BravoDepartmentOption[] => {
+  const out: BravoDepartmentOption[] = [];
+  for (const node of nodes) {
+    const prefix = depth > 0 ? `${"— ".repeat(depth)}` : "";
+    out.push({
+      value: node.id,
+      label: `${prefix}${node.name}${node.code ? ` (${node.code})` : ""}`,
+      node,
+    });
+    if (node.children?.length) {
+      out.push(...flattenBravoDepartmentOptions(node.children, depth + 1));
+    }
+  }
+  return out;
+};
+
 const stripHtmlToPlain = (html: string): string => {
   if (!html || typeof html !== "string") return "";
   let s = html
@@ -136,6 +170,10 @@ const DocumentCreatePage: React.FC = () => {
     "receiverDepartmentId",
     form,
   );
+  const watchedReceiverBravoDepartmentId = Form.useWatch(
+    "receiverBravoDepartmentId",
+    form,
+  );
   const watchedWorkflowId = Form.useWatch("workflow", form);
   const watchedDocType = Form.useWatch("docType", form);
   const watchedTitle = Form.useWatch("title", form);
@@ -152,8 +190,12 @@ const DocumentCreatePage: React.FC = () => {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [bravoDepartmentOptions, setBravoDepartmentOptions] = useState<
+    BravoDepartmentOption[]
+  >([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [users, setUsers] = useState<BackendUser[]>([]);
+  const [positions, setPositions] = useState<Position[]>([]);
   const [loadingOpts, setLoadingOpts] = useState(false);
   const [fileList, setFileList] = useState<any[]>([]);
   const [contentTab, setContentTab] = useState<"pdf" | "template">("template");
@@ -270,12 +312,7 @@ const DocumentCreatePage: React.FC = () => {
         });
     }
     return sortedWfSteps;
-  }, [
-    wfData,
-    canEditWorkflow,
-    flowEditSteps,
-    sortedWfSteps,
-  ]);
+  }, [wfData, canEditWorkflow, flowEditSteps, sortedWfSteps]);
 
   useEffect(() => {
     if (wfData?.WorkflowSteps?.length && canEditWorkflow) {
@@ -311,69 +348,70 @@ const DocumentCreatePage: React.FC = () => {
   }, []);
 
   /** Cập nhật mẫu luồng gốc — chỉ khi bấm 「Lưu luồng trình ký」. */
-  const saveSourceWorkflowTemplate = React.useCallback(async (): Promise<boolean> => {
-    if (!wfData || !canEditWorkflow || !workflowTemplateDirty) {
-      return false;
-    }
+  const saveSourceWorkflowTemplate =
+    React.useCallback(async (): Promise<boolean> => {
+      if (!wfData || !canEditWorkflow || !workflowTemplateDirty) {
+        return false;
+      }
 
-    const previousFlowSteps = flowEditSteps;
-    const previousAssignees = { ...specificAssignees };
-    const previousSignOverrides = { ...stepInitialSignOverrides };
+      const previousFlowSteps = flowEditSteps;
+      const previousAssignees = { ...specificAssignees };
+      const previousSignOverrides = { ...stepInitialSignOverrides };
 
-    setSavingWorkflowTemplate(true);
-    try {
-      const full = await workflowService.getWorkflowById(wfData.id);
-      await workflowService.updateWorkflow(wfData.id, {
-        name: full.name,
-        code: full.code,
-        description: full.description ?? undefined,
-        documentTypeId: full.documentTypeId ?? undefined,
-        domainId: full.DomainId ?? undefined,
-        status: full.status,
-        steps: buildWorkflowStepsPayload(flowEditSteps),
-      });
-      const updated = await workflowService.getWorkflowById(wfData.id);
-      const savedSteps = updated.WorkflowSteps ?? [];
-      setWorkflows((prev) =>
-        prev.map((w) => (w.id === updated.id ? updated : w)),
-      );
-      setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
-      setSpecificAssignees(
-        remapStepKeyedOverrides(
-          previousFlowSteps,
-          previousAssignees,
-          savedSteps,
-        ),
-      );
-      setStepInitialSignOverrides(
-        remapStepKeyedOverrides(
-          previousFlowSteps,
-          previousSignOverrides,
-          savedSteps,
-        ),
-      );
-      return true;
-    } catch (err: unknown) {
-      const msg = getApiErrorMessage(
-        err,
-        "Không thể lưu thay đổi luồng trình ký",
-      );
-      showErrorNotification(msg, "Không thể lưu thay đổi luồng trình ký", {
-        title: "Không lưu được luồng trình ký",
-        hint: workflowSaveErrorHint(msg),
-      });
-      return false;
-    } finally {
-      setSavingWorkflowTemplate(false);
-    }
-  }, [
-    wfData,
-    canEditWorkflow,
-    workflowTemplateDirty,
-    flowEditSteps,
-    specificAssignees,
-    stepInitialSignOverrides,
-  ]);
+      setSavingWorkflowTemplate(true);
+      try {
+        const full = await workflowService.getWorkflowById(wfData.id);
+        await workflowService.updateWorkflow(wfData.id, {
+          name: full.name,
+          code: full.code,
+          description: full.description ?? undefined,
+          documentTypeId: full.documentTypeId ?? undefined,
+          bravoDepartmentIds: full.bravoDepartmentIds ?? [],
+          status: full.status,
+          steps: buildWorkflowStepsPayload(flowEditSteps),
+        });
+        const updated = await workflowService.getWorkflowById(wfData.id);
+        const savedSteps = updated.WorkflowSteps ?? [];
+        setWorkflows((prev) =>
+          prev.map((w) => (w.id === updated.id ? updated : w)),
+        );
+        setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
+        setSpecificAssignees(
+          remapStepKeyedOverrides(
+            previousFlowSteps,
+            previousAssignees,
+            savedSteps,
+          ),
+        );
+        setStepInitialSignOverrides(
+          remapStepKeyedOverrides(
+            previousFlowSteps,
+            previousSignOverrides,
+            savedSteps,
+          ),
+        );
+        return true;
+      } catch (err: unknown) {
+        const msg = getApiErrorMessage(
+          err,
+          "Không thể lưu thay đổi luồng trình ký",
+        );
+        showErrorNotification(msg, "Không thể lưu thay đổi luồng trình ký", {
+          title: "Không lưu được luồng trình ký",
+          hint: workflowSaveErrorHint(msg),
+        });
+        return false;
+      } finally {
+        setSavingWorkflowTemplate(false);
+      }
+    }, [
+      wfData,
+      canEditWorkflow,
+      workflowTemplateDirty,
+      flowEditSteps,
+      specificAssignees,
+      stepInitialSignOverrides,
+    ]);
 
   /**
    * Trình ký / lưu nháp: tạo luồng mới riêng văn bản nếu đã chỉnh bước (không sửa mẫu gốc).
@@ -639,6 +677,9 @@ const DocumentCreatePage: React.FC = () => {
           | "mat"
           | "toi_mat",
         notes: values.note,
+        receiverBravoDepartmentId: values.receiverBravoDepartmentId
+          ? Number(values.receiverBravoDepartmentId)
+          : undefined,
         receiverDepartmentId: values.receiverDepartmentId
           ? Number(values.receiverDepartmentId)
           : undefined,
@@ -737,67 +778,58 @@ const DocumentCreatePage: React.FC = () => {
       workflowService.getWorkflows({ limit: 1000 }),
       documentTypeService.getDocTypes({ limit: 100 }),
       departmentService.getDepartments(),
+      departmentService.getBravoTree().catch(() => ({ data: [] })),
       roleService.getRoles().catch(() => []),
       userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
+      positionService.getPositions({ includeInactive: true }).catch(() => []),
       customerService
         .getCustomers({ limit: 10000, status: "active" })
         .catch(() => ({ data: [] })),
     ])
-      .then(([wfs, dtRes, depts, roleRes, userRes, custRes]) => {
-        const wfList = Array.isArray(wfs) ? wfs : ((wfs as any).data ?? []);
-        setWorkflows(wfList.filter((w: any) => w.status === "active"));
-        const dtList = Array.isArray(dtRes)
-          ? dtRes
-          : ((dtRes as any).data ?? []);
-        setDocTypes(dtList.filter((d: DocumentType) => d.status === "active"));
-        setDepartments(depts);
-        setRoles(Array.isArray(roleRes) ? roleRes : []);
-        setUsers(userRes.data || []);
-        const custData = Array.isArray(custRes)
-          ? custRes
-          : ((custRes as { data?: Customer[] }).data ?? []);
-        setCrmCustomers(custData);
-      })
+      .then(
+        ([
+          wfs,
+          dtRes,
+          depts,
+          bravoTreeRes,
+          roleRes,
+          userRes,
+          positionRes,
+          custRes,
+        ]) => {
+          const wfList = Array.isArray(wfs) ? wfs : ((wfs as any).data ?? []);
+          setWorkflows(wfList.filter((w: any) => w.status === "active"));
+          const dtList = Array.isArray(dtRes)
+            ? dtRes
+            : ((dtRes as any).data ?? []);
+          setDocTypes(
+            dtList.filter((d: DocumentType) => d.status === "active"),
+          );
+          setDepartments(depts);
+          setBravoDepartmentOptions(
+            flattenBravoDepartmentOptions(bravoTreeRes.data ?? []),
+          );
+          setRoles(Array.isArray(roleRes) ? roleRes : []);
+          setUsers(userRes.data || []);
+          setPositions(Array.isArray(positionRes) ? positionRes : []);
+          const custData = Array.isArray(custRes)
+            ? custRes
+            : ((custRes as { data?: Customer[] }).data ?? []);
+          setCrmCustomers(custData);
+        },
+      )
       .catch(() =>
         messageApi.error("Không thể tải danh sách loại văn bản / quy trình"),
       )
       .finally(() => setLoadingOpts(false));
   }, [messageApi]);
 
-  // Tìm Khối của người dùng hiện tại (dùng chung cho lọc Nơi nhận và Cảnh báo)
-  const userBlockId = useMemo(() => {
-    let currentDeptId: number | null = user?.departmentId
-      ? Number(user.departmentId)
-      : null;
-    let blockId: number | null = null;
-    let guard = 0;
-    while (currentDeptId && guard < 10) {
-      guard++;
-      const d = departments.find((x) => x.id === currentDeptId);
-      if (!d) break;
-      if (d.type === "block") {
-        blockId = d.id;
-        break;
-      }
-      currentDeptId = (d.parentId as number | null) ?? null;
-    }
-    return blockId;
-  }, [user?.departmentId, departments]);
-
-  /** Filter workflows by selected document type + receiver department/domain. */
+  /** Filter workflows by selected document type + receiver Bravo department/domain. */
   const filteredWorkflows = useMemo(() => {
     const selectedDocTypeId = watchedDocType ? Number(watchedDocType) : null;
-    const selectedReceiverDeptId = watchedReceiverDepartmentId
-      ? Number(watchedReceiverDepartmentId)
+    const selectedBravoDeptId = watchedReceiverBravoDepartmentId
+      ? Number(watchedReceiverBravoDepartmentId)
       : null;
-    const receiverDept = selectedReceiverDeptId
-      ? (departments.find((d) => d.id === selectedReceiverDeptId) ?? null)
-      : null;
-    const receiverDomainIds = new Set<number>(
-      (receiverDept?.Domains ?? [])
-        .map((dm: any) => dm?.Domain?.id)
-        .filter((id: unknown): id is number => typeof id === "number"),
-    );
 
     return workflows.filter((wf) => {
       if (!selectedDocTypeId) return true;
@@ -806,47 +838,31 @@ const DocumentCreatePage: React.FC = () => {
         !wf.documentTypeId || wf.documentTypeId === selectedDocTypeId;
       if (!docTypeMatch) return false;
 
-      // If receiver department isn't selected yet, don't restrict by domain.
-      if (!receiverDept) return true;
+      // If receiver Bravo department isn't selected yet, don't restrict by domain.
+      if (!selectedBravoDeptId) return true;
 
-      // Generic workflow (no domain) applies to all departments.
-      if (!wf.DomainId) return true;
+      const wfBravoDeptIds =
+        wf.bravoDepartmentIds && wf.bravoDepartmentIds.length > 0
+          ? wf.bravoDepartmentIds
+          : (wf.Domain?.bravoDepartmentIds ?? []);
 
-      // If department has mapped domains, workflow domain must match.
-      if (receiverDomainIds.size > 0) {
-        return receiverDomainIds.has(wf.DomainId);
-      }
+      // Luồng không gán phòng ban = áp dụng cho tất cả.
+      if (wfBravoDeptIds.length === 0) return true;
 
-      // Department has no domain mapping -> only allow generic workflows.
-      return false;
+      return wfBravoDeptIds.some((id) => Number(id) === selectedBravoDeptId);
     });
-  }, [workflows, watchedDocType, watchedReceiverDepartmentId, departments]);
+  }, [workflows, watchedDocType, watchedReceiverBravoDepartmentId]);
 
-  /** Phòng ban người soạn: ưu tiên departmentId, fallback khớp tên (JWT đôi khi không có id). */
+  /** Phòng ban người soạn: local id, tên Bravo, hoặc JWT. */
   const creatorDeptResolved = useMemo(() => {
-    // 1) Ưu tiên lấy theo user id (đảm bảo khớp đúng departmentId thay vì khớp theo tên).
     const currentUserId = user?.id ? Number(user.id) : NaN;
     if (!Number.isNaN(currentUserId)) {
-      const u = users.find((x) => x.id === currentUserId);
-      const depId = u?.Department?.id ?? (u as any)?.departmentId ?? null;
-      if (depId != null) {
-        const d = departments.find((dep) => dep.id === depId);
-        if (d) return d;
-      }
+      const backendUser = users.find((x) => x.id === currentUserId);
+      const fromBackend = resolveUserLocalDepartment(backendUser, departments);
+      if (fromBackend) return fromBackend;
     }
-
-    // 2) Fallback theo departmentId từ JWT (nếu có).
-    const deptIdFromJwt = user?.departmentId ? Number(user.departmentId) : NaN;
-    if (!Number.isNaN(deptIdFromJwt)) {
-      const d = departments.find((dep) => dep.id === deptIdFromJwt);
-      if (d) return d;
-    }
-
-    // 3) Cuối cùng fallback theo departmentName.
-    const n = user?.departmentName?.trim();
-    if (n) return departments.find((dep) => dep.name?.trim() === n) ?? null;
-    return null;
-  }, [user?.id, user?.departmentId, user?.departmentName, departments, users]);
+    return resolveUserLocalDepartment(user as any, departments);
+  }, [user, departments, users]);
 
   /** Roadmap: "Trưởng phòng (Chưa chọn)" chỉ khi Nơi nhận = Ban lãnh đạo + có TP trước bước lãnh đạo (GĐ/PTGD/TGD/khối). */
   const tpBoardReceiverMismatch = useMemo(() => {
@@ -1256,6 +1272,9 @@ const DocumentCreatePage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
+          receiverBravoDepartmentId: values.receiverBravoDepartmentId
+            ? Number(values.receiverBravoDepartmentId)
+            : undefined,
           receiverDepartmentId: values.receiverDepartmentId
             ? Number(values.receiverDepartmentId)
             : undefined,
@@ -1430,6 +1449,9 @@ const DocumentCreatePage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
+          receiverBravoDepartmentId: values.receiverBravoDepartmentId
+            ? Number(values.receiverBravoDepartmentId)
+            : undefined,
           receiverDepartmentId: values.receiverDepartmentId
             ? Number(values.receiverDepartmentId)
             : undefined,
@@ -1707,7 +1729,7 @@ const DocumentCreatePage: React.FC = () => {
                 (u) =>
                   u.status === "active" &&
                   u.Role?.id === aId &&
-                  u.Department?.id === targetDeptId,
+                  userBelongsToDepartment(u, targetDeptId, departments),
               )
             : null;
 
@@ -1731,6 +1753,18 @@ const DocumentCreatePage: React.FC = () => {
       if (aType === "user") {
         const u = users.find((u) => u.id === aId);
         return u?.fullName ?? `Người dùng #${aId}`;
+      }
+      if (aType === "position" && aId) {
+        const position = positions.find((p) => p.id === Number(aId));
+        const label = position?.code
+          ? `${position.code} — ${position.name}`
+          : (position?.name ?? `Chức danh #${aId}`);
+        const candidates = users.filter(
+          (u) => u.status === "active" && u.Position?.id === Number(aId),
+        );
+        if (candidates.length === 1)
+          return `${label} — ${candidates[0].fullName}`;
+        return `Chức danh: ${label}`;
       }
       if (aType === "tgd") {
         const dept = departments.find((d) => d.code === "DEPT_TGD");
@@ -1789,6 +1823,7 @@ const DocumentCreatePage: React.FC = () => {
       tpBoardReceiverMismatch,
       specificAssignees,
       documentSubmitter,
+      positions,
     ],
   );
 
@@ -1936,8 +1971,10 @@ const DocumentCreatePage: React.FC = () => {
           receiverDept?.id ??
           (creatorDept?.type === "department" ? creatorDept.id : null);
         if (!deptId) return null;
-        const dept = departments.find((d) => d.id === deptId);
-        return dept?.managerId ?? null;
+        return (
+          findDepartmentHeadUser(users, departments, deptId, managerRoleId)
+            ?.id ?? null
+        );
       }
       if (step.assigneeType === "role") {
         const isManager =
@@ -1951,7 +1988,7 @@ const DocumentCreatePage: React.FC = () => {
                 (u) =>
                   u.status === "active" &&
                   u.Role?.id === step.assigneeId &&
-                  u.Department?.id === targetDeptId,
+                  userBelongsToDepartment(u, targetDeptId, departments),
               )
             : null;
           return managerUser?.id ?? null;
@@ -1973,6 +2010,14 @@ const DocumentCreatePage: React.FC = () => {
       }
       if (step.assigneeType === "user") {
         return step.assigneeId ?? null;
+      }
+      if (step.assigneeType === "position" && step.assigneeId) {
+        const candidates = users.filter(
+          (u) =>
+            u.status === "active" && u.Position?.id === Number(step.assigneeId),
+        );
+        if (candidates.length === 1) return candidates[0].id;
+        return null;
       }
       return null;
     },
@@ -2099,7 +2144,10 @@ const DocumentCreatePage: React.FC = () => {
           return true;
       }
 
-      // 3. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
+      // 3. Bước theo chức danh — chọn người cụ thể trong danh sách cùng chức danh
+      if (step.assigneeType === "position" && step.assigneeId) return true;
+
+      // 4. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
       if (step.actionType === "submit") return false;
 
       return false;
@@ -2119,6 +2167,7 @@ const DocumentCreatePage: React.FC = () => {
           setSpecificAssignees={setSpecificAssignees}
           users={users}
           departments={departments}
+          positions={positions}
           directorRoleId={directorRoleId}
           managerRoleId={managerRoleId}
           secretaryRoleId={secretaryRoleId}
@@ -2137,6 +2186,7 @@ const DocumentCreatePage: React.FC = () => {
       specificAssignees,
       users,
       departments,
+      positions,
       directorRoleId,
       managerRoleId,
       secretaryRoleId,
@@ -2206,6 +2256,18 @@ const DocumentCreatePage: React.FC = () => {
           }
         }
 
+        if (step.assigneeType === "position" && step.assigneeId) {
+          const candidates = users.filter(
+            (u) =>
+              u.status === "active" &&
+              u.Position?.id === Number(step.assigneeId),
+          );
+          if (candidates.length === 1) {
+            next[key] = candidates[0].id;
+            changed = true;
+          }
+        }
+
         if (step.actionType === "publish" && step.assigneeType === "role") {
           let defaultPubId = null;
           if (step.assigneeId === directorRoleId) {
@@ -2245,6 +2307,7 @@ const DocumentCreatePage: React.FC = () => {
     publisherCandidates,
     managerCandidates,
     secretaryCandidates,
+    users,
   ]);
 
   // ─── Shared section-header component ─────────────────────────────
@@ -2739,7 +2802,7 @@ const DocumentCreatePage: React.FC = () => {
 
                 <Form.Item
                   label="Nơi nhận"
-                  name="receiverDepartmentId"
+                  name="receiverBravoDepartmentId"
                   help={(() => {
                     const receiverId = form.getFieldValue(
                       "receiverDepartmentId",
@@ -2788,71 +2851,16 @@ const DocumentCreatePage: React.FC = () => {
                     placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
                     allowClear
                     onChange={() =>
-                      form.validateFields(["receiverDepartmentId"])
+                      form.validateFields(["receiverBravoDepartmentId"])
                     }
                   >
-                    {(() => {
-                      // Lọc: Chỉ lấy các 'department' nằm trong Khối của User
-                      const filteredDepts = departments.filter((d) => {
-                        // Loại bỏ các cấp độ không phải nơi nhận văn bản (Khối/Lãnh đạo)
-                        if (d.type === "block" || d.type === "board")
-                          return false;
-
-                        // Nếu là phòng của chính mình, luôn hiện
-                        if (
-                          d.id ===
-                          (user?.departmentId ? Number(user.departmentId) : -1)
-                        )
-                          return true;
-
-                        // Nếu người dùng không thuộc Khối nào (vd Ban lãnh đạo), hiện tất cả
-                        if (!userBlockId) return true;
-
-                        // Nếu có Khối, kiểm tra xem phòng ban này có thuộc Khối đó không
-                        let curr: any = d;
-                        let guard = 0;
-                        while (curr && guard < 10) {
-                          guard++;
-                          if (
-                            curr.id === userBlockId ||
-                            curr.parentId === userBlockId
-                          )
-                            return true;
-                          const parent = departments.find(
-                            (x) => x.id === curr.parentId,
-                          );
-                          if (!parent) break;
-                          curr = parent;
-                        }
-                        return false;
-                      });
-
-                      // Fallback: Nếu lọc xong không có gì (lỗi dữ liệu), hiện tất cả các phòng ko phải block/board
-                      const finalDepts =
-                        filteredDepts.length > 0
-                          ? filteredDepts
-                          : departments.filter(
-                              (d) => d.type !== "block" && d.type !== "board",
-                            );
-
-                      if (finalDepts.length === 0) return null;
-
-                      return (
-                        <Select.OptGroup
-                          label={
-                            userBlockId && filteredDepts.length > 0
-                              ? "Phòng ban trong Khối của bạn"
-                              : "Tất cả phòng ban"
-                          }
-                        >
-                          {finalDepts.map((d) => (
-                            <Option key={d.id} value={d.id}>
-                              {d.name}
-                            </Option>
-                          ))}
-                        </Select.OptGroup>
-                      );
-                    })()}
+                    <Select.OptGroup label="Tất cả phòng ban Bravo">
+                      {bravoDepartmentOptions.map((dept) => (
+                        <Option key={dept.value} value={dept.value}>
+                          {dept.label}
+                        </Option>
+                      ))}
+                    </Select.OptGroup>
                   </Select>
                 </Form.Item>
               </div>
@@ -3261,8 +3269,7 @@ const DocumentCreatePage: React.FC = () => {
                               icon={<SaveOutlined />}
                               loading={savingWorkflowTemplate}
                               disabled={
-                                !workflowTemplateDirty ||
-                                savingWorkflowTemplate
+                                !workflowTemplateDirty || savingWorkflowTemplate
                               }
                               onClick={handleSaveWorkflowTemplate}
                             >
@@ -3314,7 +3321,9 @@ const DocumentCreatePage: React.FC = () => {
                             );
                           }}
                           initialSignOverrides={stepInitialSignOverrides}
-                          resolveAssigneeDisplayLabel={resolveFlowStepAssigneeLabel}
+                          resolveAssigneeDisplayLabel={
+                            resolveFlowStepAssigneeLabel
+                          }
                           isStepVisible={isFlowStepVisibleForSubmitter}
                           renderAfterStep={(flowStep) => {
                             if (!isFlowStepVisibleForSubmitter(flowStep)) {
@@ -3342,6 +3351,7 @@ const DocumentCreatePage: React.FC = () => {
                           roles={roles}
                           departments={departments}
                           users={users}
+                          positions={positions}
                           maxHeight={560}
                         />
                         <WorkflowStepDesignModal
@@ -3353,6 +3363,7 @@ const DocumentCreatePage: React.FC = () => {
                           roles={roles}
                           departments={departments}
                           users={users}
+                          positions={positions}
                           crmCustomers={crmCustomers}
                           isMobile={isMobile || isTablet}
                           assigneeOptionsParams={workflowAssigneeOptionsParams}
@@ -3360,28 +3371,28 @@ const DocumentCreatePage: React.FC = () => {
                       </>
                     )}
                     {!canEditWorkflow && (
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "center",
-                        marginBottom: 16,
-                      }}
-                    >
                       <div
                         style={{
-                          padding: "4px 14px",
-                          borderRadius: 999,
-                          background: "#10b981",
-                          color: "#fff",
-                          fontSize: 11,
-                          fontWeight: 800,
-                          letterSpacing: 1,
-                          boxShadow: "0 2px 8px rgba(16,185,129,.25)",
+                          display: "flex",
+                          justifyContent: "center",
+                          marginBottom: 16,
                         }}
                       >
-                        ● BẮT ĐẦU
+                        <div
+                          style={{
+                            padding: "4px 14px",
+                            borderRadius: 999,
+                            background: "#10b981",
+                            color: "#fff",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            letterSpacing: 1,
+                            boxShadow: "0 2px 8px rgba(16,185,129,.25)",
+                          }}
+                        >
+                          ● BẮT ĐẦU
+                        </div>
                       </div>
-                    </div>
                     )}
 
                     {visibleSortedWfSteps.map((step, idx, arr) => {
@@ -3404,193 +3415,196 @@ const DocumentCreatePage: React.FC = () => {
                       return (
                         <div key={step.id}>
                           {!canEditWorkflow && (
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 12,
-                              borderRadius: 14,
-                              padding: "12px 16px",
-                              border: `2px solid ${cfg.border}`,
-                              background: cfg.bg,
-                              marginBottom: 4,
-                              transform: "scale(1)",
-                              transition: "transform 0.2s",
-                            }}
-                          >
                             <div
                               style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: 10,
-                                background: cfg.color,
-                                color: "#fff",
                                 display: "flex",
                                 alignItems: "center",
-                                justifyContent: "center",
-                                fontWeight: 900,
-                                fontSize: 14,
-                                flexShrink: 0,
-                                boxShadow: `0 2px 10px ${cfg.color}40`,
+                                gap: 12,
+                                borderRadius: 14,
+                                padding: "12px 16px",
+                                border: `2px solid ${cfg.border}`,
+                                background: cfg.bg,
+                                marginBottom: 4,
+                                transform: "scale(1)",
+                                transition: "transform 0.2s",
                               }}
                             >
-                              {idx + 1}
-                            </div>
-                            <div style={{ flex: 1 }}>
                               <div
                                 style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 10,
+                                  background: cfg.color,
+                                  color: "#fff",
                                   display: "flex",
                                   alignItems: "center",
-                                  gap: 8,
-                                  marginBottom: 2,
+                                  justifyContent: "center",
+                                  fontWeight: 900,
+                                  fontSize: 14,
+                                  flexShrink: 0,
+                                  boxShadow: `0 2px 10px ${cfg.color}40`,
                                 }}
                               >
-                                <span
-                                  style={{
-                                    fontWeight: 800,
-                                    color: "#0f172a",
-                                    fontSize: 14,
-                                  }}
-                                >
-                                  {step.stepName}
-                                </span>
-                                <Tag
-                                  style={{
-                                    color: cfg.color,
-                                    borderColor: cfg.border,
-                                    background: "#fff",
-                                    fontSize: 11,
-                                  }}
-                                >
-                                  {cfg.icon}{" "}
-                                  {STEP_ACTION_LABEL[step.actionType] ??
-                                    step.actionType}
-                                </Tag>
-                                {hasSubs && (
-                                  <Tag
-                                    icon={<TeamOutlined />}
-                                    color="processing"
-                                    style={{ fontSize: 10 }}
-                                  >
-                                    {subs.length} người ký
-                                  </Tag>
-                                )}
-                                {hasSendBack && (
-                                  <Tag
-                                    icon={<SyncOutlined spin={false} />}
-                                    color="warning"
-                                    style={{ fontSize: 10 }}
-                                  >
-                                    Gửi lại
-                                  </Tag>
-                                )}
+                                {idx + 1}
                               </div>
-                              <div
-                                style={{
-                                  display: "flex",
-                                  gap: 16,
-                                  fontSize: 12,
-                                  color: "#64748b",
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <span
+                              <div style={{ flex: 1 }}>
+                                <div
                                   style={{
                                     display: "flex",
                                     alignItems: "center",
-                                    gap: 4,
+                                    gap: 8,
+                                    marginBottom: 2,
                                   }}
                                 >
-                                  <span style={{ fontSize: 13 }}>👤</span>{" "}
-                                  {assigneeLabel}
-                                </span>
-                                <span>
-                                  ⏱{" "}
-                                  {step.deadlineHours
-                                    ? `${step.deadlineHours} giờ`
-                                    : "Không giới hạn"}
-                                </span>
-                              </div>
-
-                              {canConfigureInitialSignForAction(
-                                step.actionType,
-                              ) && (
-                                <div style={{ marginTop: 8 }}>
-                                  <Tooltip title="Người nhận chỉ thấy giao diện ký nháy (ảnh), không ký số CA">
-                                    <Checkbox
-                                      checked={
-                                        stepInitialSignOverrides[
-                                          String(step.id)
-                                        ] ??
-                                        isWorkflowStepInitialSignOnly(step)
-                                      }
-                                      onChange={(e) =>
-                                        setStepInitialSignOverrides((prev) => ({
-                                          ...prev,
-                                          [String(step.id)]: e.target.checked,
-                                        }))
-                                      }
-                                      style={{ fontSize: 12 }}
+                                  <span
+                                    style={{
+                                      fontWeight: 800,
+                                      color: "#0f172a",
+                                      fontSize: 14,
+                                    }}
+                                  >
+                                    {step.stepName}
+                                  </span>
+                                  <Tag
+                                    style={{
+                                      color: cfg.color,
+                                      borderColor: cfg.border,
+                                      background: "#fff",
+                                      fontSize: 11,
+                                    }}
+                                  >
+                                    {cfg.icon}{" "}
+                                    {STEP_ACTION_LABEL[step.actionType] ??
+                                      step.actionType}
+                                  </Tag>
+                                  {hasSubs && (
+                                    <Tag
+                                      icon={<TeamOutlined />}
+                                      color="processing"
+                                      style={{ fontSize: 10 }}
                                     >
-                                      Ký nháy
-                                    </Checkbox>
-                                  </Tooltip>
+                                      {subs.length} người ký
+                                    </Tag>
+                                  )}
+                                  {hasSendBack && (
+                                    <Tag
+                                      icon={<SyncOutlined spin={false} />}
+                                      color="warning"
+                                      style={{ fontSize: 10 }}
+                                    >
+                                      Gửi lại
+                                    </Tag>
+                                  )}
                                 </div>
-                              )}
-
-                              {/* Sequential signers mini display if exists */}
-                              {hasSubs && (
                                 <div
                                   style={{
-                                    marginTop: 8,
-                                    paddingTop: 8,
-                                    borderTop: `1px dashed ${cfg.border}`,
                                     display: "flex",
+                                    gap: 16,
+                                    fontSize: 12,
+                                    color: "#64748b",
                                     flexWrap: "wrap",
-                                    gap: 4,
                                   }}
                                 >
-                                  {subs
-                                    .sort((a, b) => a.signOrder - b.signOrder)
-                                    .map((sa, si) => (
-                                      <Tag
-                                        key={si}
-                                        style={{
-                                          fontSize: 10,
-                                          margin: 0,
-                                          padding: "0 4px",
-                                          background: "#fff",
-                                        }}
-                                      >
-                                        {sa.signOrder}.{" "}
-                                        {getAssigneeLabel(
-                                          sa.assigneeType || "",
-                                          sa.assigneeId,
-                                          step.id,
-                                          step.stepOrder,
-                                          step.actionType,
-                                        )}
-                                      </Tag>
-                                    ))}
+                                  <span
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                    }}
+                                  >
+                                    <span style={{ fontSize: 13 }}>👤</span>{" "}
+                                    {assigneeLabel}
+                                  </span>
+                                  <span>
+                                    ⏱{" "}
+                                    {step.deadlineHours
+                                      ? `${step.deadlineHours} giờ`
+                                      : "Không giới hạn"}
+                                  </span>
                                 </div>
-                              )}
 
-                              {/* Send back target mini info */}
-                              {hasSendBack && sendBackTarget && (
-                                <div
-                                  style={{
-                                    marginTop: 4,
-                                    fontSize: 10,
-                                    color: "#d97706",
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  ↩ Có thể gửi lại → Bước{" "}
-                                  {sendBackTarget.stepOrder}
-                                </div>
-                              )}
+                                {canConfigureInitialSignForAction(
+                                  step.actionType,
+                                ) && (
+                                  <div style={{ marginTop: 8 }}>
+                                    <Tooltip title="Người nhận chỉ thấy giao diện ký nháy (ảnh), không ký số CA">
+                                      <Checkbox
+                                        checked={
+                                          stepInitialSignOverrides[
+                                            String(step.id)
+                                          ] ??
+                                          isWorkflowStepInitialSignOnly(step)
+                                        }
+                                        onChange={(e) =>
+                                          setStepInitialSignOverrides(
+                                            (prev) => ({
+                                              ...prev,
+                                              [String(step.id)]:
+                                                e.target.checked,
+                                            }),
+                                          )
+                                        }
+                                        style={{ fontSize: 12 }}
+                                      >
+                                        Ký nháy
+                                      </Checkbox>
+                                    </Tooltip>
+                                  </div>
+                                )}
+
+                                {/* Sequential signers mini display if exists */}
+                                {hasSubs && (
+                                  <div
+                                    style={{
+                                      marginTop: 8,
+                                      paddingTop: 8,
+                                      borderTop: `1px dashed ${cfg.border}`,
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      gap: 4,
+                                    }}
+                                  >
+                                    {subs
+                                      .sort((a, b) => a.signOrder - b.signOrder)
+                                      .map((sa, si) => (
+                                        <Tag
+                                          key={si}
+                                          style={{
+                                            fontSize: 10,
+                                            margin: 0,
+                                            padding: "0 4px",
+                                            background: "#fff",
+                                          }}
+                                        >
+                                          {sa.signOrder}.{" "}
+                                          {getAssigneeLabel(
+                                            sa.assigneeType || "",
+                                            sa.assigneeId,
+                                            step.id,
+                                            step.stepOrder,
+                                            step.actionType,
+                                          )}
+                                        </Tag>
+                                      ))}
+                                  </div>
+                                )}
+
+                                {/* Send back target mini info */}
+                                {hasSendBack && sendBackTarget && (
+                                  <div
+                                    style={{
+                                      marginTop: 4,
+                                      fontSize: 10,
+                                      color: "#d97706",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    ↩ Có thể gửi lại → Bước{" "}
+                                    {sendBackTarget.stepOrder}
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                          </div>
                           )}
 
                           {!canEditWorkflow &&

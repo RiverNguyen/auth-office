@@ -11,6 +11,7 @@ export interface WorkflowStepAssignee {
   assigneeType:
     | "role"
     | "user"
+    | "position"
     | "department_head"
     | "tgd"
     | "ptgd"
@@ -35,6 +36,7 @@ export interface WorkflowStep {
   assigneeType:
     | "role"
     | "user"
+    | "position"
     | "department_head"
     | "tgd"
     | "ptgd"
@@ -55,8 +57,16 @@ export interface Workflow {
   description?: string;
   documentTypeId?: number;
   DomainId?: number | null;
-  /** Quan hệ kèm theo khi API include Domain */
-  Domain?: { id: number; name: string; code?: string } | null;
+  bravoDepartmentIds?: number[];
+  bravoDepartmentNames?: string[];
+  /** Quan hệ kèm theo khi API include Domain — legacy */
+  Domain?: {
+    id: number;
+    name: string;
+    code?: string;
+    bravoDepartmentIds?: number[];
+    bravoDepartmentNames?: string[];
+  } | null;
   status: "active" | "draft" | "inactive";
   createdAt: string;
   updatedAt: string;
@@ -94,8 +104,9 @@ export interface WorkflowPayload {
   code: string;
   description?: string;
   documentTypeId?: number;
-  /** Backend DTO: domainId (camelCase) */
+  /** Backend DTO: domainId (camelCase) — legacy */
   domainId?: number | null;
+  bravoDepartmentIds?: number[];
   status?: "active" | "draft" | "inactive";
   steps: WorkflowStepPayload[];
 }
@@ -109,6 +120,8 @@ const workflowService = {
     status?: "draft" | "active" | "inactive";
     documentTypeId?: number;
     domain?: string;
+    /** false = màn quản trị luồng, không lọc theo phòng ban user */
+    scoped?: boolean;
   }) =>
     apiClient.get("/api/v1/workflows", { params }).then((r) => {
       const body = r.data;

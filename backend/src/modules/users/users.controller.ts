@@ -38,7 +38,11 @@ import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 
 const SIGNATURE_UPLOAD_DIR = join(process.cwd(), 'uploads', 'signatures');
-const MISA_SIGNATURE_UPLOAD_DIR = join(process.cwd(), 'uploads', 'misa-signatures');
+const MISA_SIGNATURE_UPLOAD_DIR = join(
+  process.cwd(),
+  'uploads',
+  'misa-signatures',
+);
 
 async function normalizeSignatureToTransparentPng(
   absInputPath: string,
@@ -179,12 +183,15 @@ export class UsersController {
         }
         const { PrismaClient } = require('@prisma/client');
         const prisma = new PrismaClient();
-        prisma.systemSetting.findFirst({
-          where: { branchId: null, group: 'general', key: 'allowedExts' },
-        })
+        prisma.systemSetting
+          .findFirst({
+            where: { branchId: null, group: 'general', key: 'allowedExts' },
+          })
           .then((setting: any) => {
             const allowedExts = setting?.value
-              ? setting.value.split(',').map((s: string) => s.trim().toLowerCase())
+              ? setting.value
+                  .split(',')
+                  .map((s: string) => s.trim().toLowerCase())
               : ['.png', '.jpg', '.jpeg', '.webp'];
             if (allowedExts.includes(ext)) {
               cb(null, true);
@@ -261,10 +268,10 @@ export class UsersController {
     schema: {
       type: 'object',
       required: ['provider', 'username'],
-      properties: { 
+      properties: {
         provider: { type: 'string' },
         username: { type: 'string' },
-        password: { type: 'string' }
+        password: { type: 'string' },
       },
     },
   })
@@ -275,9 +282,16 @@ export class UsersController {
     @Body('password') password?: string,
   ) {
     if (!provider || !username) {
-      throw new BadRequestException('Vui lòng cung cấp nhà cung cấp (provider) và tài khoản (username)');
+      throw new BadRequestException(
+        'Vui lòng cung cấp nhà cung cấp (provider) và tài khoản (username)',
+      );
     }
-    return this.usersService.updateSignatureConfig(user.sub, provider, username, password);
+    return this.usersService.updateSignatureConfig(
+      user.sub,
+      provider,
+      username,
+      password,
+    );
   }
 
   @Get('me/digital-signature-config')
@@ -288,7 +302,9 @@ export class UsersController {
   }
 
   @Get('me/misa-signature-images')
-  @ApiOperation({ summary: 'Danh sách ảnh chữ ký mẫu MISA eSign (đã đồng bộ vào hệ thống)' })
+  @ApiOperation({
+    summary: 'Danh sách ảnh chữ ký mẫu MISA eSign (đã đồng bộ vào hệ thống)',
+  })
   listMisaSignatureImages(
     @CurrentUser() user: JwtUser,
     @Query('certAlias') certAlias?: string,
@@ -297,7 +313,9 @@ export class UsersController {
   }
 
   @Post('me/misa-signature-images')
-  @ApiOperation({ summary: 'Thêm ảnh chữ ký mẫu MISA (giống ảnh trong app MISA eSign)' })
+  @ApiOperation({
+    summary: 'Thêm ảnh chữ ký mẫu MISA (giống ảnh trong app MISA eSign)',
+  })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('file', {
@@ -326,12 +344,15 @@ export class UsersController {
         }
         const { PrismaClient } = require('@prisma/client');
         const prisma = new PrismaClient();
-        prisma.systemSetting.findFirst({
-          where: { branchId: null, group: 'general', key: 'allowedExts' },
-        })
+        prisma.systemSetting
+          .findFirst({
+            where: { branchId: null, group: 'general', key: 'allowedExts' },
+          })
           .then((setting: any) => {
             const allowedExts = setting?.value
-              ? setting.value.split(',').map((s: string) => s.trim().toLowerCase())
+              ? setting.value
+                  .split(',')
+                  .map((s: string) => s.trim().toLowerCase())
               : ['.png', '.jpg', '.jpeg', '.webp'];
             if (allowedExts.includes(ext)) {
               cb(null, true);
@@ -359,7 +380,8 @@ export class UsersController {
     @Body('name') name?: string,
     @Body('certAlias') certAlias?: string,
   ) {
-    if (!file) throw new BadRequestException('Vui lòng chọn file ảnh chữ ký MISA');
+    if (!file)
+      throw new BadRequestException('Vui lòng chọn file ảnh chữ ký MISA');
 
     const absInputPath = join(MISA_SIGNATURE_UPLOAD_DIR, file.filename);
     if (!existsSync(absInputPath)) {
@@ -380,7 +402,12 @@ export class UsersController {
     writeFileSync(absOutPath, buffer);
 
     const filePath = `/uploads/misa-signatures/${outFilename}`;
-    return this.usersService.addMisaSignatureImage(user.sub, filePath, name, certAlias);
+    return this.usersService.addMisaSignatureImage(
+      user.sub,
+      filePath,
+      name,
+      certAlias,
+    );
   }
 
   @Delete('me/misa-signature-images/:id')
@@ -415,6 +442,13 @@ export class UsersController {
   async importExcel(@UploadedFile() file: any, @CurrentUser() user: JwtUser) {
     if (!file) throw new BadRequestException('Vui lòng chọn file Excel');
     return this.usersService.importFromExcel(file.buffer, user);
+  }
+
+  @Post('sync-bravo-accounts')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Đồng bộ tài khoản người dùng từ Bravo' })
+  syncBravoAccounts(@CurrentUser() user: JwtUser) {
+    return this.usersService.syncBravoUserAccounts(user);
   }
 
   // ─── CRUD Endpoints ───

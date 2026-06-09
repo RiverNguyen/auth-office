@@ -25,6 +25,11 @@ import {
   loadSubmitterStepFilterContext,
   shouldSkipWorkflowStepForSubmitter,
 } from '../workflows/workflow-submitter-steps.util';
+import {
+  findUserInDepartmentByRole,
+  resolveDepartmentHeadUserId,
+  resolveUserDepartmentId,
+} from '../../utils/user-org.util';
 
 @Injectable()
 export class DocumentsService {
@@ -39,26 +44,16 @@ export class DocumentsService {
     documentTypeId: number,
     createdBy: number,
   ): Promise<string> {
-    const [documentType, creator] = await Promise.all([
-      this.prisma.documentType.findUnique({
-        where: { id: documentTypeId },
-        select: { code: true, branchId: true },
-      }),
-      this.prisma.user.findUnique({
-        where: { id: createdBy },
-        select: {
-          departmentId: true,
-          Department: { select: { code: true } },
-        },
-      }),
-    ]);
+    const documentType = await this.prisma.documentType.findUnique({
+      where: { id: documentTypeId },
+      select: { code: true, branchId: true },
+    });
 
     if (!documentType) {
       throw new BadRequestException('Loại văn bản không tồn tại');
     }
-    const unitCode = String(creator?.Department?.code || '')
-      .trim()
-      .toUpperCase();
+
+    const unitCode = await this.departments.resolveUserUnitCode(createdBy);
     if (!unitCode) {
       throw new BadRequestException(
         'Không tìm thấy mã phòng ban của người tạo để sinh số hiệu',
@@ -1391,6 +1386,7 @@ export class DocumentsService {
             fullName: true,
             email: true,
             departmentId: true,
+            bravoDepartmentNames: true,
             Role: { select: { id: true, code: true, name: true } },
             Department: { select: { name: true } },
           },
@@ -1422,7 +1418,56 @@ export class DocumentsService {
         return this.findOne(id, { skipRepair: true });
       }
     }
-    return doc;
+    return this.enrichDocumentDepartmentLabels(doc);
+  }
+
+  private async enrichDocumentDepartmentLabels<
+    T extends {
+      Creator?: {
+        bravoDepartmentNames?: unknown;
+        Department?: { name?: string | null } | null;
+      } | null;
+      ReceiverDepartment?: { name?: string | null } | null;
+      receiverBravoDepartmentId?: number | null;
+    },
+  >(doc: T) {
+    const rawBravoNames = doc.Creator?.bravoDepartmentNames;
+    const bravoNames = Array.isArray(rawBravoNames)
+      ? rawBravoNames.map((name) => String(name).trim()).filter(Boolean)
+      : [];
+    const creatorDepartmentName =
+      bravoNames.join(', ') ||
+      doc.Creator?.Department?.name?.trim() ||
+      undefined;
+
+    let receiverDepartmentName =
+      doc.ReceiverDepartment?.name?.trim() || undefined;
+    if (!receiverDepartmentName && doc.receiverBravoDepartmentId) {
+      receiverDepartmentName =
+        (await this.departments.resolveBravoDepartmentName(
+          doc.receiverBravoDepartmentId,
+        )) ?? undefined;
+    }
+    if (!receiverDepartmentName) {
+      receiverDepartmentName = creatorDepartmentName;
+    }
+
+    return {
+      ...doc,
+      creatorDepartmentName,
+      receiverDepartmentName,
+    };
+  }
+
+  private resolveDefaultReceiverBravoDepartmentId(
+    bravoDepartmentIds: unknown,
+  ): number | undefined {
+    if (!Array.isArray(bravoDepartmentIds)) return undefined;
+    for (const raw of bravoDepartmentIds) {
+      const id = Number(raw);
+      if (Number.isFinite(id) && id > 0) return id;
+    }
+    return undefined;
   }
 
   async create(dto: CreateDocumentDto, createdBy: number, branchId: number) {
@@ -1443,10 +1488,39 @@ export class DocumentsService {
         : manualNumber;
 
       try {
+        let receiverDepartmentId = dto.receiverDepartmentId;
+        let receiverBravoDepartmentId = dto.receiverBravoDepartmentId;
+        if (!receiverDepartmentId && !receiverBravoDepartmentId) {
+          const creator = await this.prisma.user.findUnique({
+            where: { id: createdBy },
+            select: {
+              departmentId: true,
+              bravoDepartmentIds: true,
+            },
+          });
+          receiverBravoDepartmentId =
+            this.resolveDefaultReceiverBravoDepartmentId(
+              creator?.bravoDepartmentIds,
+            );
+          if (!receiverBravoDepartmentId && creator?.departmentId) {
+            receiverDepartmentId = creator.departmentId;
+          }
+        }
+
         const doc = await this.prisma.document.create({
           data: {
-            ...dto,
+            title: dto.title,
             documentNumber,
+            documentTypeId: dto.documentTypeId,
+            workflowId: dto.workflowId,
+            content: dto.content,
+            urgency: dto.urgency,
+            confidentiality: dto.confidentiality,
+            receiverDepartmentId,
+            receiverBravoDepartmentId,
+            contractValue: dto.contractValue,
+            specificAssignees: dto.specificAssignees,
+            stepInitialSignOverrides: dto.stepInitialSignOverrides,
             createdBy,
             branchId,
             status: 'draft',
@@ -1498,11 +1572,49 @@ export class DocumentsService {
         await this.assertDocumentNumberAvailable(doc.branchId, nextNumber, id);
       }
     }
+    const documentData: Prisma.DocumentUpdateInput = {};
+    if (dto.title !== undefined) documentData.title = dto.title;
+    if (dto.documentNumber !== undefined) {
+      documentData.documentNumber = dto.documentNumber;
+    }
+    if (dto.documentTypeId !== undefined) {
+      documentData.DocumentType = { connect: { id: dto.documentTypeId } };
+    }
+    if (dto.workflowId !== undefined) {
+      documentData.Workflow = dto.workflowId
+        ? { connect: { id: dto.workflowId } }
+        : { disconnect: true };
+    }
+    if (dto.content !== undefined) documentData.content = dto.content;
+    if (dto.urgency !== undefined) documentData.urgency = dto.urgency;
+    if (dto.confidentiality !== undefined) {
+      documentData.confidentiality = dto.confidentiality;
+    }
+    if (dto.receiverDepartmentId !== undefined) {
+      documentData.ReceiverDepartment = dto.receiverDepartmentId
+        ? { connect: { id: dto.receiverDepartmentId } }
+        : { disconnect: true };
+    }
+    if (dto.receiverBravoDepartmentId !== undefined) {
+      documentData.receiverBravoDepartmentId = dto.receiverBravoDepartmentId;
+    }
+    if (dto.contractValue !== undefined) {
+      documentData.contractValue = dto.contractValue;
+    }
+    if (dto.specificAssignees !== undefined) {
+      documentData.specificAssignees =
+        dto.specificAssignees as Prisma.InputJsonValue;
+    }
+    if (dto.stepInitialSignOverrides !== undefined) {
+      documentData.stepInitialSignOverrides =
+        dto.stepInitialSignOverrides as Prisma.InputJsonValue;
+    }
+
     let updated;
     try {
       updated = await this.prisma.document.update({
         where: { id },
-        data: dto,
+        data: documentData,
       });
     } catch (err) {
       if (this.isDocumentNumberTakenError(err)) {
@@ -1837,30 +1949,54 @@ export class DocumentsService {
       return step.assigneeId;
     }
 
-    if (step.assigneeType === 'role') {
-      // Use receiverDepartmentId if provided, otherwise use creator's department
+    if (step.assigneeType === 'position') {
       const targetDepartmentId =
         receiverDepartmentId ??
         (creatorId
-          ? (
-              await this.prisma.user.findUnique({
-                where: { id: creatorId },
-                select: { departmentId: true },
-              })
-            )?.departmentId
+          ? await resolveUserDepartmentId(this.prisma, creatorId)
           : null);
 
       if (targetDepartmentId) {
         const sameDeptUser = await this.prisma.user.findFirst({
           where: {
-            roleId: step.assigneeId!,
+            positionId: step.assigneeId!,
             branchId,
             departmentId: targetDepartmentId,
             status: 'active',
           },
+          orderBy: { id: 'asc' },
           select: { id: true },
         });
         if (sameDeptUser) return sameDeptUser.id;
+      }
+
+      const anyBranchPositionUser = await this.prisma.user.findFirst({
+        where: {
+          positionId: step.assigneeId!,
+          branchId,
+          status: 'active',
+        },
+        orderBy: { id: 'asc' },
+        select: { id: true },
+      });
+      return anyBranchPositionUser?.id ?? null;
+    }
+
+    if (step.assigneeType === 'role') {
+      // Use receiverDepartmentId if provided, otherwise use creator's department
+      const targetDepartmentId =
+        receiverDepartmentId ??
+        (creatorId
+          ? await resolveUserDepartmentId(this.prisma, creatorId)
+          : null);
+
+      if (targetDepartmentId) {
+        const sameDeptUser = await findUserInDepartmentByRole(this.prisma, {
+          branchId,
+          roleId: step.assigneeId!,
+          departmentId: targetDepartmentId,
+        });
+        if (sameDeptUser) return sameDeptUser;
       }
       // Some roles (e.g., director) should be resolved globally within a branch,
       // not tied to receiverDepartmentId/creator.departmentId.
@@ -1884,33 +2020,20 @@ export class DocumentsService {
       // Nếu admin đã cấu hình "Trưởng phòng cụ thể" (assigneeId = departmentId),
       // phải ưu tiên assigneeId trước để không bị ghi đè theo nơi nhận/phòng ban người tạo.
       const creatorDeptId = creatorId
-        ? (
-            await this.prisma.user.findUnique({
-              where: { id: creatorId },
-              select: { departmentId: true },
-            })
-          )?.departmentId
+        ? await resolveUserDepartmentId(this.prisma, creatorId)
         : null;
       const deptId =
         step.assigneeId ?? receiverDepartmentId ?? creatorDeptId ?? null;
       if (!deptId) return null;
-      const dept = await this.prisma.department.findUnique({
-        where: { id: deptId },
-        select: { managerId: true, type: true },
+      return resolveDepartmentHeadUserId(this.prisma, {
+        branchId,
+        departmentId: deptId,
       });
-      // Ban lãnh đạo không dùng logic "Trưởng phòng".
-      if (dept?.type === 'board') return null;
-      return dept?.managerId ?? null;
     }
 
     if (step.assigneeType === 'block_head') {
       const creatorDeptId = creatorId
-        ? (
-            await this.prisma.user.findUnique({
-              where: { id: creatorId },
-              select: { departmentId: true },
-            })
-          )?.departmentId
+        ? await resolveUserDepartmentId(this.prisma, creatorId)
         : null;
 
       // If admin configured a specific block head department (step.assigneeId),
@@ -2116,7 +2239,10 @@ export class DocumentsService {
       currentStep.stepOrder,
       {
         createdBy: doc.createdBy,
-        specificAssignees: doc.specificAssignees as Record<string, number> | null,
+        specificAssignees: doc.specificAssignees as Record<
+          string,
+          number
+        > | null,
         roleCtx,
       },
       (step) =>

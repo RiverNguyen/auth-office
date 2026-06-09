@@ -26,14 +26,13 @@ export class DepartmentGroupsService {
         status: 'active',
         deletedAt: null,
         Role: { code: 'ROLE_EMPLOYEE' },
-        Position: { level: { in: [1, 2] } },
       },
       select: { id: true },
     });
 
     if (users.length !== memberIds.length) {
       throw new BadRequestException(
-        'Thành viên nhóm chỉ cho phép ROLE_EMPLOYEE và chức danh cấp 1-2',
+        'Thành viên nhóm chỉ cho phép ROLE_EMPLOYEE',
       );
     }
 

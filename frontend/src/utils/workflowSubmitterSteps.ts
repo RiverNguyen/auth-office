@@ -1,4 +1,4 @@
-import type { WorkflowStep } from '@/services/workflowService';
+import type { WorkflowStep } from "@/services/workflowService";
 
 export type SubmitterStepFilterContext = {
   submitterRoleCode?: string;
@@ -9,28 +9,32 @@ export type SubmitterStepFilterContext = {
 
 /** Bước trùng vai trò/người với người trình ký (không hiển thị; vẫn giữ Ban hành). */
 export function isSubmitterRoleDuplicateStep(
-  step: Pick<WorkflowStep, 'actionType' | 'assigneeType' | 'assigneeId'>,
+  step: Pick<WorkflowStep, "actionType" | "assigneeType" | "assigneeId">,
   ctx: SubmitterStepFilterContext,
 ): boolean {
-  if (step.actionType === 'submit' || step.actionType === 'publish') {
+  if (step.actionType === "submit" || step.actionType === "publish") {
     return false;
   }
-  const { submitterRoleCode, managerRoleId, employeeRoleId, creatorDepartmentId } =
-    ctx;
+  const {
+    submitterRoleCode,
+    managerRoleId,
+    employeeRoleId,
+    creatorDepartmentId,
+  } = ctx;
 
-  if (submitterRoleCode === 'ROLE_MANAGER' && managerRoleId != null) {
-    if (step.assigneeType === 'role' && step.assigneeId === managerRoleId) {
+  if (submitterRoleCode === "ROLE_MANAGER" && managerRoleId != null) {
+    if (step.assigneeType === "role" && step.assigneeId === managerRoleId) {
       return true;
     }
-    if (step.assigneeType === 'department_head') {
+    if (step.assigneeType === "department_head") {
       if (!step.assigneeId || step.assigneeId === creatorDepartmentId) {
         return true;
       }
     }
   }
 
-  if (submitterRoleCode === 'ROLE_EMPLOYEE' && employeeRoleId != null) {
-    if (step.assigneeType === 'role' && step.assigneeId === employeeRoleId) {
+  if (submitterRoleCode === "ROLE_EMPLOYEE" && employeeRoleId != null) {
+    if (step.assigneeType === "role" && step.assigneeId === employeeRoleId) {
       return true;
     }
   }
@@ -40,7 +44,7 @@ export function isSubmitterRoleDuplicateStep(
 
 /** Bước trùng người trình ký — không hiển thị khi soạn văn bản (trừ Trình ký và Ban hành). */
 export function isSubmitterDuplicateWorkflowStep(
-  step: Pick<WorkflowStep, 'actionType' | 'id' | 'assigneeType' | 'assigneeId'>,
+  step: Pick<WorkflowStep, "actionType" | "id" | "assigneeType" | "assigneeId">,
   submitterUserId: number | null | undefined,
   resolveStepUserId: (step: WorkflowStep) => number | null | undefined,
   specificAssignees: Record<string, number>,
@@ -49,7 +53,7 @@ export function isSubmitterDuplicateWorkflowStep(
   if (roleCtx && isSubmitterRoleDuplicateStep(step, roleCtx)) {
     return true;
   }
-  if (step.actionType === 'submit' || step.actionType === 'publish') {
+  if (step.actionType === "submit" || step.actionType === "publish") {
     return false;
   }
   if (submitterUserId == null || Number.isNaN(submitterUserId)) {

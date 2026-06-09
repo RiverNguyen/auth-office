@@ -1,4 +1,11 @@
-import { IsNotEmpty, IsOptional, IsString, IsEnum } from 'class-validator';
+import {
+  IsArray,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class CreateDomainDto {
   @IsString()
@@ -13,6 +20,11 @@ export class CreateDomainDto {
   @IsOptional()
   @IsEnum(['active', 'inactive'])
   status?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  bravoDepartmentIds?: number[];
 }
 
 export class UpdateDomainDto {
@@ -28,4 +40,9 @@ export class UpdateDomainDto {
   @IsOptional()
   @IsEnum(['active', 'inactive'])
   status?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  bravoDepartmentIds?: number[];
 }

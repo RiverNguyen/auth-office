@@ -32,11 +32,11 @@ VALUES
 -- 5. USERS (Password: admin123 -> $2b$10$7j4XN2Xv6o2G2G2G2G2G2e)
 INSERT INTO users (branch_id, employee_code, full_name, username, password_hash, email, phone, department_id, position_id, role_id, status, cert_activated, created_at, updated_at)
 VALUES 
-(1, 'NV001', 'Nguyễn Văn Admin', 'admin', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'admin@bateco.vn', '0912345678', 1, 1, 1, 'active', true, NOW(), NOW()),
-(1, 'NV002', 'Lê Thị Nhân Viên', 'nhanvien', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'nhanvien@bateco.vn', '0912345679', 2, 3, 2, 'active', false, NOW(), NOW()),
+(1, 'ADM001', 'Nguyễn Văn Admin', 'admin', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'admin@bateco.vn', '0912345678', 1, 1, 1, 'active', true, NOW(), NOW()),
+(1, 'EOFF002', 'Lê Thị Nhân Viên', 'nhanvien', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'nhanvien@bateco.vn', '0912345679', 2, 3, 2, 'active', false, NOW(), NOW()),
 (1, 'NV003', 'Trần Văn Trưởng Phòng', 'truongphong', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'manager@bateco.vn', '0912345680', 2, 2, 3, 'active', true, NOW(), NOW()),
 (1, 'NV004', 'Phạm Thị Lãnh Đạo', 'giamdoc', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'director@bateco.vn', '0912345681', 1, 1, 4, 'active', true, NOW(), NOW()),
-(1, 'NV005', 'Bùi Văn Văn Thư', 'vanthu', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'secretary@bateco.vn', '0912345682', 2, 4, 5, 'active', false, NOW(), NOW());
+(1, 'EOFF005', 'Bùi Văn Văn Thư', 'vanthu', '$2b$10$uA3f3pU5Uv4oA9m8H7B6E.6qWkM6O5y3Y6V8JpX9q8y7m6n5b4v3c', 'secretary@bateco.vn', '0912345682', 2, 4, 5, 'active', false, NOW(), NOW());
 
 -- 6. DOCUMENT TYPES
 INSERT INTO document_types (branch_id, name, code, description, template, status, created_at, updated_at)

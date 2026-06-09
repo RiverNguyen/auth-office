@@ -14,12 +14,19 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UserQueryDto } from './dto/user-query.dto';
 import { SystemLogService } from '../system-log/system-log.service';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import type { BravoEmployeeRow } from '../sync/bravo-employee.service';
+import { BravoAccountSyncService } from '../sync/bravo-account-sync.service';
+import { BravoDepartmentService } from '../sync/bravo-department.service';
 
 @Injectable()
 export class UsersService {
   constructor(
     private prisma: PrismaService,
     private systemLog: SystemLogService,
+    private bravoEmployees: BravoEmployeeService,
+    private bravoAccountSync: BravoAccountSyncService,
+    private bravoDepartments: BravoDepartmentService,
   ) {}
 
   private async validateDepartmentRoleSlot(params: {
@@ -103,6 +110,577 @@ export class UsersService {
   }
 
   async findAll(query: UserQueryDto, currentUser: JwtUser) {
+    const mergeBravo =
+      query.mergeBravo === true || String(query.mergeBravo) === 'true';
+
+    if (mergeBravo && this.bravoEmployees.isConfigured()) {
+      try {
+        return await this.findAllFromBravo(query, currentUser);
+      } catch (error) {
+        console.error('[UsersService] Bravo employee list failed:', error);
+      }
+    }
+
+    return this.findAllLocal(query, currentUser);
+  }
+
+  private readonly userListInclude = {
+    Role: { select: { id: true, name: true, code: true } },
+    Department: { select: { id: true, name: true } },
+    DepartmentManaged: {
+      where: { status: 'active' as const },
+      select: { id: true, name: true, code: true, type: true },
+    },
+    Position: {
+      select: { id: true, name: true, code: true, level: true },
+    },
+  };
+
+  private buildLocalOnlyWhere(
+    query: UserQueryDto,
+    currentUser: JwtUser,
+    bravoCodes: string[],
+  ): Prisma.UserWhereInput {
+    const { search, departmentId, roleId, positionId, status } = query;
+
+    const where: Prisma.UserWhereInput = {
+      deletedAt: null,
+      employeeCode: {
+        notIn: bravoCodes.length ? bravoCodes : ['__no_bravo_match__'],
+      },
+    };
+
+    if (currentUser.branchId) {
+      where.branchId = currentUser.branchId;
+    }
+    if (search) {
+      const q = search.trim();
+      where.AND = [
+        {
+          OR: [
+            { fullName: { contains: q, mode: 'insensitive' } },
+            { username: { contains: q, mode: 'insensitive' } },
+            { email: { contains: q, mode: 'insensitive' } },
+            { employeeCode: { contains: q, mode: 'insensitive' } },
+          ],
+        },
+      ];
+    }
+    if (departmentId) where.departmentId = departmentId;
+    if (roleId) where.roleId = roleId;
+    if (positionId) where.positionId = positionId;
+    if (status) where.status = status;
+
+    return where;
+  }
+
+  private formatLocalUserForList(user: Record<string, unknown>) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash, ...safeLocal } = user as {
+      passwordHash?: string;
+      [key: string]: unknown;
+    };
+    return {
+      ...this.normalizeUserJson(safeLocal),
+      hasLocalAccount: true,
+      source: 'local' as const,
+    };
+  }
+
+  private resolveBravoUserStatus(
+    isActive: boolean | number | null | undefined,
+    localStatus?: string,
+  ): 'active' | 'inactive' | 'locked' {
+    if (localStatus === 'locked') return 'locked';
+    return Number(isActive ?? 0) === 1 ? 'active' : 'inactive';
+  }
+
+  private normalizeBravoDepartmentIds(value: unknown): number[] {
+    if (Array.isArray(value)) {
+      return Array.from(
+        new Set(value.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+      );
+    }
+    if (typeof value === 'number' && value > 0) return [value];
+    return [];
+  }
+
+  private normalizeStringArray(value: unknown): string[] {
+    if (Array.isArray(value)) {
+      return value.map((item) => String(item).trim()).filter(Boolean);
+    }
+    return [];
+  }
+
+  private async resolveBravoDepartmentNames(ids: number[]): Promise<string[]> {
+    if (ids.length === 0 || !this.bravoDepartments.isConfigured()) {
+      return [];
+    }
+
+    const names: string[] = [];
+    for (const id of ids) {
+      try {
+        const dept = await this.bravoDepartments.findById(id);
+        if (dept?.Name?.trim()) names.push(dept.Name.trim());
+      } catch {
+        // ignore lookup errors per department
+      }
+    }
+    return names;
+  }
+
+  private async resolveBravoJobTitleName(
+    positionId: number | null | undefined,
+  ): Promise<string | null> {
+    if (!positionId) return null;
+    const position = await this.prisma.position.findUnique({
+      where: { id: positionId },
+      select: { name: true },
+    });
+    return position?.name?.trim() || null;
+  }
+
+  private attachStoredOrgDisplay(
+    user: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const deptNames = this.normalizeStringArray(user.bravoDepartmentNames);
+    const jobTitle =
+      typeof user.bravoJobTitleName === 'string'
+        ? user.bravoJobTitleName.trim()
+        : '';
+    const position = user.Position as
+      | { id?: number; name?: string; code?: string; level?: number }
+      | null
+      | undefined;
+    const result = { ...user };
+
+    if (deptNames.length > 0) {
+      result.bravoDepartmentNames = deptNames;
+      const ids = this.normalizeBravoDepartmentIds(user.bravoDepartmentIds);
+      if (!result.Department) {
+        result.Department = { id: ids[0] ?? 0, name: deptNames.join(', ') };
+      }
+    }
+
+    if (!position?.name && jobTitle) {
+      result.Position = {
+        id: position?.id ?? 0,
+        name: jobTitle,
+        code: position?.code,
+        level: position?.level,
+      };
+    }
+
+    return result;
+  }
+
+  private async assertUsernameNotReservedInBravo(username: string) {
+    const exists = await this.bravoEmployees.usernameExistsInBravo(username);
+    if (exists) {
+      throw new BadRequestException(
+        'Tên truy cập đã tồn tại trên Bravo. Vui lòng dùng Đồng bộ Bravo thay vì tạo thủ công.',
+      );
+    }
+  }
+
+  private async resolveDefaultEmployeeRoleId(branchId: number) {
+    const role = await this.prisma.role.findFirst({
+      where: { branchId, code: 'ROLE_EMPLOYEE', status: 'active' },
+      select: { id: true },
+    });
+    if (!role) {
+      throw new BadRequestException('Không tìm thấy vai trò ROLE_EMPLOYEE');
+    }
+    return role.id;
+  }
+
+  private async enrichUsersWithBravoDepartments(
+    users: Record<string, unknown>[],
+  ): Promise<Record<string, unknown>[]> {
+    if (!this.bravoDepartments.isConfigured() || users.length === 0) {
+      return users;
+    }
+
+    const allIds = new Set<number>();
+    for (const user of users) {
+      for (const id of this.normalizeBravoDepartmentIds(user.bravoDepartmentIds)) {
+        allIds.add(id);
+      }
+    }
+
+    const nameById = new Map<number, string>();
+    if (allIds.size > 0) {
+      try {
+        const rows = await this.bravoDepartments.getActiveDepartments();
+        for (const row of rows) {
+          if (row.Id > 0 && row.Name?.trim()) {
+            nameById.set(row.Id, row.Name.trim());
+          }
+        }
+      } catch {
+        await Promise.all(
+          Array.from(allIds).map(async (id) => {
+            try {
+              const dept = await this.bravoDepartments.findById(id);
+              if (dept?.Name) nameById.set(id, dept.Name.trim());
+            } catch {
+              // ignore lookup errors
+            }
+          }),
+        );
+      }
+    }
+
+    return users.map((user) => {
+      const deptIds = this.normalizeBravoDepartmentIds(user.bravoDepartmentIds);
+      if (deptIds.length === 0) return user;
+
+      const names = deptIds
+        .map((id) => nameById.get(id))
+        .filter(Boolean) as string[];
+      const existingNames = Array.isArray(user.bravoDepartmentNames)
+        ? (user.bravoDepartmentNames as string[]).filter(Boolean)
+        : [];
+      const finalNames = names.length > 0 ? names : existingNames;
+      if (finalNames.length === 0) return { ...user, bravoDepartmentIds: deptIds };
+
+      return {
+        ...user,
+        bravoDepartmentIds: deptIds,
+        bravoDepartmentNames: finalNames,
+        Department: { id: deptIds[0], name: finalNames.join(', ') },
+      };
+    });
+  }
+
+  private resolveBravoPositionDisplay(
+    row: BravoEmployeeRow,
+    localPosition?: { id?: number; name?: string; code?: string; level?: number },
+  ) {
+    const bravoName =
+      row.JobTitleName0?.trim() || row.Name2?.trim() || undefined;
+    if (localPosition?.id) return localPosition;
+    if (bravoName) return { id: 0, name: bravoName };
+    return undefined;
+  }
+
+  private resolveBravoDepartmentFields(
+    row: BravoEmployeeRow,
+    localDeptIds: number[],
+  ) {
+    const deptIds =
+      localDeptIds.length > 0
+        ? localDeptIds
+        : row.DeptId0 && Number(row.DeptId0) > 0
+          ? [Number(row.DeptId0)]
+          : [];
+    const deptName = row.DeptName0?.trim();
+    const bravoDepartmentNames =
+      deptIds.length > 0 && deptName ? [deptName] : undefined;
+    const departmentDisplay =
+      deptIds.length > 0 && deptName
+        ? { id: deptIds[0], name: deptName }
+        : undefined;
+
+    return {
+      bravoDepartmentIds: deptIds,
+      bravoDepartmentNames,
+      Department: departmentDisplay,
+    };
+  }
+
+  private applyBravoOrgFieldsToUser(
+    user: Record<string, unknown>,
+    row: BravoEmployeeRow,
+  ): Record<string, unknown> {
+    const localDeptIds = this.normalizeBravoDepartmentIds(
+      user.bravoDepartmentIds,
+    );
+    const deptFields = this.resolveBravoDepartmentFields(row, localDeptIds);
+    const position = this.resolveBravoPositionDisplay(
+      row,
+      user.Position as
+        | { id?: number; name?: string; code?: string; level?: number }
+        | undefined,
+    );
+
+    return {
+      ...user,
+      ...deptFields,
+      Position: position,
+      bravoJobTitleName: row.JobTitleName0?.trim() || undefined,
+      bravoJobPositionRowId: row.RowId_JobPosition0?.trim() || undefined,
+    };
+  }
+
+  private async withBravoTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs = 3000,
+  ): Promise<T | null> {
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+      ]);
+    } catch {
+      return null;
+    }
+  }
+
+  private async enrichUsersWithBravoEmployeeOrg(
+    users: Record<string, unknown>[],
+  ): Promise<Record<string, unknown>[]> {
+    if (!this.bravoEmployees.isConfigured() || users.length === 0) {
+      return users;
+    }
+
+    const codes = Array.from(
+      new Set(
+        users
+          .map((user) => String(user.employeeCode ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    if (codes.length === 0) return users;
+
+    try {
+      const rows = await this.bravoEmployees.findEmployeesByCodes(codes);
+      const byCode = new Map(rows.map((row) => [row.Code.trim(), row]));
+
+      return users.map((user) => {
+        const row = byCode.get(String(user.employeeCode ?? '').trim());
+        if (!row) return user;
+        return this.applyBravoOrgFieldsToUser(user, row);
+      });
+    } catch {
+      return users;
+    }
+  }
+
+  private async enrichUsersForList(
+    users: Record<string, unknown>[],
+  ): Promise<Record<string, unknown>[]> {
+    if (!this.bravoEmployees.isConfigured()) return users;
+
+    const enriched = await this.withBravoTimeout(
+      (async () => {
+        const withOrg = await this.enrichUsersWithBravoEmployeeOrg(users);
+        return this.enrichUsersWithBravoDepartments(withOrg);
+      })(),
+      3000,
+    );
+    return enriched ?? users;
+  }
+
+  private mergeBravoRowsWithLocal(
+    rows: Awaited<ReturnType<BravoEmployeeService['findEmployees']>>['rows'],
+    localByCode: Map<string, Record<string, unknown>>,
+  ) {
+    return rows.map((row) => {
+      const local = localByCode.get(row.Code?.trim());
+      const bravoStatus = this.resolveBravoUserStatus(
+        row.IsActive,
+        local ? String((local as { status?: string }).status ?? '') : undefined,
+      );
+
+      if (local) {
+        const normalized = this.normalizeUserJson(local) as Record<
+          string,
+          unknown
+        >;
+
+        const merged = {
+          ...normalized,
+          employeeCode: row.Code,
+          fullName: row.Name,
+          displayName: row.Name,
+          email: row.email ?? normalized.email,
+          phone: row.tel ?? normalized.phone,
+          birthDate: row.BirthDate ?? normalized.birthDate,
+          hometown: row.Address ?? normalized.hometown,
+          joinDate: row.FirstWorkingDate ?? normalized.joinDate,
+          createdAt: row.CreatedAt ?? normalized.createdAt,
+          status: bravoStatus,
+          bravoId: row.Id,
+          hasLocalAccount: true,
+          source: 'bravo' as const,
+        };
+
+        return this.applyBravoOrgFieldsToUser(merged, row);
+      }
+
+      const bravoOnly = {
+        id: -row.Id,
+        bravoId: row.Id,
+        employeeCode: row.Code,
+        fullName: row.Name,
+        displayName: row.Name,
+        username: row.Code,
+        email: row.email ?? '',
+        phone: row.tel ?? undefined,
+        status: bravoStatus,
+        birthDate: row.BirthDate,
+        hometown: row.Address ?? undefined,
+        joinDate: row.FirstWorkingDate ?? undefined,
+        createdAt: row.CreatedAt ?? undefined,
+        hasLocalAccount: false,
+        source: 'bravo' as const,
+      };
+
+      return this.applyBravoOrgFieldsToUser(bravoOnly, row);
+    });
+  }
+
+  private async findAllFromBravo(query: UserQueryDto, currentUser: JwtUser) {
+    const { page = 1, limit = 20, search, positionId, roleId, status } = query;
+
+    let positionName: string | undefined;
+    if (positionId) {
+      const position = await this.prisma.position.findUnique({
+        where: { id: positionId },
+        select: { name: true },
+      });
+      positionName = position?.name;
+    }
+
+    const bravoQuery = { search, positionName };
+
+    const [allBravoCodes, bravoCountResult] = await Promise.all([
+      this.bravoEmployees.getAllEmployeeCodes(),
+      this.bravoEmployees.findEmployees({ ...bravoQuery, page: 1, limit: 1 }),
+    ]);
+
+    const localOnlyWhere = this.buildLocalOnlyWhere(
+      query,
+      currentUser,
+      allBravoCodes,
+    );
+
+    const globalStart = (page - 1) * limit;
+    const globalEnd = globalStart + limit;
+
+    const localOnlyTotal = await this.prisma.user.count({
+      where: localOnlyWhere,
+    });
+
+    const localSliceStart = globalStart;
+    const localSliceEnd = Math.min(globalEnd, localOnlyTotal);
+    const localTake = Math.max(0, localSliceEnd - localSliceStart);
+
+    const localOnlyUsers =
+      localTake > 0
+        ? await this.prisma.user.findMany({
+            where: localOnlyWhere,
+            skip: localSliceStart,
+            take: localTake,
+            include: this.userListInclude,
+            orderBy: { employeeCode: 'asc' },
+          })
+        : [];
+
+    const bravoNeeded = limit - localOnlyUsers.length;
+    const bravoOffset = Math.max(0, globalStart - localOnlyTotal);
+
+    const bravoResult =
+      bravoNeeded > 0
+        ? await this.bravoEmployees.findEmployees({
+            ...bravoQuery,
+            page: 1,
+            limit: bravoNeeded,
+            offset: bravoOffset,
+          })
+        : { rows: [], total: bravoCountResult.total, page, limit: bravoNeeded };
+
+    const codes = bravoResult.rows
+      .map((row) => row.Code?.trim())
+      .filter(Boolean) as string[];
+
+    const localWhere: Prisma.UserWhereInput = {
+      deletedAt: null,
+      employeeCode: { in: codes },
+    };
+    if (currentUser.branchId) {
+      localWhere.branchId = currentUser.branchId;
+    }
+    if (roleId) localWhere.roleId = roleId;
+    if (status) localWhere.status = status;
+
+    const localUsers = codes.length
+      ? await this.prisma.user.findMany({
+          where: localWhere,
+          include: this.userListInclude,
+        })
+      : [];
+
+    const localByCode = new Map(
+      localUsers.map((user) => [
+        user.employeeCode?.trim(),
+        user as unknown as Record<string, unknown>,
+      ]),
+    );
+
+    let merged = [
+      ...localOnlyUsers.map((user) =>
+        this.formatLocalUserForList(user as unknown as Record<string, unknown>),
+      ),
+      ...this.mergeBravoRowsWithLocal(bravoResult.rows, localByCode),
+    ];
+
+    if (roleId) {
+      merged = merged.filter((user) => user.hasLocalAccount);
+    }
+    if (status) {
+      merged = merged.filter(
+        (user) => (user as { status?: string }).status === status,
+      );
+    }
+
+    const withOrg = await this.enrichUsersForList(
+      merged as Record<string, unknown>[],
+    );
+    const data = withOrg;
+
+    const total = localOnlyTotal + bravoCountResult.total;
+
+    return {
+      message: 'Lấy danh sách nhân viên Bravo thành công',
+      data,
+      metadata: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async syncBravoUserAccounts(currentUser: JwtUser) {
+    const branchId = currentUser.branchId;
+    if (!branchId) {
+      throw new BadRequestException('Tài khoản không thuộc chi nhánh nào');
+    }
+
+    const result = await this.bravoAccountSync.syncAccounts(branchId);
+    const backfill = await this.bravoAccountSync.backfillExistingUserOrgFields(
+      branchId,
+    );
+    return {
+      message: `Đồng bộ tài khoản Bravo hoàn tất: tạo ${result.created}, bỏ qua ${result.skipped}, cập nhật PB/CD ${backfill.updated}`,
+      data: { ...result, backfill },
+    };
+  }
+
+  private normalizeUserJson(user: Record<string, unknown>) {
+    const userObj: Record<string, unknown> = { ...user };
+    for (const key in userObj) {
+      if (typeof userObj[key] === 'bigint') {
+        userObj[key] = Number(userObj[key]);
+      }
+    }
+    return userObj;
+  }
+
+  private async findAllLocal(query: UserQueryDto, currentUser: JwtUser) {
     const {
       page = 1,
       limit = 20,
@@ -151,25 +729,24 @@ export class UsersService {
             select: { id: true, name: true, code: true, level: true },
           },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { employeeCode: 'asc' },
       }),
     ]);
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const safeUsers = users.map(({ passwordHash, ...u }) => {
-      // JSON cannot serialize BigInt
-      const userObj: any = { ...u };
-      for (const key in userObj) {
-        if (typeof userObj[key] === 'bigint') {
-          userObj[key] = Number(userObj[key]);
-        }
-      }
-      return userObj;
-    });
+    const safeUsers = users.map(({ passwordHash, ...u }) =>
+      this.attachStoredOrgDisplay(
+        this.formatLocalUserForList(
+          this.normalizeUserJson(u) as Record<string, unknown>,
+        ),
+      ),
+    );
+
+    const data = await this.enrichUsersForList(safeUsers);
 
     return {
       message: 'Lấy danh sách người dùng thành công',
-      data: safeUsers,
+      data,
       metadata: {
         page,
         limit,
@@ -197,7 +774,43 @@ export class UsersService {
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { passwordHash, ...safe } = user;
-    return { message: 'Lấy thông tin người dùng thành công', data: safe };
+    let enriched = this.normalizeUserJson(
+      safe as unknown as Record<string, unknown>,
+    ) as Record<string, unknown>;
+
+    const deptIds = this.normalizeBravoDepartmentIds(user.bravoDepartmentIds);
+    enriched.bravoDepartmentIds = deptIds;
+    enriched = this.attachStoredOrgDisplay(enriched);
+
+    if (user.employeeCode?.trim() && this.bravoEmployees.isConfigured()) {
+      const bravoRow = await this.withBravoTimeout(
+        this.bravoEmployees
+          .findEmployeesByCodes([user.employeeCode.trim()])
+          .then((rows) => rows[0] ?? null),
+        3000,
+      );
+      if (bravoRow) {
+        enriched = this.applyBravoOrgFieldsToUser(enriched, bravoRow);
+      }
+    }
+
+    if (deptIds.length > 0 && this.bravoDepartments.isConfigured()) {
+      const names = await this.withBravoTimeout(
+        Promise.all(
+          deptIds.map(async (deptId) => {
+            const dept = await this.bravoDepartments.findById(deptId);
+            return dept?.Name?.trim() || null;
+          }),
+        ).then((resolved) => resolved.filter(Boolean) as string[]),
+        3000,
+      );
+      if (names?.length) {
+        enriched.bravoDepartmentNames = names;
+        enriched = this.attachStoredOrgDisplay(enriched);
+      }
+    }
+
+    return { message: 'Lấy thông tin người dùng thành công', data: enriched };
   }
 
   async create(dto: CreateUserDto, currentUser: JwtUser) {
@@ -225,12 +838,25 @@ export class UsersService {
       );
     }
 
+    await this.assertUsernameNotReservedInBravo(dto.username);
+
     const passwordHash = await bcrypt.hash(dto.password, 10);
+    const roleId =
+      dto.roleId ?? (await this.resolveDefaultEmployeeRoleId(branchId));
 
     await this.validateDepartmentRoleSlot({
       departmentId: dto.departmentId,
-      roleId: dto.roleId,
+      roleId,
     });
+
+    const bravoDepartmentIds = this.normalizeBravoDepartmentIds(
+      dto.bravoDepartmentIds,
+    );
+    const bravoDepartmentNames =
+      await this.resolveBravoDepartmentNames(bravoDepartmentIds);
+    const bravoJobTitleName = await this.resolveBravoJobTitleName(
+      dto.positionId,
+    );
 
     const user = await this.prisma.user.create({
       data: {
@@ -241,8 +867,11 @@ export class UsersService {
         email: dto.email,
         passwordHash,
         departmentId: dto.departmentId,
+        bravoDepartmentIds,
+        bravoDepartmentNames,
+        bravoJobTitleName,
         positionId: dto.positionId,
-        roleId: dto.roleId,
+        roleId,
         phone: dto.phone,
         status: dto.status ?? 'active',
         displayName: dto.displayName,
@@ -262,7 +891,7 @@ export class UsersService {
     });
 
     // Auto-sync manager
-    await this.syncDepartmentManager(user.id, dto.departmentId, dto.roleId);
+    await this.syncDepartmentManager(user.id, dto.departmentId, roleId);
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { passwordHash: _ph, ...safe } = user;
@@ -313,6 +942,21 @@ export class UsersService {
       currentUserId: id,
     });
 
+    const bravoDepartmentIds =
+      dto.bravoDepartmentIds !== undefined
+        ? this.normalizeBravoDepartmentIds(dto.bravoDepartmentIds)
+        : undefined;
+    const bravoDepartmentNames =
+      bravoDepartmentIds !== undefined
+        ? await this.resolveBravoDepartmentNames(bravoDepartmentIds)
+        : undefined;
+    const bravoJobTitleName =
+      dto.positionId !== undefined
+        ? await this.resolveBravoJobTitleName(
+            dto.positionId === null ? null : dto.positionId,
+          )
+        : undefined;
+
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
@@ -330,8 +974,16 @@ export class UsersService {
         certActivated: dto.certActivated,
         departmentId:
           dto.departmentId === null ? null : (dto.departmentId ?? undefined),
-        positionId:
-          dto.positionId === null ? null : (dto.positionId ?? undefined),
+        ...(bravoDepartmentIds !== undefined
+          ? { bravoDepartmentIds, bravoDepartmentNames }
+          : {}),
+        ...(dto.positionId !== undefined
+          ? {
+              positionId:
+                dto.positionId === null ? null : dto.positionId,
+              bravoJobTitleName,
+            }
+          : {}),
         roleId: dto.roleId ?? undefined,
       },
       include: {
@@ -515,7 +1167,11 @@ export class UsersService {
           fullName: u.fullName,
           username: u.username,
           email: u.email,
-          department: u.Department?.name || '',
+          department:
+            u.Department?.name ||
+            (Array.isArray(u.bravoDepartmentNames)
+              ? u.bravoDepartmentNames.join(', ')
+              : ''),
           position: u.Position?.name || '',
           role: u.Role?.name || '',
           phone: u.phone || '',
@@ -648,6 +1304,14 @@ export class UsersService {
         continue;
       }
 
+      if (await this.bravoEmployees.usernameExistsInBravo(username)) {
+        results.failed++;
+        results.errors.push(
+          `Dòng ${rowNumber} (${username}): Tên đăng nhập đã tồn tại trên Bravo`,
+        );
+        continue;
+      }
+
       // 4. Kiểm tra sự tồn tại của các ID tham chiếu (Foreign Key)
       if (departmentId) {
         const dept = await this.prisma.department.findUnique({
@@ -773,16 +1437,20 @@ export class UsersService {
     const rawPath = String(user.signatureImage || '').trim();
     let signatureImage: string | null = rawPath || null;
 
-    if (rawPath && !/^https?:\/\//i.test(rawPath) && !rawPath.startsWith('blob:') && !rawPath.startsWith('data:')) {
+    if (
+      rawPath &&
+      !/^https?:\/\//i.test(rawPath) &&
+      !rawPath.startsWith('blob:') &&
+      !rawPath.startsWith('data:')
+    ) {
       const normalized = rawPath.replace(/^\/+/, '');
       const candidates = normalized.startsWith('uploads/')
         ? [normalized]
-        : [
-            `uploads/signatures/${normalized}`,
-            `uploads/${normalized}`,
-          ];
+        : [`uploads/signatures/${normalized}`, `uploads/${normalized}`];
 
-      const found = candidates.find((rel) => existsSync(join(process.cwd(), rel)));
+      const found = candidates.find((rel) =>
+        existsSync(join(process.cwd(), rel)),
+      );
       if (found) {
         signatureImage = `/${found.replace(/^\/+/, '')}`;
       } else if (!rawPath.startsWith('/')) {
@@ -805,7 +1473,11 @@ export class UsersService {
 
   private encrypt(text: string): string {
     const iv = crypto.randomBytes(16);
-    const cipher = crypto.createCipheriv('aes-256-cbc', this.getEncryptionKey(), iv);
+    const cipher = crypto.createCipheriv(
+      'aes-256-cbc',
+      this.getEncryptionKey(),
+      iv,
+    );
     let encrypted = cipher.update(text, 'utf8', 'hex');
     encrypted += cipher.final('hex');
     return iv.toString('hex') + ':' + encrypted;
@@ -815,23 +1487,32 @@ export class UsersService {
     const textParts = text.split(':');
     const iv = Buffer.from(textParts.shift()!, 'hex');
     const encryptedText = Buffer.from(textParts.join(':'), 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-cbc', this.getEncryptionKey(), iv);
+    const decipher = crypto.createDecipheriv(
+      'aes-256-cbc',
+      this.getEncryptionKey(),
+      iv,
+    );
     let decrypted = decipher.update(encryptedText);
     decrypted = Buffer.concat([decrypted, decipher.final()]);
     return decrypted.toString('utf8');
   }
 
-  async updateSignatureConfig(userId: number, provider: string, username: string, password?: string) {
+  async updateSignatureConfig(
+    userId: number,
+    provider: string,
+    username: string,
+    password?: string,
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
-    const dataToUpdate: any = { 
+    const dataToUpdate: any = {
       digitalSignatureProvider: provider,
-      digitalSignatureUsername: username 
+      digitalSignatureUsername: username,
     };
-    
+
     if (password) {
       dataToUpdate.digitalSignaturePassword = this.encrypt(password);
     }
@@ -874,11 +1555,16 @@ export class UsersService {
   }
 
   public readSignatureFileBase64(filePath: string): string | null {
-    const normalized = String(filePath || '').replace(/^\/+/, '').trim();
+    const normalized = String(filePath || '')
+      .replace(/^\/+/, '')
+      .trim();
     if (!normalized) return null;
     const candidates = normalized.startsWith('uploads/')
       ? [normalized]
-      : [`uploads/misa-signatures/${normalized}`, `uploads/signatures/${normalized}`];
+      : [
+          `uploads/misa-signatures/${normalized}`,
+          `uploads/signatures/${normalized}`,
+        ];
     for (const rel of candidates) {
       const full = join(process.cwd(), rel);
       if (!existsSync(full)) continue;
@@ -980,10 +1666,10 @@ export class UsersService {
   async getSignatureConfig(userId: number, decryptPassword = false) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId, deletedAt: null },
-      select: { 
-        digitalSignatureProvider: true, 
-        digitalSignatureUsername: true, 
-        digitalSignaturePassword: true 
+      select: {
+        digitalSignatureProvider: true,
+        digitalSignatureUsername: true,
+        digitalSignaturePassword: true,
       },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
@@ -999,11 +1685,11 @@ export class UsersService {
 
     return {
       message: 'Lấy cấu hình chữ ký số thành công',
-      data: { 
+      data: {
         provider: user.digitalSignatureProvider,
         username: user.digitalSignatureUsername,
         hasPassword: !!user.digitalSignaturePassword,
-        ...(decryptPassword && { password })
+        ...(decryptPassword && { password }),
       },
     };
   }

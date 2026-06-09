@@ -1,19 +1,21 @@
-import type { WorkflowStep } from '@/services/workflowService';
-import type { Department } from '@/services/departmentService';
-import type { Role } from '@/services/roleService';
-import type { BackendUser } from '@/services/userService';
+import type { WorkflowStep } from "@/services/workflowService";
+import type { Department } from "@/services/departmentService";
+import type { Position } from "@/services/positionService";
+import type { Role } from "@/services/roleService";
+import type { BackendUser } from "@/services/userService";
 import {
   isWorkflowStepInitialSignOnly,
   normalizeWorkflowStepAction,
-} from '@/utils/workflowStepSigning';
+} from "@/utils/workflowStepSigning";
 
 export type StepAssigneeType =
-  | 'role'
-  | 'user'
-  | 'department_head'
-  | 'block_head'
-  | 'tgd'
-  | 'ptgd';
+  | "role"
+  | "user"
+  | "position"
+  | "department_head"
+  | "block_head"
+  | "tgd"
+  | "ptgd";
 
 export interface FlowSubAssignee {
   signOrder: number;
@@ -41,28 +43,32 @@ export interface FlowStep {
 }
 
 export const encodeAssignee = (type: StepAssigneeType, id?: number) => {
-  if (type === 'tgd') return 'tgd';
-  if (type === 'block_head') return id ? `block_head:${id}` : 'block_head';
-  if (type === 'ptgd' && !id) return 'ptgd';
-  return id ? `${type === 'department_head' ? 'dept' : type}:${id}` : undefined;
+  if (type === "tgd") return "tgd";
+  if (type === "block_head") return id ? `block_head:${id}` : "block_head";
+  if (type === "ptgd" && !id) return "ptgd";
+  return id ? `${type === "department_head" ? "dept" : type}:${id}` : undefined;
 };
 
 export const decodeAssignee = (
   val: string,
 ): { type: StepAssigneeType; id?: number } => {
-  if (val === 'tgd') return { type: 'tgd' };
-  if (val === 'ptgd') return { type: 'ptgd' };
-  if (val === 'block_head') return { type: 'block_head' };
-  const [t, rawId] = val.split(':');
+  if (val === "tgd") return { type: "tgd" };
+  if (val === "ptgd") return { type: "ptgd" };
+  if (val === "block_head") return { type: "block_head" };
+  const [t, rawId] = val.split(":");
   const id = Number(rawId) || undefined;
-  const type = t === 'dept' ? 'department_head' : (t as StepAssigneeType);
+  const type = t === "dept" ? "department_head" : (t as StepAssigneeType);
   return { type, id };
 };
 
-const getNotificationRecipientsFromConditions = (conditions: unknown): string[] => {
-  const recipients = (conditions as { notifications?: { email?: { recipients?: unknown } } })
-    ?.notifications?.email?.recipients;
-  if (Array.isArray(recipients)) return recipients.filter((r) => typeof r === 'string');
+const getNotificationRecipientsFromConditions = (
+  conditions: unknown,
+): string[] => {
+  const recipients = (
+    conditions as { notifications?: { email?: { recipients?: unknown } } }
+  )?.notifications?.email?.recipients;
+  if (Array.isArray(recipients))
+    return recipients.filter((r) => typeof r === "string");
   return [];
 };
 
@@ -74,15 +80,14 @@ export function flowStepToWorkflowStepView(
 ): WorkflowStep {
   const parsedId = Number(flowStep.id);
   const id =
-    existing?.id ??
-    (Number.isFinite(parsedId) && parsedId > 0 ? parsedId : 0);
+    existing?.id ?? (Number.isFinite(parsedId) && parsedId > 0 ? parsedId : 0);
   const action = normalizeWorkflowStepAction(flowStep.action);
   return {
     id,
     workflowId: existing?.workflowId ?? workflowId,
     stepOrder: flowStep.order,
     stepName: flowStep.name,
-    actionType: action as WorkflowStep['actionType'],
+    actionType: action as WorkflowStep["actionType"],
     assigneeType: flowStep.assigneeType,
     assigneeId: flowStep.assigneeId,
     deadlineHours: flowStep.deadline,
@@ -151,10 +156,10 @@ export function remapStepKeyedOverrides<T extends number | boolean>(
 }
 
 export function buildWorkflowStepsPayload(steps: FlowStep[]) {
-  const validActions = ['submit', 'review', 'approve', 'sign', 'publish'];
+  const validActions = ["submit", "review", "approve", "sign", "publish"];
   return steps.map((s, i) => {
     const action = normalizeWorkflowStepAction(s.action);
-    const actionType = validActions.includes(action) ? action : 'review';
+    const actionType = validActions.includes(action) ? action : "review";
     return {
       stepOrder: i + 1,
       stepName: s.name,
@@ -166,7 +171,7 @@ export function buildWorkflowStepsPayload(steps: FlowStep[]) {
       sendBackToStep: s.sendBackToStep || undefined,
       conditions: (() => {
         const base =
-          s.conditions && typeof s.conditions === 'object'
+          s.conditions && typeof s.conditions === "object"
             ? { ...(s.conditions as Record<string, unknown>) }
             : {};
         if (s.initialSignOnly) base.initialSignOnly = true;
@@ -186,36 +191,69 @@ export function buildWorkflowStepsPayload(steps: FlowStep[]) {
   });
 }
 
+export function normalizeAssigneeId(id?: number | string | null): number | undefined {
+  if (id == null || id === "") return undefined;
+  const n = Number(id);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+export function formatPositionLabel(
+  position?: Pick<Position, "code" | "name"> | null,
+  fallbackId?: number,
+): string {
+  if (!position?.name) {
+    return fallbackId ? `Chức danh #${fallbackId}` : "Chức danh";
+  }
+  return position.code ? `${position.code} — ${position.name}` : position.name;
+}
+
+export function findUsersByPositionId(
+  users: BackendUser[],
+  positionId?: number | string | null,
+): BackendUser[] {
+  const id = normalizeAssigneeId(positionId);
+  if (!id) return [];
+  return users.filter(
+    (u) => u.status === "active" && normalizeAssigneeId(u.Position?.id) === id,
+  );
+}
+
 export function createAssigneeLabelResolver(
   roles: Role[],
   departments: Department[],
   users: BackendUser[],
+  positions: Position[] = [],
 ) {
-  return (aType: string, aId?: number | null) => {
-    if (aType === 'tgd') return 'Tổng Giám đốc';
-    if (aType === 'ptgd') return 'Phó Tổng Giám đốc';
-    if (aType === 'block_head') {
-      if (aId) {
-        const d = departments.find((x) => x.id === aId);
-        return d ? `Trưởng khối — ${d.name}` : 'Trưởng khối';
+  return (aType: string, aId?: number | string | null) => {
+    const assigneeId = normalizeAssigneeId(aId);
+    if (aType === "tgd") return "Tổng Giám đốc";
+    if (aType === "ptgd") return "Phó Tổng Giám đốc";
+    if (aType === "block_head") {
+      if (assigneeId) {
+        const d = departments.find((x) => x.id === assigneeId);
+        return d ? `Trưởng khối — ${d.name}` : "Trưởng khối";
       }
-      return 'Trưởng khối (Phụ trách)';
+      return "Trưởng khối (Phụ trách)";
     }
-    if (aType === 'department_head') {
-      if (aId) {
-        const d = departments.find((x) => x.id === aId);
-        return d ? `Trưởng phòng — ${d.name}` : 'Trưởng phòng';
+    if (aType === "department_head") {
+      if (assigneeId) {
+        const d = departments.find((x) => x.id === assigneeId);
+        return d ? `Trưởng phòng — ${d.name}` : "Trưởng phòng";
       }
-      return 'Trưởng phòng ban';
+      return "Trưởng phòng ban";
     }
-    if (aType === 'role' && aId) {
-      const r = roles.find((x) => x.id === aId);
-      return r?.name ?? `Vai trò #${aId}`;
+    if (aType === "role" && assigneeId) {
+      const r = roles.find((x) => x.id === assigneeId);
+      return r?.name ?? `Vai trò #${assigneeId}`;
     }
-    if (aType === 'user' && aId) {
-      const u = users.find((x) => x.id === aId);
-      return u?.fullName ?? `User #${aId}`;
+    if (aType === "position" && assigneeId) {
+      const p = positions.find((x) => x.id === assigneeId);
+      return `Chức danh: ${formatPositionLabel(p, assigneeId)}`;
     }
-    return aId ? `#${aId}` : '—';
+    if (aType === "user" && assigneeId) {
+      const u = users.find((x) => x.id === assigneeId);
+      return u?.fullName ?? `User #${assigneeId}`;
+    }
+    return assigneeId ? `#${assigneeId}` : "—";
   };
 }

@@ -37,6 +37,7 @@ export class WorkflowsController {
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('documentTypeId') documentTypeId?: string,
+    @Query('scoped') scoped?: string,
   ) {
     return this.workflowsService.findAll(user, {
       page,
@@ -44,6 +45,7 @@ export class WorkflowsController {
       search,
       status,
       documentTypeId,
+      scoped: scoped !== 'false',
     });
   }
 

@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsArray,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -18,6 +19,12 @@ export class UpdateUserDto {
   @IsOptional()
   @IsEmail({}, { message: 'Email không hợp lệ' })
   email?: string;
+
+  @ApiPropertyOptional({ description: 'Danh sách Bravo B20Dept Id', type: [Number] })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  bravoDepartmentIds?: number[];
 
   @ApiPropertyOptional()
   @IsOptional()

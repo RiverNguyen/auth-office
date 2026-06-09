@@ -35,7 +35,11 @@
     "seed:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register prisma/seed.ts",
     "seed:prod": "node prisma/dist/seed-prod.js",
     "seed:prod:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register prisma/seed-prod.ts",
-    "attachments:check": "node scripts/check_missing_attachments.js"
+    "attachments:check": "node scripts/check_missing_attachments.js",
+    "positions:purge": "ts-node -r tsconfig-paths/register scripts/purge-local-positions.ts",
+    "positions:purge:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register scripts/purge-local-positions.ts",
+    "positions:purge-sync-bravo": "ts-node -r tsconfig-paths/register scripts/purge-and-sync-bravo-positions.ts",
+    "positions:purge-sync-bravo:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register scripts/purge-and-sync-bravo-positions.ts"
   },
   "prisma": {
     "seed": "ts-node -r tsconfig-paths/register prisma/seed.ts"
@@ -57,6 +61,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "exceljs": "^4.4.0",
+    "mssql": "^12.5.5",
     "multer": "^2.1.1",
     "nodemailer": "^8.0.2",
     "openai": "^6.33.0",
@@ -79,6 +84,7 @@
     "@types/bcrypt": "^6.0.0",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
+    "@types/mssql": "^12.3.0",
     "@types/node": "^22.10.7",
     "@types/nodemailer": "^7.0.11",
     "@types/passport-jwt": "^4.0.1",

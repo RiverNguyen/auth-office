@@ -6,10 +6,16 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CreateDepartmentDto } from './dto/create-department.dto';
+import { UpsertBravoDepartmentDto } from './dto/bravo-department.dto';
+import { BravoDepartmentService } from '../sync/bravo-department.service';
+import { resolveUserDepartmentId } from '../../utils/user-org.util';
 
 @Injectable()
 export class DepartmentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private bravoDepartments: BravoDepartmentService,
+  ) {}
 
   private validateManagerCompatibility(params: {
     deptType: string;
@@ -124,6 +130,48 @@ export class DepartmentsService {
     });
 
     return { message: 'Lấy danh sách phòng ban thành công', data: departments };
+  }
+
+  async findBravoTree() {
+    if (!this.bravoDepartments.isConfigured()) {
+      throw new BadRequestException('Chưa cấu hình kết nối Bravo');
+    }
+
+    const { tree, total, groupCount, unitCount } =
+      await this.bravoDepartments.getDepartmentTree();
+    return {
+      message: 'Lấy cây phòng ban Bravo thành công',
+      data: tree,
+      metadata: { total, groupCount, unitCount },
+    };
+  }
+
+  async createBravoDepartment(dto: UpsertBravoDepartmentDto) {
+    const data = await this.bravoDepartments.createDepartment(dto);
+    return { message: 'Tạo phòng ban Bravo thành công', data };
+  }
+
+  async updateBravoDepartment(id: number, dto: UpsertBravoDepartmentDto) {
+    const data = await this.bravoDepartments.updateDepartment(id, dto);
+    return { message: 'Cập nhật phòng ban Bravo thành công', data };
+  }
+
+  async removeBravoDepartment(id: number) {
+    await this.bravoDepartments.deactivateDepartment(id);
+    return { message: 'Đã ngừng hoạt động phòng ban trên Bravo', data: null };
+  }
+
+  async resolveBravoDepartmentName(
+    id: number | null | undefined,
+  ): Promise<string | null> {
+    if (!id || id <= 0) return null;
+    if (!this.bravoDepartments.isConfigured()) return null;
+    try {
+      const row = await this.bravoDepartments.findById(id);
+      return row?.Name?.trim() || null;
+    } catch {
+      return null;
+    }
   }
 
   async findOne(id: number) {
@@ -363,6 +411,128 @@ export class DepartmentsService {
 
     await this.prisma.department.delete({ where: { id } });
     return { message: 'Xóa phòng ban thành công', data: null };
+  }
+
+  private normalizeBravoDepartmentIds(value: unknown): number[] {
+    if (!Array.isArray(value)) return [];
+    return value
+      .map((item) => Number(item))
+      .filter((id) => Number.isFinite(id) && id > 0);
+  }
+
+  private normalizeBravoDepartmentNames(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.map((item) => String(item).trim()).filter(Boolean);
+  }
+
+  private removeVietnameseDiacritics(input: string): string {
+    return input
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D');
+  }
+
+  /** Mã PB dùng trong số ký hiệu — bỏ mã chỉ có số (vd. 0022 trên Bravo). */
+  private normalizeDocumentUnitCode(raw: string): string | null {
+    const code = String(raw ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '');
+    if (!code || /^\d+$/.test(code)) return null;
+    return code.length >= 2 ? code : null;
+  }
+
+  private isDeptNamePrefixWord(word: string): boolean {
+    return /^(phong|ban|khoi|phan|xuong)$/i.test(word.trim());
+  }
+
+  /** Rút gọn tên PB: "Phòng Cung ứng" → CU; "Kinh doanh" → KD. */
+  private deriveUnitCodeFromDeptName(name: string): string | null {
+    const text = this.removeVietnameseDiacritics(name.trim());
+    if (!text) return null;
+    const words = text
+      .split(/\s+/)
+      .filter((word) => word && !this.isDeptNamePrefixWord(word));
+    if (words.length === 0) return null;
+    if (words.length === 1) {
+      return this.normalizeDocumentUnitCode(words[0].slice(0, 10));
+    }
+    const initials = words.map((word) => word[0] ?? '').join('');
+    return this.normalizeDocumentUnitCode(initials.slice(0, 8));
+  }
+
+  private pickDocumentUnitCode(
+    candidates: Array<string | null | undefined>,
+  ): string | null {
+    for (const raw of candidates) {
+      const code = this.normalizeDocumentUnitCode(String(raw ?? ''));
+      if (code) return code;
+    }
+    return null;
+  }
+
+  /** Mã đơn vị phòng ban của user — dùng sinh số hiệu văn bản. */
+  async resolveUserUnitCode(userId: number): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        departmentId: true,
+        bravoDepartmentIds: true,
+        bravoDepartmentNames: true,
+        Department: { select: { code: true, name: true } },
+      },
+    });
+    if (!user) return null;
+
+    const candidates: Array<string | null | undefined> = [
+      user.Department?.code,
+      this.deriveUnitCodeFromDeptName(user.Department?.name ?? ''),
+    ];
+
+    const deptId = await resolveUserDepartmentId(this.prisma, userId);
+    if (deptId) {
+      const dept = await this.prisma.department.findUnique({
+        where: { id: deptId },
+        select: { code: true, name: true },
+      });
+      candidates.push(dept?.code, this.deriveUnitCodeFromDeptName(dept?.name ?? ''));
+    }
+
+    const bravoNames = this.normalizeBravoDepartmentNames(
+      user.bravoDepartmentNames,
+    );
+    for (const name of bravoNames) {
+      candidates.push(this.deriveUnitCodeFromDeptName(name));
+      const matchedLocal = await this.prisma.department.findFirst({
+        where: {
+          status: 'active',
+          name: { equals: name, mode: 'insensitive' },
+        },
+        select: { code: true, name: true },
+      });
+      candidates.push(
+        matchedLocal?.code,
+        this.deriveUnitCodeFromDeptName(matchedLocal?.name ?? ''),
+      );
+    }
+
+    const bravoIds = this.normalizeBravoDepartmentIds(user.bravoDepartmentIds);
+    if (bravoIds.length > 0 && this.bravoDepartments.isConfigured()) {
+      for (const id of bravoIds) {
+        try {
+          const row = await this.bravoDepartments.findById(id);
+          candidates.push(
+            row?.Code,
+            this.deriveUnitCodeFromDeptName(String(row?.Name ?? '')),
+          );
+        } catch {
+          // thử id tiếp theo
+        }
+      }
+    }
+
+    return this.pickDocumentUnitCode(candidates);
   }
 
   /**

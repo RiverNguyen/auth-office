@@ -6,17 +6,19 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   Put,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PositionsService } from './positions.service';
-import { CreatePositionDto } from './dto/create-position.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
+import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+import { CreatePositionDto } from './dto/create-position.dto';
 
 @ApiTags('Positions')
 @ApiBearerAuth()
@@ -27,17 +29,22 @@ export class PositionsController {
 
   @Get()
   @ApiOperation({ summary: 'Danh sách chức danh' })
-  findAll(@CurrentUser() user: JwtUser) {
-    return this.positionsService.findAll(user);
+  findAll(
+    @CurrentUser() user: JwtUser,
+    @Query('includeInactive') includeInactive?: string,
+  ) {
+    return this.positionsService.findAll(user, includeInactive === 'true');
   }
 
-  @Get(':id')
-  @ApiOperation({ summary: 'Chi tiết chức danh' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.positionsService.findOne(id);
+  @Post('sync-bravo')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Đồng bộ chức danh từ Bravo' })
+  syncFromBravo(@CurrentUser() user: JwtUser) {
+    return this.positionsService.syncFromBravo(user);
   }
 
   @Post()
+  @RequirePermissions('DEPT_MANAGE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Tạo chức danh mới' })
   create(@Body() dto: CreatePositionDto, @CurrentUser() user: JwtUser) {
@@ -45,6 +52,7 @@ export class PositionsController {
   }
 
   @Put(':id')
+  @RequirePermissions('DEPT_MANAGE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Cập nhật chức danh' })
   update(
@@ -55,9 +63,16 @@ export class PositionsController {
   }
 
   @Delete(':id')
+  @RequirePermissions('DEPT_MANAGE')
   @Roles('ROLE_ADMIN')
   @ApiOperation({ summary: 'Xóa chức danh' })
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.positionsService.remove(id);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Chi tiết chức danh' })
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.positionsService.findOne(id);
   }
 }

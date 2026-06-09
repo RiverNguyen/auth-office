@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { DepartmentsService } from './departments.service';
 import { CreateDepartmentDto } from './dto/create-department.dto';
+import { UpsertBravoDepartmentDto } from './dto/bravo-department.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -30,6 +31,39 @@ export class DepartmentsController {
   @ApiOperation({ summary: 'Danh sách phòng ban (cây tổ chức)' })
   findAll(@CurrentUser() user: JwtUser) {
     return this.departmentsService.findAll(user);
+  }
+
+  @Get('bravo-tree')
+  @ApiOperation({ summary: 'Cây phòng ban từ Bravo B20Dept' })
+  findBravoTree() {
+    return this.departmentsService.findBravoTree();
+  }
+
+  @Post('bravo')
+  @RequirePermissions('DEPT_MANAGE')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Tạo phòng ban trên Bravo B20Dept' })
+  createBravo(@Body() dto: UpsertBravoDepartmentDto) {
+    return this.departmentsService.createBravoDepartment(dto);
+  }
+
+  @Put('bravo/:id')
+  @RequirePermissions('DEPT_MANAGE')
+  @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Cập nhật phòng ban trên Bravo B20Dept' })
+  updateBravo(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpsertBravoDepartmentDto,
+  ) {
+    return this.departmentsService.updateBravoDepartment(id, dto);
+  }
+
+  @Delete('bravo/:id')
+  @RequirePermissions('DEPT_MANAGE')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Ngừng hoạt động phòng ban trên Bravo (IsActive=0)' })
+  removeBravo(@Param('id', ParseIntPipe) id: number) {
+    return this.departmentsService.removeBravoDepartment(id);
   }
 
   @Get(':id')

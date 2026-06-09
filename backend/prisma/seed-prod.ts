@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 // @ts-ignore
 import * as bcrypt from 'bcrypt';
+import { purgeNonAdminUsers } from '../scripts/purge-non-admin-users';
 
 const prisma = new PrismaClient();
 
@@ -345,66 +346,8 @@ async function main() {
   await upsertGroup({ id: deptPC.id, branchId: branch.id }, 'GRP_PC_CV', 'Chuyên viên pháp chế (2)', 'mustard', 1);
 
   // 5. Positions
-  const posGD = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_GD' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Giám đốc', code: 'POS_GD', description: 'Giám đốc điều hành', level: 5, status: 'active' } }),
-  );
-  const posTP = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_TP' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Trưởng phòng', code: 'POS_TP', description: 'Trưởng đơn vị', level: 3, status: 'active' } }),
-  );
-  const posNV = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_NV' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Nhân viên', code: 'POS_NV', description: 'Chuyên viên nghiệp vụ', level: 1, status: 'active' } }),
-  );
-  const posVT = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_VT' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Văn thư', code: 'POS_VT', description: 'Chuyên viên văn thư', level: 1, status: 'active' } }),
-  );
-
-  // New Positions
-  const posTGD = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_TGD' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Tổng Giám đốc', code: 'POS_TGD', description: 'Cấp điều hành cao nhất', level: 6, status: 'active' } }),
-  );
-  const posPTGD = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_PTGD' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Phó Tổng Giám đốc', code: 'POS_PTGD', description: 'Cấp quản lý trung gian', level: 5, status: 'active' } }),
-  );
-  const posTK = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_TK' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Trưởng khối', code: 'POS_TK', description: 'Trưởng các khối chuyên biệt', level: 4, status: 'active' } }),
-  );
-  const posQLNV = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_QLNV' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Quản lý nghiệp vụ', code: 'POS_QLNV', description: 'Quản lý mảng nghiệp vụ', level: 3, status: 'active' } }),
-  );
-  const posTN = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_TN' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Trưởng nhóm', code: 'POS_TN', description: 'Trưởng nhóm chuyên trách', level: 2, status: 'active' } }),
-  );
-  const posCV = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_CV' } }),
-    () => prisma.position.create({ data: { branchId: branch.id, name: 'Chuyên viên', code: 'POS_CV', description: 'Chuyên viên nghiệp vụ', level: 2, status: 'active' } }),
-  );
-  const posQTVHT = await findOrCreate(
-    () => prisma.position.findFirst({ where: { branchId: branch.id, code: 'POS_QTVHT' } }),
-    () =>
-      prisma.position.create({
-        data: {
-          branchId: branch.id,
-          name: 'Quản trị viên hệ thống',
-          code: 'POS_QTVHT',
-          description: 'Quản trị cấu hình, người dùng và vận hành hệ thống',
-          level: 3,
-          status: 'active',
-        },
-      }),
-  );
-
-  void posGD; // vẫn tạo POS_GD trong DB; seed hiện không gán user demo nào
-
-  console.log('✅ Positions: Old + New Hierarchy added');
+  // Chức danh không seed dữ liệu nội bộ; danh mục này chỉ lấy từ Bravo sync.
+  console.log('✅ Positions: skipped local seed (Bravo sync only)');
 
   // 5. Permissions
   const permissionDefs = [
@@ -467,64 +410,7 @@ async function main() {
   const defaultPassword = await bcrypt.hash('Admin@123', salt);
 
   const usersData = [
-    { employeeCode: 'NV001', fullName: 'Nguyễn Văn Admin', username: 'admin', email: 'admin@bateco.vn', phone: '0912345678', departmentId: deptCNTT.id, positionId: posQTVHT.id, roleId: roleAdmin.id },
-    { employeeCode: 'NV002', fullName: 'Lê Thị Nhân Viên', username: 'nhanvien', email: 'nhanvien@bateco.vn', phone: '0912345679', departmentId: deptHCVF.id, positionId: posNV.id, roleId: roleEmployee.id },
-    { employeeCode: 'NV005', fullName: 'Bùi Văn Văn Thư', username: 'vanthu', email: 'secretary@bateco.vn', phone: '0912345682', departmentId: deptHCVF.id, positionId: posVT.id, roleId: roleSecretary.id },
-    { employeeCode: 'EXT001', fullName: 'Người dùng ngoài', username: 'external', email: 'external@bateco.vn', phone: '0912345683', roleId: roleCustomer.id },
-
-    // Demo users theo Nhóm/tiểu nhóm nghiệp vụ (tab "Các nhóm")
-    // Đấu thầu
-    { employeeCode: 'DT001', fullName: 'CV Đấu thầu 01', username: 'cv_dauthau_01', email: 'cv_dauthau_01@bateco.vn', phone: '0911111101', departmentId: deptNV_DT.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'DT002', fullName: 'CV Đấu thầu 02', username: 'cv_dauthau_02', email: 'cv_dauthau_02@bateco.vn', phone: '0911111102', departmentId: deptNV_DT.id, positionId: posCV.id, roleId: roleEmployee.id },
-
-    // Mua hàng
-    { employeeCode: 'MH001', fullName: 'Trưởng nhóm Mua hàng 01', username: 'tn_muahang_01', email: 'tn_muahang_01@bateco.vn', phone: '0911111201', departmentId: deptNV_MH.id, positionId: posTN.id, roleId: roleEmployee.id },
-    { employeeCode: 'MH002', fullName: 'Trưởng nhóm Mua hàng 02', username: 'tn_muahang_02', email: 'tn_muahang_02@bateco.vn', phone: '0911111202', departmentId: deptNV_MH.id, positionId: posTN.id, roleId: roleEmployee.id },
-    { employeeCode: 'MH003', fullName: 'CV Mua hàng 01', username: 'cv_muahang_01', email: 'cv_muahang_01@bateco.vn', phone: '0911111203', departmentId: deptNV_MH.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'MH004', fullName: 'CV Mua hàng 02', username: 'cv_muahang_02', email: 'cv_muahang_02@bateco.vn', phone: '0911111204', departmentId: deptNV_MH.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'LOG001', fullName: 'Nhân viên Logistics', username: 'nv_logistics', email: 'nv_logistics@bateco.vn', phone: '0911111301', departmentId: deptNV_MH.id, positionId: posNV.id, roleId: roleEmployee.id },
-
-    // Kế toán
-    { employeeCode: 'KT001', fullName: 'Trưởng nhóm Kế toán', username: 'tn_ketoan', email: 'tn_ketoan@bateco.vn', phone: '0911111401', departmentId: deptNV_KT.id, positionId: posTN.id, roleId: roleEmployee.id },
-    { employeeCode: 'KT002', fullName: 'CV Kế toán 01', username: 'cv_ketoan_01', email: 'cv_ketoan_01@bateco.vn', phone: '0911111402', departmentId: deptNV_KT.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'KT003', fullName: 'CV Kế toán 02', username: 'cv_ketoan_02', email: 'cv_ketoan_02@bateco.vn', phone: '0911111403', departmentId: deptNV_KT.id, positionId: posCV.id, roleId: roleEmployee.id },
-
-    // Tài chính
-    { employeeCode: 'TC001', fullName: 'CV Tài chính', username: 'cv_taichinh', email: 'cv_taichinh@bateco.vn', phone: '0911111501', departmentId: deptNV_TC.id, positionId: posCV.id, roleId: roleEmployee.id },
-
-    // QTNS / Điều phối / Lái xe
-    { employeeCode: 'NS001', fullName: 'Trưởng nhóm Điều phối', username: 'tn_dieuphoi', email: 'tn_dieuphoi@bateco.vn', phone: '0911111601', departmentId: deptQTNS.id, positionId: posTN.id, roleId: roleEmployee.id },
-    { employeeCode: 'NS002', fullName: 'CV Nhân sự', username: 'cv_nhansu', email: 'cv_nhansu@bateco.vn', phone: '0911111602', departmentId: deptQTNS.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'LX001', fullName: 'Nguyễn Đình Dậu', username: 'laixe_dau', email: 'laixe_dau@bateco.vn', phone: '0911111701', departmentId: deptQTNS.id, positionId: posNV.id, roleId: roleEmployee.id },
-    { employeeCode: 'LX002', fullName: 'Lưu Hữu Thế', username: 'laixe_the', email: 'laixe_the@bateco.vn', phone: '0911111702', departmentId: deptQTNS.id, positionId: posNV.id, roleId: roleEmployee.id },
-    { employeeCode: 'LX003', fullName: 'Nguyễn Đình Hưng', username: 'laixe_hung', email: 'laixe_hung@bateco.vn', phone: '0911111703', departmentId: deptQTNS.id, positionId: posNV.id, roleId: roleEmployee.id },
-
-    // Hành chính
-    { employeeCode: 'HC001', fullName: 'CV Hành chính', username: 'cv_hanhchinh', email: 'cv_hanhchinh@bateco.vn', phone: '0911111801', departmentId: deptHCVF.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'HC002', fullName: 'Nhân viên Hành chính', username: 'nv_hanhchinh', email: 'nv_hanhchinh@bateco.vn', phone: '0911111802', departmentId: deptHCVF.id, positionId: posNV.id, roleId: roleEmployee.id },
-
-    // IT
-    { employeeCode: 'IT001', fullName: 'Kỹ sư CNTT', username: 'ks_cntt', email: 'ks_cntt@bateco.vn', phone: '0911111901', departmentId: deptCNTT.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'IT002', fullName: 'CV Kỹ thuật 01', username: 'cv_kythuat_01', email: 'cv_kythuat_01@bateco.vn', phone: '0911111902', departmentId: deptCNTT.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'IT003', fullName: 'CV Kỹ thuật 02', username: 'cv_kythuat_02', email: 'cv_kythuat_02@bateco.vn', phone: '0911111903', departmentId: deptCNTT.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'IT004', fullName: 'IT Helpdesk', username: 'it_helpdesk', email: 'it_helpdesk@bateco.vn', phone: '0911111904', departmentId: deptCNTT.id, positionId: posNV.id, roleId: roleEmployee.id },
-
-    // Pháp chế
-    { employeeCode: 'PC001', fullName: 'CV Pháp chế 01', username: 'cv_phapche_01', email: 'cv_phapche_01@bateco.vn', phone: '0911112001', departmentId: deptPC.id, positionId: posCV.id, roleId: roleEmployee.id },
-    { employeeCode: 'PC002', fullName: 'CV Pháp chế 02', username: 'cv_phapche_02', email: 'cv_phapche_02@bateco.vn', phone: '0911112002', departmentId: deptPC.id, positionId: posCV.id, roleId: roleEmployee.id },
-
-    { employeeCode: 'TGD001', fullName: 'Phạm Anh Tuấn', username: 'tuanpa', email: 'tuanpa@bateco.vn', departmentId: deptTGD.id, positionId: posTGD.id, roleId: roleDirector.id },
-    { employeeCode: 'PTGD001', fullName: 'Giang Văn Nghĩa', username: 'nghiagt', email: 'nghiagt@bateco.vn', departmentId: deptPTGD_1.id, positionId: posPTGD.id, roleId: roleDirector.id },
-    { employeeCode: 'PTGD002', fullName: 'Vũ Minh Toàn', username: 'toanvm', email: 'toanvm@bateco.vn', departmentId: deptPTGD_2.id, positionId: posPTGD.id, roleId: roleDirector.id },
-    { employeeCode: 'TK001', fullName: 'Nguyễn Văn Nhật', username: 'nhatnv', email: 'nhatnv@bateco.vn', departmentId: deptNS_DV.id, positionId: posTK.id, roleId: roleDirector.id },
-    { employeeCode: 'QL001', fullName: 'Nguyễn Quang Huy', username: 'huynq', email: 'huynq@bateco.vn', departmentId: deptNV_DT.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'QL002', fullName: 'Nguyễn T. Huyền Trang', username: 'trangnth', email: 'trangnth@bateco.vn', departmentId: deptNV_MH.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'QL003', fullName: 'Nguyễn Thành Nam', username: 'namnt', email: 'namnt@bateco.vn', departmentId: deptNV_KT.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'QL004', fullName: 'Hoàng Thị Thu', username: 'thuht', email: 'thuht@bateco.vn', departmentId: deptNV_TC.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'QL005', fullName: 'Hoàng Thị Thủy', username: 'thuyht', email: 'thuyht@bateco.vn', departmentId: deptQTNS.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'QL006', fullName: 'Lưu Văn Thân', username: 'thanlv', email: 'thanlv@bateco.vn', departmentId: deptHCVF.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'QL007', fullName: 'Đinh Huy Tuân', username: 'tuandh', email: 'tuandh@bateco.vn', departmentId: deptCNTT.id, positionId: posQLNV.id, roleId: roleManager.id },
-    { employeeCode: 'NS003', fullName: 'Nguyễn Thị Lan', username: 'lannt', email: 'lannt@bateco.vn', departmentId: deptMAR.id, positionId: posTP.id, roleId: roleManager.id, signatureImage: 'sig_lannt.png' },
+    { employeeCode: 'ADM001', fullName: 'Nguyễn Văn Admin', username: 'admin', email: 'admin@bateco.vn', phone: '0912345678', departmentId: deptCNTT.id, positionId: null, roleId: roleAdmin.id },
   ];
 
   for (const u of usersData) {
@@ -542,93 +428,14 @@ async function main() {
       create: { branchId: branch.id, passwordHash: defaultPassword, status: 'active', mustChangePassword: false, ...u },
     });
   }
-  console.log('✅ Users created: aligned with new org-tree');
+  const purgeResult = await purgeNonAdminUsers(prisma);
+  console.log(`✅ Users: admin only (removed ${purgeResult.deletedUsers} demo accounts)`);
 
-  // 6.1. DepartmentGroupMembers seeded (tab "Các nhóm")
-  const groupMembersByCode: Record<string, string[]> = {
-    GRP_DT_CV: ['cv_dauthau_01', 'cv_dauthau_02'],
-    GRP_MH_TN: ['tn_muahang_01', 'tn_muahang_02'],
-    GRP_MH_CV_1: ['cv_muahang_01'],
-    GRP_MH_CV_2: ['cv_muahang_02'],
-    GRP_LOGISTICS: ['nv_logistics'],
-    GRP_KT_TN: ['tn_ketoan'],
-    GRP_KT_CV: ['cv_ketoan_01', 'cv_ketoan_02'],
-    GRP_TC_CV: ['cv_taichinh'],
-    GRP_QTNS_TN: ['tn_dieuphoi'],
-    GRP_QTNS_CV: ['cv_nhansu'],
-    GRP_DRIVER: ['laixe_dau', 'laixe_the', 'laixe_hung'],
-    GRP_HC_CV: ['cv_hanhchinh'],
-    GRP_HC_NV: ['nv_hanhchinh', 'nhanvien'],
-    GRP_IT_KS: ['ks_cntt'],
-    GRP_IT_CV: ['cv_kythuat_01', 'cv_kythuat_02'],
-    GRP_HELPDESK: ['it_helpdesk'],
-    GRP_PC_CV: ['cv_phapche_01', 'cv_phapche_02'],
-  };
+  await prisma.departmentGroupMember.deleteMany({});
+  await prisma.department.updateMany({ data: { managerId: null } });
+  console.log('✅ Department group members & managers cleared');
 
-  const groupCodes = Object.keys(groupMembersByCode);
-  const groupRows = await prisma.departmentGroup.findMany({
-    where: { branchId: branch.id, code: { in: groupCodes }, status: 'active' },
-    select: { id: true, code: true },
-  });
-
-  const allMemberUsernames = Array.from(new Set(groupCodes.flatMap((c) => groupMembersByCode[c] ?? [])));
-  const memberUsers = await prisma.user.findMany({
-    where: { branchId: branch.id, username: { in: allMemberUsernames }, status: 'active', deletedAt: null },
-    select: { id: true, username: true },
-  });
-  const usernameToId = new Map(memberUsers.map((x) => [x.username, x.id]));
-
-  await prisma.$transaction(async (tx) => {
-    for (const g of groupRows) {
-      const usernames = groupMembersByCode[g.code] ?? [];
-      const memberIds = usernames.map((un) => usernameToId.get(un)).filter((id): id is number => typeof id === 'number');
-
-      await tx.departmentGroupMember.deleteMany({ where: { groupId: g.id } });
-      if (memberIds.length) {
-        await tx.departmentGroupMember.createMany({
-          data: memberIds.map((userId) => ({ groupId: g.id, userId })),
-          skipDuplicates: true,
-        });
-      }
-    }
-  });
-  console.log('✅ DepartmentGroupMembers seeded');
-
-  const adminUser = await prisma.user.findFirst({ where: { username: 'admin' } });
-  const nhanvienUser = await prisma.user.findFirst({ where: { username: 'nhanvien' } });
-  const vanthuUser = await prisma.user.findFirst({ where: { username: 'vanthu' } });
-  const externalUser = await prisma.user.findFirst({ where: { username: 'external' } });
-  const tuanUser = await prisma.user.findFirst({ where: { username: 'tuanpa' } });
-  const nghiaUser = await prisma.user.findFirst({ where: { username: 'nghiagt' } });
-  const toanUser = await prisma.user.findFirst({ where: { username: 'toanvm' } });
-  const nhatUser = await prisma.user.findFirst({ where: { username: 'nhatnv' } });
-  const huyUser = await prisma.user.findFirst({ where: { username: 'huynq' } });
-  const trangUser = await prisma.user.findFirst({ where: { username: 'trangnth' } });
-  const namUser = await prisma.user.findFirst({ where: { username: 'namnt' } });
-  const thuUser = await prisma.user.findFirst({ where: { username: 'thuht' } });
-  const thuyUser = await prisma.user.findFirst({ where: { username: 'thuyht' } });
-  const thanUser = await prisma.user.findFirst({ where: { username: 'thanlv' } });
-  const tuandhUser = await prisma.user.findFirst({ where: { username: 'tuandh' } });
-  const lanUser = await prisma.user.findFirst({ where: { username: 'lannt' } });
-
-  // Set department managers
-  if (tuanUser) await prisma.department.update({ where: { id: deptTGD.id }, data: { managerId: tuanUser.id } });
-  if (nghiaUser) await prisma.department.update({ where: { id: deptPTGD_1.id }, data: { managerId: nghiaUser.id } });
-  if (toanUser) await prisma.department.update({ where: { id: deptPTGD_2.id }, data: { managerId: toanUser.id } });
-  if (nghiaUser) await prisma.department.update({ where: { id: deptCU_DT.id }, data: { managerId: nghiaUser.id } });
-  if (tuanUser) await prisma.department.update({ where: { id: deptKT_TC.id }, data: { managerId: tuanUser.id } });
-  if (nhatUser) await prisma.department.update({ where: { id: deptNS_DV.id }, data: { managerId: nhatUser.id } });
-  if (huyUser) await prisma.department.update({ where: { id: deptNV_DT.id }, data: { managerId: huyUser.id } });
-  if (trangUser) await prisma.department.update({ where: { id: deptNV_MH.id }, data: { managerId: trangUser.id } });
-  if (namUser) await prisma.department.update({ where: { id: deptNV_KT.id }, data: { managerId: namUser.id } });
-  if (thuUser) await prisma.department.update({ where: { id: deptNV_TC.id }, data: { managerId: thuUser.id } });
-  if (nhatUser) await prisma.department.update({ where: { id: deptPC.id }, data: { managerId: nhatUser.id } });
-  if (thuyUser) await prisma.department.update({ where: { id: deptQTNS.id }, data: { managerId: thuyUser.id } });
-  if (thanUser) await prisma.department.update({ where: { id: deptHCVF.id }, data: { managerId: thanUser.id } });
-  if (tuandhUser) await prisma.department.update({ where: { id: deptCNTT.id }, data: { managerId: tuandhUser.id } });
-  if (lanUser) await prisma.department.update({ where: { id: deptMAR.id }, data: { managerId: lanUser.id } });
-
-  console.log('✅ Department managers updated');
+  const adminUser = await prisma.user.findFirstOrThrow({ where: { username: 'admin' } });
 
   // 7. Document Types
   const dtCV = await findOrCreate(() => prisma.documentType.findFirst({ where: { branchId: branch.id, code: 'CV' } }), () => prisma.documentType.create({ data: { branchId: branch.id, name: 'Công văn', code: 'CV', status: 'active' } }));
@@ -898,7 +705,7 @@ async function main() {
   ]);
 
   const [stepDON1, stepDON2, stepDON3, stepDON4] = await Promise.all([
-    upsertStep(wfDON.id, 1, { stepName: 'Người dùng nộp đơn', actionType: 'submit', assigneeType: 'user', assigneeId: externalUser!.id, deadlineHours: 24, allowDelegate: false }),
+    upsertStep(wfDON.id, 1, { stepName: 'Người dùng nộp đơn', actionType: 'submit', assigneeType: 'role', assigneeId: roleCustomer.id, deadlineHours: 24, allowDelegate: false }),
     upsertStep(wfDON.id, 2, { stepName: 'Văn thư tiếp nhận', actionType: 'review', assigneeType: 'role', assigneeId: roleSecretary.id, deadlineHours: 48, allowDelegate: false }),
     upsertStep(wfDON.id, 3, { stepName: 'Trưởng phòng phê duyệt', actionType: 'approve', assigneeType: 'role', assigneeId: roleManager.id, deadlineHours: 48, allowDelegate: true }),
     upsertStep(wfDON.id, 4, { stepName: 'Lãnh đạo ký', actionType: 'sign', assigneeType: 'role', assigneeId: roleDirector.id, deadlineHours: 48, allowDelegate: true }),
@@ -931,124 +738,29 @@ async function main() {
   const docCount = await prisma.document.count();
 
   if (docCount === 0) {
-    console.log('🌱 Database empty. Seeding sample E-Office data...');
+    console.log('ℹ️ Skipping demo documents (employees from Bravo ERP).');
 
-    // 10. Sample Documents
-    const doc1 = await prisma.document.create({
-      data: {
-        branchId: branch.id, documentNumber: 'DOC-2026-0001', title: 'Công văn nghỉ lễ 30/4',
-        documentTypeId: dtCV.id, workflowId: wfCV.id, createdBy: nhanvienUser!.id,
-        urgency: 'thuong', confidentiality: 'cong_khai', status: 'reviewing', currentStep: 2,
-        content: 'Thông báo nghỉ lễ...', submittedAt: new Date(),
-        DocAttachments: {
-          create: {
-            branchId: branch.id, fileName: 'ThongBaoNghiLe.pdf', filePath: 'documents/17a092485500a9c4.pdf',
-            fileSize: 6173417, fileType: 'pdf', mimeType: 'application/pdf', fileHash: 'hash01', uploadedBy: nhanvienUser!.id
-          }
-        }
-      }
-    });
-
-    const doc2 = await prisma.document.create({
-      data: {
-        branchId: branch.id, documentNumber: 'DOC-2026-0002', title: 'Quyết định khen thưởng Q1',
-        documentTypeId: dtQD.id, workflowId: wfQD.id, createdBy: thanUser!.id,
-        urgency: 'thuong', confidentiality: 'cong_khai', status: 'signing', currentStep: 2,
-        content: 'Khen thưởng nhân viên...', submittedAt: new Date(),
-        DocAttachments: {
-          create: {
-            branchId: branch.id, fileName: 'KhenThuongQ1.pdf', filePath: 'documents/274b006ff699096d.pdf',
-            fileSize: 3582411, fileType: 'pdf', mimeType: 'application/pdf', fileHash: 'hash02', uploadedBy: thanUser!.id
-          }
-        }
-      }
-    });
-
-    const doc3 = await prisma.document.create({
-      data: {
-        branchId: branch.id, documentNumber: 'DOC-2026-0003', title: 'Tờ trình mua máy in',
-        documentTypeId: dtTT.id, workflowId: wfTT.id, createdBy: nhanvienUser!.id,
-        urgency: 'khan', confidentiality: 'cong_khai', status: 'reviewing', currentStep: 3,
-        content: 'Đề xuất mua 02 máy in...', submittedAt: new Date(),
-        DocAttachments: {
-          create: {
-            branchId: branch.id, fileName: 'ToTrinhMayIn.pdf', filePath: 'documents/33c956725029249d.pdf',
-            fileSize: 6173417, fileType: 'pdf', mimeType: 'application/pdf', fileHash: 'hash03', uploadedBy: nhanvienUser!.id
-          }
-        }
-      }
-    });
-
-    const doc4 = await prisma.document.create({
-      data: {
-        branchId: branch.id, documentNumber: 'DOC-2026-0004', title: 'Nội quy PCCC 2026',
-        documentTypeId: dtCV.id, workflowId: wfCV.id, createdBy: vanthuUser!.id,
-        urgency: 'thuong', confidentiality: 'cong_khai', status: 'published', currentStep: 4,
-        content: 'Nội quy phòng cháy...', submittedAt: new Date(), completedAt: new Date(),
-        DocAttachments: {
-          create: {
-            branchId: branch.id, fileName: 'NoiQuyPCCC.pdf', filePath: 'documents/517ce6526d547f6c.pdf',
-            fileSize: 3582411, fileType: 'pdf', mimeType: 'application/pdf', fileHash: 'hash04', uploadedBy: vanthuUser!.id
-          }
-        }
-      }
-    });
-    console.log('✅ Sample Documents created with attachments');
-
-    // 11. DocApprovals
-    async function resolveAssigneeForSeed(assigneeType: string, assigneeId: number): Promise<number | null> {
-      if (assigneeType === 'user') return assigneeId;
-      if (assigneeType === 'role') {
-        const u = await prisma.user.findFirst({ where: { roleId: assigneeId, branchId: branch.id, status: 'active' }, select: { id: true } });
-        return u?.id ?? null;
-      }
-      return null;
-    }
-
-    const appCV2 = await resolveAssigneeForSeed(stepCV2.assigneeType, stepCV2.assigneeId!);
-    const appQD2 = await resolveAssigneeForSeed(stepQD2.assigneeType, stepQD2.assigneeId!);
-    const appTT2 = await resolveAssigneeForSeed(stepTT2.assigneeType, stepTT2.assigneeId!);
-    const appTT3 = await resolveAssigneeForSeed(stepTT3.assigneeType, stepTT3.assigneeId!);
-
-    if (appCV2) await prisma.docApproval.create({ data: { branchId: branch.id, documentId: doc1.id, stepId: stepCV2.id, approverId: appCV2, action: 'pending', status: 'waiting', deadline: new Date(Date.now() + 48 * 3600 * 1000) } });
-    if (appQD2) await prisma.docApproval.create({ data: { branchId: branch.id, documentId: doc2.id, stepId: stepQD2.id, approverId: appQD2, action: 'pending', status: 'waiting', deadline: new Date(Date.now() + 48 * 3600 * 1000) } });
-    if (appTT2) await prisma.docApproval.create({ data: { branchId: branch.id, documentId: doc3.id, stepId: stepTT2.id, approverId: appTT2, action: 'approved', status: 'done', actedAt: new Date(), comment: 'Ok' } });
-    if (appTT3) await prisma.docApproval.create({ data: { branchId: branch.id, documentId: doc3.id, stepId: stepTT3.id, approverId: appTT3, action: 'pending', status: 'waiting', deadline: new Date(Date.now() + 48 * 3600 * 1000) } });
-    console.log('✅ DocApprovals seeded');
-
-    // 12. Publish for doc4
-    await prisma.docPublish.create({ data: { branchId: branch.id, documentId: doc4.id, publishedBy: vanthuUser!.id, publishDate: new Date(), publishNumber: 'PB-2026-001' } });
-    console.log('✅ DocPublish seeded for doc4');
-
-    // 14. Notifications
-    const notifs = [
-      { userId: toanUser!.id, title: 'Văn bản chờ duyệt', message: 'Tờ trình mua máy in đang chờ duyệt', type: 'approval' },
-      { userId: nhanvienUser!.id, title: 'Văn bản ban hành', message: 'Nội quy PCCC 2026 đã ban hành', type: 'publish' }
-    ];
-    for (const n of notifs) {
-      await prisma.notification.create({ data: { branchId: branch.id, ...n } as any });
-    }
-    console.log('✅ Notifications seeded');
-
-    // 15. System Settings
     const settings = [
       { key: 'name', value: 'Tổng công ty Bateco' },
-      { key: 'shortName', value: 'Bateco' }
+      { key: 'shortName', value: 'Bateco' },
     ];
     for (const s of settings) {
-      await prisma.systemSetting.create({ data: { branchId: branch.id, group: 'company', key: s.key, value: s.value } });
+      const exists = await prisma.systemSetting.findFirst({
+        where: { branchId: branch.id, group: 'company', key: s.key },
+      });
+      if (!exists) {
+        await prisma.systemSetting.create({
+          data: { branchId: branch.id, group: 'company', key: s.key, value: s.value },
+        });
+      }
     }
     console.log('✅ System settings seeded');
-
-    console.log('\n🎉 Seed complete!');
-    console.log('\n📋 Credentials:');
-    console.log('   admin (QTVHT) / manager (Trưởng phòng HCVF) / tuanpa (TGD) / vanthu / nhanvien  / Password: Admin@123');
-    console.log('   Các tài khoản khác: nghiagt (PTGD), toanvm (PTGD), nhatnv (TK), huynq (Trưởng nhóm)...');
   } else {
     console.log('ℹ️ Business data exists. Skipping sample seeding.');
   }
 
   console.log('\n🎉 Seeding finish');
+  console.log('   admin / Admin@123  → Quản trị hệ thống (ADM001)');
 }
 
 main()

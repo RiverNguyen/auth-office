@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsArray,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -41,6 +42,12 @@ export class CreateUserDto {
   @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự' })
   password: string;
 
+  @ApiPropertyOptional({ description: 'Danh sách Bravo B20Dept Id', type: [Number] })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  bravoDepartmentIds?: number[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsInt()
@@ -51,9 +58,10 @@ export class CreateUserDto {
   @IsInt()
   positionId?: number;
 
-  @ApiProperty({ description: 'ID vai trò người dùng' })
+  @ApiPropertyOptional({ description: 'Mặc định ROLE_EMPLOYEE nếu bỏ trống' })
+  @IsOptional()
   @IsInt()
-  roleId: number;
+  roleId?: number;
 
   @ApiPropertyOptional({ example: '0901234567' })
   @IsOptional()

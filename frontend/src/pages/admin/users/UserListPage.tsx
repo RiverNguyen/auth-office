@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Table, Button, Input, Tag, Space, Modal, Avatar, Dropdown, message, Form, Descriptions, Spin, Select, Card, Pagination } from 'antd';
+import { Table, Button, Input, Space, Modal, Avatar, Dropdown, message, Form, Descriptions, Spin, Select, Card, Pagination } from 'antd';
 import { PlusOutlined, SearchOutlined, DownloadOutlined, LockOutlined, UnlockOutlined, EditOutlined, DeleteOutlined, UserOutlined, MoreOutlined, KeyOutlined, EyeOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import userService from '../../../services/userService';
@@ -7,7 +7,24 @@ import type { BackendUser } from '../../../services/userService';
 import apiClient from '../../../services/apiClient';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
-const roleColors: Record<string, string> = { ADMIN: 'red', DIRECTOR: 'purple', MANAGER: 'blue', SECRETARY: 'orange', EMPLOYEE: 'default' };
+function renderUserStatus(status: string) {
+    if (status === 'active') return 'Hoạt động';
+    if (status === 'locked') return 'Đã khóa';
+    return 'Ngừng hoạt động';
+}
+
+function statusBadgeClass(status: string) {
+    if (status === 'active') return 'active';
+    if (status === 'locked') return 'locked';
+    return 'inactive';
+}
+
+function formatDepartmentDisplay(user: BackendUser): string {
+    if (user.bravoDepartmentNames?.length) {
+        return user.bravoDepartmentNames.join(', ');
+    }
+    return user.Department?.name ?? '—';
+}
 
 const UserListPage: React.FC = () => {
     const isMobile = useMediaQuery('(max-width: 768px)');
@@ -25,7 +42,7 @@ const UserListPage: React.FC = () => {
     const [users, setUsers] = useState<BackendUser[]>([]);
     const [total, setTotal] = useState(0);
     const [loading, setLoading] = useState(true);
-    const [positions, setPositions] = useState<{ id: number; name: string }[]>([]);
+    const [positions, setPositions] = useState<{ id: number; name: string; code?: string }[]>([]);
     const [resetOpen, setResetOpen] = useState(false);
     const [resetUser, setResetUser] = useState<BackendUser | null>(null);
     const [resetForm] = Form.useForm();
@@ -165,8 +182,11 @@ const UserListPage: React.FC = () => {
         });
     };
 
-    const actionMenuItems = (record: BackendUser) => ([
+    const actionMenuItems = (record: BackendUser) => {
+        const canManage = record.hasLocalAccount !== false && record.id > 0;
+        return [
         { key: 'view', icon: <EyeOutlined />, label: 'Xem chi tiết', onClick: () => setViewing(record) },
+        ...(canManage ? [
         { key: 'edit', icon: <EditOutlined />, label: 'Sửa', onClick: () => navigate(`/admin/users/${record.id}/edit`) },
         {
             key: 'lock',
@@ -184,7 +204,10 @@ const UserListPage: React.FC = () => {
             disabled: record.status === 'active',
             onClick: () => handleDelete(record),
         },
-    ]);
+        ] : [
+            { key: 'bravo-only', label: 'Chưa có tài khoản E-Office', disabled: true },
+        ]),
+    ];};
 
     const columns = [
         {
@@ -203,18 +226,27 @@ const UserListPage: React.FC = () => {
                 </Button>
             ),
         },
-        { title: 'Email', dataIndex: 'email', render: (v: string) => <span className="text-clamp-1" title={v}>{v}</span> },
-        { title: 'Phòng ban', width: 150, render: (_: unknown, r: BackendUser) => <span className="text-clamp-1">{r.Department?.name ?? '—'}</span> },
-        { title: 'Chức danh', width: 140, render: (_: unknown, r: BackendUser) => <span className="text-clamp-1">{r.Position?.name ?? '—'}</span> },
+        { title: 'Email', dataIndex: 'email', render: (v: string) => <span className="text-clamp-1" title={v}>{v || '—'}</span> },
+        { title: 'Phòng ban', width: 150, render: (_: unknown, r: BackendUser) => <span className="text-clamp-1">{formatDepartmentDisplay(r)}</span> },
         {
-            title: 'Vai trò', width: 130,
-            render: (_: unknown, r: BackendUser) => <Tag color={roleColors[r.Role?.code ?? '']}>{r.Role?.name ?? '—'}</Tag>,
+            title: 'Chức danh', width: 160,
+            render: (_: unknown, r: BackendUser) => {
+                const name = r.Position?.name ?? r.bravoJobTitleName;
+                const code = r.Position?.code;
+                if (!name) return <span>—</span>;
+                return (
+                    <span className="text-clamp-1" title={name}>
+                        {code ? <><code className="code-primary">{code}</code>{' — '}</> : null}
+                        {name}
+                    </span>
+                );
+            },
         },
         {
             title: 'Trạng thái', dataIndex: 'status', width: 125,
             render: (v: string) => (
-                <span className={`status-badge ${v === 'active' ? 'active' : v === 'locked' ? 'locked' : 'inactive'}`}>
-                    {v === 'active' ? 'Hoạt động' : v === 'locked' ? 'Đã khóa' : 'Không HD'}
+                <span className={`status-badge ${statusBadgeClass(v)}`}>
+                    {renderUserStatus(v)}
                 </span>
             ),
         },
@@ -262,7 +294,10 @@ const UserListPage: React.FC = () => {
                         onChange={(val) => {
                             updateParams({ pos: val, page: 1 });
                         }}
-                        options={positions.map(p => ({ value: p.id, label: p.name }))}
+                        options={positions.map(p => ({
+                            value: p.id,
+                            label: p.code ? `${p.code} — ${p.name}` : p.name,
+                        }))}
                     />
                 </Space>
                 <Space direction={isCompact ? 'vertical' : 'horizontal'} style={isCompact ? { width: '100%' } : undefined}>
@@ -282,6 +317,25 @@ const UserListPage: React.FC = () => {
                         }}
                     >
                         Xuất Excel
+                    </Button>
+                    <Button
+                        size="middle"
+                        block={isCompact}
+                        onClick={async () => {
+                            const hide = message.loading('Đang đồng bộ tài khoản Bravo...', 0);
+                            try {
+                                const res = await userService.syncBravoAccounts();
+                                hide();
+                                const skipped = res?.data?.skipped ?? 0;
+                                message.success(`${res.message}${skipped ? ` (${skipped} dòng bỏ qua)` : ''}`);
+                                fetchUsers();
+                            } catch (error: any) {
+                                hide();
+                                message.error(error.response?.data?.message || 'Đồng bộ tài khoản Bravo thất bại');
+                            }
+                        }}
+                    >
+                        Đồng bộ Bravo
                     </Button>
                     <Button
                         size="middle"
@@ -383,13 +437,12 @@ const UserListPage: React.FC = () => {
                                                     Mã NV: <span style={{ color: 'var(--gray-800)', fontWeight: 700 }}>{u.employeeCode || '—'}</span>
                                                 </div>
                                                 <div style={{ marginTop: 6, color: 'var(--gray-500)', fontSize: 13 }}>
-                                                    {u.Department?.name ?? '—'} • {u.Position?.name ?? '—'}
+                                                    {formatDepartmentDisplay(u)} • {u.Position?.name ?? '—'}
                                                 </div>
                                             </div>
                                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
-                                                <Tag color={roleColors[u.Role?.code ?? '']}>{u.Role?.name ?? '—'}</Tag>
-                                                <span className={`status-badge ${u.status === 'active' ? 'active' : u.status === 'locked' ? 'locked' : 'inactive'}`}>
-                                                    {u.status === 'active' ? 'Hoạt động' : u.status === 'locked' ? 'Đã khóa' : 'Không HD'}
+                                                <span className={`status-badge ${statusBadgeClass(u.status)}`}>
+                                                    {renderUserStatus(u.status)}
                                                 </span>
                                                 <Dropdown menu={{ items: actionMenuItems(u) }} trigger={['click']}>
                                                     <Button type="text" icon={<MoreOutlined />} aria-label="Thao tác" />
@@ -416,7 +469,7 @@ const UserListPage: React.FC = () => {
                     <Table
                         columns={columns}
                         dataSource={users}
-                        rowKey="id"
+                        rowKey={(r) => String(r.id)}
                         pagination={{
                             current: page,
                             pageSize,
@@ -485,14 +538,11 @@ const UserListPage: React.FC = () => {
                         <Descriptions.Item label="SĐT nhắn tin">{viewing.notificationPhone || '—'}</Descriptions.Item>
                         <Descriptions.Item label="Email" span={2}>{viewing.email}</Descriptions.Item>
 
-                        <Descriptions.Item label="Phòng ban">{viewing.Department?.name || '—'}</Descriptions.Item>
+                        <Descriptions.Item label="Phòng ban">{viewing ? formatDepartmentDisplay(viewing) : '—'}</Descriptions.Item>
                         <Descriptions.Item label="Chức danh">{viewing.Position?.name || '—'}</Descriptions.Item>
-                        <Descriptions.Item label="Vai trò">
-                            <Tag color={roleColors[viewing.Role?.code ?? '']}>{viewing.Role?.name || '—'}</Tag>
-                        </Descriptions.Item>
-                        <Descriptions.Item label="Trạng thái">
-                            <span className={`status-badge ${viewing.status === 'active' ? 'active' : 'inactive'}`}>
-                                {viewing.status === 'active' ? 'Hoạt động' : viewing.status === 'locked' ? 'Đã khóa' : 'Không HD'}
+                        <Descriptions.Item label="Trạng thái" span={2}>
+                            <span className={`status-badge ${statusBadgeClass(viewing.status)}`}>
+                                {renderUserStatus(viewing.status)}
                             </span>
                         </Descriptions.Item>
 
@@ -506,7 +556,7 @@ const UserListPage: React.FC = () => {
                             {viewing.joinDate ? new Date(viewing.joinDate).toLocaleDateString('vi-VN') : '—'}
                         </Descriptions.Item>
                         <Descriptions.Item label="Ngày tạo">
-                            {new Date(viewing.createdAt).toLocaleDateString('vi-VN')}
+                            {viewing.createdAt ? new Date(viewing.createdAt).toLocaleDateString('vi-VN') : '—'}
                         </Descriptions.Item>
 
                         <Descriptions.Item label="USB token">{viewing.usbTokenCode || '—'}</Descriptions.Item>

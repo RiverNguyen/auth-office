@@ -29,6 +29,23 @@ import {
 } from '@/utils/allowedFileExtensions';
 import { MisaSignatureCreatorModal } from './MisaSignatureCreatorModal';
 
+function formatProfileDepartment(profile: {
+    Department?: { name?: string } | null;
+    bravoDepartmentNames?: string[];
+} | null | undefined): string {
+    if (profile?.bravoDepartmentNames?.length) {
+        return profile.bravoDepartmentNames.join(', ');
+    }
+    return profile?.Department?.name?.trim() || '';
+}
+
+function formatProfilePosition(profile: {
+    Position?: { name?: string } | null;
+    bravoJobTitleName?: string | null;
+} | null | undefined): string {
+    return profile?.Position?.name?.trim() || profile?.bravoJobTitleName?.trim() || '';
+}
+
 const NOTIF_TYPES: Array<{
     key: 'systemNotificationsEnabled' | 'documentStatusNotificationsEnabled' | 'signingApprovalNotificationsEnabled';
     title: string;
@@ -320,6 +337,9 @@ const ProfilePage: React.FC = () => {
             const roleCode = p?.Role?.code;
             const inferredRole = (roleCode && ROLE_CODE_MAP[roleCode]) || user?.role || 'EMPLOYEE';
 
+            const departmentName = formatProfileDepartment(p) || user?.departmentName || '';
+            const positionName = formatProfilePosition(p) || user?.positionName || '';
+
             setUser({
                 ...(user ?? ({} as any)),
                 id: String(p?.id ?? user?.id ?? ''),
@@ -332,8 +352,8 @@ const ProfilePage: React.FC = () => {
                 branchId: p?.branchId ?? user?.branchId,
                 role: inferredRole,
                 roleName: p?.Role?.name ?? user?.roleName,
-                departmentName: p?.Department?.name ?? user?.departmentName,
-                positionName: p?.Position?.name ?? user?.positionName,
+                departmentName,
+                positionName,
                 isActive: (p?.status ?? user?.isActive) === 'active' ? true : !!user?.isActive,
             } as any);
             formInfo.setFieldsValue({
@@ -341,8 +361,8 @@ const ProfilePage: React.FC = () => {
                 displayName: p?.displayName ?? user?.displayName ?? '',
                 email: p?.email ?? user?.email,
                 phone: p?.phone ?? user?.phone ?? '',
-                departmentName: p?.Department?.name ?? user?.departmentName,
-                positionName: p?.Position?.name ?? user?.positionName,
+                departmentName,
+                positionName,
             });
         } catch {
             // fallback: still render with store user
@@ -420,8 +440,8 @@ const ProfilePage: React.FC = () => {
     const fullName = profile?.fullName || user?.fullName || '—';
     const displayName = profile?.displayName || user?.displayName || fullName;
     const email = profile?.email || user?.email || '—';
-    const dept = profile?.Department?.name || user?.departmentName || '—';
-    const pos = profile?.Position?.name || user?.positionName || '—';
+    const dept = formatProfileDepartment(profile) || user?.departmentName || '—';
+    const pos = formatProfilePosition(profile) || user?.positionName || '—';
 
     const initials = useMemo(() => {
         // Avatar/initials nên bám theo "Tên hiển thị" (displayName) để đồng nhất với UI.
@@ -511,8 +531,8 @@ const ProfilePage: React.FC = () => {
                                                     ...user,
                                                     displayName: updated?.displayName ?? user.displayName,
                                                     phone: updated?.phone ?? user.phone,
-                                                    departmentName: updated?.Department?.name ?? user.departmentName,
-                                                    positionName: updated?.Position?.name ?? user.positionName,
+                                                    departmentName: formatProfileDepartment(updated) || user.departmentName,
+                                                    positionName: formatProfilePosition(updated) || user.positionName,
                                                     avatar: updated?.avatarUrl ?? user.avatar,
                                                 });
                                             }
@@ -656,8 +676,8 @@ const ProfilePage: React.FC = () => {
                                                         ...user,
                                                         displayName: updated?.displayName ?? user.displayName,
                                                         phone: updated?.phone ?? user.phone,
-                                                        departmentName: updated?.Department?.name ?? user.departmentName,
-                                                        positionName: updated?.Position?.name ?? user.positionName,
+                                                        departmentName: formatProfileDepartment(updated) || user.departmentName,
+                                                        positionName: formatProfilePosition(updated) || user.positionName,
                                                         avatar: updated?.avatarUrl ?? user.avatar,
                                                     });
                                                 }

@@ -44,50 +44,69 @@ export class MisaEsignService {
       where: { code: 'MISA_ESIGN', isEnabled: true },
     });
     if (!app) {
-      throw new BadRequestException('MISA eSign chưa được cấu hình hoặc chưa được kích hoạt.');
+      throw new BadRequestException(
+        'MISA eSign chưa được cấu hình hoặc chưa được kích hoạt.',
+      );
     }
     const apiConfig = (app.apiConfig || {}) as any;
 
     // 1. Base URL (Init API URL field trong Admin UI)
-    const baseURL = (apiConfig.initApiUrl || 'https://testesignappv1.misa.vn').replace(/\/+$/, '');
+    const baseURL = (
+      apiConfig.initApiUrl || 'https://testesignappv1.misa.vn'
+    ).replace(/\/+$/, '');
 
     // 2. Client ID/Secret (Ưu tiên dùng key chuẩn từ form Admin)
     const clientId = apiConfig.clientId || apiConfig.xClientId;
-    const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+    const clientKey =
+      apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
     // 3. Tự động suy luận endpoints nếu không có custom field (Field tùy chỉnh ở cuối form)
     // Tự động điều chỉnh linh hoạt dựa trên Sandbox (testesignapp) hay Production (esignapp.misa.vn)
     const isSandbox = baseURL.toLowerCase().includes('testesignapp');
-    
+
     // authApiUrl: URL prefix cho authentication (mặc định trỏ vào webdev/api/auth cho test, /api/auth cho prod)
     const defaultAuthPrefix = isSandbox ? '/webdev/api/auth' : '/api/auth';
-    const authApiUrl = (apiConfig.authApiUrl || `${baseURL}${defaultAuthPrefix}`).replace(/\/+$/, '');
-    
+    const authApiUrl = (
+      apiConfig.authApiUrl || `${baseURL}${defaultAuthPrefix}`
+    ).replace(/\/+$/, '');
+
     // esrmApiUrl: URL prefix cho Remote Signing (mặc định trỏ vào /external/esrm/service/general cho cả Sandbox và Prod)
     const defaultEsrmPrefix = '/external/esrm/service/general';
-    const esrmApiUrl = (apiConfig.esrmApiUrl || `${baseURL}${defaultEsrmPrefix}`).replace(/\/+$/, '');
+    const esrmApiUrl = (
+      apiConfig.esrmApiUrl || `${baseURL}${defaultEsrmPrefix}`
+    ).replace(/\/+$/, '');
 
     // 4. Các cấu hình bổ sung
     const loginEndpoint = apiConfig.loginEndpoint || '/api/v1/auth/login-api';
     const credentialMode = apiConfig.credentialMode || 'body';
 
-    return { 
-      baseURL, 
-      authApiUrl, 
-      esrmApiUrl, 
-      clientId, 
-      clientKey, 
+    return {
+      baseURL,
+      authApiUrl,
+      esrmApiUrl,
+      clientId,
+      clientKey,
       loginEndpoint,
-      credentialMode, 
-      apiConfig 
+      credentialMode,
+      apiConfig,
     };
   }
 
   private isOtpRequired(payload: any) {
-    const code = payload?.status?.errorCode ?? payload?.errorCode ?? payload?.status?.code ?? payload?.code;
+    const code =
+      payload?.status?.errorCode ??
+      payload?.errorCode ??
+      payload?.status?.code ??
+      payload?.code;
     if (Number(code) === 122) return true;
-    const message = String(payload?.status?.message || payload?.userMsg || payload?.error || '').toLowerCase();
-    return message.includes('2fa') || message.includes('two-factor') || message.includes('otp');
+    const message = String(
+      payload?.status?.message || payload?.userMsg || payload?.error || '',
+    ).toLowerCase();
+    return (
+      message.includes('2fa') ||
+      message.includes('two-factor') ||
+      message.includes('otp')
+    );
   }
 
   private cacheKey(clientId: string, userName: string) {
@@ -145,7 +164,9 @@ export class MisaEsignService {
     );
   }
 
-  private async resolveMisaUserName(userId?: number): Promise<string | undefined> {
+  private async resolveMisaUserName(
+    userId?: number,
+  ): Promise<string | undefined> {
     if (!userId) return undefined;
     try {
       const cfg = await this.usersService.getSignatureConfig(userId, false);
@@ -161,7 +182,10 @@ export class MisaEsignService {
   /**
    * Làm mới remoteSigningAccessToken (MISA Open API §2.1 refresh token).
    */
-  async refreshAccessToken(clientId: string, userName: string): Promise<string> {
+  async refreshAccessToken(
+    clientId: string,
+    userName: string,
+  ): Promise<string> {
     const config = await this.getMisaAppConfig();
     const key = this.cacheKey(clientId, userName);
     const entry = this.tokenCache.get(key);
@@ -172,7 +196,9 @@ export class MisaEsignService {
     }
 
     const url = `${config.authApiUrl}/api/v1/auth/refreshtoken`;
-    this.logger.log(`[MISA] refreshAccessToken → POST ${url} | user=${userName}`);
+    this.logger.log(
+      `[MISA] refreshAccessToken → POST ${url} | user=${userName}`,
+    );
 
     const response = await fetch(url, {
       method: 'POST',
@@ -192,7 +218,11 @@ export class MisaEsignService {
 
     if (!response.ok) {
       this.tokenCache.delete(key);
-      const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
+      const errMsg =
+        data?.userMsg ||
+        data?.status?.message ||
+        data?.error ||
+        response.statusText;
       throw new BadRequestException(
         `Làm mới phiên MISA thất bại: ${errMsg}. Vui lòng đăng nhập lại.`,
       );
@@ -238,7 +268,12 @@ export class MisaEsignService {
       userName?: string;
       userId?: number;
     },
-  ): Promise<{ response: Response; rawText: string; data: any; accessToken: string }> {
+  ): Promise<{
+    response: Response;
+    rawText: string;
+    data: any;
+    accessToken: string;
+  }> {
     const buildHeaders = (token: string) => {
       const headers = new Headers(init.headers as HeadersInit);
       headers.set('x-clientId', init.clientId);
@@ -267,7 +302,10 @@ export class MisaEsignService {
         `[MISA] ${response.status} ${url} — refresh token cho ${init.userName}`,
       );
       try {
-        token = await this.refreshAccessToken(init.clientId, init.userName.trim());
+        token = await this.refreshAccessToken(
+          init.clientId,
+          init.userName.trim(),
+        );
       } catch {
         token = await this.getAccessToken(
           init.clientId,
@@ -309,7 +347,10 @@ export class MisaEsignService {
     if (!payload) return false;
     if (payload.remote_signing === 'access') return true;
     const scope = payload.scope;
-    if (Array.isArray(scope) && scope.some((s) => String(s).toLowerCase().includes('remote'))) {
+    if (
+      Array.isArray(scope) &&
+      scope.some((s) => String(s).toLowerCase().includes('remote'))
+    ) {
       return true;
     }
     return false;
@@ -329,12 +370,18 @@ export class MisaEsignService {
       inner?.accessToken || inner?.access_token || data?.accessToken || null;
 
     let tokenForSigning = remoteSigningAccessToken || generalAccessToken;
-    let tokenSource: 'remoteSigningAccessToken' | 'accessToken_as_remote_signing' | 'accessToken' | 'none' =
-      'none';
+    let tokenSource:
+      | 'remoteSigningAccessToken'
+      | 'accessToken_as_remote_signing'
+      | 'accessToken'
+      | 'none' = 'none';
 
     if (remoteSigningAccessToken) {
       tokenSource = 'remoteSigningAccessToken';
-    } else if (generalAccessToken && this.isRemoteSigningJwt(generalAccessToken)) {
+    } else if (
+      generalAccessToken &&
+      this.isRemoteSigningJwt(generalAccessToken)
+    ) {
       tokenSource = 'accessToken_as_remote_signing';
       tokenForSigning = generalAccessToken;
     } else if (generalAccessToken) {
@@ -375,7 +422,11 @@ export class MisaEsignService {
     return this.getAccessToken(clientId, clientKey, userName, password, userId);
   }
 
-  private isInvalidMisaTokenResponse(status: number, data: any, rawText: string) {
+  private isInvalidMisaTokenResponse(
+    status: number,
+    data: any,
+    rawText: string,
+  ) {
     if (status === 401) return true;
     const msg = String(
       data?.userMsg || data?.status?.message || data?.error || rawText || '',
@@ -402,7 +453,9 @@ export class MisaEsignService {
       : {
           accessToken: inner.accessToken ?? tokens.generalAccessToken ?? null,
           remoteSigningAccessToken:
-            inner.remoteSigningAccessToken ?? tokens.remoteSigningAccessToken ?? null,
+            inner.remoteSigningAccessToken ??
+            tokens.remoteSigningAccessToken ??
+            null,
           tokenType: inner.tokenType ?? 'Bearer',
           expiresIn: inner.expiresIn ?? inner.expires_in ?? null,
           refreshToken: inner.refreshToken ?? null,
@@ -425,13 +478,16 @@ export class MisaEsignService {
   }
 
   private formatMisaError(data: any, fallback: string) {
-    const base = data?.userMsg || data?.status?.message || data?.error || fallback;
+    const base =
+      data?.userMsg || data?.status?.message || data?.error || fallback;
     const failures = data?.validationFailures;
     if (Array.isArray(failures) && failures.length > 0) {
       const detail = failures
         .map((f: any) => {
           if (typeof f === 'string') return f;
-          return [f?.field, f?.message, f?.errorMessage].filter(Boolean).join(': ');
+          return [f?.field, f?.message, f?.errorMessage]
+            .filter(Boolean)
+            .join(': ');
         })
         .filter(Boolean)
         .join('; ');
@@ -459,10 +515,13 @@ export class MisaEsignService {
     signerId: number,
     overrideBase64?: string,
   ): Promise<string> {
-    const cleaned = (overrideBase64 || '').replace(/^data:image\/[a-z+]+;base64,/i, '').trim();
+    const cleaned = (overrideBase64 || '')
+      .replace(/^data:image\/[a-z+]+;base64,/i, '')
+      .trim();
     if (cleaned) return cleaned;
 
-    const misaImages = await this.usersService.listMisaSignatureImages(signerId);
+    const misaImages =
+      await this.usersService.listMisaSignatureImages(signerId);
     const firstMisa = misaImages.data?.[0]?.imageBase64;
     if (firstMisa) return firstMisa;
 
@@ -473,10 +532,14 @@ export class MisaEsignService {
 
   private resolveLogoImageBase64(apiConfig: Record<string, unknown>) {
     const fromConfig =
-      (typeof apiConfig.logoImageBase64 === 'string' && apiConfig.logoImageBase64) ||
+      (typeof apiConfig.logoImageBase64 === 'string' &&
+        apiConfig.logoImageBase64) ||
       (typeof apiConfig.LogoImage === 'string' && apiConfig.LogoImage) ||
       '';
-    return fromConfig.replace(/^data:image\/[a-z+]+;base64,/i, '').trim() || TRANSPARENT_PNG_BASE64;
+    return (
+      fromConfig.replace(/^data:image\/[a-z+]+;base64,/i, '').trim() ||
+      TRANSPARENT_PNG_BASE64
+    );
   }
 
   /**
@@ -502,24 +565,34 @@ export class MisaEsignService {
     if (userName && password) {
       finalUserName = userName;
       finalPassword = password;
-    } 
+    }
     // 2. Ưu tiên 2: Tự động lấy cấu hình ký số cá nhân của user
     else if (userId) {
       try {
-        const userConfig = await this.usersService.getSignatureConfig(userId, true);
-        if (userConfig.data.provider === 'MISA_ESIGN' && userConfig.data.username) {
+        const userConfig = await this.usersService.getSignatureConfig(
+          userId,
+          true,
+        );
+        if (
+          userConfig.data.provider === 'MISA_ESIGN' &&
+          userConfig.data.username
+        ) {
           finalUserName = userConfig.data.username;
           finalPassword = (userConfig.data as any).password || undefined;
         }
       } catch (e) {
-        this.logger.warn(`getAccessToken: Không tìm thấy cấu hình chữ ký số của userId=${userId}`);
+        this.logger.warn(
+          `getAccessToken: Không tìm thấy cấu hình chữ ký số của userId=${userId}`,
+        );
       }
     }
 
     // 3. Ưu tiên 3: Nếu vẫn chưa có, lấy từ tham số đơn lẻ truyền vào hoặc fallback về admin config
     if (!finalUserName || !finalPassword) {
-      finalUserName = finalUserName || userName || config.apiConfig?.userName || undefined;
-      finalPassword = finalPassword || password || config.apiConfig?.password || undefined;
+      finalUserName =
+        finalUserName || userName || config.apiConfig?.userName || undefined;
+      finalPassword =
+        finalPassword || password || config.apiConfig?.password || undefined;
     }
 
     if (!finalUserName || !finalPassword) {
@@ -532,7 +605,9 @@ export class MisaEsignService {
     const cacheKey = this.cacheKey(finalClientId, finalUserName);
     const cached = this.tokenCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) {
-      this.logger.debug(`getAccessToken: Dùng cached token cho ${finalUserName}`);
+      this.logger.debug(
+        `getAccessToken: Dùng cached token cho ${finalUserName}`,
+      );
       return cached.token;
     }
     if (cached?.refreshToken) {
@@ -553,7 +628,9 @@ export class MisaEsignService {
 
     // CONFIRMED: login endpoint mặc định = /api/v1/auth/login-api
     const loginUrl = `${config.authApiUrl}${config.loginEndpoint}`;
-    this.logger.log(`[MISA] getAccessToken → POST ${loginUrl} | user=${finalUserName}`);
+    this.logger.log(
+      `[MISA] getAccessToken → POST ${loginUrl} | user=${finalUserName}`,
+    );
 
     try {
       const response = await fetch(loginUrl, {
@@ -585,7 +662,11 @@ export class MisaEsignService {
             'MISA eSign yêu cầu xác thực OTP. Vui lòng đăng nhập qua luồng OTP SMS.',
           );
         }
-        const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
+        const errMsg =
+          data?.userMsg ||
+          data?.status?.message ||
+          data?.error ||
+          response.statusText;
         throw new BadRequestException(
           `MISA eSign đăng nhập thất bại (HTTP ${response.status}): ${errMsg}`,
         );
@@ -614,7 +695,9 @@ export class MisaEsignService {
             `TTL ${this.sessionTtlSeconds(rawExpiresIn)}s (MISA expiresIn: ${rawExpiresIn}s)`,
         );
       } else {
-        this.logger.warn(`[MISA] Phản hồi OK nhưng không có token hợp lệ. Body: ${rawText.slice(0, 400)}`);
+        this.logger.warn(
+          `[MISA] Phản hồi OK nhưng không có token hợp lệ. Body: ${rawText.slice(0, 400)}`,
+        );
       }
 
       return tokens.tokenForSigning;
@@ -637,10 +720,17 @@ export class MisaEsignService {
 
     if ((!finalUserName || !finalPassword) && userId) {
       try {
-        const userConfig = await this.usersService.getSignatureConfig(userId, true);
-        if (userConfig.data.provider === 'MISA_ESIGN' && userConfig.data.username) {
+        const userConfig = await this.usersService.getSignatureConfig(
+          userId,
+          true,
+        );
+        if (
+          userConfig.data.provider === 'MISA_ESIGN' &&
+          userConfig.data.username
+        ) {
           finalUserName = finalUserName || userConfig.data.username;
-          finalPassword = finalPassword || (userConfig.data as any).password || undefined;
+          finalPassword =
+            finalPassword || (userConfig.data as any).password || undefined;
         }
       } catch {
         // Ignore and fallback
@@ -666,12 +756,17 @@ export class MisaEsignService {
     }
 
     const loginUrl = `${config.authApiUrl}${config.loginEndpoint}`;
-    this.logger.log(`[MISA] loginWithPassword → POST ${loginUrl} | user=${finalUserName}`);
+    this.logger.log(
+      `[MISA] loginWithPassword → POST ${loginUrl} | user=${finalUserName}`,
+    );
 
     const response = await fetch(loginUrl, {
       method: 'POST',
       headers: this.buildMisaClientHeaders(config.clientId, config.clientKey),
-      body: JSON.stringify({ userName: finalUserName, password: finalPassword }),
+      body: JSON.stringify({
+        userName: finalUserName,
+        password: finalPassword,
+      }),
     });
 
     const rawText = await response.text();
@@ -698,7 +793,11 @@ export class MisaEsignService {
           { requiresOtp: true, userName: finalUserName },
         );
       }
-      const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
+      const errMsg =
+        data?.userMsg ||
+        data?.status?.message ||
+        data?.error ||
+        response.statusText;
       throw new BadRequestException(
         `MISA eSign đăng nhập thất bại (HTTP ${response.status}): ${errMsg}`,
       );
@@ -727,7 +826,11 @@ export class MisaEsignService {
     });
   }
 
-  async verifyOtp(params: { userName: string; code: string; otpType?: number }) {
+  async verifyOtp(params: {
+    userName: string;
+    code: string;
+    otpType?: number;
+  }) {
     const config = await this.getMisaAppConfig();
     if (!config.authApiUrl) {
       throw new BadRequestException(
@@ -742,8 +845,12 @@ export class MisaEsignService {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(config.clientId ? { clientId: config.clientId, 'x-clientId': config.clientId } : {}),
-        ...(config.clientKey ? { clientKey: config.clientKey, 'x-clientKey': config.clientKey } : {}),
+        ...(config.clientId
+          ? { clientId: config.clientId, 'x-clientId': config.clientId }
+          : {}),
+        ...(config.clientKey
+          ? { clientKey: config.clientKey, 'x-clientKey': config.clientKey }
+          : {}),
       },
       body: JSON.stringify({
         userName: params.userName,
@@ -765,7 +872,11 @@ export class MisaEsignService {
     }
 
     if (!response.ok || data?.status?.error) {
-      const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
+      const errMsg =
+        data?.userMsg ||
+        data?.status?.message ||
+        data?.error ||
+        response.statusText;
       throw new BadRequestException(`Xác thực OTP thất bại: ${errMsg}`);
     }
 
@@ -824,7 +935,11 @@ export class MisaEsignService {
     }
 
     if (!response.ok || data?.status?.error) {
-      const errMsg = data?.userMsg || data?.status?.message || data?.error || response.statusText;
+      const errMsg =
+        data?.userMsg ||
+        data?.status?.message ||
+        data?.error ||
+        response.statusText;
       throw new BadRequestException(`Gửi lại OTP thất bại: ${errMsg}`);
     }
 
@@ -857,7 +972,9 @@ export class MisaEsignService {
       );
     }
     if (!token) {
-      throw new BadRequestException('Thiếu access token MISA để lấy chứng thư.');
+      throw new BadRequestException(
+        'Thiếu access token MISA để lấy chứng thư.',
+      );
     }
 
     const url = `${config.esrmApiUrl}/api/v1/Certificates/by-userId`;
@@ -877,13 +994,18 @@ export class MisaEsignService {
       this.logger.log(`[MISA] getUserCertificates HTTP ${response.status}`);
 
       if (!response.ok) {
-        const errMsg = data?.userMsg || data?.status?.message || response.statusText;
-        throw new BadRequestException(`Lỗi lấy danh sách chứng thư MISA: ${errMsg}`);
+        const errMsg =
+          data?.userMsg || data?.status?.message || response.statusText;
+        throw new BadRequestException(
+          `Lỗi lấy danh sách chứng thư MISA: ${errMsg}`,
+        );
       }
 
-      const certs = Array.isArray(data) ? data : (data?.data || []);
+      const certs = Array.isArray(data) ? data : data?.data || [];
       return certs.filter((c: any) => {
-        const status = String(c?.keyStatus || c?.certStatus || 'ACTIVE').toUpperCase();
+        const status = String(
+          c?.keyStatus || c?.certStatus || 'ACTIVE',
+        ).toUpperCase();
         return status === 'ACTIVE';
       });
     } catch (error) {
@@ -934,7 +1056,12 @@ export class MisaEsignService {
     certAlias: string,
     signerId: number,
   ) {
-    const images: Array<{ id: string; name: string; imageBase64: string; source: string }> = [];
+    const images: Array<{
+      id: string;
+      name: string;
+      imageBase64: string;
+      source: string;
+    }> = [];
 
     const misaUserName = await this.resolveMisaUserName(signerId);
     try {
@@ -960,20 +1087,28 @@ export class MisaEsignService {
           item?.image ||
           item?.base64 ||
           (typeof item === 'string' ? item : '');
-        const cleaned = String(b64).replace(/^data:image\/[a-z+]+;base64,/i, '').trim();
+        const cleaned = String(b64)
+          .replace(/^data:image\/[a-z+]+;base64,/i, '')
+          .trim();
         if (!cleaned) return;
         images.push({
           id: String(item?.id || item?.signatureId || `misa-${index}`),
-          name: String(item?.name || item?.signatureName || `Ảnh chữ ký ${index + 1}`),
+          name: String(
+            item?.name || item?.signatureName || `Ảnh chữ ký ${index + 1}`,
+          ),
           imageBase64: cleaned,
           source: 'misa',
         });
       });
 
       const single =
-        cert?.signatureImage || cert?.defaultSignatureImage || cert?.sampleSignatureImage;
+        cert?.signatureImage ||
+        cert?.defaultSignatureImage ||
+        cert?.sampleSignatureImage;
       if (single && typeof single === 'string') {
-        const cleaned = single.replace(/^data:image\/[a-z+]+;base64,/i, '').trim();
+        const cleaned = single
+          .replace(/^data:image\/[a-z+]+;base64,/i, '')
+          .trim();
         if (cleaned && !images.some((i) => i.imageBase64 === cleaned)) {
           images.unshift({
             id: 'misa-default',
@@ -984,10 +1119,15 @@ export class MisaEsignService {
         }
       }
     } catch (err) {
-      this.logger.warn(`[MISA] getCertificateSignatureImages cert detail: ${err.message}`);
+      this.logger.warn(
+        `[MISA] getCertificateSignatureImages cert detail: ${err.message}`,
+      );
     }
 
-    const stored = await this.usersService.listMisaSignatureImages(signerId, certAlias);
+    const stored = await this.usersService.listMisaSignatureImages(
+      signerId,
+      certAlias,
+    );
     for (const img of stored.data || []) {
       if (images.some((i) => i.imageBase64 === img.imageBase64)) continue;
       images.push({
@@ -1004,7 +1144,9 @@ export class MisaEsignService {
         select: { signatureImage: true },
       });
       if (user?.signatureImage) {
-        const imageBase64 = this.usersService.readSignatureFileBase64(user.signatureImage);
+        const imageBase64 = this.usersService.readSignatureFileBase64(
+          user.signatureImage,
+        );
         if (imageBase64) {
           images.push({
             id: 'eoffice-default',
@@ -1054,7 +1196,7 @@ export class MisaEsignService {
 
     const pdfPath = join(process.cwd(), params.filePath.replace(/^\/+/, ''));
     const pdfBytes = readFileSync(pdfPath);
-    const pdfDoc = await PDFDocument.load(pdfBytes);
+    const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
     const pages = pdfDoc.getPages();
 
     const toPosInfo = (draft: any) => {
@@ -1107,7 +1249,8 @@ export class MisaEsignService {
       params.signerId,
       params.signatureImageBase64,
     );
-    const logoImage = params.logoImageBase64 || this.resolveLogoImageBase64(config.apiConfig);
+    const logoImage =
+      params.logoImageBase64 || this.resolveLogoImageBase64(config.apiConfig);
 
     return {
       TextColor: 0,
@@ -1151,7 +1294,10 @@ export class MisaEsignService {
     signatureImageBase64?: string;
   }) {
     const config = await this.getMisaAppConfig();
-    const esrmDocumentUrl = config.esrmApiUrl.replace(/\/general\/?$/i, '/document');
+    const esrmDocumentUrl = config.esrmApiUrl.replace(
+      /\/general\/?$/i,
+      '/document',
+    );
     const url = `${esrmDocumentUrl}/api/v1/documents/hash`;
     this.logger.log(`[MISA] hashPdfWithMisa → POST ${url}`);
 
@@ -1241,9 +1387,27 @@ export class MisaEsignService {
     signerId: number;
     signatureImageBase64?: string;
   }) {
-    const { clientId, clientKey, accessToken, certAlias, userId, documentId, attachmentId, filePath, fileName, certificate, certificateChain, reason, signerId, signatureImageBase64 } = params;
+    const {
+      clientId,
+      clientKey,
+      accessToken,
+      certAlias,
+      userId,
+      documentId,
+      attachmentId,
+      filePath,
+      fileName,
+      certificate,
+      certificateChain,
+      reason,
+      signerId,
+      signatureImageBase64,
+    } = params;
     const config = await this.getMisaAppConfig();
-    const esrmSigningUrl = config.esrmApiUrl.replace(/\/general\/?$/i, '/signing');
+    const esrmSigningUrl = config.esrmApiUrl.replace(
+      /\/general\/?$/i,
+      '/signing',
+    );
     const url = `${esrmSigningUrl}/api/v1/Signing/hash`;
     this.logger.log(`[MISA] initiateSigning → POST ${url}`);
 
@@ -1290,7 +1454,11 @@ export class MisaEsignService {
         );
       }
 
-      return data.transactionId || data.data?.transactionId || data.data?.transaction_id;
+      return (
+        data.transactionId ||
+        data.data?.transactionId ||
+        data.data?.transaction_id
+      );
     } catch (error) {
       this.logger.error(`[MISA] initiateSigning Error: ${error.message}`);
       throw error;
@@ -1308,7 +1476,10 @@ export class MisaEsignService {
     userId?: number,
   ) {
     const config = await this.getMisaAppConfig();
-    const esrmSigningUrl = config.esrmApiUrl.replace(/\/general\/?$/i, '/signing');
+    const esrmSigningUrl = config.esrmApiUrl.replace(
+      /\/general\/?$/i,
+      '/signing',
+    );
     const url = `${esrmSigningUrl}/api/v1/Signing/status/${transactionId}`;
     this.logger.log(`[MISA] checkStatus → GET ${url}`);
     const userName = await this.resolveMisaUserName(userId);
@@ -1343,11 +1514,16 @@ export class MisaEsignService {
         normalizedStatus = statusMap[rawStatus] || 'unknown';
       } else if (typeof rawStatus === 'string') {
         const s = rawStatus.toLowerCase();
-        if (['success', 'succeeded', 'completed'].includes(s)) normalizedStatus = 'success';
-        else if (['pending', 'processing', 'waiting'].includes(s)) normalizedStatus = 'pending';
-        else if (['rejected', 'reject'].includes(s)) normalizedStatus = 'rejected';
-        else if (['expired', 'timeout'].includes(s)) normalizedStatus = 'expired';
-        else if (['failed', 'fail', 'error'].includes(s)) normalizedStatus = 'failed';
+        if (['success', 'succeeded', 'completed'].includes(s))
+          normalizedStatus = 'success';
+        else if (['pending', 'processing', 'waiting'].includes(s))
+          normalizedStatus = 'pending';
+        else if (['rejected', 'reject'].includes(s))
+          normalizedStatus = 'rejected';
+        else if (['expired', 'timeout'].includes(s))
+          normalizedStatus = 'expired';
+        else if (['failed', 'fail', 'error'].includes(s))
+          normalizedStatus = 'failed';
       }
 
       const sigPayload = data.data?.signatures?.[0] || data.signatures?.[0];
@@ -1360,8 +1536,14 @@ export class MisaEsignService {
           data.data?.signatureValue ||
           data.data?.signatureHash ||
           sigPayload?.signature,
-        certSerial: data.data?.certSerial || data.data?.serialNumber || data.data?.certificateSerial,
-        certSubject: data.data?.certSubject || data.data?.subjectName || data.data?.certificateSubject,
+        certSerial:
+          data.data?.certSerial ||
+          data.data?.serialNumber ||
+          data.data?.certificateSerial,
+        certSubject:
+          data.data?.certSubject ||
+          data.data?.subjectName ||
+          data.data?.certificateSubject,
         transactionId,
       };
     } catch (error) {

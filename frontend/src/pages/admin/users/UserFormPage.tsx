@@ -6,12 +6,30 @@ import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import userService from '../../../services/userService';
 import type { CreateUserPayload, UpdateUserPayload } from '../../../services/userService';
-import apiClient from '../../../services/apiClient';
+import departmentService, { BravoDeptTreeNode } from '../../../services/departmentService';
+import positionService from '../../../services/positionService';
+import roleService from '../../../services/roleService';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 interface SelectOption { value: number; label: string }
-interface PositionOption extends SelectOption { code?: string; level?: number; rawName?: string }
-interface RoleOption extends SelectOption { code?: string }
+
+function flattenBravoDepartments(
+    nodes: BravoDeptTreeNode[],
+    depth = 0,
+): SelectOption[] {
+    const out: SelectOption[] = [];
+    for (const node of nodes) {
+        const prefix = depth > 0 ? `${'— '.repeat(depth)}` : '';
+        out.push({
+            value: node.id,
+            label: `${prefix}${node.name} (${node.code})`,
+        });
+        if (node.children?.length) {
+            out.push(...flattenBravoDepartments(node.children, depth + 1));
+        }
+    }
+    return out;
+}
 
 const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
     const isMobile = useMediaQuery('(max-width: 768px)');
@@ -23,94 +41,63 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
     const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(isEdit);
     const [departments, setDepartments] = useState<SelectOption[]>([]);
-    const [positions, setPositions] = useState<PositionOption[]>([]);
-    const [roles, setRoles] = useState<RoleOption[]>([]);
-    const roleIdWatch = Form.useWatch('roleId', form);
+    const [positions, setPositions] = useState<SelectOption[]>([]);
+    const [roles, setRoles] = useState<SelectOption[]>([]);
+    const [deptLoading, setDeptLoading] = useState(true);
 
-    // Load dropdowns
     useEffect(() => {
+        setDeptLoading(true);
         Promise.all([
-            apiClient.get('/api/v1/departments').then(r => {
-                const list: { id: number; name: string }[] = r.data?.data ?? r.data ?? [];
-                setDepartments(list.map(d => ({ value: d.id, label: d.name })));
+            departmentService.getBravoTree().then(res => {
+                setDepartments(flattenBravoDepartments(res.data ?? []));
             }),
-            apiClient.get('/api/v1/positions').then(r => {
-                const list: { id: number; name: string; code?: string; level?: number }[] = r.data?.data ?? r.data ?? [];
-                setPositions(list.map(p => ({
+            positionService.getPositions().then(list => {
+                const active = (Array.isArray(list) ? list : []).filter(
+                    p => String(p.status ?? 'active') === 'active',
+                );
+                setPositions(active.map(p => ({
                     value: p.id,
-                    label: p.name,
-                    code: p.code,
-                    level: Number(p.level ?? 0),
-                    rawName: p.name,
+                    label: p.code ? `${p.code} — ${p.name}` : p.name,
                 })));
             }),
-            apiClient.get('/api/v1/roles').then(r => {
-                const list: { id: number; name: string; code?: string }[] = r.data?.data ?? r.data ?? [];
-                setRoles(list.map(ro => ({ value: ro.id, label: ro.name, code: ro.code })));
+            roleService.getRoles().then(list => {
+                const active = (Array.isArray(list) ? list : []).filter(
+                    r => String(r.status ?? 'active') === 'active',
+                );
+                setRoles(active.map(r => ({ value: r.id, label: r.name })));
+                if (!isEdit) {
+                    const defaultRole = active.find(r => r.code === 'ROLE_EMPLOYEE');
+                    if (defaultRole) {
+                        form.setFieldValue('roleId', defaultRole.id);
+                    }
+                }
             }),
-        ]).catch(() => message.error('Không thể tải dữ liệu danh mục'));
-    }, []);
+        ])
+            .catch(() => message.error('Không thể tải dữ liệu danh mục'))
+            .finally(() => setDeptLoading(false));
+    }, [form, isEdit]);
 
-    const filteredPositions = useMemo(() => {
-        const selectedRole = roles.find((r) => Number(r.value) === Number(roleIdWatch));
-        const roleCode = String(selectedRole?.code ?? '').toUpperCase();
-        const roleName = String(selectedRole?.label ?? '').toLowerCase();
-        const isRole = {
-            admin: roleCode === 'ROLE_ADMIN' || roleName.includes('quản trị'),
-            employee: roleCode === 'ROLE_EMPLOYEE' || roleName.includes('nhân viên'),
-            manager: roleCode === 'ROLE_MANAGER' || roleName.includes('trưởng phòng'),
-            director: roleCode === 'ROLE_DIRECTOR' || roleName.includes('lãnh đạo'),
-            secretary: roleCode === 'ROLE_SECRETARY' || roleName.includes('văn thư'),
-            customer: roleCode === 'ROLE_CUSTOMER' || roleName.includes('người dùng ngoài'),
-        };
+    const positionOptions = useMemo(() => positions, [positions]);
 
-        const isSecretaryPosition = (p: PositionOption) =>
-            String(p.code ?? '').toUpperCase() === 'POS_VT' ||
-            /văn thư|van thu/i.test(String(p.rawName ?? p.label ?? ''));
-
-        return positions.filter((p) => {
-            const level = Number(p.level ?? 0);
-
-            if (isRole.admin) return true;
-            if (isRole.customer) return false;
-            if (isRole.secretary) return isSecretaryPosition(p);
-            if (isRole.employee) return level <= 2 && !isSecretaryPosition(p);
-            if (isRole.manager) return level === 3;
-            if (isRole.director) return level > 3;
-            return true;
-        });
-    }, [positions, roles, roleIdWatch]);
-
-    const selectedRole = useMemo(
-        () => roles.find((r) => Number(r.value) === Number(roleIdWatch)),
-        [roles, roleIdWatch],
-    );
-    const selectedRoleCode = String(selectedRole?.code ?? '').toUpperCase();
-    const selectedRoleName = String(selectedRole?.label ?? '').toLowerCase();
-    const isExternalRole =
-        selectedRoleCode === 'ROLE_CUSTOMER' || selectedRoleName.includes('người dùng ngoài');
-
-    useEffect(() => {
-        const currentPositionId = form.getFieldValue('positionId');
-        if (!currentPositionId) return;
-        const stillValid = filteredPositions.some((p) => p.value === currentPositionId);
-        if (!stillValid) {
-            form.setFieldValue('positionId', undefined);
-        }
-    }, [filteredPositions, form]);
-
-    // Load user data in edit mode
     useEffect(() => {
         if (!isEdit || !id) return;
         userService.getUser(Number(id))
             .then(user => {
-                // Nếu seed mới đã retire các phòng ban cũ thì user có thể vẫn đang trỏ tới departmentId
-                // không nằm trong danh sách `/api/v1/departments` (endpoint chỉ trả `status=active`).
-                // AntD Select sẽ hiển thị value (số) khi không tìm thấy option tương ứng.
-                if (user.Department?.id && user.Department?.name) {
+                const bravoDeptIds = Array.isArray(user.bravoDepartmentIds)
+                    ? user.bravoDepartmentIds
+                    : [];
+                const bravoDeptId =
+                    bravoDeptIds[0] ?? user.Department?.id ?? undefined;
+                const bravoDeptNames = user.bravoDepartmentNames ?? [];
+
+                if (bravoDeptId) {
+                    const label =
+                        bravoDeptNames[0] ??
+                        user.Department?.name ??
+                        `Phòng ban #${bravoDeptId}`;
                     setDepartments(prev => {
-                        if (prev.some(d => d.value === user.Department!.id)) return prev;
-                        return [...prev, { value: user.Department!.id, label: user.Department!.name }];
+                        if (prev.some(d => d.value === bravoDeptId)) return prev;
+                        return [...prev, { value: bravoDeptId, label }];
                     });
                 }
                 if (user.Position?.id && user.Position?.name) {
@@ -133,7 +120,7 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                     phone: user.phone,
                     employeeCode: user.employeeCode,
                     username: user.username,
-                    departmentId: user.Department?.id,
+                    bravoDepartmentId: bravoDeptId,
                     positionId: user.Position?.id,
                     roleId: user.Role?.id,
                     isActive: user.status === 'active',
@@ -150,6 +137,11 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
             .finally(() => setLoading(false));
     }, [isEdit, id, form]);
 
+    const toBravoDepartmentIds = (deptId: unknown): number[] => {
+        const id = Number(deptId);
+        return Number.isInteger(id) && id > 0 ? [id] : [];
+    };
+
     const onFinish = async (values: Record<string, unknown>) => {
         setSubmitting(true);
         try {
@@ -159,7 +151,7 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                     displayName: values.displayName as string,
                     email: values.email as string,
                     phone: values.phone as string,
-                    departmentId: (values.departmentId === undefined ? null : values.departmentId) as number | null,
+                    bravoDepartmentIds: toBravoDepartmentIds(values.bravoDepartmentId),
                     positionId: (values.positionId === undefined ? null : values.positionId) as number | null,
                     roleId: values.roleId as number,
                     status: (values.isActive ? 'active' : 'inactive') as 'active' | 'inactive',
@@ -182,9 +174,9 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                     email: values.email as string,
                     password: values.password as string,
                     phone: values.phone as string,
-                    departmentId: (values.departmentId === undefined ? null : values.departmentId) as number | null,
-                    positionId: (values.positionId === undefined ? null : values.positionId) as number | null,
-                    roleId: values.roleId as number,
+                    bravoDepartmentIds: toBravoDepartmentIds(values.bravoDepartmentId),
+                    positionId: values.positionId as number | undefined,
+                    roleId: values.roleId as number | undefined,
                     status: 'active',
                     birthDate: values.birthDate ? (values.birthDate as Dayjs).format('YYYY-MM-DD') : undefined,
                     hometown: values.hometown as string | undefined,
@@ -229,7 +221,6 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
 
             <Form form={form} layout="vertical" onFinish={onFinish} size="large" initialValues={{ isActive: true }}>
                 <Row gutter={16}>
-                    {/* Cột trái: Thông tin & công việc */}
                     <Col xs={24} lg={14}>
                         <div className="content-card" style={{ padding: isCompact ? 12 : 24, marginBottom: 16 }}>
                             <h3 style={{ marginBottom: 16 }}>👤 Thông tin & công việc</h3>
@@ -280,44 +271,54 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                                 </Col>
                             </Row>
                             <Row gutter={16}>
-                                <Col xs={24} md={8}>
-                                    <Form.Item name="departmentId" label="Phòng ban" rules={[{ required: false }]}>
-                                        <Select 
-                                            placeholder="Chọn phòng ban" 
-                                            options={departments} 
-                                            loading={departments.length === 0} 
-                                            allowClear 
-                                        />
-                                    </Form.Item>
-                                </Col>
-                                <Col xs={24} md={8}>
-                                    <Form.Item
-                                        name="positionId"
-                                        label="Chức danh"
-                                        rules={[
-                                            {
-                                                required: !isExternalRole,
-                                                message: 'Chọn chức danh',
-                                            },
-                                        ]}
-                                    >
+                                <Col xs={24} md={12}>
+                                    <Form.Item name="bravoDepartmentId" label="Phòng ban (Bravo)">
                                         <Select
-                                            placeholder={isExternalRole ? 'Vai trò Người dùng ngoài không dùng chức danh' : 'Chọn chức danh'}
-                                            options={filteredPositions}
-                                            loading={positions.length === 0}
-                                            disabled={isExternalRole}
+                                            placeholder="Chọn phòng ban"
+                                            options={departments}
+                                            loading={deptLoading}
+                                            showSearch
+                                            optionFilterProp="label"
                                             allowClear
                                         />
                                     </Form.Item>
                                 </Col>
-                                <Col xs={24} md={8}>
-                                    <Form.Item name="roleId" label="Vai trò" rules={[{ required: true, message: 'Chọn vai trò' }]}>
-                                        <Select placeholder="Chọn vai trò" options={roles} loading={roles.length === 0} />
+                                <Col xs={24} md={12}>
+                                    <Form.Item
+                                        name="positionId"
+                                        label="Chức danh"
+                                        rules={[{ required: true, message: 'Chọn chức danh' }]}
+                                    >
+                                        <Select
+                                            placeholder="Chọn chức danh"
+                                            options={positionOptions}
+                                            loading={deptLoading}
+                                            showSearch
+                                            optionFilterProp="label"
+                                            allowClear
+                                        />
                                     </Form.Item>
                                 </Col>
                             </Row>
                             <Row gutter={16}>
-                                <Col xs={24} md={8}>
+                                <Col xs={24} md={12}>
+                                    <Form.Item
+                                        name="roleId"
+                                        label="Vai trò trong hệ thống"
+                                        rules={[{ required: true, message: 'Chọn vai trò trong hệ thống' }]}
+                                        extra="Phân quyền truy cập E-Office (Nhân viên, Trưởng phòng, Lãnh đạo…), khác với chức danh trên Bravo."
+                                    >
+                                        <Select
+                                            placeholder="Chọn vai trò trong hệ thống"
+                                            options={roles}
+                                            loading={deptLoading}
+                                            showSearch
+                                            optionFilterProp="label"
+                                            allowClear
+                                        />
+                                    </Form.Item>
+                                </Col>
+                                <Col xs={24} md={12}>
                                     <Form.Item name="joinDate" label="Ngày vào công ty">
                                         <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" placeholder="Chọn ngày vào công ty" />
                                     </Form.Item>
@@ -326,7 +327,6 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                         </div>
                     </Col>
 
-                    {/* Cột phải: Tài khoản & chữ ký số */}
                     <Col xs={24} lg={10}>
                         <div className="content-card" style={{ padding: isCompact ? 12 : 24, marginBottom: 16 }}>
                             <h3 style={{ marginBottom: 16 }}>🔐 Tài khoản & chữ ký số</h3>
@@ -397,4 +397,3 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
 export const UserCreatePage: React.FC = () => <UserFormPage />;
 export const UserEditPage: React.FC = () => <UserFormPage isEdit />;
 export default UserFormPage;
-

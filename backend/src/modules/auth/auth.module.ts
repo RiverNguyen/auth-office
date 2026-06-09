@@ -8,12 +8,14 @@ import { MailerModule } from '../mailer/mailer.module';
 import { JwtStrategy } from '../../core/strategies/jwt.strategy';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SystemLogModule } from '../system-log/system-log.module';
+import { SyncModule } from '../sync/sync.module';
 
 @Module({
   imports: [
     PrismaModule,
     SystemLogModule,
     MailerModule,
+    SyncModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],

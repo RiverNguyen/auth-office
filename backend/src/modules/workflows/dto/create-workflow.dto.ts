@@ -17,6 +17,7 @@ import {
 export const WORKFLOW_STEP_ASSIGNEE_TYPES = [
   'user',
   'role',
+  'position',
   'department_head',
   'block_head',
   'tgd',
@@ -58,7 +59,9 @@ export class WorkflowStepDto {
   @IsNotEmpty()
   stepName: string;
 
-  @ApiProperty({ enum: ['submit', 'review', 'approve', 'sign', 'initial_sign', 'publish'] })
+  @ApiProperty({
+    enum: ['submit', 'review', 'approve', 'sign', 'initial_sign', 'publish'],
+  })
   @IsEnum(['submit', 'review', 'approve', 'sign', 'initial_sign', 'publish'])
   actionType: string;
 
@@ -71,7 +74,7 @@ export class WorkflowStepDto {
 
   @ApiPropertyOptional({
     description:
-      'ID người dùng / vai trò / phòng ban (nếu assigneeType = user/role/department_head)',
+      'ID người dùng / vai trò / chức danh / phòng ban (nếu assigneeType = user/role/position/department_head)',
   })
   @IsOptional()
   @IsInt()
@@ -147,10 +150,20 @@ export class CreateWorkflowDto {
   @IsEnum(['active', 'draft', 'inactive'])
   status?: string;
 
-  @ApiPropertyOptional({ description: 'ID Lĩnh vực (Domain)' })
+  @ApiPropertyOptional({ description: 'ID Lĩnh vực (Domain) — legacy' })
   @IsOptional()
   @IsInt()
   domainId?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Danh sách ID phòng ban Bravo áp dụng luồng (để trống = tất cả phòng ban)',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  bravoDepartmentIds?: number[];
 
   @ApiProperty({
     type: [WorkflowStepDto],

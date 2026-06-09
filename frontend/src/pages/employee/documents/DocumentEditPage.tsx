@@ -50,6 +50,11 @@ import documentService from "@/services/documentService";
 import departmentService, { Department } from "@/services/departmentService";
 import roleService, { Role } from "@/services/roleService";
 import userService, { BackendUser } from "@/services/userService";
+import positionService, { Position } from "@/services/positionService";
+import {
+  findUsersByPositionId,
+  formatPositionLabel,
+} from "@/components/workflows/workflowStepEditorShared";
 import settingsService from "@/services/settingsService";
 import dayjs from "dayjs";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -64,6 +69,11 @@ import {
   canConfigureInitialSignForAction,
   isWorkflowStepInitialSignOnly,
 } from "@/utils/workflowStepSigning";
+import {
+  findDepartmentHeadUser,
+  resolveUserLocalDepartment,
+  userBelongsToDepartment,
+} from "@/utils/userDepartment";
 
 const { Option } = Select;
 
@@ -118,6 +128,10 @@ const DocumentEditPage: React.FC = () => {
     "receiverDepartmentId",
     form,
   );
+  const watchedReceiverBravoDepartmentId = Form.useWatch(
+    "receiverBravoDepartmentId",
+    form,
+  );
   const watchedWorkflowId = Form.useWatch("workflow", form);
   const watchedDocType = Form.useWatch("docType", form);
   const watchedTitle = Form.useWatch("title", form);
@@ -139,6 +153,7 @@ const DocumentEditPage: React.FC = () => {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [users, setUsers] = useState<BackendUser[]>([]);
+  const [positions, setPositions] = useState<Position[]>([]);
   const [loadingOpts, setLoadingOpts] = useState(false);
   const [fileList, setFileList] = useState<any[]>([]);
   const [specificAssignees, setSpecificAssignees] = useState<
@@ -189,8 +204,9 @@ const DocumentEditPage: React.FC = () => {
       departmentService.getDepartments(),
       roleService.getRoles().catch(() => []),
       userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
+      positionService.getPositions({ includeInactive: true }).catch(() => []),
     ])
-      .then(([wfs, dtRes, depts, roleRes, userRes]) => {
+      .then(([wfs, dtRes, depts, roleRes, userRes, positionRes]) => {
         const wfList = Array.isArray(wfs) ? wfs : ((wfs as any).data ?? []);
         setWorkflows(wfList.filter((w: any) => w.status === "active"));
         const dtList = Array.isArray(dtRes)
@@ -200,6 +216,7 @@ const DocumentEditPage: React.FC = () => {
         setDepartments(depts);
         setRoles(Array.isArray(roleRes) ? roleRes : []);
         setUsers(userRes.data || []);
+        setPositions(Array.isArray(positionRes) ? positionRes : []);
       })
       .catch(() =>
         messageApi.error("Không thể tải danh sách loại văn bản / quy trình"),
@@ -207,7 +224,66 @@ const DocumentEditPage: React.FC = () => {
       .finally(() => setLoadingOpts(false));
   }, [messageApi]);
 
-  /** Filter workflows by the first step's assignee matching the current user */
+  const getWorkflowBravoDepartmentIds = React.useCallback((wf: Workflow) => {
+    if (wf.bravoDepartmentIds?.length) {
+      return wf.bravoDepartmentIds
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id) && id > 0);
+    }
+    return (wf.Domain?.bravoDepartmentIds ?? [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+  }, []);
+
+  /** Lọc luồng theo loại VB + phòng ban Bravo (Nơi nhận hoặc PB user). */
+  const filteredWorkflows = useMemo(() => {
+    const selectedDocTypeId = watchedDocType ? Number(watchedDocType) : null;
+    const selectedBravoDeptId = watchedReceiverBravoDepartmentId
+      ? Number(watchedReceiverBravoDepartmentId)
+      : null;
+
+    const backendUser = users.find((u) => u.id === Number(user?.id));
+    const userBravoDeptIds = (backendUser?.bravoDepartmentIds ?? [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+
+    const matched = workflows.filter((wf) => {
+      if (selectedDocTypeId) {
+        const docTypeMatch =
+          !wf.documentTypeId || wf.documentTypeId === selectedDocTypeId;
+        if (!docTypeMatch) return false;
+      }
+
+      const wfBravoDeptIds = getWorkflowBravoDepartmentIds(wf);
+      if (wfBravoDeptIds.length === 0) return true;
+
+      if (selectedBravoDeptId) {
+        return wfBravoDeptIds.some((id) => id === selectedBravoDeptId);
+      }
+
+      if (userBravoDeptIds.length === 0) return false;
+      return wfBravoDeptIds.some((id) => userBravoDeptIds.includes(id));
+    });
+
+    const currentId = watchedWorkflowId
+      ? Number(watchedWorkflowId)
+      : selectedWf;
+    if (currentId && !matched.some((w) => w.id === currentId)) {
+      const current = workflows.find((w) => w.id === currentId);
+      if (current) return [current, ...matched];
+    }
+    return matched;
+  }, [
+    workflows,
+    watchedDocType,
+    watchedReceiverBravoDepartmentId,
+    watchedWorkflowId,
+    selectedWf,
+    users,
+    user,
+    getWorkflowBravoDepartmentIds,
+  ]);
+
   // Tìm Khối của người dùng hiện tại (dùng chung cho lọc Nơi nhận và Cảnh báo)
   const userBlockId = React.useMemo(() => {
     let currentDeptId: number | null = user?.departmentId
@@ -228,122 +304,6 @@ const DocumentEditPage: React.FC = () => {
     return blockId;
   }, [user?.departmentId, departments]);
 
-  /** Filter workflows by the first step's assignee matching the current user and their domains */
-  const filteredWorkflows = React.useMemo(() => {
-    if (!user) return workflows;
-    const userRoleCode = `ROLE_${user.role}`;
-    const userId = Number(user.id);
-
-    // Get domains managed by the user (as Block Head OR Dept Manager)
-    const managedDepts = departments.filter((d) => d.managerId === userId);
-
-    // Split into Direct Departments and Blocks
-    const directManagedDomainIds = Array.from(
-      new Set(
-        managedDepts
-          .filter((d) => d.type !== "block")
-          .flatMap(
-            (d) => d.Domains?.map((dm) => dm.Domain?.id).filter(Boolean) ?? [],
-          ),
-      ),
-    );
-
-    const blockManagedDomainIds = Array.from(
-      new Set(
-        managedDepts
-          .filter((d) => d.type === "block")
-          .flatMap(
-            (d) => d.Domains?.map((dm) => dm.Domain?.id).filter(Boolean) ?? [],
-          ),
-      ),
-    );
-
-    const userManagedDomainIds = Array.from(
-      new Set([...directManagedDomainIds, ...blockManagedDomainIds]),
-    );
-
-    return workflows.filter((wf) => {
-      const steps = wf.WorkflowSteps ?? [];
-      if (steps.length === 0) return true;
-
-      const sortedSteps = [...steps].sort((a, b) => a.stepOrder - b.stepOrder);
-      const firstStep = sortedSteps[0];
-      const nextStep = sortedSteps[1];
-      if (!firstStep) return true;
-
-      // Strict filter for dual-role users (Block Head + Manager like Mr Nhật)
-      if (wf.DomainId && userManagedDomainIds.length > 0) {
-        // If it's a Manager submission (Step 2 is Block Head)
-        if (nextStep?.assigneeType === "block_head") {
-          if (!directManagedDomainIds.includes(wf.DomainId)) return false;
-        }
-        // If it's a Block Head submission (Step 2 is PTGD/TGD)
-        else if (["ptgd", "tgd"].includes(nextStep?.assigneeType || "")) {
-          if (!blockManagedDomainIds.includes(wf.DomainId)) return false;
-        }
-        // Fallback: general domain check
-        else if (!userManagedDomainIds.includes(wf.DomainId)) {
-          return false;
-        }
-      }
-
-      const aType = (firstStep as any).assigneeType;
-      const aId = (firstStep as any).assigneeId;
-
-      if (aType === "role" && aId) {
-        const matchRole = roles.find((r) => r.id === aId);
-        const roleMatch = matchRole
-          ? matchRole.code.toUpperCase() === userRoleCode.toUpperCase()
-          : true;
-
-        if (roleMatch && matchRole?.code === "ROLE_MANAGER") {
-          return true;
-        }
-        return roleMatch;
-      }
-      if (aType === "department_head" && aId) {
-        const dept = departments.find((d) => d.id === aId);
-        return dept?.managerId === userId;
-      }
-      if (aType === "user" && aId) {
-        return aId === userId;
-      }
-
-      // Leadership & Block roles
-      if (["block_head", "ptgd", "tgd"].includes(aType)) {
-        if (aId) {
-          const dept = departments.find((d) => d.id === aId);
-          return dept?.managerId === userId;
-        } else {
-          if (aType === "block_head") {
-            return departments.some(
-              (d) => d.type === "block" && d.managerId === userId,
-            );
-          }
-          if (aType === "ptgd") {
-            return departments.some(
-              (d) => d.code?.startsWith("DEPT_PTGD") && d.managerId === userId,
-            );
-          }
-          if (aType === "tgd") {
-            return departments.some(
-              (d) => d.code === "DEPT_TGD" && d.managerId === userId,
-            );
-          }
-          if (aType === "ptgd" || aType === "tgd") {
-            return !!(
-              directorRoleId &&
-              roles.find((r) => r.id === directorRoleId)?.code === userRoleCode
-            );
-          }
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [workflows, user, roles, departments, directorRoleId]);
-
   useEffect(() => {
     if (!id) return;
     setFetching(true);
@@ -360,6 +320,7 @@ const DocumentEditPage: React.FC = () => {
           effectiveDate: data.effectiveDate ? dayjs(data.effectiveDate) : null,
           expiryDate: data.expiryDate ? dayjs(data.expiryDate) : null,
           receiverDepartmentId: data.receiverDepartmentId,
+          receiverBravoDepartmentId: data.receiverBravoDepartmentId,
           contractValue:
             data.contractValue != null ? Number(data.contractValue) : undefined,
           content: data.content ?? "",
@@ -403,28 +364,13 @@ const DocumentEditPage: React.FC = () => {
   );
 
   const creatorDeptResolved = React.useMemo(() => {
-    // 1) Ưu tiên lấy theo createdBy của văn bản (đảm bảo khớp đúng departmentId thay vì user đang đăng nhập).
     const sourceUserId = docCreatedById ?? (user?.id ? Number(user.id) : NaN);
     if (sourceUserId != null && !Number.isNaN(sourceUserId)) {
-      const u = users.find((x) => x.id === sourceUserId);
-      const depId = u?.Department?.id ?? (u as any)?.departmentId ?? null;
-      if (depId != null) {
-        const d = departments.find((dep) => dep.id === depId);
-        if (d) return d;
-      }
+      const backendUser = users.find((x) => x.id === sourceUserId);
+      const fromBackend = resolveUserLocalDepartment(backendUser, departments);
+      if (fromBackend) return fromBackend;
     }
-
-    // 2) Fallback theo departmentId từ JWT.
-    const deptIdFromJwt = user?.departmentId ? Number(user.departmentId) : NaN;
-    if (!Number.isNaN(deptIdFromJwt)) {
-      const d = departments.find((dep) => dep.id === deptIdFromJwt);
-      if (d) return d;
-    }
-
-    // 3) Cuối cùng fallback theo departmentName.
-    const n = user?.departmentName?.trim();
-    if (n) return departments.find((dep) => dep.name?.trim() === n) ?? null;
-    return null;
+    return resolveUserLocalDepartment(user, departments);
   }, [
     docCreatedById,
     user?.id,
@@ -488,15 +434,17 @@ const DocumentEditPage: React.FC = () => {
       d.code?.startsWith("DEPT_PTGD"),
     );
     const ptgdDeptIds = ptgdDepts.map((d) => d.id);
-    const anyPtUser = directorCandidates.find(
-      (u) => u.Department?.id && ptgdDeptIds.includes(u.Department.id),
+    const anyPtUser = directorCandidates.find((u) =>
+      ptgdDeptIds.some((deptId) =>
+        userBelongsToDepartment(u, deptId, departments),
+      ),
     );
     if (anyPtUser?.id) return anyPtUser.id;
 
     const tgdDept = departments.find((d) => d.code === "DEPT_TGD");
     if (tgdDept?.id) {
-      const anyTgdUser = directorCandidates.find(
-        (u) => u.Department?.id === tgdDept.id,
+      const anyTgdUser = directorCandidates.find((u) =>
+        userBelongsToDepartment(u, tgdDept.id, departments),
       );
       if (anyTgdUser?.id) return anyTgdUser.id;
     }
@@ -558,8 +506,10 @@ const DocumentEditPage: React.FC = () => {
           receiverDept?.id ??
           (creatorDept?.type === "department" ? creatorDept.id : null);
         if (!deptId) return null;
-        const dept = departments.find((d) => d.id === deptId);
-        return dept?.managerId ?? null;
+        return (
+          findDepartmentHeadUser(users, departments, deptId, managerRoleId)
+            ?.id ?? null
+        );
       }
       if (step.assigneeType === "role") {
         const isManager =
@@ -573,7 +523,7 @@ const DocumentEditPage: React.FC = () => {
                 (u) =>
                   u.status === "active" &&
                   u.Role?.id === step.assigneeId &&
-                  u.Department?.id === targetDeptId,
+                  userBelongsToDepartment(u, targetDeptId, departments),
               )
             : null;
           return managerUser?.id ?? null;
@@ -595,6 +545,14 @@ const DocumentEditPage: React.FC = () => {
       }
       if (step.assigneeType === "user") {
         return step.assigneeId ?? null;
+      }
+      if (step.assigneeType === "position" && step.assigneeId) {
+        const candidates = users.filter(
+          (u) =>
+            u.status === "active" && u.Position?.id === Number(step.assigneeId),
+        );
+        if (candidates.length === 1) return candidates[0].id;
+        return null;
       }
       return null;
     },
@@ -1263,7 +1221,7 @@ const DocumentEditPage: React.FC = () => {
                 (u) =>
                   u.status === "active" &&
                   u.Role?.id === aId &&
-                  u.Department?.id === targetDeptId,
+                  userBelongsToDepartment(u, targetDeptId, departments),
               )
             : null;
 
@@ -1287,6 +1245,14 @@ const DocumentEditPage: React.FC = () => {
       if (aType === "user") {
         const u = users.find((u) => u.id === aId);
         return u?.fullName ?? `Người dùng #${aId}`;
+      }
+      if (aType === "position" && aId) {
+        const position = positions.find((p) => p.id === Number(aId));
+        const label = formatPositionLabel(position, Number(aId));
+        const candidates = findUsersByPositionId(users, aId);
+        if (candidates.length === 1)
+          return `${label} — ${candidates[0].fullName}`;
+        return `Chức danh: ${label}`;
       }
       if (aType === "tgd") {
         const dept = departments.find((d) => d.code === "DEPT_TGD");
@@ -1342,6 +1308,7 @@ const DocumentEditPage: React.FC = () => {
       creatorDeptResolved,
       tpBoardReceiverMismatch,
       specificAssignees,
+      positions,
     ],
   );
 
@@ -1369,7 +1336,10 @@ const DocumentEditPage: React.FC = () => {
           return true;
       }
 
-      // 3. Mặc định: Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
+      // 3. Bước theo chức danh — chọn người cụ thể trong danh sách cùng chức danh
+      if (step.assigneeType === "position" && step.assigneeId) return true;
+
+      // 4. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
       if (step.actionType === "submit") return false;
 
       return false;
@@ -1422,6 +1392,14 @@ const DocumentEditPage: React.FC = () => {
             changed = true;
           }
         }
+
+        if (step.assigneeType === "position" && step.assigneeId) {
+          const candidates = findUsersByPositionId(users, step.assigneeId);
+          if (candidates.length === 1) {
+            next[key] = candidates[0].id;
+            changed = true;
+          }
+        }
       }
 
       return changed ? next : prev;
@@ -1434,6 +1412,7 @@ const DocumentEditPage: React.FC = () => {
     defaultBlockHeadUserId,
     shouldShowLeaderPickerForStep,
     directorRoleId,
+    users,
   ]);
 
   function formatPopupLines(
@@ -2883,6 +2862,68 @@ const DocumentEditPage: React.FC = () => {
                                       ),
                                     )}
                                   </Select>
+                                ) : step.assigneeType === "position" &&
+                                  step.assigneeId ? (
+                                  (() => {
+                                    const positionId = Number(step.assigneeId);
+                                    const position = positions.find(
+                                      (p) => p.id === positionId,
+                                    );
+                                    const candidates = findUsersByPositionId(
+                                      users,
+                                      positionId,
+                                    );
+                                    const stepKey = String(step.id);
+                                    return (
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          flexDirection: "column",
+                                          gap: 8,
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            fontWeight: 700,
+                                            fontSize: 12,
+                                            color: "#64748b",
+                                          }}
+                                        >
+                                          Chức danh:{" "}
+                                          {formatPositionLabel(
+                                            position,
+                                            positionId,
+                                          )}
+                                        </div>
+                                        <Select
+                                          placeholder="Chọn người theo chức danh"
+                                          style={{ width: "100%" }}
+                                          onChange={(val) =>
+                                            setSpecificAssignees((prev) => ({
+                                              ...prev,
+                                              [stepKey]: val,
+                                            }))
+                                          }
+                                          value={specificAssignees[stepKey]}
+                                          showSearch
+                                          optionFilterProp="children"
+                                          notFoundContent="Chưa có nhân viên active với chức danh này"
+                                        >
+                                          {candidates.map((u) => (
+                                            <Option
+                                              key={`pos-${u.id}`}
+                                              value={u.id}
+                                            >
+                                              {u.fullName}
+                                              {u.Department?.name
+                                                ? ` — ${u.Department.name}`
+                                                : ""}
+                                            </Option>
+                                          ))}
+                                        </Select>
+                                      </div>
+                                    );
+                                  })()
                                 ) : (
                                   <div
                                     style={{ color: "#94a3b8", fontSize: 12 }}
