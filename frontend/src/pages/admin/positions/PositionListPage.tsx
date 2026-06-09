@@ -20,6 +20,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   EyeOutlined,
+  PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
   SyncOutlined,
@@ -40,7 +41,7 @@ const PositionListPage: React.FC = () => {
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
   const isCompact = isMobile || isTablet;
   const [searchParams, setSearchParams] = useSearchParams();
-  const [form] = Form.useForm<Pick<PositionPayload, "status">>();
+  const [form] = Form.useForm<PositionPayload>();
 
   const search = searchParams.get("q") || "";
   const page = Number(searchParams.get("page")) || 1;
@@ -99,7 +100,19 @@ const PositionListPage: React.FC = () => {
 
   const openEdit = (position: Position) => {
     setEditing(position);
-    form.setFieldsValue({ status: position.status as PositionPayload["status"] });
+    form.setFieldsValue({
+      code: position.code,
+      name: position.name,
+      description: position.description,
+      status: position.status as PositionPayload["status"],
+    });
+    setFormOpen(true);
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue({ status: "active" });
     setFormOpen(true);
   };
 
@@ -110,17 +123,22 @@ const PositionListPage: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    if (!editing) return;
     const values = await form.validateFields();
     setSaving(true);
     try {
-      await positionService.updatePosition(editing.id, {
-        code: editing.code,
-        name: editing.name,
-        description: editing.description,
+      const payload: PositionPayload = {
+        code: values.code.trim(),
+        name: values.name.trim(),
+        description: values.description?.trim() || undefined,
         status: values.status,
-      });
-      message.success("Đã cập nhật trạng thái chức danh");
+      };
+      if (editing) {
+        await positionService.updatePosition(editing.id, payload);
+        message.success("Đã cập nhật chức danh");
+      } else {
+        await positionService.createPosition(payload);
+        message.success("Đã tạo chức danh");
+      }
       closeForm();
       load();
     } catch (error: any) {
@@ -222,7 +240,7 @@ const PositionListPage: React.FC = () => {
 
   const columns = [
     {
-      title: "Mã Bravo",
+      title: "Mã chức danh",
       dataIndex: "code",
       width: 110,
       render: (text: string) => <code className="code-primary">{text}</code>,
@@ -243,7 +261,7 @@ const PositionListPage: React.FC = () => {
       ),
     },
     {
-      title: "RowId",
+      title: "RowId Bravo",
       dataIndex: "bravoRowId",
       width: 180,
       render: (value: string | null | undefined) => (
@@ -308,6 +326,13 @@ const PositionListPage: React.FC = () => {
             </Button>
             <Button
               type="primary"
+              icon={<PlusOutlined />}
+              onClick={openCreate}
+              block={isCompact}
+            >
+              Thêm chức danh
+            </Button>
+            <Button
               icon={<SyncOutlined />}
               onClick={handleSyncBravo}
               loading={syncing}
@@ -322,7 +347,7 @@ const PositionListPage: React.FC = () => {
             <div style={{ padding: "12px 12px 16px" }}>
               {filtered.length === 0 ? (
                 <div style={{ padding: 24, textAlign: "center", color: "var(--gray-400)" }}>
-                  Chưa có chức danh. Bấm Đồng bộ Bravo để tải dữ liệu.
+                  Chưa có chức danh. Bấm Thêm chức danh để tạo local hoặc Đồng bộ Bravo để tải dữ liệu.
                 </div>
               ) : (
                 <>
@@ -375,14 +400,14 @@ const PositionListPage: React.FC = () => {
               size="middle"
               className="responsive-table"
               scroll={{ x: "max-content", y: 400 }}
-              locale={{ emptyText: "Chưa có chức danh. Bấm Đồng bộ Bravo để tải dữ liệu." }}
+              locale={{ emptyText: "Chưa có chức danh. Bấm Thêm chức danh để tạo local hoặc Đồng bộ Bravo để tải dữ liệu." }}
             />
           )}
         </Spin>
       </div>
 
       <Modal
-        title={editing ? `Cập nhật chức danh - ${editing.name}` : ""}
+        title={editing ? `Cập nhật chức danh - ${editing.name}` : "Thêm chức danh"}
         open={formOpen}
         onCancel={closeForm}
         onOk={handleSubmit}
@@ -391,8 +416,8 @@ const PositionListPage: React.FC = () => {
         confirmLoading={saving}
         width={480}
       >
-        {editing && (
-          <>
+        <>
+          {editing?.bravoId || editing?.bravoRowId ? (
             <Descriptions column={1} size="small" bordered style={{ marginBottom: 16 }}>
               <Descriptions.Item label="Mã (Bravo)">
                 <code className="code-primary">{editing.code}</code>
@@ -402,17 +427,38 @@ const PositionListPage: React.FC = () => {
                 {editing.bravoRowId || "—"}
               </Descriptions.Item>
             </Descriptions>
-            <Form form={form} layout="vertical">
-              <Form.Item
-                name="status"
-                label="Trạng thái local"
-                rules={[{ required: true, message: "Chọn trạng thái" }]}
-              >
-                <Select options={statusOptions} />
-              </Form.Item>
-            </Form>
-          </>
-        )}
+          ) : editing ? (
+            <Descriptions column={1} size="small" bordered style={{ marginBottom: 16 }}>
+              <Descriptions.Item label="Nguồn dữ liệu">Local</Descriptions.Item>
+            </Descriptions>
+          ) : null}
+          <Form form={form} layout="vertical">
+            <Form.Item
+              name="code"
+              label="Mã chức danh"
+              rules={[{ required: true, message: "Nhập mã chức danh" }]}
+            >
+              <Input placeholder="VD: POS_TGD hoặc 0001" />
+            </Form.Item>
+            <Form.Item
+              name="name"
+              label="Tên chức danh"
+              rules={[{ required: true, message: "Nhập tên chức danh" }]}
+            >
+              <Input placeholder="VD: Tổng giám đốc" />
+            </Form.Item>
+            <Form.Item name="description" label="Mô tả">
+              <Input.TextArea rows={3} placeholder="Ghi chú nội bộ (nếu có)" />
+            </Form.Item>
+            <Form.Item
+              name="status"
+              label="Trạng thái local"
+              rules={[{ required: true, message: "Chọn trạng thái" }]}
+            >
+              <Select options={statusOptions} />
+            </Form.Item>
+          </Form>
+        </>
       </Modal>
 
       <Modal
@@ -424,7 +470,7 @@ const PositionListPage: React.FC = () => {
       >
         {viewing && (
           <Descriptions column={2} bordered size="small">
-            <Descriptions.Item label="Mã Bravo">
+            <Descriptions.Item label="Mã chức danh">
               <code className="code-primary">{viewing.code}</code>
             </Descriptions.Item>
             <Descriptions.Item label="Tên chức danh">{viewing.name}</Descriptions.Item>

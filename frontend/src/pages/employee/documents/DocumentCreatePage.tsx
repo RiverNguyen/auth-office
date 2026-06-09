@@ -47,6 +47,7 @@ import WorkflowStepAssigneeExtras from "@/components/documents/WorkflowStepAssig
 import {
   type FlowStep,
   buildWorkflowStepsPayload,
+  findUsersByPositionIdForAction,
   flowStepToWorkflowStepView,
   mapWfStepsToFlowSteps,
   remapStepKeyedOverrides,
@@ -2257,10 +2258,10 @@ const DocumentCreatePage: React.FC = () => {
         }
 
         if (step.assigneeType === "position" && step.assigneeId) {
-          const candidates = users.filter(
-            (u) =>
-              u.status === "active" &&
-              u.Position?.id === Number(step.assigneeId),
+          const candidates = findUsersByPositionIdForAction(
+            users,
+            step.assigneeId,
+            step.actionType,
           );
           if (candidates.length === 1) {
             next[key] = candidates[0].id;

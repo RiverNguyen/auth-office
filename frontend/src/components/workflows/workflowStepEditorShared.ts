@@ -218,6 +218,36 @@ export function findUsersByPositionId(
   );
 }
 
+export const WORKFLOW_ACTION_REQUIRED_PERMISSION: Record<string, string | null> = {
+  submit: null,
+  review: "DOC_APPROVE",
+  approve: "DOC_SIGN",
+  initial_sign: "DOC_SIGN",
+  sign: "DOC_SIGN",
+  publish: "DOC_PUBLISH",
+};
+
+export function userHasWorkflowActionPermission(
+  user: BackendUser,
+  actionType?: string | null,
+): boolean {
+  const required = actionType
+    ? WORKFLOW_ACTION_REQUIRED_PERMISSION[actionType]
+    : null;
+  if (!required) return true;
+  return (user.permissions ?? []).includes(required);
+}
+
+export function findUsersByPositionIdForAction(
+  users: BackendUser[],
+  positionId?: number | string | null,
+  actionType?: string | null,
+): BackendUser[] {
+  return findUsersByPositionId(users, positionId).filter((u) =>
+    userHasWorkflowActionPermission(u, actionType),
+  );
+}
+
 export function createAssigneeLabelResolver(
   roles: Role[],
   departments: Department[],

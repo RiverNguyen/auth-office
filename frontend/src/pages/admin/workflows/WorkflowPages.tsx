@@ -66,6 +66,7 @@ interface Workflow {
   usedCount: number;
   createdByName?: string;
   description?: string;
+  isDocumentInstance?: boolean;
   documentTypeId?: number;
   bravoDepartmentIds?: number[];
   bravoDepartmentNames?: string[];
@@ -92,6 +93,11 @@ const STATUS_MAP: Record<WorkflowStatus, { color: string; label: string }> = {
   draft: { color: "default", label: "Nháp" },
   inactive: { color: "red", label: "Ngừng" },
 };
+
+const DOCUMENT_INSTANCE_DESCRIPTIONS = new Set([
+  "[document-instance]",
+  "Luồng riêng được tạo tự động cho một văn bản",
+]);
 
 // --- Workflow List ---
 export const WorkflowListPage: React.FC = () => {
@@ -178,6 +184,9 @@ export const WorkflowListPage: React.FC = () => {
           createdByName: creatorName,
           usedCount: w._count?.Documents ?? 0,
           description: w.description,
+          isDocumentInstance: DOCUMENT_INSTANCE_DESCRIPTIONS.has(
+            String(w.description ?? ""),
+          ),
           documentTypeId: w.documentTypeId,
           bravoDepartmentIds: w.bravoDepartmentIds ?? [],
           bravoDepartmentNames: w.bravoDepartmentNames ?? [],
@@ -278,11 +287,15 @@ export const WorkflowListPage: React.FC = () => {
           >
             {t}
           </span>
-          {r.description && (
+          {r.isDocumentInstance ? (
+            <p className="text-xs text-gray-400 mt-0.5 truncate max-w-xs">
+              Luồng riêng văn bản
+            </p>
+          ) : r.description ? (
             <p className="text-xs text-gray-400 mt-0.5 truncate max-w-xs">
               {r.description}
             </p>
-          )}
+          ) : null}
         </div>
       ),
     },
@@ -564,7 +577,17 @@ export const WorkflowListPage: React.FC = () => {
                               {r.name}
                             </span>
                           </div>
-                          {r.description && (
+                          {r.isDocumentInstance ? (
+                            <div
+                              style={{
+                                marginTop: 4,
+                                color: "var(--gray-500)",
+                                fontSize: 13,
+                              }}
+                            >
+                              Luồng riêng văn bản
+                            </div>
+                          ) : r.description ? (
                             <div
                               style={{
                                 marginTop: 4,
@@ -578,7 +601,7 @@ export const WorkflowListPage: React.FC = () => {
                             >
                               {r.description}
                             </div>
-                          )}
+                          ) : null}
 
                           <div
                             style={{

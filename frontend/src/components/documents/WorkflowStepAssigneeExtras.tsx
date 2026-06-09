@@ -6,7 +6,7 @@ import type { Department } from "@/services/departmentService";
 import type { Position } from "@/services/positionService";
 import type { BackendUser } from "@/services/userService";
 import {
-  findUsersByPositionId,
+  findUsersByPositionIdForAction,
   formatPositionLabel,
 } from "@/components/workflows/workflowStepEditorShared";
 
@@ -268,7 +268,11 @@ export const WorkflowStepAssigneeExtras: React.FC<
           (() => {
             const positionId = Number(step.assigneeId);
             const position = positions.find((p) => p.id === positionId);
-            const candidates = findUsersByPositionId(users, positionId);
+            const candidates = findUsersByPositionIdForAction(
+              users,
+              positionId,
+              step.actionType,
+            );
             const stepKey = String(step.id);
             const selectedId = specificAssignees[stepKey];
             return (
@@ -288,7 +292,7 @@ export const WorkflowStepAssigneeExtras: React.FC<
                   value={selectedId}
                   showSearch
                   optionFilterProp="children"
-                  notFoundContent="Chưa có nhân viên active với chức danh này"
+                  notFoundContent="Chưa có nhân viên active với chức danh này và đủ quyền xử lý bước"
                 >
                   {candidates.map((u) => (
                     <Option key={`pos-${u.id}`} value={u.id}>

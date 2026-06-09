@@ -125,7 +125,16 @@ export class UsersService {
   }
 
   private readonly userListInclude = {
-    Role: { select: { id: true, name: true, code: true } },
+    Role: {
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        RolePermissions: {
+          select: { Permission: { select: { code: true } } },
+        },
+      },
+    },
     Department: { select: { id: true, name: true } },
     DepartmentManaged: {
       where: { status: 'active' as const },
@@ -180,8 +189,27 @@ export class UsersService {
       passwordHash?: string;
       [key: string]: unknown;
     };
+    const role = safeLocal.Role as
+      | {
+          id?: number;
+          name?: string;
+          code?: string;
+          RolePermissions?: Array<{ Permission?: { code?: string } }>;
+        }
+      | undefined;
+    const permissions =
+      role?.RolePermissions?.map((rp) => rp.Permission?.code).filter(Boolean) ??
+      [];
+    if (role?.RolePermissions) {
+      safeLocal.Role = {
+        id: role.id,
+        name: role.name,
+        code: role.code,
+      };
+    }
     return {
       ...this.normalizeUserJson(safeLocal),
+      permissions,
       hasLocalAccount: true,
       source: 'local' as const,
     };
@@ -718,17 +746,7 @@ export class UsersService {
         where,
         skip,
         take: limit,
-        include: {
-          Role: { select: { id: true, name: true, code: true } },
-          Department: { select: { id: true, name: true } },
-          DepartmentManaged: {
-            where: { status: 'active' },
-            select: { id: true, name: true, code: true, type: true },
-          },
-          Position: {
-            select: { id: true, name: true, code: true, level: true },
-          },
-        },
+        include: this.userListInclude,
         orderBy: { employeeCode: 'asc' },
       }),
     ]);

@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
@@ -28,6 +29,16 @@ const ACTION_LABEL: Record<string, string> = {
   sign: 'Ký số',
   publish: 'Ban hành',
 };
+
+const PERMISSION_LABEL: Record<string, string> = {
+  DOC_APPROVE: 'Duyệt văn bản',
+  DOC_SIGN: 'Ký văn bản',
+  DOC_PUBLISH: 'Ban hành văn bản',
+};
+
+const DOCUMENT_INSTANCE_DESCRIPTION = '[document-instance]';
+const DOCUMENT_INSTANCE_DISPLAY_DESCRIPTION =
+  'Luồng riêng được tạo tự động cho một văn bản';
 
 @Injectable()
 export class WorkflowsService {
@@ -169,14 +180,26 @@ export class WorkflowsService {
     };
   }
 
-  private async validateStepAssignees(steps: CreateWorkflowDto['steps']) {
+  private async validateStepAssignees(
+    steps: CreateWorkflowDto['steps'],
+    branchId?: number | null,
+  ) {
     const roleIds = new Set<number>();
+    const userIds = new Set<number>();
+    const positionIds = new Set<number>();
     for (const step of steps) {
       if (step.assigneeType === 'role' && step.assigneeId)
         roleIds.add(step.assigneeId);
+      if (step.assigneeType === 'user' && step.assigneeId)
+        userIds.add(step.assigneeId);
+      if (step.assigneeType === 'position' && step.assigneeId)
+        positionIds.add(step.assigneeId);
       for (const a of step.assignees ?? []) {
         if (a.assigneeType === 'role' && a.assigneeId)
           roleIds.add(a.assigneeId);
+        if (a.assigneeType === 'user' && a.assigneeId) userIds.add(a.assigneeId);
+        if (a.assigneeType === 'position' && a.assigneeId)
+          positionIds.add(a.assigneeId);
       }
     }
 
@@ -197,7 +220,7 @@ export class WorkflowsService {
       }
     }
 
-    // Map role IDs to their permissions for dynamic check
+    // Map role/user/position IDs to their permissions for dynamic check.
     const rolePermsMap = new Map<number, Set<string>>();
     const roleNamesMap = new Map<number, string>();
     if (roleIds.size > 0) {
@@ -220,19 +243,111 @@ export class WorkflowsService {
       });
     }
 
+    const userPermsMap = new Map<number, Set<string>>();
+    const userNamesMap = new Map<number, string>();
+    if (userIds.size > 0) {
+      const dbUsers = await this.prisma.user.findMany({
+        where: { id: { in: [...userIds] }, status: 'active' },
+        select: {
+          id: true,
+          fullName: true,
+          Role: {
+            select: {
+              RolePermissions: {
+                select: { Permission: { select: { code: true } } },
+              },
+            },
+          },
+        },
+      });
+      dbUsers.forEach((u) => {
+        userNamesMap.set(u.id, u.fullName);
+        userPermsMap.set(
+          u.id,
+          new Set(u.Role.RolePermissions.map((rp) => rp.Permission.code)),
+        );
+      });
+    }
+
+    const positionNamesMap = new Map<number, string>();
+    const positionUsersMap = new Map<
+      number,
+      Array<{ id: number; fullName: string; permissions: Set<string> }>
+    >();
+    if (positionIds.size > 0) {
+      const [dbPositions, dbPositionUsers] = await Promise.all([
+        this.prisma.position.findMany({
+          where: { id: { in: [...positionIds] } },
+          select: { id: true, name: true, code: true },
+        }),
+        this.prisma.user.findMany({
+          where: {
+            positionId: { in: [...positionIds] },
+            status: 'active',
+            deletedAt: null,
+            ...(branchId ? { branchId } : {}),
+          },
+          select: {
+            id: true,
+            fullName: true,
+            positionId: true,
+            Role: {
+              select: {
+                RolePermissions: {
+                  select: { Permission: { select: { code: true } } },
+                },
+              },
+            },
+          },
+        }),
+      ]);
+
+      dbPositions.forEach((p) => {
+        positionNamesMap.set(p.id, p.code ? `${p.code} - ${p.name}` : p.name);
+      });
+      dbPositionUsers.forEach((u) => {
+        if (!u.positionId) return;
+        const arr = positionUsersMap.get(u.positionId) ?? [];
+        arr.push({
+          id: u.id,
+          fullName: u.fullName,
+          permissions: new Set(
+            u.Role.RolePermissions.map((rp) => rp.Permission.code),
+          ),
+        });
+        positionUsersMap.set(u.positionId, arr);
+      });
+    }
+
     const check = (action: string, aType: string, aId?: number | null) => {
       const requiredPerm = PERMISSION_ACTION_MAP[action];
-      if (!requiredPerm || aType !== 'role' || !aId) return null;
+      if (!requiredPerm || !aId) return null;
+      const permLabel = PERMISSION_LABEL[requiredPerm] ?? requiredPerm;
 
-      const perms = rolePermsMap.get(aId);
-      if (perms && !perms.has(requiredPerm)) {
+      if (aType === 'role') {
+        const perms = rolePermsMap.get(aId);
+        if (!perms || perms.has(requiredPerm)) return null;
         const roleName = roleNamesMap.get(aId) || `#${aId}`;
-        let permLabel = 'Duyệt văn bản';
-        if (requiredPerm === 'DOC_SIGN') permLabel = 'Ký văn bản';
-        if (requiredPerm === 'DOC_PUBLISH') permLabel = 'Ban hành văn bản';
-
         return `Vai trò "${roleName}" chưa được cấp quyền ${permLabel}. Vui lòng kiểm tra lại Ma trận quyền.`;
       }
+
+      if (aType === 'user') {
+        const perms = userPermsMap.get(aId);
+        if (!perms) return `Người dùng #${aId} không tồn tại hoặc không hoạt động.`;
+        if (perms.has(requiredPerm)) return null;
+        const userName = userNamesMap.get(aId) || `#${aId}`;
+        return `Người dùng "${userName}" chưa được cấp quyền ${permLabel}. Vui lòng kiểm tra lại Ma trận quyền.`;
+      }
+
+      if (aType === 'position') {
+        const users = positionUsersMap.get(aId) ?? [];
+        if (users.length === 0) return null;
+        const hasEligibleUser = users.some((u) => u.permissions.has(requiredPerm));
+        if (hasEligibleUser) return null;
+        const positionName = positionNamesMap.get(aId) || `#${aId}`;
+        return `Chức danh "${positionName}" chưa có người dùng nào được cấp quyền ${permLabel}. Vui lòng kiểm tra lại Ma trận quyền hoặc chọn chức danh khác.`;
+      }
+
       return null;
     };
 
@@ -379,7 +494,7 @@ export class WorkflowsService {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
     }
 
-    await this.validateStepAssignees(dto.steps);
+    await this.validateStepAssignees(dto.steps, branchId);
 
     const bravoPayload = await this.buildWorkflowBravoPayload(dto);
 
@@ -450,7 +565,7 @@ export class WorkflowsService {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
     }
 
-    await this.validateStepAssignees(dto.steps);
+    await this.validateStepAssignees(dto.steps, currentUser.branchId);
 
     const inProgressDocs = await this.prisma.document.count({
       where: {
@@ -560,7 +675,7 @@ export class WorkflowsService {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
     }
 
-    await this.validateStepAssignees(steps);
+    await this.validateStepAssignees(steps, currentUser.branchId);
 
     const branchId = currentUser.branchId;
     const stamp = Date.now().toString(36).toUpperCase().slice(-5);
@@ -587,7 +702,7 @@ export class WorkflowsService {
         branchId,
         name,
         code,
-        description: '[document-instance]',
+        description: DOCUMENT_INSTANCE_DISPLAY_DESCRIPTION,
         documentTypeId: source.documentTypeId,
         DomainId: null,
         bravoDepartmentIds: source.bravoDepartmentIds ?? [],
@@ -688,5 +803,48 @@ export class WorkflowsService {
         'Lỗi hệ thống khi xóa quy trình. Vui lòng liên hệ quản trị viên.',
       );
     }
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  async purgeUnusedDocumentInstances() {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const stale = await this.prisma.workflow.findMany({
+      where: {
+        description: {
+          in: [
+            DOCUMENT_INSTANCE_DESCRIPTION,
+            DOCUMENT_INSTANCE_DISPLAY_DESCRIPTION,
+          ],
+        },
+        status: 'inactive',
+        createdAt: { lt: cutoff },
+        Documents: { none: {} },
+        DefaultDocumentType: { none: {} },
+      },
+      select: { id: true },
+      take: 200,
+    });
+
+    if (stale.length === 0) return;
+    const workflowIds = stale.map((w) => w.id);
+    const steps = await this.prisma.workflowStep.findMany({
+      where: { workflowId: { in: workflowIds } },
+      select: { id: true },
+    });
+    const stepIds = steps.map((s) => s.id);
+
+    await this.prisma.$transaction([
+      ...(stepIds.length
+        ? [
+            this.prisma.workflowStepAssignee.deleteMany({
+              where: { stepId: { in: stepIds } },
+            }),
+            this.prisma.workflowStep.deleteMany({
+              where: { id: { in: stepIds } },
+            }),
+          ]
+        : []),
+      this.prisma.workflow.deleteMany({ where: { id: { in: workflowIds } } }),
+    ]);
   }
 }

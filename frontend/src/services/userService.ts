@@ -22,6 +22,7 @@ export interface BackendUser {
   caPhone?: string;
   certActivated?: boolean;
   Role?: { id: number; name: string; code: string };
+  permissions?: string[];
   Department?: { id: number; name: string; code?: string };
   Position?: { id: number; name: string; code?: string; level?: number };
   departmentId?: number;

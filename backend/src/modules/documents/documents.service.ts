@@ -31,6 +31,15 @@ import {
   resolveUserDepartmentId,
 } from '../../utils/user-org.util';
 
+const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
+  submit: null,
+  review: 'DOC_APPROVE',
+  approve: 'DOC_SIGN',
+  initial_sign: 'DOC_SIGN',
+  sign: 'DOC_SIGN',
+  publish: 'DOC_PUBLISH',
+};
+
 @Injectable()
 export class DocumentsService {
   constructor(
@@ -1843,7 +1852,7 @@ export class DocumentsService {
       // Ưu tiên specificAssignees theo id bước chính (nextStep.id), kể cả khi bước có Assignees ký tuần tự.
       // UI lưu mapping theo WorkflowStep.id, không theo WorkflowStepAssignee.id.
       assigneeId = await this.resolveAssignee(
-        { ...firstSub, id: nextStep.id },
+        { ...firstSub, id: nextStep.id, actionType: nextStep.actionType },
         branchId,
         doc.createdBy,
         doc.receiverDepartmentId,
@@ -1926,7 +1935,12 @@ export class DocumentsService {
   }
 
   private async resolveAssignee(
-    step: { id?: number; assigneeType: string; assigneeId: number | null },
+    step: {
+      id?: number;
+      assigneeType: string;
+      assigneeId: number | null;
+      actionType?: string;
+    },
     branchId: number,
     creatorId?: number,
     receiverDepartmentId?: number | null,
@@ -1934,7 +1948,26 @@ export class DocumentsService {
   ): Promise<number | null> {
     // Check specific assignee override (stepId mapping)
     if (step.id && specificAssignees && specificAssignees[step.id]) {
-      return Number(specificAssignees[step.id]);
+      const overrideUserId = Number(specificAssignees[step.id]);
+      const requiredPerm = step.actionType
+        ? STEP_ACTION_PERMISSION_MAP[step.actionType]
+        : null;
+      if (!requiredPerm) return overrideUserId;
+      const eligible = await this.prisma.user.findFirst({
+        where: {
+          id: overrideUserId,
+          branchId,
+          status: 'active',
+          deletedAt: null,
+          Role: {
+            RolePermissions: {
+              some: { Permission: { code: requiredPerm } },
+            },
+          },
+        },
+        select: { id: true },
+      });
+      return eligible?.id ?? null;
     }
 
     if (
@@ -1950,6 +1983,18 @@ export class DocumentsService {
     }
 
     if (step.assigneeType === 'position') {
+      const requiredPerm = step.actionType
+        ? STEP_ACTION_PERMISSION_MAP[step.actionType]
+        : null;
+      const permissionWhere = requiredPerm
+        ? {
+            Role: {
+              RolePermissions: {
+                some: { Permission: { code: requiredPerm } },
+              },
+            },
+          }
+        : {};
       const targetDepartmentId =
         receiverDepartmentId ??
         (creatorId
@@ -1963,6 +2008,8 @@ export class DocumentsService {
             branchId,
             departmentId: targetDepartmentId,
             status: 'active',
+            deletedAt: null,
+            ...permissionWhere,
           },
           orderBy: { id: 'asc' },
           select: { id: true },
@@ -1975,6 +2022,8 @@ export class DocumentsService {
           positionId: step.assigneeId!,
           branchId,
           status: 'active',
+          deletedAt: null,
+          ...permissionWhere,
         },
         orderBy: { id: 'asc' },
         select: { id: true },
@@ -2312,7 +2361,7 @@ export class DocumentsService {
       if (subAssignees.length > 0) {
         const firstSub = subAssignees[0];
         assigneeId = await this.resolveAssignee(
-          { ...firstSub, id: nextStep.id },
+          { ...firstSub, id: nextStep.id, actionType: nextStep.actionType },
           doc.branchId,
           doc.createdBy,
           doc.receiverDepartmentId,

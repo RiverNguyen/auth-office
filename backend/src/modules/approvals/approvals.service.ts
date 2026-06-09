@@ -53,6 +53,14 @@ export const NOTIF_TYPE_MAP: Record<string, string> = {
   sign: 'signature',
   publish: 'publish',
 };
+const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
+  submit: null,
+  review: 'DOC_APPROVE',
+  approve: 'DOC_SIGN',
+  initial_sign: 'DOC_SIGN',
+  sign: 'DOC_SIGN',
+  publish: 'DOC_PUBLISH',
+};
 const STEP_INCLUDE = {
   orderBy: { stepOrder: 'asc' } as const,
   include: { Assignees: { orderBy: { signOrder: 'asc' } as const } },
@@ -357,6 +365,7 @@ export class ApprovalsService {
             id: currentStep!.id,
             assigneeType: nextSub.assigneeType,
             assigneeId: nextSub.assigneeId,
+            actionType: currentStep!.actionType,
           };
           deadlineHours = nextSub.deadlineHours;
         } else if (hasMainAssignee && currentStep) {
@@ -366,6 +375,7 @@ export class ApprovalsService {
             id: currentStep.id,
             assigneeType: currentStep.assigneeType,
             assigneeId: currentStep.assigneeId,
+            actionType: currentStep.actionType,
           };
           deadlineHours = currentStep.deadlineHours;
         }
@@ -1224,6 +1234,7 @@ export class ApprovalsService {
             id: step.id,
             assigneeType: firstSub.assigneeType,
             assigneeId: firstSub.assigneeId,
+            actionType: step.actionType,
           },
           doc.branchId,
           doc.createdBy,
@@ -1359,7 +1370,26 @@ export class ApprovalsService {
       typeof specificAssignees === 'object' &&
       specificAssignees[step.id]
     ) {
-      return Number(specificAssignees[step.id]);
+      const overrideUserId = Number(specificAssignees[step.id]);
+      const requiredPerm = step.actionType
+        ? STEP_ACTION_PERMISSION_MAP[step.actionType]
+        : null;
+      if (!requiredPerm) return overrideUserId;
+      const eligible = await this.prisma.user.findFirst({
+        where: {
+          id: overrideUserId,
+          branchId,
+          status: 'active',
+          deletedAt: null,
+          Role: {
+            RolePermissions: {
+              some: { Permission: { code: requiredPerm } },
+            },
+          },
+        },
+        select: { id: true },
+      });
+      return eligible?.id ?? null;
     }
 
     if (
@@ -1374,6 +1404,18 @@ export class ApprovalsService {
       return step.assigneeId;
     }
     if (step.assigneeType === 'position') {
+      const requiredPerm = step.actionType
+        ? STEP_ACTION_PERMISSION_MAP[step.actionType]
+        : null;
+      const permissionWhere = requiredPerm
+        ? {
+            Role: {
+              RolePermissions: {
+                some: { Permission: { code: requiredPerm } },
+              },
+            },
+          }
+        : {};
       const targetDepartmentId =
         receiverDepartmentId ??
         (creatorId
@@ -1387,6 +1429,8 @@ export class ApprovalsService {
             branchId,
             departmentId: targetDepartmentId,
             status: 'active',
+            deletedAt: null,
+            ...permissionWhere,
           },
           orderBy: { id: 'asc' },
           select: { id: true },
@@ -1399,6 +1443,8 @@ export class ApprovalsService {
           positionId: step.assigneeId!,
           branchId,
           status: 'active',
+          deletedAt: null,
+          ...permissionWhere,
         },
         orderBy: { id: 'asc' },
         select: { id: true },

@@ -14,9 +14,10 @@ import departmentService, {
     BravoDepartmentPayload,
     BravoDeptTreeNode,
 } from '../../../services/departmentService';
-import { TABLE_SCROLL_Y } from '@/constants/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
+
+const DEPARTMENT_TREE_SCROLL_Y = 620;
 
 function filterTree(nodes: BravoDeptTreeNode[], query: string): BravoDeptTreeNode[] {
     if (!query.trim()) return nodes;
@@ -327,7 +328,7 @@ const DepartmentBravoTreeTab: React.FC<DepartmentBravoTreeTabProps> = ({
                     }}
                     size="middle"
                     className="responsive-table"
-                    scroll={{ x: 'max-content', y: TABLE_SCROLL_Y }}
+                    scroll={{ x: 'max-content', y: isMobile ? 420 : DEPARTMENT_TREE_SCROLL_Y }}
                     expandable={{
                         defaultExpandAllRows: !!search.trim(),
                         indentSize: 24,
