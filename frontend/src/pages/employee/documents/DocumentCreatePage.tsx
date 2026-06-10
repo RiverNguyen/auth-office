@@ -678,8 +678,11 @@ const DocumentCreatePage: React.FC = () => {
           | "mat"
           | "toi_mat",
         notes: values.note,
-        receiverBravoDepartmentId: values.receiverBravoDepartmentId
-          ? Number(values.receiverBravoDepartmentId)
+        receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
+          ? Number(values.receiverBravoDepartmentIds[0])
+          : undefined,
+        receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
+          ? values.receiverBravoDepartmentIds.map(Number)
           : undefined,
         receiverDepartmentId: values.receiverDepartmentId
           ? Number(values.receiverDepartmentId)
@@ -1273,8 +1276,11 @@ const DocumentCreatePage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverBravoDepartmentId: values.receiverBravoDepartmentId
-            ? Number(values.receiverBravoDepartmentId)
+          receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
+            ? Number(values.receiverBravoDepartmentIds[0])
+            : undefined,
+          receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
+            ? values.receiverBravoDepartmentIds.map(Number)
             : undefined,
           receiverDepartmentId: values.receiverDepartmentId
             ? Number(values.receiverDepartmentId)
@@ -1450,8 +1456,11 @@ const DocumentCreatePage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverBravoDepartmentId: values.receiverBravoDepartmentId
-            ? Number(values.receiverBravoDepartmentId)
+          receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
+            ? Number(values.receiverBravoDepartmentIds[0])
+            : undefined,
+          receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
+            ? values.receiverBravoDepartmentIds.map(Number)
             : undefined,
           receiverDepartmentId: values.receiverDepartmentId
             ? Number(values.receiverDepartmentId)
@@ -2804,7 +2813,7 @@ const DocumentCreatePage: React.FC = () => {
 
                 <Form.Item
                   label="Nơi nhận"
-                  name="receiverBravoDepartmentId"
+                  name="receiverBravoDepartmentIds"
                   help={(() => {
                     const receiverId = form.getFieldValue(
                       "receiverDepartmentId",
@@ -2850,11 +2859,14 @@ const DocumentCreatePage: React.FC = () => {
                   })()}
                 >
                   <Select
+                    mode="multiple"
                     placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
                     allowClear
-                    onChange={() =>
-                      form.validateFields(["receiverBravoDepartmentId"])
-                    }
+                    maxTagCount="responsive"
+                    onChange={(values: number[]) => {
+                      form.setFieldValue("receiverBravoDepartmentId", values?.[0]);
+                      form.validateFields(["receiverBravoDepartmentIds"]);
+                    }}
                   >
                     <Select.OptGroup label="Tất cả phòng ban Bravo">
                       {bravoDepartmentOptions.map((dept) => (

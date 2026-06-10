@@ -178,6 +178,24 @@ const DocumentDetailPage: React.FC = () => {
 
   const receiverDepartmentLabel = useMemo(() => {
     if (!doc) return "—";
+    const bravoIds = Array.isArray((doc as any).receiverBravoDepartmentIds)
+      ? (doc as any).receiverBravoDepartmentIds
+      : [];
+    const bravoNames = bravoIds
+      .map((id: unknown) => resolveBravoDepartmentName(Number(id), bravoDeptNameById))
+      .filter(Boolean);
+    if (bravoNames.length) return bravoNames.join(", ");
+
+    const localIds = Array.isArray((doc as any).receiverDepartmentIds)
+      ? (doc as any).receiverDepartmentIds
+      : [];
+    const localNames = localIds
+      .map((id: unknown) =>
+        departments.find((dept) => dept.id === Number(id))?.name?.trim(),
+      )
+      .filter(Boolean);
+    if (localNames.length) return localNames.join(", ");
+
     const fromApi =
       (doc as any).receiverDepartmentName?.trim() ||
       doc.ReceiverDepartment?.name?.trim();
@@ -191,7 +209,7 @@ const DocumentDetailPage: React.FC = () => {
       (doc as any).creatorDepartmentName?.trim() ||
       formatUserDepartmentName(doc.Creator);
     return creatorFallback || "—";
-  }, [doc, bravoDeptNameById]);
+  }, [doc, bravoDeptNameById, departments]);
 
   useEffect(() => {
     if (!id) return;

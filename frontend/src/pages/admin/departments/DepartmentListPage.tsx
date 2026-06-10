@@ -1,42 +1,34 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
-  Table,
-  Button,
-  Input,
-  Modal,
-  Form,
-  Select,
-  Tag,
-  Space,
-  message,
-  Tabs,
-  Descriptions,
-  Spin,
-  Row,
-  Col,
-  Tooltip,
-} from "antd";
-import {
-  PlusOutlined,
-  SearchOutlined,
-  EditOutlined,
-  DeleteOutlined,
   ApartmentOutlined,
-  TeamOutlined,
+  TeamOutlined
 } from "@ant-design/icons";
-import departmentService from "../../../services/departmentService";
+import {
+  Col,
+  Descriptions,
+  Form,
+  Input,
+  message,
+  Modal,
+  Row,
+  Select,
+  Table,
+  Tabs,
+  Tag
+} from "antd";
+import React, { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import type { DepartmentGroup } from "../../../services/departmentGroupService";
+import departmentGroupService from "../../../services/departmentGroupService";
 import type {
   Department,
   DepartmentPayload,
 } from "../../../services/departmentService";
-import departmentGroupService from "../../../services/departmentGroupService";
-import type { DepartmentGroup } from "../../../services/departmentGroupService";
+import departmentService from "../../../services/departmentService";
 import userService from "../../../services/userService";
+import { showErrorNotification } from "../../../utils/notificationUtils";
 import DepartmentBravoOrgPage from "./DepartmentBravoOrgPage";
 import DepartmentBravoTreeTab from "./DepartmentBravoTreeTab";
-import { useSearchParams } from "react-router-dom";
-import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { showErrorNotification } from "../../../utils/notificationUtils";
 
 const DepartmentListPage: React.FC = () => {
   const isMobile = useMediaQuery("(max-width: 768px)");
@@ -57,10 +49,6 @@ const DepartmentListPage: React.FC = () => {
   const [groupForm] = Form.useForm();
   const [viewing, setViewing] = useState<Department | null>(null);
   const [depts, setDepts] = useState<Department[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [userOptions, setUserOptions] = useState<
-    { value: number; label: string }[]
-  >([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [groupUsersModal, setGroupUsersModal] = useState<{
     open: boolean;
@@ -95,7 +83,6 @@ const DepartmentListPage: React.FC = () => {
   const fetchUsers = async () => {
     try {
       const res = await userService.getUsers({ page: 1, limit: 500 });
-      setUserOptions(res.data.map((u) => ({ value: u.id, label: u.fullName })));
       setAllUsers(res.data);
     } catch {
       // keep silent
@@ -185,13 +172,10 @@ const DepartmentListPage: React.FC = () => {
 
   const fetchDepts = async () => {
     try {
-      setLoading(true);
       const data = await departmentService.getDepartments();
       setDepts(data);
     } catch {
       showErrorNotification("Không thể tải danh sách phòng ban");
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -270,57 +254,6 @@ const DepartmentListPage: React.FC = () => {
 
   const deptEmployeeCount = (deptId: number) =>
     deptEmployeeUserIds(deptId).size;
-
-  const deptChildrenByParentId = useMemo(() => {
-    const m = new Map<number, Department[]>();
-    (depts || []).forEach((d) => {
-      const pid = Number((d as any).parentId ?? 0);
-      if (!pid) return;
-      if (!m.has(pid)) m.set(pid, []);
-      m.get(pid)!.push(d);
-    });
-    return m;
-  }, [depts]);
-
-  const blockEmployeeCount = useMemo(() => {
-    const memo = new Map<number, Set<number>>();
-    const collectDesc = (id: number): Set<number> => {
-      if (memo.has(id)) return memo.get(id)!;
-      const kids = deptChildrenByParentId.get(id) ?? [];
-      const set = new Set<number>();
-      for (const k of kids) {
-        const kidType = String((k as any).type ?? "department");
-        const kidId = Number((k as any).id);
-        if (kidType !== "board" && kidType !== "block") {
-          deptEmployeeUserIds(kidId).forEach((uid) => set.add(uid));
-        }
-        collectDesc(kidId).forEach((uid) => set.add(uid));
-      }
-      memo.set(id, set);
-      return set;
-    };
-    return (blockId: number) => collectDesc(blockId).size;
-  }, [deptChildrenByParentId, deptEmployeeUserIds]);
-
-  const allEmployeeCountMap = useMemo(() => {
-    const out: Record<number, number> = {};
-    (depts || []).forEach((d) => {
-      if (d.type === "block") {
-        out[d.id] = blockEmployeeCount(d.id);
-      } else {
-        out[d.id] = deptEmployeeCount(d.id);
-      }
-    });
-    return out;
-  }, [depts, blockEmployeeCount, deptEmployeeCount]);
-
-  const totalEmployeesInOrg = useMemo(() => {
-    return (allUsers || []).filter((u: any) => {
-      const isActive = String(u?.status ?? "").toLowerCase() === "active";
-      const hasDepartment = !!u?.Department?.id;
-      return isActive && hasDepartment;
-    }).length;
-  }, [allUsers]);
 
   const onSave = () => {
     form.validateFields().then((values) => {

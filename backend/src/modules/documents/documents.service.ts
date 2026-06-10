@@ -1479,6 +1479,11 @@ export class DocumentsService {
     return undefined;
   }
 
+  private normalizeReceiverIds(value: unknown): number[] {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.map((raw) => Number(raw)).filter((id) => Number.isFinite(id) && id > 0))];
+  }
+
   async create(dto: CreateDocumentDto, createdBy: number, branchId: number) {
     const manualNumber = String(dto.documentNumber ?? '').trim();
     const autoGenerate = !manualNumber;
@@ -1497,8 +1502,16 @@ export class DocumentsService {
         : manualNumber;
 
       try {
-        let receiverDepartmentId = dto.receiverDepartmentId;
-        let receiverBravoDepartmentId = dto.receiverBravoDepartmentId;
+        const receiverDepartmentIds = this.normalizeReceiverIds(
+          dto.receiverDepartmentIds,
+        );
+        const receiverBravoDepartmentIds = this.normalizeReceiverIds(
+          dto.receiverBravoDepartmentIds,
+        );
+        let receiverDepartmentId: number | undefined =
+          dto.receiverDepartmentId ?? receiverDepartmentIds[0];
+        let receiverBravoDepartmentId: number | undefined =
+          dto.receiverBravoDepartmentId ?? receiverBravoDepartmentIds[0];
         if (!receiverDepartmentId && !receiverBravoDepartmentId) {
           const creator = await this.prisma.user.findUnique({
             where: { id: createdBy },
@@ -1516,6 +1529,17 @@ export class DocumentsService {
           }
         }
 
+        const finalReceiverDepartmentIds = receiverDepartmentIds.length
+          ? receiverDepartmentIds
+          : receiverDepartmentId
+            ? [receiverDepartmentId]
+            : [];
+        const finalReceiverBravoDepartmentIds = receiverBravoDepartmentIds.length
+          ? receiverBravoDepartmentIds
+          : receiverBravoDepartmentId
+            ? [receiverBravoDepartmentId]
+            : [];
+
         const doc = await this.prisma.document.create({
           data: {
             title: dto.title,
@@ -1527,6 +1551,8 @@ export class DocumentsService {
             confidentiality: dto.confidentiality,
             receiverDepartmentId,
             receiverBravoDepartmentId,
+            receiverDepartmentIds: finalReceiverDepartmentIds,
+            receiverBravoDepartmentIds: finalReceiverBravoDepartmentIds,
             contractValue: dto.contractValue,
             specificAssignees: dto.specificAssignees,
             stepInitialSignOverrides: dto.stepInitialSignOverrides,
@@ -1604,8 +1630,24 @@ export class DocumentsService {
         ? { connect: { id: dto.receiverDepartmentId } }
         : { disconnect: true };
     }
+    if (dto.receiverDepartmentIds !== undefined) {
+      const receiverDepartmentIds = this.normalizeReceiverIds(
+        dto.receiverDepartmentIds,
+      );
+      documentData.receiverDepartmentIds = receiverDepartmentIds;
+      documentData.ReceiverDepartment = receiverDepartmentIds[0]
+        ? { connect: { id: receiverDepartmentIds[0] } }
+        : { disconnect: true };
+    }
     if (dto.receiverBravoDepartmentId !== undefined) {
       documentData.receiverBravoDepartmentId = dto.receiverBravoDepartmentId;
+    }
+    if (dto.receiverBravoDepartmentIds !== undefined) {
+      const receiverBravoDepartmentIds = this.normalizeReceiverIds(
+        dto.receiverBravoDepartmentIds,
+      );
+      documentData.receiverBravoDepartmentIds = receiverBravoDepartmentIds;
+      documentData.receiverBravoDepartmentId = receiverBravoDepartmentIds[0] ?? null;
     }
     if (dto.contractValue !== undefined) {
       documentData.contractValue = dto.contractValue;

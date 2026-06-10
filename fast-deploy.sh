@@ -12,7 +12,7 @@ set -euo pipefail
 
 SERVER_IP="${SERVER_IP:-192.168.10.3}"
 SERVER_USER="${SERVER_USER:-bateco}"
-REMOTE_PATH="${REMOTE_PATH:-~/E-Office-Bateco}"
+REMOTE_PATH="${REMOTE_PATH:-~/E-Office-Bateco-V2}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"

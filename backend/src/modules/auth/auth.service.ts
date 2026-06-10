@@ -371,8 +371,12 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, req: any) {
+    const username = dto.username.trim();
     let user = await this.prisma.user.findFirst({
-      where: { username: dto.username, deletedAt: null },
+      where: {
+        username: { equals: username, mode: 'insensitive' },
+        deletedAt: null,
+      },
       include: { Role: true, Department: true, Position: true },
     });
 
@@ -383,7 +387,10 @@ export class AuthService {
         console.error('[AuthService] Bravo sync on login skipped:', error);
       }
       user = await this.prisma.user.findFirst({
-        where: { username: dto.username, deletedAt: null },
+        where: {
+          username: { equals: username, mode: 'insensitive' },
+          deletedAt: null,
+        },
         include: { Role: true, Department: true, Position: true },
       });
     }

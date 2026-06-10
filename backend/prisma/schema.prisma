@@ -387,6 +387,8 @@ model Document {
   deletedAt            DateTime?         @map("deleted_at")
   receiverDepartmentId      Int?              @map("receiver_department_id")
   receiverBravoDepartmentId Int?              @map("receiver_bravo_department_id")
+  receiverDepartmentIds     Json?             @default("[]") @map("receiver_department_ids")
+  receiverBravoDepartmentIds Json?            @default("[]") @map("receiver_bravo_department_ids")
   contractValue             Float?            @map("contract_value")
   specificAssignees         Json?             @map("specific_assignees")
   stepInitialSignOverrides  Json?             @map("step_initial_sign_overrides")

@@ -7,6 +7,7 @@ import {
   IsNumber,
   Min,
   IsObject,
+  IsArray,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -64,11 +65,29 @@ export class CreateDocumentDto {
   receiverDepartmentId?: number;
 
   @ApiPropertyOptional({
+    description: 'Danh sách ID phòng ban / đơn vị nhận đơn local',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  receiverDepartmentIds?: number[];
+
+  @ApiPropertyOptional({
     description: 'ID phòng ban Bravo / đơn vị nhận đơn (Nơi nhận)',
   })
   @IsOptional()
   @IsInt()
   receiverBravoDepartmentId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Danh sách ID phòng ban Bravo / đơn vị nhận đơn',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  receiverBravoDepartmentIds?: number[];
 
   @ApiPropertyOptional({
     description: 'Giá trị hợp đồng (VNĐ), dùng cho điều kiện bước luồng',

@@ -33,7 +33,7 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "seed": "ts-node -r tsconfig-paths/register prisma/seed.ts",
     "seed:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register prisma/seed.ts",
-    "seed:prod": "node prisma/dist/seed-prod.js",
+    "seed:prod": "node prisma/dist/prisma/seed-prod.js",
     "seed:prod:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register prisma/seed-prod.ts",
     "attachments:check": "node scripts/check_missing_attachments.js",
     "positions:purge": "ts-node -r tsconfig-paths/register scripts/purge-local-positions.ts",

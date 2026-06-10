@@ -348,7 +348,17 @@ const DocumentEditPage: React.FC = () => {
           effectiveDate: data.effectiveDate ? dayjs(data.effectiveDate) : null,
           expiryDate: data.expiryDate ? dayjs(data.expiryDate) : null,
           receiverDepartmentId: data.receiverDepartmentId,
+          receiverDepartmentIds: data.receiverDepartmentIds?.length
+            ? data.receiverDepartmentIds
+            : data.receiverDepartmentId
+              ? [data.receiverDepartmentId]
+              : [],
           receiverBravoDepartmentId: data.receiverBravoDepartmentId,
+          receiverBravoDepartmentIds: data.receiverBravoDepartmentIds?.length
+            ? data.receiverBravoDepartmentIds
+            : data.receiverBravoDepartmentId
+              ? [data.receiverBravoDepartmentId]
+              : [],
           contractValue:
             data.contractValue != null ? Number(data.contractValue) : undefined,
           content: data.content ?? "",
@@ -950,8 +960,11 @@ const DocumentEditPage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverDepartmentId: values.receiverDepartmentId
-            ? Number(values.receiverDepartmentId)
+          receiverDepartmentId: values.receiverDepartmentIds?.[0]
+            ? Number(values.receiverDepartmentIds[0])
+            : undefined,
+          receiverDepartmentIds: values.receiverDepartmentIds?.length
+            ? values.receiverDepartmentIds.map(Number)
             : undefined,
           contractValue:
             values.contractValue != null
@@ -1102,8 +1115,11 @@ const DocumentEditPage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverDepartmentId: values.receiverDepartmentId
-            ? Number(values.receiverDepartmentId)
+          receiverDepartmentId: values.receiverDepartmentIds?.[0]
+            ? Number(values.receiverDepartmentIds[0])
+            : undefined,
+          receiverDepartmentIds: values.receiverDepartmentIds?.length
+            ? values.receiverDepartmentIds.map(Number)
             : undefined,
           contractValue:
             values.contractValue != null
@@ -2284,7 +2300,7 @@ const DocumentEditPage: React.FC = () => {
 
                   <Form.Item
                     label="Nơi nhận"
-                    name="receiverDepartmentId"
+                    name="receiverDepartmentIds"
                     help={(() => {
                       const receiverId = form.getFieldValue(
                         "receiverDepartmentId",
@@ -2333,8 +2349,14 @@ const DocumentEditPage: React.FC = () => {
                     })()}
                   >
                     <Select
+                      mode="multiple"
                       placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
                       allowClear
+                      maxTagCount="responsive"
+                      onChange={(values: number[]) => {
+                        form.setFieldValue("receiverDepartmentId", values?.[0]);
+                        form.validateFields(["receiverDepartmentIds"]);
+                      }}
                     >
                       {(() => {
                         // Lọc: Chỉ lấy các 'department' nằm trong Khối của User
