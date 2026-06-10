@@ -1646,7 +1646,7 @@ const DocumentCreatePage: React.FC = () => {
       actionType?: string,
     ): string => {
       if (order === 1 && actionType === "submit") {
-        return documentSubmitter.label;
+        return user?.fullName ?? documentSubmitter.label;
       }
 
       if (stepId != null) {
@@ -1816,6 +1816,7 @@ const DocumentCreatePage: React.FC = () => {
       return aId ? `#${aId}` : "—";
     },
     [
+      user,
       roles,
       departments,
       users,
@@ -2145,11 +2146,11 @@ const DocumentCreatePage: React.FC = () => {
           return true;
       }
 
-      // 3. Bước theo chức danh — chọn người cụ thể trong danh sách cùng chức danh
-      if (step.assigneeType === "position" && step.assigneeId) return true;
-
-      // 4. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
+      // 3. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn người theo chức danh.
       if (step.actionType === "submit") return false;
+
+      // 4. Bước theo chức danh — chọn người cụ thể cho phê duyệt/ký/ban hành.
+      if (step.assigneeType === "position" && step.assigneeId) return true;
 
       return false;
     },

@@ -1249,7 +1249,12 @@ const DocumentEditPage: React.FC = () => {
   };
 
   const getAssigneeLabel = React.useCallback(
-    (aType: string, aId?: number, stepId?: number, order?: number): string => {
+    (aType: string, aId?: number, stepId?: number, order?: number, actionType?: string): string => {
+      // Bước Trình ký — hiển thị tên người tạo văn bản
+      if (order === 1 && actionType === "submit") {
+        return user?.fullName ?? "Người tạo";
+      }
+
       // Nếu người dùng đã chọn "lãnh đạo" cho bước này thì ưu tiên hiển thị đúng tên.
       if (stepId != null) {
         const pickedId = specificAssignees[String(stepId)];
@@ -1411,6 +1416,7 @@ const DocumentEditPage: React.FC = () => {
       return aId ? `#${aId}` : "—";
     },
     [
+      user,
       roles,
       departments,
       users,
@@ -1446,11 +1452,11 @@ const DocumentEditPage: React.FC = () => {
           return true;
       }
 
-      // 3. Bước theo chức danh — chọn người cụ thể trong danh sách cùng chức danh
-      if (step.assigneeType === "position" && step.assigneeId) return true;
-
-      // 4. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn lãnh đạo
+      // 3. Bước "Trình ký" do người soạn thảo thực hiện, không cần chọn người theo chức danh.
       if (step.actionType === "submit") return false;
+
+      // 4. Bước theo chức danh — chọn người cụ thể cho phê duyệt/ký/ban hành.
+      if (step.assigneeType === "position" && step.assigneeId) return true;
 
       return false;
     },
@@ -2769,12 +2775,13 @@ const DocumentEditPage: React.FC = () => {
                               );
                             }}
                             initialSignOverrides={stepInitialSignOverrides}
-                            resolveAssigneeDisplayLabel={(step) =>
+                              resolveAssigneeDisplayLabel={(step) =>
                               getAssigneeLabel(
                                 step.assigneeType,
                                 step.assigneeId,
                                 Number(step.id),
                                 step.order,
+                                step.action,
                               )
                             }
                             renderAfterStep={(flowStep) => {
@@ -2864,6 +2871,7 @@ const DocumentEditPage: React.FC = () => {
                           step.assigneeId,
                           step.id,
                           step.stepOrder,
+                          step.actionType,
                         );
                         const subs = step.Assignees ?? [];
                         const hasSubs = subs.length > 0;
@@ -3041,6 +3049,7 @@ const DocumentEditPage: React.FC = () => {
                                             sa.assigneeId,
                                             step.id,
                                             step.stepOrder,
+                                            step.actionType,
                                           )}
                                         </Tag>
                                       ))}

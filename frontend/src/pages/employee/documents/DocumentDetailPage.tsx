@@ -275,7 +275,11 @@ const DocumentDetailPage: React.FC = () => {
   const status: DocStatus = doc?.status;
 
   const getAssigneeLabel = React.useCallback(
-    (aType: string, aId?: number, stepId?: number): string => {
+    (aType: string, aId?: number, stepId?: number, order?: number, actionType?: string): string => {
+      // Bước Trình ký — hiển thị tên người tạo văn bản
+      if (order === 1 && actionType === "submit") {
+        return doc?.Creator?.fullName ?? "Người tạo";
+      }
       const pickedId =
         stepId != null
           ? (doc as any)?.specificAssignees?.[String(stepId)]
@@ -1022,9 +1026,7 @@ const DocumentDetailPage: React.FC = () => {
                 waitingApproval?.Approver?.fullName ??
                 doneApproval?.Approver?.fullName ??
                 signature?.Signer?.fullName ??
-                // Với bước `submit` (thường liên quan "Văn thư/Trình ký"),
-                // không nên fallback luôn theo người tạo nếu admin cấu hình người xử lý khác.
-                getAssigneeLabel(step.assigneeType, step.assigneeId, step.id);
+                getAssigneeLabel(step.assigneeType, step.assigneeId, step.id, step.stepOrder, step.actionType);
               const completedTime =
                 doneApproval?.actedAt ?? signature?.signTime ?? "";
               const approvalComment =
@@ -1090,6 +1092,8 @@ const DocumentDetailPage: React.FC = () => {
                               sa.assigneeType,
                               sa.assigneeId,
                               step.id,
+                              step.stepOrder,
+                              step.actionType,
                             );
                             return (
                               <div
@@ -1193,6 +1197,8 @@ const DocumentDetailPage: React.FC = () => {
                               step.assigneeType,
                               step.assigneeId,
                               step.id,
+                              step.stepOrder,
+                              step.actionType,
                             )}
                         </div>
                         {stepStatus === "done" && completedTime && (
