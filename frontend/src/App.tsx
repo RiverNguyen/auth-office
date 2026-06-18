@@ -47,6 +47,7 @@ import SignatureDetailPage from "@/pages/employee/signatures/SignatureDetailPage
 import ProfilePage from "@/pages/shared/profile/ProfilePage";
 import ArchivePage from "@/pages/shared/archive/ArchivePage";
 import ReportPage from "@/pages/shared/archive/ReportPage";
+import DocumentRepositoryPage from "@/pages/shared/repository/DocumentRepositoryPage";
 import AIChatPage from "@/pages/shared/ai/AIChatPage";
 import NotificationsPage from "@/pages/shared/notifications/NotificationsPage";
 import Error403Page from "@/pages/shared/error/Error403Page";
@@ -352,6 +353,7 @@ const App: React.FC = () => {
                 element={<DocumentDetailPage />}
               />
               <Route path="/archive/reports" element={<ReportPage />} />
+              <Route path="/repository" element={<DocumentRepositoryPage />} />
 
               {/* ─── Contextual detail views (proper breadcrumbs) ─── */}
               <Route

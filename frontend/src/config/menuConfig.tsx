@@ -16,6 +16,7 @@ import {
     FileSearchOutlined,
     BarChartOutlined,
     BellOutlined,
+    FolderOpenOutlined,
 } from '@ant-design/icons';
 import React from 'react';
 import type { Role } from '@/types';
@@ -43,6 +44,7 @@ const ADMIN_MENU: MenuItem[] = [
     { key: 'divider-3', icon: null as never, label: '', path: '', divider: true },
     { key: 'settings', icon: React.createElement(SettingOutlined), label: 'Cài đặt hệ thống', path: '/admin/settings', requiredPermissions: ['PERM_MANAGE'] },
     { key: 'logs', icon: React.createElement(AuditOutlined), label: 'Nhật ký hệ thống', path: '/admin/logs', requiredPermissions: ['SYSTEM_LOG'] },
+    { key: 'repository', icon: React.createElement(FolderOpenOutlined), label: 'Kho văn bản', path: '/repository' },
 ];
 
 const DIRECTOR_MENU: MenuItem[] = [
@@ -54,6 +56,7 @@ const DIRECTOR_MENU: MenuItem[] = [
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
     { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'repository', icon: React.createElement(FolderOpenOutlined), label: 'Kho văn bản', path: '/repository' },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
@@ -66,6 +69,7 @@ const MANAGER_MENU: MenuItem[] = [
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
     { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'repository', icon: React.createElement(FolderOpenOutlined), label: 'Kho văn bản', path: '/repository' },
     { key: 'reports', icon: React.createElement(BarChartOutlined), label: 'Báo cáo', path: '/archive/reports', requiredPermissions: ['REPORT_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
@@ -79,6 +83,7 @@ const SECRETARY_MENU: MenuItem[] = [
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
     { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'repository', icon: React.createElement(FolderOpenOutlined), label: 'Kho văn bản', path: '/repository' },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
@@ -89,6 +94,7 @@ const EMPLOYEE_MENU: MenuItem[] = [
     { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
     { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'repository', icon: React.createElement(FolderOpenOutlined), label: 'Kho văn bản', path: '/repository' },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
@@ -112,6 +118,7 @@ const MASTER_FUNCTIONAL_MENU: MenuItem[] = [
     { key: 'signing', icon: React.createElement(EditOutlined), label: 'Chờ ký duyệt', path: '/signatures/pending', requiredPermissions: ['DOC_SIGN'] },
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'repository', icon: React.createElement(FolderOpenOutlined), label: 'Kho văn bản', path: '/repository' },
     { key: 'reports', icon: React.createElement(BarChartOutlined), label: 'Báo cáo', path: '/archive/reports', requiredPermissions: ['REPORT_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];

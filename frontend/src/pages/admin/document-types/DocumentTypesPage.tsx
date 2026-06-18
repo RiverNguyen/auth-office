@@ -30,6 +30,7 @@ import {
   EyeOutlined,
   SearchOutlined,
   CloudUploadOutlined,
+  FolderOpenOutlined,
 } from "@ant-design/icons";
 import DocumentTemplateEditor from "@/components/editor/DocumentTemplateEditor";
 import documentTypeService, {
@@ -44,6 +45,9 @@ import {
   finalizeTemplateForTiptapEditor,
 } from "@/utils/documentTemplateHtml";
 import settingsService from "@/services/settingsService";
+import repositoryFileService, {
+  RepositoryFile,
+} from "@/services/repositoryFileService";
 import {
   formatExtList,
   getAllowedTemplateExtensions,
@@ -87,6 +91,10 @@ const DocumentTypesPage: React.FC = () => {
   >([]);
   const [templateTypeId, setTemplateTypeId] = useState<number | null>(null);
   const [templateDraft, setTemplateDraft] = useState<string>("");
+  const [repositoryModalOpen, setRepositoryModalOpen] = useState(false);
+  const [repositoryFiles, setRepositoryFiles] = useState<RepositoryFile[]>([]);
+  const [repositoryLoading, setRepositoryLoading] = useState(false);
+  const [selectedRepositoryFileId, setSelectedRepositoryFileId] = useState<number>();
   const [searchInput, setSearchInput] = useState(search);
   const [isSearchComposing, setIsSearchComposing] = useState(false);
   const [generalSettings, setGeneralSettings] = useState<{
@@ -241,7 +249,7 @@ const DocumentTypesPage: React.FC = () => {
     form.resetFields();
   };
 
-  const handleUploadWord = async (file: File) => {
+  const importWordTemplate = async (file: File) => {
     if (templateTypeId == null) {
       message.warning("Vui lòng chọn loại văn bản trước khi tải lên biểu mẫu!");
       return false;
@@ -290,6 +298,68 @@ const DocumentTypesPage: React.FC = () => {
     };
     reader.readAsArrayBuffer(file);
     return false;
+  };
+
+  const handleUploadWord = async (file: File) => importWordTemplate(file);
+
+  const openRepositoryTemplateModal = async () => {
+    if (templateTypeId == null) {
+      message.warning("Vui lòng chọn loại văn bản trước.");
+      return;
+    }
+    setRepositoryModalOpen(true);
+    setRepositoryLoading(true);
+    try {
+      const res = await repositoryFileService.getFiles({ limit: 100, visibility: "all" });
+      setRepositoryFiles(
+        (res.data ?? []).filter((file) =>
+          file.originalName.toLowerCase().endsWith(".docx"),
+        ),
+      );
+    } catch (error: any) {
+      messageApi.error(error?.response?.data?.message ?? "Không tải được file từ kho văn bản");
+    } finally {
+      setRepositoryLoading(false);
+    }
+  };
+
+  const importTemplateFromRepository = async () => {
+    const repoFile = repositoryFiles.find((file) => file.id === selectedRepositoryFileId);
+    if (!repoFile) {
+      messageApi.warning("Vui lòng chọn file Word trong kho văn bản");
+      return;
+    }
+    try {
+      setRepositoryLoading(true);
+      const blob = await repositoryFileService.getStoredFileBlob(repoFile);
+      if (blob.size === 0) {
+        messageApi.error("File trong kho đang rỗng, không thể nhập biểu mẫu.");
+        return;
+      }
+      if (blob.type.includes("application/json") || blob.type.includes("text/html")) {
+        const text = await blob.text().catch(() => "");
+        try {
+          messageApi.error(JSON.parse(text)?.message ?? "Không tải được file từ kho văn bản");
+        } catch {
+          messageApi.error(text || "Không tải được file từ kho văn bản");
+        }
+        return;
+      }
+      if (!repoFile.originalName.toLowerCase().endsWith(".docx")) {
+        messageApi.warning("Chỉ hỗ trợ nhập biểu mẫu từ file .docx. File .doc cần mở bằng Word và lưu lại dạng .docx trước.");
+        return;
+      }
+      const file = new File([blob], repoFile.originalName, {
+        type: repoFile.mimeType || blob.type,
+      });
+      await importWordTemplate(file);
+      setRepositoryModalOpen(false);
+      setSelectedRepositoryFileId(undefined);
+    } catch (error: any) {
+      messageApi.error(error?.message ?? "Không nhập được biểu mẫu từ kho văn bản");
+    } finally {
+      setRepositoryLoading(false);
+    }
   };
 
   const onSave = () => {
@@ -774,6 +844,14 @@ const DocumentTypesPage: React.FC = () => {
                     </Button>
                   </Upload>
                   <Button
+                    icon={<FolderOpenOutlined />}
+                    style={{ borderRadius: 8 }}
+                    disabled={allowedTemplateExts.length === 0}
+                    onClick={openRepositoryTemplateModal}
+                  >
+                    Chọn từ Kho văn bản
+                  </Button>
+                  <Button
                     type="primary"
                     icon={<PlusOutlined />}
                     style={{
@@ -838,6 +916,39 @@ const DocumentTypesPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <Modal
+        title="Chọn biểu mẫu từ Kho văn bản"
+        open={repositoryModalOpen}
+        onCancel={() => {
+          setRepositoryModalOpen(false);
+          setSelectedRepositoryFileId(undefined);
+        }}
+        onOk={importTemplateFromRepository}
+        okText="Nhập biểu mẫu"
+        cancelText="Hủy"
+        confirmLoading={repositoryLoading}
+        destroyOnClose
+      >
+        <Spin spinning={repositoryLoading}>
+          <Select
+            showSearch
+            optionFilterProp="label"
+            placeholder="Chọn file Word trong kho văn bản"
+            value={selectedRepositoryFileId}
+            onChange={setSelectedRepositoryFileId}
+            style={{ width: "100%" }}
+            options={repositoryFiles.map((file) => ({
+              value: file.id,
+              label: `${file.title} — ${file.originalName}`,
+            }))}
+            notFoundContent="Không có file Word phù hợp trong kho văn bản"
+          />
+          <div style={{ marginTop: 10, color: "#64748b", fontSize: 12 }}>
+            Chỉ hiển thị các file .docx mà bạn có quyền xem trong Kho văn bản.
+          </div>
+        </Spin>
+      </Modal>
 
       <Modal
         title={

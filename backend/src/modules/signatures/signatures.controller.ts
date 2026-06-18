@@ -142,7 +142,8 @@ export class SignaturesController {
   @Get('sessions/active')
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({
-    summary: 'Phiên ký CA đã xác nhận trong ngày (tái sử dụng, không cần mở app lại)',
+    summary:
+      'Phiên ký CA đã xác nhận trong ngày (tái sử dụng, không cần mở app lại)',
   })
   getActiveSigningSession(
     @Query('provider') provider: string | undefined,
@@ -162,19 +163,28 @@ export class SignaturesController {
     @Param('sessionId') sessionId: string,
     @CurrentUser() user: JwtUser,
   ) {
-    return this.service.getSigningSession(sessionId, user.sub, user.branchId ?? 0);
+    return this.service.getSigningSession(
+      sessionId,
+      user.sub,
+      user.branchId ?? 0,
+    );
   }
 
   @Post('sessions/:sessionId/complete')
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({
-    summary: 'Đánh dấu phiên ký CA đã hoàn tất (dùng khi chưa tích hợp callback tự động)',
+    summary:
+      'Đánh dấu phiên ký CA đã hoàn tất (dùng khi chưa tích hợp callback tự động)',
   })
   completeSigningSession(
     @Param('sessionId') sessionId: string,
     @CurrentUser() user: JwtUser,
   ) {
-    return this.service.completeSigningSession(sessionId, user.sub, user.branchId ?? 0);
+    return this.service.completeSigningSession(
+      sessionId,
+      user.sub,
+      user.branchId ?? 0,
+    );
   }
 
   @Post(':documentId/confirm/:attachmentId')

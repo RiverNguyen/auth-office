@@ -30,6 +30,7 @@ import { ArchiveModule } from './modules/archive/archive.module';
 import { AiChatModule } from './modules/ai-chat/ai-chat.module';
 import { UserDashboardModule } from './modules/user-dashboard/user-dashboard.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { RepositoryFilesModule } from './modules/repository-files/repository-files.module';
 
 // ── Shared Modules ─────────────────────────────────────────────────────────────
 import { SystemLogModule } from './modules/system-log/system-log.module';
@@ -75,6 +76,7 @@ import { DomainsModule } from './modules/domains/domains.module';
     AiChatModule,
     UserDashboardModule,
     NotificationsModule,
+    RepositoryFilesModule,
 
     // Shared
     SystemLogModule,

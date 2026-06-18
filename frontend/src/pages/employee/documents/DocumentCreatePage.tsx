@@ -37,6 +37,7 @@ import {
   SafetyCertificateOutlined,
   PlusOutlined,
   EditOutlined,
+  FolderOpenOutlined,
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
@@ -88,6 +89,9 @@ import PDFZoneEditor, {
 } from "@/components/pdf-signing/PDFZoneEditor";
 import DocumentTemplateEditor from "@/components/editor/DocumentTemplateEditor";
 import settingsService from "@/services/settingsService";
+import repositoryFileService, {
+  RepositoryFile,
+} from "@/services/repositoryFileService";
 import {
   buildStepInitialSignOverridesPayload,
   canConfigureInitialSignForAction,
@@ -199,7 +203,10 @@ const DocumentCreatePage: React.FC = () => {
   const [positions, setPositions] = useState<Position[]>([]);
   const [loadingOpts, setLoadingOpts] = useState(false);
   const [fileList, setFileList] = useState<any[]>([]);
-  const [contentTab, setContentTab] = useState<"pdf" | "template">("template");
+  const [contentTab, setContentTab] = useState<"pdf" | "template" | "repository">("template");
+  const [repositoryFiles, setRepositoryFiles] = useState<RepositoryFile[]>([]);
+  const [repositoryLoading, setRepositoryLoading] = useState(false);
+  const [selectedRepositoryFileId, setSelectedRepositoryFileId] = useState<number>();
   const [showSuccessAnim, setShowSuccessAnim] = useState(false);
   const [zoneEditorOpen, setZoneEditorOpen] = useState(false);
   const [selectedAttachmentUrl, setSelectedAttachmentUrl] = useState<
@@ -827,6 +834,83 @@ const DocumentCreatePage: React.FC = () => {
       )
       .finally(() => setLoadingOpts(false));
   }, [messageApi]);
+
+  const loadRepositoryPdfFiles = React.useCallback(async () => {
+    setRepositoryLoading(true);
+    try {
+      const res = await repositoryFileService.getFiles({
+        limit: 100,
+        visibility: "all",
+      });
+      setRepositoryFiles(
+        (res.data ?? []).filter((file) =>
+          file.originalName.toLowerCase().endsWith(".pdf"),
+        ),
+      );
+    } catch (error: any) {
+      messageApi.error(
+        error?.response?.data?.message ?? "Không tải được file từ kho văn bản",
+      );
+    } finally {
+      setRepositoryLoading(false);
+    }
+  }, [messageApi]);
+
+  useEffect(() => {
+    if (contentTab === "repository") {
+      void loadRepositoryPdfFiles();
+    }
+  }, [contentTab, loadRepositoryPdfFiles]);
+
+  const addRepositoryPdfToFileList = React.useCallback(async () => {
+    const repoFile = repositoryFiles.find(
+      (file) => file.id === selectedRepositoryFileId,
+    );
+    if (!repoFile) {
+      messageApi.warning("Vui lòng chọn file PDF trong kho văn bản");
+      return;
+    }
+    if (fileList.length >= 10) {
+      messageApi.warning("Đã đủ 10 tệp đính kèm");
+      return;
+    }
+    try {
+      setRepositoryLoading(true);
+      const blob = await repositoryFileService.getFileBlob(repoFile.id);
+      if (blob.size === 0) {
+        messageApi.error("File trong kho đang rỗng, không thể sử dụng");
+        return;
+      }
+      const header = await blob.slice(0, 5).text();
+      if (header !== "%PDF-") {
+        messageApi.error(
+          "File tải từ kho văn bản không phải PDF hợp lệ. Vui lòng kiểm tra lại file trong kho.",
+        );
+        return;
+      }
+      const pdfBlob = new Blob([blob], { type: "application/pdf" });
+      const file = new File([pdfBlob], repoFile.originalName, {
+        type: "application/pdf",
+      });
+      setFileList((prev) => [
+        ...prev,
+        {
+          uid: `repo-${repoFile.id}-${Date.now()}`,
+          name: repoFile.originalName,
+          status: "done",
+          size: file.size,
+          type: file.type,
+          originFileObj: file,
+        },
+      ].slice(0, 10));
+      setContentTab("pdf");
+      messageApi.success("Đã thêm file từ kho văn bản vào hồ sơ trình ký");
+    } catch (error: any) {
+      messageApi.error(error?.message ?? "Không lấy được file từ kho văn bản");
+    } finally {
+      setRepositoryLoading(false);
+    }
+  }, [fileList.length, messageApi, repositoryFiles, selectedRepositoryFileId]);
 
   /** Filter workflows by selected document type + receiver Bravo department/domain. */
   const filteredWorkflows = useMemo(() => {
@@ -2893,7 +2977,9 @@ const DocumentCreatePage: React.FC = () => {
                 destroyOnHidden
                 className="doc-create-no-underline-tabs"
                 activeKey={contentTab}
-                onChange={(k) => setContentTab(k as "pdf" | "template")}
+                onChange={(k) =>
+                  setContentTab(k as "pdf" | "template" | "repository")
+                }
                 items={[
                   {
                     key: "template",
@@ -2944,6 +3030,66 @@ const DocumentCreatePage: React.FC = () => {
                             />
                           </Form.Item>
                         </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: "repository",
+                    label: "Từ kho văn bản",
+                    children: (
+                      <div style={{ padding: "8px 0 16px" }}>
+                        <SectionHeader
+                          color="#8b5cf6"
+                          icon={<FolderOpenOutlined />}
+                          title="Chọn file PDF từ Kho văn bản"
+                          badge="PDF"
+                          badgeColor="purple"
+                          mb={12}
+                        />
+                        <Spin spinning={repositoryLoading}>
+                          <Space
+                            direction="vertical"
+                            size={12}
+                            style={{ width: "100%" }}
+                          >
+                            <Select
+                              showSearch
+                              optionFilterProp="label"
+                              placeholder="Chọn file PDF trong kho văn bản"
+                              value={selectedRepositoryFileId}
+                              onChange={setSelectedRepositoryFileId}
+                              style={{
+                                width: isMobile ? "100%" : 520,
+                                maxWidth: "100%",
+                              }}
+                              options={repositoryFiles.map((file) => ({
+                                value: file.id,
+                                label: `${file.title} - ${file.originalName}`,
+                              }))}
+                              notFoundContent="Không có file PDF phù hợp trong kho văn bản"
+                            />
+                            <Space wrap>
+                              <Button
+                                type="primary"
+                                icon={<PlusOutlined />}
+                                onClick={addRepositoryPdfToFileList}
+                                disabled={
+                                  !selectedRepositoryFileId || fileList.length >= 10
+                                }
+                              >
+                                Thêm vào hồ sơ trình ký
+                              </Button>
+                              <Button onClick={loadRepositoryPdfFiles}>
+                                Tải lại danh sách
+                              </Button>
+                            </Space>
+                            <div style={{ color: "#64748b", fontSize: 12 }}>
+                              Chỉ hiển thị các file .pdf mà bạn có quyền xem trong
+                              Kho văn bản. Sau khi chọn, file sẽ được thêm vào tab
+                              "Tải PDF trình ký".
+                            </div>
+                          </Space>
+                        </Spin>
                       </div>
                     ),
                   },

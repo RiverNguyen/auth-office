@@ -30,6 +30,7 @@ model Branch {
   DocRevisions         DocRevision[]
   DocSignatures        DocSignature[]
   DocumentArchives     DocumentArchive[]
+  DocumentRepositoryFiles DocumentRepositoryFile[]
   DocumentCategories   DocumentCategory[]
   DocumentTypes        DocumentType[]
   Documents            Document[]
@@ -107,6 +108,8 @@ model User {
   Position               Position?               @relation(fields: [positionId], references: [id])
   Role                   Role                    @relation(fields: [roleId], references: [id])
   WorkflowsCreated       Workflow[]              @relation("WorkflowCreator")
+  RepositoryFilesUploaded DocumentRepositoryFile[] @relation("RepositoryFileUploader")
+  RepositoryFileViewAccess DocumentRepositoryFileViewer[]
 
   @@index([branchId, departmentId])
   @@index([branchId, roleId])
@@ -436,6 +439,45 @@ model DocAttachment {
   DocSignatures  DocSignature[]
 
   @@map("doc_attachments")
+}
+
+model DocumentRepositoryFile {
+  id          Int      @id @default(autoincrement())
+  branchId    Int     @map("branch_id")
+  title       String   @db.VarChar(255)
+  description String?
+  originalName String  @map("original_name") @db.VarChar(255)
+  fileName    String   @map("file_name") @db.VarChar(255)
+  filePath    String   @map("file_path") @db.VarChar(500)
+  mimeType    String?  @map("mime_type") @db.VarChar(120)
+  fileSize    Int      @map("file_size")
+  visibility  String   @default("public") @db.VarChar(20)
+  uploadedBy  Int      @map("uploaded_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  Uploader    User     @relation("RepositoryFileUploader", fields: [uploadedBy], references: [id])
+  Viewers     DocumentRepositoryFileViewer[]
+
+  @@index([branchId, visibility, createdAt])
+  @@index([branchId, uploadedBy, createdAt])
+  @@map("document_repository_files")
+}
+
+model DocumentRepositoryFileViewer {
+  id        Int      @id @default(autoincrement())
+  fileId    Int      @map("file_id")
+  userId    Int      @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  File      DocumentRepositoryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  User      User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, userId])
+  @@index([userId])
+  @@map("document_repository_file_viewers")
 }
 
 model DocApproval {

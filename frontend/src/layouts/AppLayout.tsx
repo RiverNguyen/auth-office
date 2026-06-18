@@ -52,6 +52,7 @@ const breadcrumbMap: Record<string, string> = {
     incoming: 'Văn bản đến',
     outgoing: 'Văn bản đi',
     reports: 'Báo cáo',
+    repository: 'Kho văn bản',
     'ai-chat': 'AI Chatbot',
     profile: 'Hồ sơ cá nhân',
     notifications: 'Thông báo',
