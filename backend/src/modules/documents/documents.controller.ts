@@ -10,6 +10,7 @@ import {
   Query,
   ParseIntPipe,
   Req,
+  HttpCode,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { DocumentsService } from './documents.service';
@@ -22,14 +23,16 @@ import { RequirePermissions } from '../../core/decorators/permissions.decorator'
 import {
   UseInterceptors,
   UploadedFiles,
+  UploadedFile,
   BadRequestException,
 } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import { existsSync, mkdirSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { ApiConsumes } from '@nestjs/swagger';
+import { Public } from '../../core/decorators/public.decorator';
 
 const UPLOAD_DIR = join(process.cwd(), 'uploads', 'documents');
 
@@ -60,6 +63,126 @@ export class DocumentsController {
     return this.service.create(dto, user.sub, user.branchId ?? 0);
   }
 
+  @Post('office-draft')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Tạo file DOCX nháp từ biểu mẫu để sửa bằng ONLYOFFICE' })
+  createOfficeDraft(
+    @Body() body: { documentTypeId?: number; documentNumber?: string; title?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.createOfficeDraft({
+      documentTypeId: Number(body?.documentTypeId),
+      branchId: user.branchId ?? 0,
+      documentNumber: body?.documentNumber,
+      title: body?.title,
+      user,
+    });
+  }
+
+  @Post('office-draft/blank')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Tạo file DOCX trắng để soạn bằng ONLYOFFICE' })
+  createBlankOfficeDraft(
+    @Body() body: { documentTypeId?: number; documentNumber?: string; title?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.createBlankOfficeDraft({
+      branchId: user.branchId ?? 0,
+      documentTypeId: body?.documentTypeId ? Number(body.documentTypeId) : undefined,
+      documentNumber: body?.documentNumber,
+      title: body?.title,
+      user,
+    });
+  }
+
+  @Post('office-draft/upload')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Tạo file DOCX nháp từ file người dùng tải lên để sửa bằng ONLYOFFICE' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req: any, _file: any, cb: any) => {
+          if (!existsSync(UPLOAD_DIR)) {
+            mkdirSync(UPLOAD_DIR, { recursive: true });
+          }
+          cb(null, UPLOAD_DIR);
+        },
+        filename: (_req: any, file: any, cb: any) => {
+          const unique = randomBytes(8).toString('hex');
+          cb(null, `${unique}${extname(String(file.originalname)).toLowerCase()}`);
+        },
+      }),
+      limits: { fileSize: 100 * 1024 * 1024 },
+      fileFilter: (_req: any, file: any, cb: any) => {
+        const ext = extname(String(file.originalname)).toLowerCase();
+        if (ext !== '.docx') {
+          return cb(
+            new BadRequestException('Chỉ chấp nhận file biểu mẫu định dạng .docx'),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  createOfficeDraftFromUpload(
+    @UploadedFile() file: any,
+    @Body() body: { documentTypeId?: number; documentNumber?: string; title?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (!file) throw new BadRequestException('Vui lòng chọn file DOCX');
+    return this.service.createOfficeDraftFromUpload({
+      filePath: file.path,
+      originalName: file.originalname,
+      branchId: user.branchId ?? 0,
+      documentTypeId: body?.documentTypeId ? Number(body.documentTypeId) : undefined,
+      documentNumber: body?.documentNumber,
+      title: body?.title,
+      user,
+    });
+  }
+
+  @Post(':id/office-draft')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Tạo file DOCX nháp từ văn bản hiện có để sửa bằng ONLYOFFICE' })
+  createOfficeDraftFromDocument(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { title?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.createOfficeDraftFromDocument({
+      documentId: id,
+      title: body?.title,
+      user,
+    });
+  }
+
+  @Post('office-draft/:key/callback')
+  @HttpCode(200)
+  @Public()
+  @ApiOperation({ summary: 'ONLYOFFICE callback lưu file DOCX nháp văn bản' })
+  officeDraftCallback(
+    @Param('key') key: string,
+    @Body() body: any,
+  ) {
+    return this.service.handleOfficeDraftCallback(key, body);
+  }
+
+  @Post('office-draft/:key/forcesave')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Yêu cầu ONLYOFFICE lưu ngay file DOCX nháp văn bản' })
+  forceSaveOfficeDraft(
+    @Param('key') key: string,
+    @Body() body: { documentKey?: string },
+  ) {
+    return this.service.forceSaveOfficeDraft({
+      officeDraftKey: key,
+      documentKey: body?.documentKey,
+      waitMs: 10000,
+    });
+  }
+
   @Put(':id')
   @ApiOperation({ summary: 'Cập nhật văn bản (chỉ sửa khi draft/rejected)' })
   update(
@@ -79,6 +202,15 @@ export class DocumentsController {
   @ApiOperation({ summary: 'Trình ký văn bản (chuyển từ draft → submitted)' })
   submit(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
     return this.service.submit(id, user.sub);
+  }
+
+  @Post(':id/publish-directly')
+  @ApiOperation({ summary: 'Ban hành trực tiếp văn bản (không qua luồng trình ký)' })
+  publishDirectly(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.publishDirectly(id, user.sub, user.branchId ?? 0);
   }
 
   @Post(':id/attachments')
@@ -187,6 +319,26 @@ export class DocumentsController {
       userId: user.sub,
       branchId: user.branchId ?? 0,
       htmlOverride: body?.html,
+    });
+  }
+
+  @Post(':id/ensure-office-draft-pdf')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({
+    summary:
+      'Tạo PDF attachment từ DOCX nháp ONLYOFFICE bằng LibreOffice để vẽ vùng ký',
+  })
+  ensureOfficeDraftPdfAttachment(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { officeDraftKey?: string; documentKey?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.ensureOfficeDraftPdfAttachment({
+      documentId: id,
+      userId: user.sub,
+      branchId: user.branchId ?? 0,
+      officeDraftKey: body?.officeDraftKey ?? '',
+      documentKey: body?.documentKey,
     });
   }
 

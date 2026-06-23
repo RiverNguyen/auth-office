@@ -45,7 +45,7 @@ export function parseAttachmentSignatureZones(raw: unknown): ParsedSignatureZone
     yPercent: normPercent(zone?.yPercent ?? zone?.y, 0),
     wPercent: normPercent(zone?.wPercent ?? zone?.w, 0.2),
     hPercent: normPercent(zone?.hPercent ?? zone?.h, 0.1),
-    signatureType: zone?.signatureType === 'INITIAL' ? 'INITIAL' : 'INTERNAL',
+    signatureType: zone?.signatureType === 'INITIAL' || String(zone?.assigneeName ?? '').includes('Ký nháy') ? 'INITIAL' : 'INTERNAL',
     assigneeName: typeof zone?.assigneeName === 'string' ? zone.assigneeName : undefined,
   }));
 }

@@ -7,6 +7,11 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SmsService } from '../mailer/sms.service';
+import { MailerService } from '../mailer/mailer.service';
+import {
+  buildSigningEmail,
+  SigningEmailParams,
+} from '../mailer/signing-email.template';
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -23,6 +28,7 @@ export class NotificationsService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sms: SmsService,
+    private readonly mailer: MailerService,
   ) {}
   private readonly expoPushUrl = 'https://exp.host/--/api/v2/push/send';
 
@@ -218,6 +224,127 @@ export class NotificationsService implements OnModuleInit {
   async isStepArrivalSmsEnabled(userId: number, branchId: number) {
     const prefs = await this.getUserNotificationPreferences(userId, branchId);
     return prefs.smsEnabled;
+  }
+
+  async isStepArrivalEmailEnabled(userId: number, branchId: number) {
+    const prefs = await this.getUserNotificationPreferences(userId, branchId);
+    return prefs.emailEnabled;
+  }
+
+  /**
+   * Gửi email trình ký / luồng ký với template HTML chuẩn Bateco.
+   */
+  async dispatchSigningEmailForUsers(
+    userIds: number[],
+    branchId: number,
+    baseParams: Omit<SigningEmailParams, 'recipientName'>,
+  ) {
+    try {
+      const distinctIds = [...new Set(userIds)].filter((id) => !!id);
+      if (distinctIds.length === 0) return;
+
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
+        select: { id: true, email: true, fullName: true, branchId: true },
+      });
+
+      for (const user of users) {
+        if (!user.email) continue;
+        const effectiveBranchId = branchId || user.branchId;
+        const emailEnabled = await this.isStepArrivalEmailEnabled(
+          user.id,
+          effectiveBranchId,
+        );
+        if (!emailEnabled) continue;
+
+        const { subject, html } = buildSigningEmail({
+          recipientName: user.fullName || 'Anh/Chị',
+          ...baseParams,
+        });
+
+        await this.mailer.sendMail(
+          user.email,
+          subject,
+          html,
+          effectiveBranchId,
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        `Failed to dispatch signing email: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Gửi email cho danh sách user (fallback plain text khi không có documentId).
+   */
+  async dispatchEmailForUsers(
+    userIds: number[],
+    title: string,
+    message: string,
+    opts?: { documentId?: number; branchId?: number },
+  ) {
+    if (opts?.documentId) {
+      const doc = await this.prisma.document.findUnique({
+        where: { id: opts.documentId },
+        select: { documentNumber: true, title: true },
+      });
+      if (doc) {
+        await this.dispatchSigningEmailForUsers(
+          userIds,
+          opts.branchId ?? 0,
+          {
+            variant: 'custom',
+            documentId: opts.documentId,
+            documentNumber: doc.documentNumber,
+            documentTitle: doc.title,
+            headline: title,
+            introParagraphs: [message.replace(/<[^>]+>/g, '')],
+          },
+        );
+        return;
+      }
+    }
+
+    try {
+      const distinctIds = [...new Set(userIds)].filter((id) => !!id);
+      if (distinctIds.length === 0) return;
+
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
+        select: { id: true, email: true, fullName: true, branchId: true },
+      });
+
+      const frontend = process.env.FRONTEND_URL?.replace(/\/$/, '') || '';
+      const linkLine =
+        opts?.documentId && frontend
+          ? `<p><a href="${frontend}/documents/${opts.documentId}">Xem văn bản trên hệ thống</a></p>`
+          : '';
+      const html = `
+        <p>Xin chào,</p>
+        <p>${message}</p>
+        ${linkLine}
+        <p>Trân trọng,<br/>Hệ thống E-Office</p>
+      `;
+
+      for (const user of users) {
+        if (!user.email) continue;
+        const emailEnabled = await this.isStepArrivalEmailEnabled(
+          user.id,
+          opts?.branchId ?? user.branchId,
+        );
+        if (!emailEnabled) continue;
+        await this.mailer.sendMail(
+          user.email,
+          title,
+          html.replace('Xin chào,', `Xin chào <strong>${user.fullName}</strong>,`),
+          opts?.branchId ?? user.branchId,
+        );
+      }
+    } catch (error) {
+      this.logger.error(`Failed to dispatch email: ${(error as Error).message}`);
+    }
   }
 
   /**

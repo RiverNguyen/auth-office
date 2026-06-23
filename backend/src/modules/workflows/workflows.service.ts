@@ -167,6 +167,22 @@ export class WorkflowsService {
     Object.assign(where, scopeWhere);
   }
 
+  private appendAndWhere(
+    where: Record<string, unknown>,
+    condition: Record<string, unknown>,
+  ) {
+    if (where.AND && Array.isArray(where.AND)) {
+      where.AND.push(condition);
+      return;
+    }
+    if (where.OR) {
+      where.AND = [{ OR: where.OR }, condition];
+      delete where.OR;
+      return;
+    }
+    Object.assign(where, condition);
+  }
+
   private async buildWorkflowBravoPayload(dto: CreateWorkflowDto) {
     const bravoDepartmentIds = this.normalizeBravoDepartmentIds(
       dto.bravoDepartmentIds,
@@ -412,7 +428,9 @@ export class WorkflowsService {
     }
 
     if (!Number.isNaN(documentTypeId) && documentTypeId > 0) {
-      where.documentTypeId = documentTypeId;
+      this.appendAndWhere(where, {
+        OR: [{ documentTypeId }, { documentTypeId: null }],
+      });
     }
 
     if (query?.scoped !== false) {

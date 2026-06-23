@@ -56,6 +56,11 @@ import {
   unwrapMisaCertList,
 } from "@/utils/misaSigningToken";
 import { resolveDocumentStepInitialSign } from "@/utils/workflowStepSigning";
+import {
+  attachmentRequiresInitialSign,
+  attachmentRequiresInternalSign,
+  resolveSignerSequence,
+} from "@/utils/signatureZoneRequirements";
 
 const URGENCY: Record<string, { color: string; label: string }> = {
   thuong: { color: "default", label: "Thường" },
@@ -478,6 +483,7 @@ export default function SignatureDetailPage() {
       reject_review: "Từ chối xét duyệt",
       reject_approve: "Từ chối phê duyệt",
       reject_sign: "Từ chối ký số",
+      initial_sign: "Ký nháy",
       sign: "Ký số",
       publish: "Ban hành",
       create: "Tạo văn bản",
@@ -498,6 +504,7 @@ export default function SignatureDetailPage() {
       reject_review: "red",
       reject_approve: "red",
       reject_sign: "red",
+      initial_sign: "gold",
       sign: "purple",
       publish: "green",
       create: "gray",
@@ -1333,26 +1340,6 @@ export default function SignatureDetailPage() {
   ].includes(doc?.status ?? "");
   const totalPdfCount = coordsData?.totalPdfCount ?? 0;
 
-  // A file counts as ready when current user already placed a draft signature
-  // (or it has been confirmed after finalize). This keeps the file in draft state
-  // while still allowing the top-level finalize button to work once all files are placed.
-  const signedCount = useMemo(() => {
-    const atts = (coordsData?.attachments ?? []) as any[];
-    const sigs = (coordsData?.signatures ?? []) as any[];
-
-    return atts.filter(
-      (a) =>
-        Boolean(a?.isConfirmed) ||
-        sigs.some(
-          (s) =>
-            Number(s?.attachmentId) === Number(a?.id) &&
-            Boolean(s?.isCurrentUser) &&
-            (Boolean(s?.isDraft) || Boolean(s?.isConfirmed)),
-        ),
-    ).length;
-  }, [coordsData]);
-
-  const allSigned = totalPdfCount > 0 && signedCount === totalPdfCount;
   const isFinalized =
     !isSigningAction && !["draft"].includes(doc?.status ?? "");
   const userId = user?.id ? Number(user.id) : null;
@@ -1400,6 +1387,53 @@ export default function SignatureDetailPage() {
 
     return stepWantsInitial;
   }, [currentStepData, docStepSignOverrides, currentActionType, doc?.status]);
+
+  const signerSequence = useMemo(() => {
+    if (!currentStepData || !doc?.Workflow?.WorkflowSteps) return undefined;
+    return resolveSignerSequence(
+      doc.Workflow.WorkflowSteps,
+      currentStepData.id,
+    );
+  }, [currentStepData, doc?.Workflow?.WorkflowSteps]);
+
+  const localRequiredAttachmentIds = useMemo(() => {
+    return attachments
+      .filter((a) =>
+        isInitialSign
+          ? attachmentRequiresInitialSign(a.signatureZones, signerSequence)
+          : attachmentRequiresInternalSign(a.signatureZones, signerSequence),
+      )
+      .map((a) => a.id);
+  }, [attachments, isInitialSign, signerSequence]);
+
+  const requiredAttachmentIds = useMemo(() => {
+    if (localRequiredAttachmentIds.length > 0) {
+      return localRequiredAttachmentIds;
+    }
+    return (coordsData?.attachments ?? [])
+      .filter((a) => a.requiresSigning === true)
+      .map((a) => a.id);
+  }, [localRequiredAttachmentIds, coordsData?.attachments]);
+
+  const requiredPdfCount = requiredAttachmentIds.length;
+
+  const requiredSignedCount = useMemo(() => {
+    if (!requiredAttachmentIds.length) {
+      return coordsData?.signedByCurrentUser ?? 0;
+    }
+    const sigs = (coordsData?.signatures ?? []) as any[];
+    return requiredAttachmentIds.filter((attachmentId) =>
+      sigs.some(
+        (s) =>
+          Number(s?.attachmentId) === attachmentId &&
+          Boolean(s?.isCurrentUser) &&
+          (Boolean(s?.isDraft) || Boolean(s?.isConfirmed)),
+      ),
+    ).length;
+  }, [coordsData, requiredAttachmentIds]);
+
+  const allSigned =
+    requiredPdfCount === 0 || requiredSignedCount >= requiredPdfCount;
 
   const userCompletedInitialStep = useMemo(() => {
     if (!userId || !doc?.DocApprovals || !doc?.Workflow?.WorkflowSteps)
@@ -1461,32 +1495,34 @@ export default function SignatureDetailPage() {
   const finalizeDisabled =
     finalizing ||
     (!isDelegateConfirm &&
-      !allSigned &&
-      totalPdfCount > 0 &&
-      (isInitialSign ? false : !providerSessionReadyForFinalize));
+      ((requiredPdfCount > 0 && !allSigned) ||
+        (!isInitialSign &&
+          Boolean(providerSessionId) &&
+          providerRequireFinalizeSession &&
+          providerSessionStatus !== "success")));
   const finalizeTooltip = isInitialSign
-    ? !isDelegateConfirm && !allSigned && totalPdfCount > 0
-      ? `Cần đặt chữ ký nháy đủ ${totalPdfCount} file PDF (đã đặt: ${signedCount})`
+    ? !isDelegateConfirm && !allSigned && requiredPdfCount > 0
+      ? `Cần đặt chữ ký nháy đủ ${requiredPdfCount} file PDF cần ký nháy (đã đặt: ${requiredSignedCount})`
       : ""
     : providerSessionId
       ? providerRequireFinalizeSession && providerSessionStatus !== "success"
         ? "Vui lòng hoàn tất ký trên phần mềm CA rồi xác nhận phiên ký trước khi finalize."
         : ""
-      : !isDelegateConfirm && !allSigned && totalPdfCount > 0
-        ? `Cần ký đủ ${totalPdfCount} file PDF (đã ký: ${signedCount})`
+      : !isDelegateConfirm && !allSigned && requiredPdfCount > 0
+        ? `Cần ký đủ ${requiredPdfCount} file PDF (đã ký: ${requiredSignedCount})`
         : "";
   const finalizeButtonLabel = finalizing
     ? "Đang thực hiện..."
     : isDelegateConfirm
       ? "Xác nhận ký hộ"
       : isInitialSign
-        ? totalPdfCount > 0
-          ? `Xác nhận ký nháy (${signedCount}/${totalPdfCount})`
+        ? requiredPdfCount > 0
+          ? `Xác nhận ký nháy (${requiredSignedCount}/${requiredPdfCount})`
           : "Xác nhận ký nháy"
         : providerSessionId
-          ? "Xác nhận ký số CA"
-          : totalPdfCount > 0
-            ? `Xác nhận ký số (${signedCount}/${totalPdfCount})`
+          ? "Xác nhận ký"
+          : requiredPdfCount > 0
+            ? "Xác nhận ký"
             : "Xác nhận phê duyệt";
   const delegateCandidates = (users || []).filter(
     (u: BackendUser) =>
@@ -1654,14 +1690,14 @@ export default function SignatureDetailPage() {
                   background:
                     isDelegateConfirm ||
                     allSigned ||
-                    totalPdfCount === 0 ||
+                    requiredPdfCount === 0 ||
                     providerSessionReadyForFinalize
                       ? "#14b8a6"
                       : undefined,
                   borderColor:
                     isDelegateConfirm ||
                     allSigned ||
-                    totalPdfCount === 0 ||
+                    requiredPdfCount === 0 ||
                     providerSessionReadyForFinalize
                       ? "#14b8a6"
                       : undefined,
@@ -2445,7 +2481,11 @@ export default function SignatureDetailPage() {
                       alignItems: "center",
                     }}
                   >
-                    <span>{`File PDF đính kèm (${signedCount}/${totalPdfCount} đã đặt chữ ký)`}</span>
+                    <span>
+                      {requiredPdfCount > 0
+                        ? `File PDF đính kèm (${requiredSignedCount}/${requiredPdfCount} đã đặt chữ ký${isInitialSign ? " nháy" : ""})`
+                        : `File PDF đính kèm (${totalPdfCount} file — không có file cần ký${isInitialSign ? " nháy" : ""})`}
+                    </span>
                   </div>
                 }
                 variant="outlined"
@@ -2455,6 +2495,7 @@ export default function SignatureDetailPage() {
                 <div className="space-y-2">
                   {(coordsData?.attachments ?? []).map((a) => {
                     const isConfirmed = a.isConfirmed;
+                    const requiresSigning = requiredAttachmentIds.includes(a.id);
                     const mySig = coordsData?.signatures?.find(
                       (s) => s.attachmentId === a.id && s.isCurrentUser,
                     );
@@ -2527,7 +2568,7 @@ export default function SignatureDetailPage() {
                                     : "#64748b",
                               }}
                             >
-                              PDF
+                              {requiresSigning ? "PDF — cần ký" : "PDF — chỉ tham khảo"}
                             </div>
                           </div>
                           {isConfirmed && (
@@ -2535,7 +2576,7 @@ export default function SignatureDetailPage() {
                               style={{ color: "#fff", fontSize: 18 }}
                             />
                           )}
-                          {showSigningWorkspace && (
+                          {showSigningWorkspace && requiresSigning && (
                             <Space>
                               <Button
                                 size="small"
@@ -2770,20 +2811,7 @@ export default function SignatureDetailPage() {
         }}
         attachment={activeFileToSign}
         signerName={signerName}
-        signerSequence={(() => {
-          if (!currentStepData || !doc?.Workflow?.WorkflowSteps)
-            return undefined;
-          // Lọc ra các bước thực tế có yêu cầu tác động (ký/duyệt) để đánh số thứ tự vùng ký nháy
-          const activeSteps = doc.Workflow.WorkflowSteps.filter((s: any) =>
-            ["sign", "review", "initial_sign", "approve"].includes(
-              s.actionType,
-            ),
-          );
-          const idx = activeSteps.findIndex(
-            (s: any) => s.id === currentStepData.id,
-          );
-          return idx >= 0 ? idx + 1 : undefined;
-        })()}
+        signerSequence={signerSequence}
         mySignatureUrl={mySignatureUrl}
         initialStamps={initialStamps}
         draftSignatures={activeDraftSignatures}

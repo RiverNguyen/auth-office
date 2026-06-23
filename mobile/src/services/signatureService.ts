@@ -81,6 +81,7 @@ const signatureService = {
           status: String(item?.status ?? directDoc?.status ?? ''),
           actionType: String(item?.actionType ?? 'sign'),
           totalPdfCount: item?.totalPdfCount,
+          requiredPdfCount: item?.requiredPdfCount,
           signedCount: item?.signedCount,
           allSigned: item?.allSigned,
           Document: {

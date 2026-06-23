@@ -25,6 +25,10 @@ import {
 } from '../workflows/workflow-step-signing.util';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
+import {
+  resolveRequiredAttachmentIds,
+  resolveSignerSequence,
+} from './signature-zone.util';
 import { PDFDocument } from 'pdf-lib';
 import {
   readFileSync,
@@ -51,6 +55,20 @@ export class SignaturesService {
     private readonly workflowStepMail: WorkflowStepMailService,
     private readonly mailerService: MailerService,
   ) {}
+
+  private autoPublishIfWorkflowCompleted(
+    isCompleted: boolean,
+    documentId: number,
+    actorId: number,
+    branchId: number,
+  ) {
+    if (!isCompleted) return;
+    void this.approvalsService.completeWithAutoPublish(
+      documentId,
+      actorId,
+      branchId,
+    );
+  }
 
   private readonly defaultProviderMap: Record<string, string> = {
     VNPT_SMARTCA:
@@ -635,20 +653,30 @@ export class SignaturesService {
             status: true,
             currentStep: true,
             createdAt: true,
+            stepInitialSignOverrides: true,
             Creator: { select: { id: true, fullName: true } },
             DocumentType: { select: { id: true, name: true } },
             DocAttachments: {
               where: { fileType: 'pdf', deletedAt: null },
-              select: { id: true },
+              select: { id: true, signatureZones: true },
             },
             DocSignatures: {
-              where: { signerId, isConfirmed: true },
-              select: { attachmentId: true },
+              where: { signerId },
+              select: { attachmentId: true, isConfirmed: true, isDraft: true },
+            },
+            Workflow: {
+              include: {
+                WorkflowSteps: {
+                  where: { stepOrder: { gt: 0 } },
+                  orderBy: { stepOrder: 'asc' },
+                  select: { id: true, actionType: true },
+                },
+              },
             },
           },
         },
         WorkflowStep: {
-          select: { stepOrder: true, actionType: true },
+          select: { id: true, stepOrder: true, actionType: true },
         },
       },
       orderBy: { createdAt: 'asc' },
@@ -667,15 +695,35 @@ export class SignaturesService {
       .map((a) => {
         const doc = a.Document;
         const totalPdfCount = doc.DocAttachments.length;
-        const signedCount = new Set(
-          doc.DocSignatures.map((s) => s.attachmentId),
-        ).size;
+        const isInitialSignStep = this.isInitialSignStep(a.WorkflowStep, doc);
+        const signerSequence = resolveSignerSequence(
+          doc.Workflow?.WorkflowSteps,
+          a.WorkflowStep?.id,
+        );
+        const requiredPdfIds = resolveRequiredAttachmentIds({
+          attachments: doc.DocAttachments,
+          isInitialSignStep,
+          signerSequence,
+        });
+        const requiredPdfCount = requiredPdfIds.length;
+        const requiredPdfIdSet = new Set(requiredPdfIds);
+        const signedRequiredIds = new Set(
+          doc.DocSignatures.filter(
+            (s) =>
+              typeof s.attachmentId === 'number' &&
+              requiredPdfIdSet.has(s.attachmentId) &&
+              (s.isConfirmed || s.isDraft),
+          ).map((s) => s.attachmentId),
+        );
+        const signedCount = signedRequiredIds.size;
 
         return {
           ...doc,
           totalPdfCount,
+          requiredPdfCount,
           signedCount,
-          allSigned: totalPdfCount > 0 && signedCount === totalPdfCount,
+          allSigned:
+            requiredPdfCount === 0 || signedCount >= requiredPdfCount,
         };
       });
 
@@ -821,6 +869,7 @@ export class SignaturesService {
       : (FINAL_STATUS_MAP[currentSignStep?.actionType ?? ''] ?? 'approved');
     const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
+    let stepArrivalAssigneeId: number | null = null;
     const txOps: any[] = [
       this.prisma.docSignature.create({
         data: {
@@ -857,7 +906,11 @@ export class SignaturesService {
     ];
 
     if (nextStep) {
-      await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+      stepArrivalAssigneeId = await this.approvalsService.createApprovalForStep(
+        txOps,
+        nextStep,
+        doc,
+      );
     }
 
     txOps.push(
@@ -876,7 +929,21 @@ export class SignaturesService {
 
     await this.prisma.$transaction(txOps);
 
+    if (stepArrivalAssigneeId && nextStep) {
+      void this.approvalsService.notifyAssigneeStepArrival(
+        stepArrivalAssigneeId,
+        doc,
+        nextStep,
+      );
+    }
+
     if (!nextStep && currentSignStep) {
+      this.autoPublishIfWorkflowCompleted(
+        true,
+        documentId,
+        signerId,
+        branchId,
+      );
       void this.workflowStepMail.sendForWorkflowStep({
         documentId,
         documentNumber: doc.documentNumber,
@@ -1146,7 +1213,7 @@ export class SignaturesService {
     const currentStep = doc.Workflow?.WorkflowSteps.find(
       (s) => s.stepOrder === doc.currentStep,
     );
-    const validActions = ['sign', 'approve', 'review'];
+    const validActions = ['sign', 'approve', 'review', 'initial_sign'];
     if (!currentStep || !validActions.includes(currentStep.actionType)) {
       throw new BadRequestException(
         `Văn bản hiện không ở bước ký hoặc phê duyệt (Bước hiện tại: ${currentStep?.stepName ?? 'Không xác định'})`,
@@ -1165,6 +1232,111 @@ export class SignaturesService {
     return doc;
   }
 
+  private isInitialSignStep(step: any, doc: any) {
+    if (!step) return false;
+    return (
+      step.actionType === 'initial_sign' ||
+      resolveDocumentStepInitialSignOnly(
+        step,
+        getDocumentStepInitialSignOverrides(doc),
+      )
+    );
+  }
+
+  private getSigningScope(doc: any, signatureCurrentStep: any) {
+    const signatureSteps = doc.Workflow?.WorkflowSteps ?? [];
+    const isInitialSignStep = this.isInitialSignStep(signatureCurrentStep, doc);
+    const signerSequence = resolveSignerSequence(
+      signatureSteps,
+      signatureCurrentStep?.id,
+    );
+    const requiredPdfIds = resolveRequiredAttachmentIds({
+      attachments: doc.DocAttachments ?? [],
+      isInitialSignStep,
+      signerSequence,
+    });
+    return { isInitialSignStep, signerSequence, requiredPdfIds };
+  }
+
+  private async assertRequiredAttachmentsSigned(params: {
+    documentId: number;
+    signerId: number;
+    doc: any;
+    signatureCurrentStep: any;
+    isInitialSignStep: boolean;
+    requiredPdfIds: number[];
+    isDelegatedToUser?: boolean;
+    delegatedFromApprovalId?: number | null;
+  }) {
+    const {
+      documentId,
+      signerId,
+      isInitialSignStep,
+      requiredPdfIds,
+      isDelegatedToUser,
+      delegatedFromApprovalId,
+    } = params;
+
+    if (requiredPdfIds.length === 0) return;
+
+    const draftSignatures = await this.prisma.docSignature.findMany({
+      where: {
+        documentId,
+        signerId,
+        isDraft: true,
+        attachmentId: { not: null },
+        ...(isInitialSignStep ? { signatureType: 'INITIAL' } : {}),
+      },
+      select: { attachmentId: true },
+    });
+    const signedAttachmentIds = new Set(
+      draftSignatures.map((s) => s.attachmentId),
+    );
+
+    let unsignedFiles: number[] = [];
+
+    if (isDelegatedToUser && delegatedFromApprovalId) {
+      const delegatorApproval = await this.prisma.docApproval.findUnique({
+        where: { id: delegatedFromApprovalId },
+        select: { approverId: true },
+      });
+      const delegatorId = delegatorApproval?.approverId;
+      const delegatorPreparedIds = new Set<number>();
+      if (delegatorId) {
+        const delegatorPrepared = await this.prisma.docSignature.findMany({
+          where: {
+            documentId,
+            signerId: delegatorId,
+            attachmentId: { not: null },
+            isDraft: true,
+          },
+          select: { attachmentId: true },
+        });
+        delegatorPrepared.forEach((s) => {
+          if (typeof s.attachmentId === 'number') {
+            delegatorPreparedIds.add(s.attachmentId);
+          }
+        });
+      }
+      const requiredByDelegate = requiredPdfIds.filter(
+        (id) => !delegatorPreparedIds.has(id),
+      );
+      unsignedFiles = requiredByDelegate.filter(
+        (id) => !signedAttachmentIds.has(id),
+      );
+    } else {
+      unsignedFiles = requiredPdfIds.filter((id) => !signedAttachmentIds.has(id));
+    }
+
+    if (unsignedFiles.length > 0) {
+      throw new BadRequestException(
+        isInitialSignStep
+          ? `Chưa ký đủ file PDF cần ký nháy. Còn ${unsignedFiles.length}/${requiredPdfIds.length} file chưa được ký nháy.`
+          : `Chưa ký đủ file PDF cần ký. Còn ${unsignedFiles.length}/${requiredPdfIds.length} file chưa được ký.`,
+      );
+    }
+  }
+
   async saveDraft(
     documentId: number,
     signerId: number,
@@ -1177,6 +1349,20 @@ export class SignaturesService {
     const attachments = await this.prisma.docAttachment.findMany({
       where: { documentId, fileType: 'pdf', deletedAt: null },
     });
+
+    const currentStep = doc.Workflow?.WorkflowSteps.find(
+      (s) => s.stepOrder === doc.currentStep,
+    );
+    if (this.isInitialSignStep(currentStep, doc)) {
+      const hasNonInitial = dto.signatures.some(
+        (sig) => sig.signatureType !== 'INITIAL',
+      );
+      if (hasNonInitial) {
+        throw new BadRequestException(
+          'Bước ký nháy chỉ được lưu chữ ký nháy, không được lưu vùng ký nội bộ.',
+        );
+      }
+    }
 
     const validIds = new Set(attachments.map((a) => a.id));
     for (const sig of dto.signatures) {
@@ -1534,7 +1720,9 @@ export class SignaturesService {
       if (!existsSync(originalPath)) continue;
 
       const pdfBytes = readFileSync(originalPath);
-      const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+      const pdfDoc = await PDFDocument.load(pdfBytes, {
+        ignoreEncryption: true,
+      });
       const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
 
       for (const draft of draftsForAttachment) {
@@ -1588,13 +1776,16 @@ export class SignaturesService {
           y =
             box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
         } else {
-          // WEB: restore legacy behavior (fixed size, MediaBox)
-          // pageWidth/Height are the MediaBox dimensions
+          // WEB: x/y/w/h are stored as percentages of the displayed PDF page.
           const pageWidth = media.width;
           const pageHeight = media.height;
+          const wPercent =
+            draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+          const hPercent =
+            draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
 
-          sigWidth = isInitial ? 100 : 180;
-          sigHeight = isInitial ? 48 : 72;
+          sigWidth = wPercent * pageWidth;
+          sigHeight = hPercent * pageHeight;
 
           x = (draft.xPercent ?? 0) * pageWidth;
           y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
@@ -1676,7 +1867,6 @@ export class SignaturesService {
         Workflow: {
           include: {
             WorkflowSteps: {
-              where: { stepOrder: { gt: 0 } },
               orderBy: { stepOrder: 'asc' },
             },
           },
@@ -1702,12 +1892,17 @@ export class SignaturesService {
 
     const totalPdfCount = doc.DocAttachments.length;
 
-    const signatureSignedActions = ['sign', 'approve', 'review'];
+    const signatureSignedActions = ['sign', 'approve', 'review', 'initial_sign'];
     const signatureCurrentStep = (doc.Workflow?.WorkflowSteps ?? []).find(
       (s) =>
         s.stepOrder === doc.currentStep &&
         signatureSignedActions.includes(s.actionType),
     );
+
+    const isInitialSignStep = this.isInitialSignStep(signatureCurrentStep, doc);
+    const { requiredPdfIds } = this.getSigningScope(doc, signatureCurrentStep);
+    const requiredPdfIdSet = new Set(requiredPdfIds);
+    const requiredPdfCount = requiredPdfIds.length;
 
     const currentApproval = (doc.DocApprovals ?? []).find(
       (a) => a.stepId === signatureCurrentStep?.id,
@@ -1751,12 +1946,14 @@ export class SignaturesService {
     // - Nhưng tọa độ đã được xác nhận (isConfirmed=true) phải được tính là đã xử lý để:
     //   + tránh người tiếp theo phải ký lại file đã được chuẩn bị
     //   + enable "finalize" sau khi xác nhận đủ các file
-    const satisfiedAttachmentIds = new Set(
+    const satisfiedRequiredAttachmentIds = new Set(
       signatures
         .filter(
           (s) =>
             satisfactionSignerIds.has(s.signerId) &&
-            (s.isConfirmed || s.isDraft),
+            (s.isConfirmed || s.isDraft) &&
+            typeof s.attachmentId === 'number' &&
+            requiredPdfIdSet.has(s.attachmentId),
         )
         .map((s) => s.attachmentId),
     );
@@ -1765,18 +1962,25 @@ export class SignaturesService {
       signatures.filter((s) => s.isConfirmed).map((s) => s.attachmentId),
     );
 
-    const currentUserConfirmedIds = new Set(
+    const currentUserRequiredSignedIds = new Set(
       signatures
         .filter(
-          (s) => s.signerId === currentUserId && (s.isConfirmed || s.isDraft),
+          (s) =>
+            s.signerId === currentUserId &&
+            (s.isConfirmed || s.isDraft) &&
+            typeof s.attachmentId === 'number' &&
+            requiredPdfIdSet.has(s.attachmentId),
         )
         .map((s) => s.attachmentId),
     );
 
     return {
       totalPdfCount,
-      signedByCurrentUser: currentUserConfirmedIds.size,
-      allSigned: satisfiedAttachmentIds.size >= totalPdfCount,
+      requiredPdfCount,
+      signedByCurrentUser: currentUserRequiredSignedIds.size,
+      allSigned:
+        requiredPdfCount === 0 ||
+        satisfiedRequiredAttachmentIds.size >= requiredPdfCount,
       attachments: doc.DocAttachments.map((att) => ({
         id: att.id,
         fileName: att.fileName,
@@ -1784,6 +1988,7 @@ export class SignaturesService {
         fileUrl: att.filePath,
         signatureZones: att.signatureZones ?? null,
         isConfirmed: confirmedAttachmentIds.has(att.id),
+        requiresSigning: requiredPdfIdSet.has(att.id),
       })),
       signatures: signatures.map((s) => ({
         id: s.id,
@@ -1844,6 +2049,11 @@ export class SignaturesService {
       );
     }
 
+    const isDelegatedToUser = Boolean(
+      activeSignatureApproval.delegatedFromApprovalId,
+    );
+    const signingScope = this.getSigningScope(doc, signatureCurrentStep);
+
     // MISA ESIGN FLOW
     if (dto?.misaData) {
       const rawCertSerial = dto.misaData.certSerial;
@@ -1867,12 +2077,26 @@ export class SignaturesService {
         throw new BadRequestException('Không tìm thấy bước ký số hiện tại');
       }
 
+      await this.assertRequiredAttachmentsSigned({
+        documentId,
+        signerId,
+        doc,
+        signatureCurrentStep: currentSignStep,
+        isInitialSignStep: signingScope.isInitialSignStep,
+        requiredPdfIds: signingScope.requiredPdfIds,
+        isDelegatedToUser,
+        delegatedFromApprovalId: activeSignatureApproval.delegatedFromApprovalId,
+      });
+
       const draftSignatures: any[] = await this.prisma.docSignature.findMany({
         where: {
           documentId,
           signerId,
           isDraft: true,
           attachmentId: { not: null },
+          ...(this.isInitialSignStep(currentSignStep, doc)
+            ? { signatureType: 'INITIAL' }
+            : {}),
         },
       });
 
@@ -1973,15 +2197,36 @@ export class SignaturesService {
         }),
       ];
 
+      let stepArrivalAssigneeId: number | null = null;
       if (nextStep) {
-        await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+        stepArrivalAssigneeId =
+          await this.approvalsService.createApprovalForStep(
+            txOps,
+            nextStep,
+            doc,
+          );
       }
 
       await this.prisma.$transaction(txOps);
 
+      if (stepArrivalAssigneeId && nextStep) {
+        void this.approvalsService.notifyAssigneeStepArrival(
+          stepArrivalAssigneeId,
+          doc,
+          nextStep,
+        );
+      }
+
+      this.autoPublishIfWorkflowCompleted(
+        isCompleted,
+        documentId,
+        signerId,
+        doc.branchId,
+      );
+
       return {
         message: isCompleted
-          ? 'Ký số bằng MISA eSign thành công, văn bản đã hoàn tất'
+          ? 'Ký số bằng MISA eSign thành công, văn bản đã được ban hành'
           : `Ký số bằng MISA eSign thành công, chuyển sang bước "${nextStep?.stepName}"`,
         data: { mode: 'MISA_ESIGN', transactionId },
       };
@@ -1999,9 +2244,6 @@ export class SignaturesService {
     }
 
     try {
-      const isDelegatedToUser = Boolean(
-        activeSignatureApproval.delegatedFromApprovalId,
-      );
       const isDelegatorConfirm =
         activeSignatureApproval.action === 'delegate_confirm';
 
@@ -2058,12 +2300,14 @@ export class SignaturesService {
           }),
         ];
 
+        let stepArrivalAssigneeId: number | null = null;
         if (nextStep) {
-          await this.approvalsService.createApprovalForStep(
-            txOps,
-            nextStep,
-            doc,
-          );
+          stepArrivalAssigneeId =
+            await this.approvalsService.createApprovalForStep(
+              txOps,
+              nextStep,
+              doc,
+            );
         }
 
         txOps.push(
@@ -2108,6 +2352,21 @@ export class SignaturesService {
         }
 
         await this.prisma.$transaction(txOps);
+
+        if (stepArrivalAssigneeId && nextStep) {
+          void this.approvalsService.notifyAssigneeStepArrival(
+            stepArrivalAssigneeId,
+            doc,
+            nextStep,
+          );
+        }
+
+        this.autoPublishIfWorkflowCompleted(
+          isCompleted,
+          documentId,
+          signerId,
+          doc.branchId,
+        );
 
         if (isCompleted && currentSignStep) {
           void this.workflowStepMail.sendForWorkflowStep({
@@ -2237,17 +2496,34 @@ export class SignaturesService {
           }),
         ];
 
+        let stepArrivalAssigneeId: number | null = null;
         if (nextStep) {
-          await this.approvalsService.createApprovalForStep(
-            txOps,
-            nextStep,
-            doc,
-          );
+          stepArrivalAssigneeId =
+            await this.approvalsService.createApprovalForStep(
+              txOps,
+              nextStep,
+              doc,
+            );
         }
 
         // Phiên CA trong ngày: không đánh consumedAt để tái sử dụng cho văn bản khác.
 
         await this.prisma.$transaction(txOps);
+
+        if (stepArrivalAssigneeId && nextStep) {
+          void this.approvalsService.notifyAssigneeStepArrival(
+            stepArrivalAssigneeId,
+            doc,
+            nextStep,
+          );
+        }
+
+        this.autoPublishIfWorkflowCompleted(
+          isCompleted,
+          documentId,
+          signerId,
+          doc.branchId,
+        );
 
         if (isCompleted && currentSignStep) {
           void this.workflowStepMail.sendForWorkflowStep({
@@ -2263,7 +2539,7 @@ export class SignaturesService {
 
         return {
           message: isCompleted
-            ? 'Ký số bằng phần mềm CA thành công, văn bản đã hoàn tất'
+            ? 'Ký số bằng phần mềm CA thành công, văn bản đã được ban hành'
             : `Ký số bằng phần mềm CA thành công, chuyển sang bước "${nextStep?.stepName}"`,
           data: {
             mode: 'provider_ca',
@@ -2274,68 +2550,28 @@ export class SignaturesService {
       }
 
       const totalPdfCount = doc.DocAttachments.length;
+      const { isInitialSignStep, requiredPdfIds } = signingScope;
+
+      await this.assertRequiredAttachmentsSigned({
+        documentId,
+        signerId,
+        doc,
+        signatureCurrentStep,
+        isInitialSignStep,
+        requiredPdfIds,
+        isDelegatedToUser,
+        delegatedFromApprovalId: activeSignatureApproval.delegatedFromApprovalId,
+      });
+
       const draftSignatures: any[] = await this.prisma.docSignature.findMany({
         where: {
           documentId,
           signerId,
           isDraft: true,
           attachmentId: { not: null },
+          ...(isInitialSignStep ? { signatureType: 'INITIAL' } : {}),
         },
       });
-
-      const allPdfIds = doc.DocAttachments.map((a) => a.id);
-
-      const signedAttachmentIds = new Set(
-        draftSignatures.map((s) => s.attachmentId),
-      );
-
-      let unsignedFiles: number[] = [];
-
-      if (
-        isDelegatedToUser &&
-        activeSignatureApproval?.delegatedFromApprovalId
-      ) {
-        // Delegate doesn't need to sign files already prepared by the delegator.
-        const delegatorApproval = await this.prisma.docApproval.findUnique({
-          where: { id: activeSignatureApproval.delegatedFromApprovalId },
-          select: { approverId: true },
-        });
-
-        const delegatorId = delegatorApproval?.approverId;
-        const delegatorPreparedIds = new Set<number>();
-        if (delegatorId) {
-          const delegatorPrepared = await this.prisma.docSignature.findMany({
-            where: {
-              documentId,
-              signerId: delegatorId,
-              attachmentId: { not: null },
-              isDraft: true,
-            },
-            select: { attachmentId: true },
-          });
-          delegatorPrepared.forEach((s) => {
-            if (typeof s.attachmentId === 'number') {
-              delegatorPreparedIds.add(s.attachmentId);
-            }
-          });
-        }
-
-        const requiredByDelegate = allPdfIds.filter(
-          (id) => !delegatorPreparedIds.has(id),
-        );
-        unsignedFiles = requiredByDelegate.filter(
-          (id) => !signedAttachmentIds.has(id),
-        );
-      } else {
-        // Normal signer: must confirm all attachments for current step.
-        unsignedFiles = allPdfIds.filter((id) => !signedAttachmentIds.has(id));
-      }
-
-      if (unsignedFiles.length > 0) {
-        throw new BadRequestException(
-          `Chưa ký đủ tất cả file PDF. Còn ${unsignedFiles.length}/${totalPdfCount} file chưa được ký.`,
-        );
-      }
 
       const sigImageBytes = await this.resolveSignerSignatureBytes(
         signerId,
@@ -2479,7 +2715,9 @@ export class SignaturesService {
         if (!existsSync(originalPath)) continue;
 
         const pdfBytes = readFileSync(originalPath);
-        const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+        const pdfDoc = await PDFDocument.load(pdfBytes, {
+          ignoreEncryption: true,
+        });
         const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
 
         for (const draft of draftsForAttachment) {
@@ -2536,12 +2774,16 @@ export class SignaturesService {
               (draft.yPercent ?? 0) * pageHeight -
               sigHeight;
           } else {
-            // WEB: restore legacy behavior (fixed size, MediaBox)
+            // WEB: x/y/w/h are stored as percentages of the displayed PDF page.
             const pageWidth = media.width;
             const pageHeight = media.height;
+            const wPercent =
+              draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+            const hPercent =
+              draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
 
-            sigWidth = isInitial ? 100 : 180;
-            sigHeight = isInitial ? 48 : 72;
+            sigWidth = wPercent * pageWidth;
+            sigHeight = hPercent * pageHeight;
 
             x = (draft.xPercent ?? 0) * pageWidth;
             y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
@@ -2729,8 +2971,14 @@ export class SignaturesService {
         );
       }
 
+      let stepArrivalAssigneeId: number | null = null;
       if (nextStep && canAdvanceWorkflow) {
-        await this.approvalsService.createApprovalForStep(txOps, nextStep, doc);
+        stepArrivalAssigneeId =
+          await this.approvalsService.createApprovalForStep(
+            txOps,
+            nextStep,
+            doc,
+          );
       }
 
       if (currentSignStep) {
@@ -2848,6 +3096,21 @@ export class SignaturesService {
       }
 
       await this.prisma.$transaction(txOps);
+
+      if (stepArrivalAssigneeId && nextStep) {
+        void this.approvalsService.notifyAssigneeStepArrival(
+          stepArrivalAssigneeId,
+          doc,
+          nextStep,
+        );
+      }
+
+      this.autoPublishIfWorkflowCompleted(
+        canAdvanceWorkflow && isCompleted,
+        documentId,
+        signerId,
+        branchId,
+      );
 
       if (canAdvanceWorkflow && isCompleted && currentSignStep) {
         void this.workflowStepMail.sendForWorkflowStep({

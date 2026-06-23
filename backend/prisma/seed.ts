@@ -785,6 +785,9 @@ async function main() {
     { code: 'DOC_APPROVE', name: 'Duyệt văn bản', module: 'documents' },
     { code: 'DOC_SIGN', name: 'Ký văn bản', module: 'documents' },
     { code: 'DOC_PUBLISH', name: 'Ban hành văn bản', module: 'documents' },
+    { code: 'DOC_TYPE_CREATE', name: 'Tạo loại văn bản', module: 'documents' },
+    { code: 'DOC_TYPE_UPDATE', name: 'Chỉnh sửa loại văn bản', module: 'documents' },
+    { code: 'DOC_TYPE_DELETE', name: 'Xóa loại văn bản', module: 'documents' },
     {
       code: 'WORKFLOW_MANAGE',
       name: 'Quản lý luồng phê duyệt',

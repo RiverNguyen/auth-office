@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailerService } from './mailer.service';
+import { buildSigningEmail } from './signing-email.template';
 
 const EMAIL_LINE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -131,6 +132,29 @@ export class WorkflowStepMailService {
     return [...out];
   }
 
+  private async resolveRecipientNames(
+    emails: string[],
+  ): Promise<Map<string, string>> {
+    const users = await this.prisma.user.findMany({
+      where: {
+        email: { in: emails, mode: 'insensitive' },
+        deletedAt: null,
+        status: 'active',
+      },
+      select: { email: true, fullName: true },
+    });
+
+    const names = new Map<string, string>();
+    for (const user of users) {
+      if (!user.email) continue;
+      names.set(
+        user.email.toLowerCase(),
+        user.fullName?.trim() || 'Anh/Chị',
+      );
+    }
+    return names;
+  }
+
   /**
    * @returns danh sách email đã gửi thành công
    */
@@ -163,26 +187,31 @@ export class WorkflowStepMailService {
       return [];
     }
 
-    const frontend = process.env.FRONTEND_URL?.replace(/\/$/, '') || '';
-    const linkLine = frontend
-      ? `<p><a href="${frontend}/documents/${params.documentId}">Xem văn bản trên hệ thống</a></p>`
-      : '';
-    const mid =
-      params.template === 'publish'
-        ? `đã được <strong>ban hành</strong>`
-        : `đã <strong>hoàn thành bước xử lý</strong> trong luồng`;
-    const html = `
-        <p>Xin chào,</p>
-        <p>Văn bản <strong>${params.title}</strong> (số: <strong>${params.documentNumber}</strong>) ${mid}.</p>
-        ${linkLine}
-        <p>Trân trọng,<br/>Hệ thống E-Office</p>
-      `;
-
+    const isPublish = params.template === 'publish';
+    const statusText = isPublish
+      ? 'đã được ban hành'
+      : 'đã hoàn thành bước xử lý trong luồng trình ký';
+    const recipientNames = await this.resolveRecipientNames(addresses);
     const sent: string[] = [];
+
     for (const to of addresses) {
+      const { subject, html } = buildSigningEmail({
+        variant: 'custom',
+        recipientName: recipientNames.get(to) ?? 'Anh/Chị',
+        documentId: params.documentId,
+        documentNumber: params.documentNumber,
+        documentTitle: params.title,
+        headline: isPublish
+          ? `Văn bản ${params.documentNumber} đã được ban hành`
+          : `Cập nhật luồng trình ký: ${params.documentNumber}`,
+        introParagraphs: [
+          `Văn bản "${params.title}" (số ${params.documentNumber}) ${statusText}.`,
+          'Bạn có thể mở liên kết bên dưới để xem chi tiết trên hệ thống.',
+        ],
+      });
       const ok = await this.mailer.sendMail(
         to,
-        params.subject,
+        params.subject || subject,
         html,
         params.branchId,
       );

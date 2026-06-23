@@ -22,6 +22,10 @@ export interface DocumentType {
   isSystem?: boolean;
   docCount?: number;
   defaultWorkflow?: string;
+  createdBy?: number | null;
+  creatorName?: string | null;
+  departmentId?: number | null;
+  departmentName?: string | null;
 }
 
 export interface DocTypeListResponse {

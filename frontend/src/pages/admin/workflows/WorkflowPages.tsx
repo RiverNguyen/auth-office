@@ -177,7 +177,9 @@ export const WorkflowListPage: React.FC = () => {
           id: w.id,
           name: w.name,
           code: w.code,
-          docType: dtMap.get(w.documentTypeId!) ?? "?",
+          docType: w.documentTypeId
+            ? (dtMap.get(w.documentTypeId) ?? "Không rõ")
+            : "Tất cả loại VB",
           steps: w.WorkflowSteps?.length ?? 0,
           status: (w.status as WorkflowStatus) || "active",
           createdAt: new Date(w.createdAt).toLocaleDateString("vi-VN"),
@@ -299,7 +301,19 @@ export const WorkflowListPage: React.FC = () => {
         </div>
       ),
     },
-    { title: "Loại VB", dataIndex: "docType", width: 120 },
+    {
+      title: "Loại VB",
+      dataIndex: "docType",
+      width: 150,
+      render: (value: string) => (
+        <Tag
+          color={value === "Tất cả loại VB" ? "blue" : "geekblue"}
+          style={{ margin: 0 }}
+        >
+          {value}
+        </Tag>
+      ),
+    },
     {
       title: "Phòng ban",
       width: 180,
@@ -1396,9 +1410,10 @@ export const WorkflowCreatePage: React.FC = () => {
                     label="Loại văn bản"
                     name="documentTypeId"
                     style={{ marginBottom: 5 }}
+                    extra="Để trống = luồng dùng cho tất cả loại văn bản"
                   >
                     <Select
-                      placeholder="Chọn loại VB"
+                      placeholder="Tất cả loại VB"
                       allowClear
                       style={{ width: "100%" }}
                       onChange={handleDocTypeChange}

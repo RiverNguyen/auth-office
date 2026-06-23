@@ -54,7 +54,7 @@ const FontSize = Extension.create({
   },
 });
 
-/** Giữ bố cục văn bản hành chính VN (data-vn-layout, class bảng) khi load HTML biểu mẫu. */
+/** Giữ bố cục/style văn bản hành chính VN khi load HTML biểu mẫu. */
 const VnTemplateAttributes = Extension.create({
   name: "vnTemplateAttributes",
   addGlobalAttributes() {
@@ -62,6 +62,20 @@ const VnTemplateAttributes = Extension.create({
       {
         types: ["paragraph", "heading"],
         attributes: {
+          htmlStyle: {
+            default: null,
+            parseHTML: (element: HTMLElement) =>
+              element.getAttribute("style") || null,
+            renderHTML: (attributes: { htmlStyle?: string | null }) =>
+              attributes.htmlStyle ? { style: attributes.htmlStyle } : {},
+          },
+          htmlClass: {
+            default: null,
+            parseHTML: (element: HTMLElement) =>
+              element.getAttribute("class") || null,
+            renderHTML: (attributes: { htmlClass?: string | null }) =>
+              attributes.htmlClass ? { class: attributes.htmlClass } : {},
+          },
           vnLayout: {
             default: null,
             parseHTML: (element: HTMLElement) =>
@@ -76,6 +90,13 @@ const VnTemplateAttributes = Extension.create({
       {
         types: ["table"],
         attributes: {
+          htmlStyle: {
+            default: null,
+            parseHTML: (element: HTMLElement) =>
+              element.getAttribute("style") || null,
+            renderHTML: (attributes: { htmlStyle?: string | null }) =>
+              attributes.htmlStyle ? { style: attributes.htmlStyle } : {},
+          },
           vnLayout: {
             default: null,
             parseHTML: (element: HTMLElement) =>
@@ -124,6 +145,32 @@ const CustomTableCell = TableCell.extend({
         renderHTML: (attributes: { cellStyle?: string | null }) =>
           attributes.cellStyle ? { style: attributes.cellStyle } : {},
       },
+      htmlClass: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute("class") || null,
+        renderHTML: (attributes: { htmlClass?: string | null }) =>
+          attributes.htmlClass ? { class: attributes.htmlClass } : {},
+      },
+    };
+  },
+});
+
+const CustomTableHeader = TableHeader.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      cellStyle: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute("style"),
+        renderHTML: (attributes: { cellStyle?: string | null }) =>
+          attributes.cellStyle ? { style: attributes.cellStyle } : {},
+      },
+      htmlClass: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute("class") || null,
+        renderHTML: (attributes: { htmlClass?: string | null }) =>
+          attributes.htmlClass ? { class: attributes.htmlClass } : {},
+      },
     };
   },
 });
@@ -168,7 +215,7 @@ export const createDocumentTiptapExtensions = (placeholder?: string) => [
   Image.configure({ allowBase64: true }),
   CustomTable.configure({ resizable: true }),
   TableRow,
-  TableHeader,
+  CustomTableHeader,
   CustomTableCell,
   Placeholder.configure({
     placeholder: placeholder ?? "Nhập nội dung...",

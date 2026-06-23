@@ -10,12 +10,18 @@ import { UpdateDocumentDto } from './dto/update-document.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
 import { SystemLogService } from '../system-log/system-log.service';
 import { DepartmentsService } from '../departments/departments.service';
-import { extname, join } from 'path';
+import { basename, extname, join } from 'path';
 import { existsSync, mkdirSync } from 'fs';
-import { readFile, writeFile } from 'fs/promises';
+import { copyFile, readFile, stat, writeFile } from 'fs/promises';
 import { randomBytes } from 'crypto';
+import { promisify } from 'util';
 import puppeteer from 'puppeteer';
 import pdfParse from 'pdf-parse';
+import JSZip from 'jszip';
+import {
+  decodeUploadedFileName,
+  maybeFixMojibakeFileName,
+} from '../../utils/upload-filename.util';
 import {
   getDocumentStepInitialSignOverrides,
   resolveSigningStatusKey,
@@ -30,6 +36,12 @@ import {
   resolveDepartmentHeadUserId,
   resolveUserDepartmentId,
 } from '../../utils/user-org.util';
+import {
+  onlyOfficeAuthHeaders,
+  withOnlyOfficeToken,
+} from '../../utils/onlyoffice-jwt.util';
+import { ApprovalsService } from '../approvals/approvals.service';
+import { PublishingService } from '../publishing/publishing.service';
 
 const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
   submit: null,
@@ -40,12 +52,19 @@ const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
   publish: 'DOC_PUBLISH',
 };
 
+const OFFICE_TEMPLATE_DIR = join(process.cwd(), 'uploads', 'office-templates');
+const OFFICE_DRAFT_DIR = join(process.cwd(), 'uploads', 'office-drafts');
+const libreOffice = require('libreoffice-convert');
+const libreOfficeConvertAsync = promisify(libreOffice.convertWithOptions);
+
 @Injectable()
 export class DocumentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly systemLog: SystemLogService,
     private readonly departments: DepartmentsService,
+    private readonly approvalsService: ApprovalsService,
+    private readonly publishingService: PublishingService,
   ) {}
 
   private async generateDocumentNumberByRule(
@@ -103,6 +122,555 @@ export class DocumentsService {
 
     const nextSeq = String(maxSeq + 1).padStart(3, '0');
     return `${prefix}${nextSeq}`;
+  }
+
+  previewDocumentNumber(params: {
+    branchId: number;
+    documentTypeId: number;
+    userId: number;
+  }) {
+    return this.generateDocumentNumberByRule(
+      params.branchId,
+      params.documentTypeId,
+      params.userId,
+    );
+  }
+
+  private publicBaseUrl() {
+    return (
+      process.env.PUBLIC_BASE_URL ||
+      process.env.BACKEND_PUBLIC_URL ||
+      'http://host.docker.internal:4000'
+    ).replace(/\/+$/, '');
+  }
+
+  private documentServerUrl() {
+    return (process.env.ONLYOFFICE_DOCUMENT_SERVER_URL || 'http://localhost:8080').replace(/\/+$/, '');
+  }
+
+  private commandServiceUrl() {
+    return (
+      process.env.ONLYOFFICE_INTERNAL_URL ||
+      process.env.ONLYOFFICE_DOCUMENT_SERVER_URL ||
+      'http://localhost:8080'
+    ).replace(/\/+$/, '');
+  }
+
+  private assertOfficeDraftKey(key: string) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(key)) {
+      throw new BadRequestException('Khóa file ONLYOFFICE không hợp lệ');
+    }
+    return key;
+  }
+
+  private officeDraftPath(key: string) {
+    return join(OFFICE_DRAFT_DIR, `${this.assertOfficeDraftKey(key)}.docx`);
+  }
+
+  private async fillCurrentDateInDocx(filePath: string) {
+    const now = new Date();
+    const day = String(now.getDate());
+    const month = String(now.getMonth() + 1);
+    const year = String(now.getFullYear());
+    const fullDateText = `ngày ${day} tháng ${month} năm ${year}`;
+
+    const zip = await JSZip.loadAsync(await readFile(filePath));
+    const xmlPaths = Object.keys(zip.files).filter(
+      (path) => path.startsWith('word/') && path.endsWith('.xml'),
+    );
+    let changed = false;
+
+    for (const xmlPath of xmlPaths) {
+      const file = zip.file(xmlPath);
+      if (!file) continue;
+
+      const xml = await file.async('string');
+      const nextXml = xml
+        .replace(
+          /ngày\s*(?:\.{2,}|…|_+)\s*tháng\s*(?:\.{2,}|…|_+)\s*năm\s*(?:\d{4}|\.{2,}|…|_+)/gi,
+          fullDateText,
+        )
+        .replace(/\{\{\s*ngay\s*\}\}|\{\s*ngay\s*\}/gi, day)
+        .replace(/\{\{\s*ngày\s*\}\}|\{\s*ngày\s*\}/gi, day)
+        .replace(/\{\{\s*thang\s*\}\}|\{\s*thang\s*\}/gi, month)
+        .replace(/\{\{\s*tháng\s*\}\}|\{\s*tháng\s*\}/gi, month)
+        .replace(/\{\{\s*nam\s*\}\}|\{\s*nam\s*\}/gi, year)
+        .replace(/\{\{\s*năm\s*\}\}|\{\s*năm\s*\}/gi, year);
+
+      if (nextXml !== xml) {
+        zip.file(xmlPath, nextXml);
+        changed = true;
+      }
+    }
+
+    if (!changed) return;
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+    await writeFile(filePath, buffer);
+  }
+
+  private escapeDocxText(value: string) {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  private decodeDocxText(value: string) {
+    return value
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  private replaceParagraphText(xml: string, shouldReplace: (text: string) => string | null) {
+    return xml.replace(/<w:p[\s\S]*?<\/w:p>/g, (paragraph) => {
+      const textMatches = [...paragraph.matchAll(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g)];
+      if (textMatches.length === 0) return paragraph;
+
+      const fullText = textMatches
+        .map((match) => this.decodeDocxText(match[2] ?? ''))
+        .join('');
+      const nextText = shouldReplace(fullText);
+      if (nextText === null || nextText === fullText) return paragraph;
+
+      let replacedFirstText = false;
+      return paragraph.replace(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g, (_match, attrs) => {
+        if (!replacedFirstText) {
+          replacedFirstText = true;
+          return `<w:t${attrs}>${this.escapeDocxText(nextText)}</w:t>`;
+        }
+        return `<w:t${attrs}></w:t>`;
+      });
+    });
+  }
+
+  private async fillDocumentNumberInDocx(filePath: string, documentNumber?: string | null) {
+    const value = String(documentNumber ?? '').trim();
+    if (!value) return;
+
+    const zip = await JSZip.loadAsync(await readFile(filePath));
+    const xmlPaths = Object.keys(zip.files).filter(
+      (path) => path.startsWith('word/') && path.endsWith('.xml'),
+    );
+    let changed = false;
+
+    for (const xmlPath of xmlPaths) {
+      const file = zip.file(xmlPath);
+      if (!file) continue;
+
+      const xml = await file.async('string');
+      const nextXml = this.replaceParagraphText(xml, (text) => {
+        const withPlaceholders = text.replace(
+          /\{\{\s*(?:so[_\s-]*hieu|số[_\s-]*hiệu|document[_\s-]*number)\s*\}\}|\{\s*(?:so[_\s-]*hieu|số[_\s-]*hiệu|document[_\s-]*number)\s*\}/gi,
+          value,
+        );
+        if (withPlaceholders !== text) return withPlaceholders;
+
+        const numberPlaceholder = String.raw`(?:[.]{2,}|…{1,}|_{2,})`;
+        if (!new RegExp(numberPlaceholder).test(text)) return null;
+        if (/số\s*:/i.test(text)) {
+          return text.replace(
+            new RegExp(String.raw`(số\s*:\s*)${numberPlaceholder}(\s*\/\s*[^\s,)]+)?`, 'i'),
+            (_match, prefix, suffix = '') => {
+              if (suffix && value.includes('/')) return `${prefix}${value}`;
+              return `${prefix}${value}${suffix}`;
+            },
+          );
+        }
+
+        if (new RegExp(String.raw`\bsố\s*${numberPlaceholder}`, 'i').test(text)) {
+          return text.replace(new RegExp(String.raw`(\bsố\s*)${numberPlaceholder}(\s*\/\s*[^\s,)]+)?`, 'i'), (_match, prefix, suffix = '') => {
+            if (suffix && value.includes('/')) return `${prefix}${value}`;
+            return `${prefix}${value}${suffix}`;
+          });
+        }
+
+        return null;
+      });
+
+      if (nextXml !== xml) {
+        zip.file(xmlPath, nextXml);
+        changed = true;
+      }
+    }
+
+    if (!changed) return;
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+    await writeFile(filePath, buffer);
+  }
+
+  private async resolveOfficeDraftDocumentNumber(params: {
+    branchId: number;
+    documentTypeId?: number;
+    documentNumber?: string;
+    user: { sub: number };
+  }) {
+    const manualNumber = String(params.documentNumber ?? '').trim();
+    if (manualNumber) return manualNumber;
+    const documentTypeId = Number(params.documentTypeId);
+    if (!Number.isFinite(documentTypeId) || documentTypeId <= 0) return '';
+    return this.generateDocumentNumberByRule(
+      params.branchId,
+      documentTypeId,
+      params.user.sub,
+    );
+  }
+
+  private async writeBlankDocx(filePath: string) {
+    const zip = new JSZip();
+    zip.file(
+      '[Content_Types].xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`,
+    );
+    zip.folder('_rels')?.file(
+      '.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`,
+    );
+    zip.folder('word')?.file(
+      'document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t></w:t></w:r></w:p>
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`,
+    );
+
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+    await writeFile(filePath, buffer);
+  }
+
+  private buildOfficeDraftConfig(params: {
+    key: string;
+    fileStatMtimeMs: number;
+    title: string;
+    user: { sub: number; username?: string };
+  }) {
+    const baseUrl = this.publicBaseUrl();
+    return withOnlyOfficeToken({
+      type: 'desktop',
+      documentType: 'word',
+      width: '100%',
+      height: '100%',
+      document: {
+        fileType: 'docx',
+        key: `${params.key}-${params.fileStatMtimeMs}`.replace(/[^0-9a-zA-Z-]/g, '-'),
+        title: params.title,
+        url: `${baseUrl}/uploads/office-drafts/${params.key}.docx`,
+      },
+      editorConfig: {
+        mode: 'edit',
+        lang: 'vi',
+        callbackUrl: `${baseUrl}/api/v1/documents/office-draft/${params.key}/callback`,
+        user: {
+          id: String(params.user.sub),
+          name: params.user.username ?? 'E-Office',
+        },
+        customization: {
+          autosave: true,
+          forcesave: true,
+          compactToolbar: false,
+        },
+      },
+    });
+  }
+
+  async createOfficeDraft(params: {
+    documentTypeId: number;
+    branchId: number;
+    documentNumber?: string;
+    title?: string;
+    user: { sub: number; username?: string };
+  }) {
+    if (!Number.isFinite(params.documentTypeId) || params.documentTypeId <= 0) {
+      throw new BadRequestException('Vui lòng chọn loại văn bản');
+    }
+
+    const templatePath = join(
+      OFFICE_TEMPLATE_DIR,
+      `document-type-${params.documentTypeId}.docx`,
+    );
+    if (!existsSync(templatePath)) {
+      throw new NotFoundException('Loại văn bản này chưa có biểu mẫu DOCX ONLYOFFICE');
+    }
+
+    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
+    const draftPath = this.officeDraftPath(key);
+    await copyFile(templatePath, draftPath);
+    await this.fillCurrentDateInDocx(draftPath);
+    await this.fillDocumentNumberInDocx(
+      draftPath,
+      await this.resolveOfficeDraftDocumentNumber({
+        branchId: params.branchId,
+        documentTypeId: params.documentTypeId,
+        documentNumber: params.documentNumber,
+        user: params.user,
+      }),
+    );
+    const fileStat = await stat(draftPath);
+    const title = `${params.title?.trim() || 'Van-ban-nhap'}.docx`;
+    const config = this.buildOfficeDraftConfig({
+      key,
+      fileStatMtimeMs: fileStat.mtimeMs,
+      title,
+      user: params.user,
+    });
+
+    return {
+      officeDraftKey: key,
+      documentServerUrl: this.documentServerUrl(),
+      config,
+    };
+  }
+
+  async createBlankOfficeDraft(params: {
+    branchId: number;
+    documentTypeId?: number;
+    documentNumber?: string;
+    title?: string;
+    user: { sub: number; username?: string };
+  }) {
+    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
+    const draftPath = this.officeDraftPath(key);
+    await this.writeBlankDocx(draftPath);
+    await this.fillDocumentNumberInDocx(
+      draftPath,
+      await this.resolveOfficeDraftDocumentNumber({
+        branchId: params.branchId,
+        documentTypeId: params.documentTypeId,
+        documentNumber: params.documentNumber,
+        user: params.user,
+      }),
+    );
+    const fileStat = await stat(draftPath);
+    const title = `${params.title?.trim() || 'Van-ban-nhap'}.docx`;
+    const config = this.buildOfficeDraftConfig({
+      key,
+      fileStatMtimeMs: fileStat.mtimeMs,
+      title,
+      user: params.user,
+    });
+
+    return {
+      officeDraftKey: key,
+      documentServerUrl: this.documentServerUrl(),
+      config,
+    };
+  }
+
+  async createOfficeDraftFromUpload(params: {
+    filePath: string;
+    originalName?: string;
+    branchId: number;
+    documentTypeId?: number;
+    documentNumber?: string;
+    title?: string;
+    user: { sub: number; username?: string };
+  }) {
+    if (!params.filePath || !existsSync(params.filePath)) {
+      throw new BadRequestException('Vui lòng tải lên file DOCX');
+    }
+
+    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
+    const draftPath = this.officeDraftPath(key);
+    await copyFile(params.filePath, draftPath);
+    await this.fillCurrentDateInDocx(draftPath);
+    await this.fillDocumentNumberInDocx(
+      draftPath,
+      await this.resolveOfficeDraftDocumentNumber({
+        branchId: params.branchId,
+        documentTypeId: params.documentTypeId,
+        documentNumber: params.documentNumber,
+        user: params.user,
+      }),
+    );
+    const fileStat = await stat(draftPath);
+    const sourceTitle = params.title?.trim() || params.originalName || 'Van-ban-nhap.docx';
+    const title = `${basename(sourceTitle, '.docx')}.docx`;
+    const config = this.buildOfficeDraftConfig({
+      key,
+      fileStatMtimeMs: fileStat.mtimeMs,
+      title,
+      user: params.user,
+    });
+
+    return {
+      officeDraftKey: key,
+      documentServerUrl: this.documentServerUrl(),
+      config,
+    };
+  }
+
+  async createOfficeDraftFromDocument(params: {
+    documentId: number;
+    title?: string;
+    user: { sub: number; username?: string };
+  }) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: params.documentId },
+      include: {
+        DocAttachments: {
+          where: { deletedAt: null, fileType: 'docx' },
+          orderBy: { id: 'desc' },
+          take: 1,
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${params.documentId} not found`);
+
+    const latestDocx = doc.DocAttachments?.[0];
+    const sourcePath = latestDocx?.filePath
+      ? join(process.cwd(), latestDocx.filePath.replace(/^\/+/, ''))
+      : join(OFFICE_TEMPLATE_DIR, `document-type-${doc.documentTypeId}.docx`);
+
+    if (!existsSync(sourcePath)) {
+      throw new NotFoundException('Văn bản này chưa có file DOCX hoặc biểu mẫu DOCX ONLYOFFICE');
+    }
+
+    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
+    const draftPath = this.officeDraftPath(key);
+    await copyFile(sourcePath, draftPath);
+    const fileStat = await stat(draftPath);
+    const baseUrl = this.publicBaseUrl();
+    const title = `${params.title?.trim() || doc.title || 'Van-ban-nhap'}.docx`;
+
+    const config = withOnlyOfficeToken({
+      type: 'desktop',
+      documentType: 'word',
+      width: '100%',
+      height: '100%',
+      document: {
+        fileType: 'docx',
+        key: `${key}-${fileStat.mtimeMs}`.replace(/[^0-9a-zA-Z-]/g, '-'),
+        title,
+        url: `${baseUrl}/uploads/office-drafts/${key}.docx`,
+      },
+      editorConfig: {
+        mode: 'edit',
+        lang: 'vi',
+        callbackUrl: `${baseUrl}/api/v1/documents/office-draft/${key}/callback`,
+        user: {
+          id: String(params.user.sub),
+          name: params.user.username ?? 'E-Office',
+        },
+        customization: {
+          autosave: true,
+          forcesave: true,
+          compactToolbar: false,
+        },
+      },
+    });
+
+    return {
+      officeDraftKey: key,
+      documentServerUrl: this.documentServerUrl(),
+      config,
+    };
+  }
+
+  async handleOfficeDraftCallback(key: string, body: any) {
+    this.assertOfficeDraftKey(key);
+    if (![2, 6].includes(Number(body?.status))) return { error: 0 };
+    if (!body?.url) return { error: 1 };
+    const response = await fetch(body.url);
+    if (!response.ok) return { error: 1 };
+    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    await writeFile(this.officeDraftPath(key), Buffer.from(await response.arrayBuffer()));
+    return { error: 0 };
+  }
+
+  async forceSaveOfficeDraft(params: {
+    officeDraftKey: string;
+    documentKey?: string;
+    waitMs?: number;
+  }) {
+    const key = this.assertOfficeDraftKey(String(params.officeDraftKey ?? '').trim());
+    const draftPath = this.officeDraftPath(key);
+    if (!existsSync(draftPath)) {
+      throw new NotFoundException('Không tìm thấy file DOCX nháp ONLYOFFICE');
+    }
+
+    const before = await stat(draftPath);
+    const documentKey = String(params.documentKey ?? '').trim();
+    const commandKey = documentKey || `${key}-${before.mtimeMs}`.replace(/[^0-9a-zA-Z-]/g, '-');
+    const payload = withOnlyOfficeToken({ c: 'forcesave', key: commandKey });
+    const response = await fetch(`${this.commandServiceUrl()}/coauthoring/CommandService.ashx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...onlyOfficeAuthHeaders(payload) },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      return { success: false, error: response.status, message: 'Không gửi được yêu cầu lưu tới ONLYOFFICE' };
+    }
+
+    const result = await response.json().catch(() => ({}));
+    const error = Number(result?.error ?? 0);
+    if (error !== 0) {
+      return { success: false, error, message: 'ONLYOFFICE chưa lưu được file hiện tại' };
+    }
+
+    const deadline = Date.now() + (params.waitMs ?? 8000);
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const current = await stat(draftPath);
+      if (current.mtimeMs > before.mtimeMs) {
+        return { success: true, saved: true };
+      }
+    }
+
+    return { success: true, saved: false, message: 'Đã yêu cầu ONLYOFFICE lưu, nhưng chưa nhận callback mới' };
+  }
+
+  private async attachOfficeDraftToDocument(params: {
+    documentId: number;
+    branchId: number;
+    userId: number;
+    officeDraftKey?: string;
+    title?: string;
+  }) {
+    const key = String(params.officeDraftKey ?? '').trim();
+    if (!key) return;
+    const sourcePath = this.officeDraftPath(key);
+    if (!existsSync(sourcePath)) return;
+
+    const uploadDir = join(process.cwd(), 'uploads', 'documents');
+    if (!existsSync(uploadDir)) mkdirSync(uploadDir, { recursive: true });
+    const storageFileName = `${key}-${randomBytes(4).toString('hex')}.docx`;
+    const targetPath = join(uploadDir, storageFileName);
+    await copyFile(sourcePath, targetPath);
+    const fileStat = await stat(targetPath);
+    const displayName = `${basename(params.title || 'van-ban', '.docx')}.docx`;
+
+    await this.prisma.docAttachment.create({
+      data: {
+        branchId: params.branchId,
+        documentId: params.documentId,
+        fileName: displayName,
+        filePath: `/uploads/documents/${storageFileName}`,
+        fileSize: BigInt(fileStat.size),
+        fileType: 'docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        fileHash: randomBytes(16).toString('hex').slice(0, 64),
+        uploadedBy: params.userId,
+      },
+    });
   }
 
   private isDocumentNumberTakenError(err: unknown): boolean {
@@ -612,6 +1180,96 @@ export class DocumentsService {
     return created;
   }
 
+  async ensureOfficeDraftPdfAttachment(params: {
+    documentId: number;
+    userId: number;
+    branchId: number;
+    officeDraftKey: string;
+    documentKey?: string;
+  }) {
+    const { documentId, userId, branchId } = params;
+    const key = this.assertOfficeDraftKey(String(params.officeDraftKey ?? '').trim());
+    const docxPath = this.officeDraftPath(key);
+    if (!existsSync(docxPath)) {
+      throw new NotFoundException('Không tìm thấy file DOCX nháp ONLYOFFICE để chuyển PDF');
+    }
+
+    await this.forceSaveOfficeDraft({
+      officeDraftKey: key,
+      documentKey: params.documentKey,
+      waitMs: 10000,
+    });
+
+    const doc = await this.prisma.document.findUnique({ where: { id: documentId } });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    const docxBuffer = await readFile(docxPath);
+    let pdfBuffer: Buffer;
+    try {
+      const sofficeBinary = process.env.SOFFICE_BINARY?.trim();
+      pdfBuffer = (await libreOfficeConvertAsync(docxBuffer, 'pdf', undefined, {
+        fileName: `${key}.docx`,
+        sofficeBinaryPaths: sofficeBinary ? [sofficeBinary] : [],
+      })) as Buffer;
+    } catch (err: any) {
+      throw new BadRequestException(
+        `Không thể chuyển DOCX sang PDF bằng LibreOffice: ${err?.message ?? 'LibreOffice chưa sẵn sàng'}`,
+      );
+    }
+
+    if (!pdfBuffer?.length) {
+      throw new BadRequestException('LibreOffice không trả về nội dung PDF');
+    }
+
+    const uploadDir = join(process.cwd(), 'uploads', 'documents');
+    if (!existsSync(uploadDir)) mkdirSync(uploadDir, { recursive: true });
+
+    await this.prisma.docAttachment.updateMany({
+      where: { documentId, deletedAt: null, fileType: 'pdf' },
+      data: { deletedAt: new Date() },
+    });
+
+    const toSafePart = (value?: string | null) =>
+      String(value ?? '')
+        .replace(/[\\/:*?"<>|]+/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const displayBaseName = [
+      toSafePart((doc as any).documentNumber),
+      toSafePart((doc as any).title),
+    ]
+      .filter(Boolean)
+      .join(' - ');
+    const displayFileName = `${displayBaseName || `VB-${documentId}`}.pdf`;
+    const storageFileName = `office-draft-${documentId}-${Date.now()}-${randomBytes(6)
+      .toString('hex')
+      .slice(0, 12)}.pdf`;
+    const absPath = join(uploadDir, storageFileName);
+    await writeFile(absPath, pdfBuffer);
+
+    const attachment = await this.prisma.docAttachment.create({
+      data: {
+        branchId,
+        documentId,
+        fileName: displayFileName,
+        filePath: `/uploads/documents/${storageFileName}`,
+        fileSize: BigInt(pdfBuffer.length),
+        fileType: 'pdf',
+        mimeType: 'application/pdf',
+        fileHash: randomBytes(16).toString('hex').slice(0, 64),
+        uploadedBy: userId,
+      },
+    });
+
+    try {
+      await this.syncContentTextFromPdfAttachments(documentId);
+    } catch {
+      // Không chặn luồng chèn vùng ký nếu trích xuất text thất bại.
+    }
+
+    return attachment;
+  }
+
   async updateAttachmentSignatureZones(params: {
     documentId: number;
     attachmentId: number;
@@ -710,6 +1368,7 @@ export class DocumentsService {
         where: { id: userId },
         select: {
           departmentId: true,
+          bravoDepartmentIds: true,
           Position: { select: { code: true } },
           Role: { select: { code: true } },
         },
@@ -725,7 +1384,14 @@ export class DocumentsService {
         me?.Position?.code === 'POS_QLNV' ||
         me?.Role?.code === 'ROLE_MANAGER';
 
-      const myDeptId = me?.departmentId ?? null;
+      const myDeptId = userId
+        ? await resolveUserDepartmentId(this.prisma, userId)
+        : (me?.departmentId ?? null);
+      const myBravoDeptIds = Array.isArray(me?.bravoDepartmentIds)
+        ? (me.bravoDepartmentIds as unknown[])
+            .map((id) => Number(id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        : [];
 
       if (filterType === 'my_documents') {
         // Giữ scope cũ: chỉ văn bản do chính người dùng tạo.
@@ -865,21 +1531,46 @@ export class DocumentsService {
             }
 
             const targetDeptIdsArr = Array.from(targetDeptIds);
+            const localReceiverMatches = targetDeptIdsArr.flatMap((id) => [
+              { receiverDepartmentId: id },
+              { receiverDepartmentIds: { array_contains: id } },
+            ]);
+            const bravoReceiverMatches = myBravoDeptIds.flatMap((id) => [
+              { receiverBravoDepartmentId: id },
+              { receiverBravoDepartmentIds: { array_contains: id } },
+            ]);
+            const receiverMatches = [
+              ...localReceiverMatches,
+              ...bravoReceiverMatches,
+            ];
 
-            if (targetDeptIdsArr.length > 0) {
+            if (targetDeptIdsArr.length > 0 || myBravoDeptIds.length > 0) {
               publishedToUser = await this.prisma.docPublish.findMany({
                 where: {
                   branchId: branchId ?? undefined,
                   OR: [
                     { distributionScope: 'branch' },
-                    {
-                      distributionScope: { in: ['block', 'department'] },
-                      OR: targetDeptIdsArr.map((id) => ({
-                        distributionList: {
-                          array_contains: id,
-                        },
-                      })),
-                    },
+                    ...(targetDeptIdsArr.length > 0
+                      ? [
+                          {
+                            distributionScope: { in: ['block', 'department'] },
+                            OR: targetDeptIdsArr.map((id) => ({
+                              distributionList: {
+                                array_contains: id,
+                              },
+                            })),
+                          },
+                        ]
+                      : []),
+                    ...(receiverMatches.length > 0
+                      ? [
+                          {
+                            Document: {
+                              OR: receiverMatches,
+                            },
+                          },
+                        ]
+                      : []),
                     {
                       // Logic fallback cho các văn bản cũ (chưa có metadata phân phối)
                       distributionScope: 'all',
@@ -890,7 +1581,7 @@ export class DocumentsService {
                               departmentId: { in: targetDeptIdsArr },
                             },
                           },
-                          { receiverDepartmentId: { in: targetDeptIdsArr } },
+                          ...receiverMatches,
                         ],
                       },
                     },
@@ -1427,7 +2118,21 @@ export class DocumentsService {
         return this.findOne(id, { skipRepair: true });
       }
     }
-    return this.enrichDocumentDepartmentLabels(doc);
+    const enriched = await this.enrichDocumentDepartmentLabels(doc);
+    return this.normalizeDocumentAttachmentNames(enriched);
+  }
+
+  private normalizeDocumentAttachmentNames<
+    T extends { DocAttachments?: Array<{ fileName: string }> },
+  >(doc: T): T {
+    if (!doc.DocAttachments?.length) return doc;
+    return {
+      ...doc,
+      DocAttachments: doc.DocAttachments.map((att) => ({
+        ...att,
+        fileName: maybeFixMojibakeFileName(att.fileName),
+      })),
+    };
   }
 
   private async enrichDocumentDepartmentLabels<
@@ -1562,6 +2267,14 @@ export class DocumentsService {
           },
         });
 
+        await this.attachOfficeDraftToDocument({
+          documentId: doc.id,
+          branchId,
+          userId: createdBy,
+          officeDraftKey: dto.officeDraftKey,
+          title: dto.title,
+        });
+
         void this.systemLog
           .createLog({
             userId: createdBy,
@@ -1675,6 +2388,14 @@ export class DocumentsService {
       }
       throw err;
     }
+
+    await this.attachOfficeDraftToDocument({
+      documentId: id,
+      branchId: doc.branchId,
+      userId: doc.createdBy,
+      officeDraftKey: dto.officeDraftKey,
+      title: dto.title ?? doc.title,
+    });
 
     void this.systemLog
       .createLog({
@@ -1960,6 +2681,23 @@ export class DocumentsService {
 
     await this.prisma.$transaction(txOps);
 
+    void this.approvalsService.notifyWorkflowOnSubmit({
+      doc: {
+        id,
+        documentNumber: doc.documentNumber,
+        title: doc.title,
+        branchId: doc.branchId,
+        createdBy: doc.createdBy,
+      },
+      steps,
+      specificAssignees: (doc as any).specificAssignees as
+        | Record<string, number>
+        | undefined,
+      receiverDepartmentId: doc.receiverDepartmentId,
+      currentAssigneeId: assigneeId,
+      currentStep: nextStep,
+    });
+
     void this.systemLog
       .createLog({
         userId,
@@ -1974,6 +2712,55 @@ export class DocumentsService {
       .catch(() => undefined);
 
     return { message: 'Trình ký văn bản thành công' };
+  }
+
+  async publishDirectly(
+    id: number,
+    userId: number,
+    branchId: number,
+  ) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id },
+      select: { id: true, status: true, branchId: true, title: true, documentNumber: true },
+    });
+
+    if (!doc) throw new NotFoundException(`Document #${id} not found`);
+    if (doc.status !== 'draft') {
+      throw new BadRequestException(
+        'Chỉ có thể ban hành văn bản ở trạng thái Nháp',
+      );
+    }
+
+    const effectiveBranchId = doc.branchId ?? branchId;
+
+    const result = await this.publishingService.autoPublishOnWorkflowComplete(
+      id,
+      userId,
+      effectiveBranchId,
+    );
+
+    if (!result.published) {
+      throw new BadRequestException(
+        result.reason === 'not_found'
+          ? 'Không tìm thấy văn bản'
+          : 'Ban hành văn bản thất bại',
+      );
+    }
+
+    void this.systemLog
+      .createLog({
+        userId,
+        branchId: effectiveBranchId,
+        action: 'DOC_PUBLISH',
+        module: 'documents',
+        description: `Ban hành trực tiếp văn bản #${id}: ${doc.title}`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/documents/${id}/publish-directly`,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Ban hành văn bản thành công' };
   }
 
   private async resolveAssignee(
@@ -2194,8 +2981,9 @@ export class DocumentsService {
 
     for (const file of files) {
       if (file.size > maxSizeBytes) {
+        const displayName = decodeUploadedFileName(file.originalname);
         throw new BadRequestException(
-          `Dung lượng file "${file.originalname}" vượt quá dung lượng tối đa cho phép (${maxMB}MB)`,
+          `Dung lượng file "${displayName}" vượt quá dung lượng tối đa cho phép (${maxMB}MB)`,
         );
       }
     }
@@ -2212,19 +3000,22 @@ export class DocumentsService {
       );
     }
 
-    const attachments = files.map((file) => ({
-      branchId: doc.branchId,
-      documentId: id,
-      fileName: file.originalname,
-      filePath: `/uploads/documents/${file.filename}`,
-      fileSize: BigInt(file.size),
-      fileType:
-        extname(file.originalname).substring(1).toLowerCase() || 'unknown',
-      mimeType: file.mimetype,
-      fileHash: file.filename, // Using filename as hash for simplicity
-      uploadedBy: userId,
-      signatureZones: zonesMap?.[file.originalname] || undefined,
-    }));
+    const attachments = files.map((file) => {
+      const fileName = decodeUploadedFileName(file.originalname);
+      return {
+        branchId: doc.branchId,
+        documentId: id,
+        fileName,
+        filePath: `/uploads/documents/${file.filename}`,
+        fileSize: BigInt(file.size),
+        fileType: extname(fileName).substring(1).toLowerCase() || 'unknown',
+        mimeType: file.mimetype,
+        fileHash: file.filename, // Using filename as hash for simplicity
+        uploadedBy: userId,
+        signatureZones:
+          zonesMap?.[fileName] ?? zonesMap?.[file.originalname] ?? undefined,
+      };
+    });
 
     await this.prisma.docAttachment.createMany({
       data: attachments,
@@ -2395,6 +3186,7 @@ export class DocumentsService {
       }),
     ];
 
+    let stepArrivalAssigneeId: number | null = null;
     if (nextStep) {
       const subAssignees = nextStep.Assignees ?? [];
       let assigneeId: number | null = null;
@@ -2451,9 +3243,29 @@ export class DocumentsService {
           },
         }),
       );
+      stepArrivalAssigneeId = assigneeId;
     }
 
     await this.prisma.$transaction(txOps);
+    if (!nextStep) {
+      void this.approvalsService.completeWithAutoPublish(
+        documentId,
+        doc.createdBy,
+        doc.branchId,
+      );
+    }
+    if (stepArrivalAssigneeId && nextStep) {
+      void this.approvalsService.notifyAssigneeStepArrival(
+        stepArrivalAssigneeId,
+        {
+          id: documentId,
+          documentNumber: doc.documentNumber,
+          title: doc.title,
+          branchId: doc.branchId,
+        },
+        nextStep,
+      );
+    }
     return true;
   }
 }

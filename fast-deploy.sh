@@ -12,7 +12,7 @@ set -euo pipefail
 
 SERVER_IP="${SERVER_IP:-192.168.10.3}"
 SERVER_USER="${SERVER_USER:-bateco}"
-REMOTE_PATH="${REMOTE_PATH:-~/E-Office-Bateco-V2}"
+REMOTE_PATH="${REMOTE_PATH:-~/v3}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
@@ -46,7 +46,9 @@ echo "[3/5] Uploading to ${SERVER_USER}@${SERVER_IP}..."
 echo "    (nhập mật khẩu SSH khi được hỏi)"
 SCP_FILES=(backend.tar frontend.tar docker-compose.clean.yml)
 [[ -f .env ]] && SCP_FILES+=(.env)
+run "Prepare remote deploy dir" ssh "${SERVER_USER}@${SERVER_IP}" "mkdir -p ${REMOTE_PATH}/deploy"
 run "SCP" scp "${SCP_FILES[@]}" "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/"
+run "SCP onlyoffice config" scp deploy/onlyoffice-local.json "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/deploy/onlyoffice-local.json"
 
 echo ""
 echo "[4/5] Deploying on server..."

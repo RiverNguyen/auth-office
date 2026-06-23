@@ -120,7 +120,7 @@ export async function findNextWorkflowStepForSubmitter(
 
   for (const step of sorted) {
     if (step.actionType === 'publish') {
-      return step;
+      continue;
     }
     const assigneeId = await resolveAssignee(step);
     const skip = shouldSkipWorkflowStepForSubmitter(

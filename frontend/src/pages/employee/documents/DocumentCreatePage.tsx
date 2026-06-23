@@ -37,7 +37,6 @@ import {
   SafetyCertificateOutlined,
   PlusOutlined,
   EditOutlined,
-  FolderOpenOutlined,
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
@@ -74,24 +73,21 @@ import customerService, { Customer } from "@/services/customerService";
 import { resolveDocumentSubmitter } from "@/utils/workflowRoleHierarchy";
 import {
   findDepartmentHeadUser,
+  formatNearestParentBravoDepartmentName,
+  formatNearestParentDepartmentName,
   resolveUserLocalDepartment,
   userBelongsToDepartment,
 } from "@/utils/userDepartment";
 import { isSubmitterDuplicateWorkflowStep } from "@/utils/workflowSubmitterSteps";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import {
-  fillTemplateCurrentDate,
-  finalizeTemplateForTiptapEditor,
-  prepareTemplateHtmlForSubmit,
-} from "@/utils/documentTemplateHtml";
 import PDFZoneEditor, {
   SignatureZone,
 } from "@/components/pdf-signing/PDFZoneEditor";
-import DocumentTemplateEditor from "@/components/editor/DocumentTemplateEditor";
+import { renderPdfUploadListItem } from "@/components/pdf-signing/renderPdfUploadListItem";
+import type { UploadFile } from "antd/es/upload/interface";
+import { OnlyOfficeEditorFrame } from "@/components/editor/OnlyOfficeEditorModal";
+import type { OnlyOfficeTemplateConfig } from "@/services/onlyOfficeTemplateService";
 import settingsService from "@/services/settingsService";
-import repositoryFileService, {
-  RepositoryFile,
-} from "@/services/repositoryFileService";
 import {
   buildStepInitialSignOverridesPayload,
   canConfigureInitialSignForAction,
@@ -144,22 +140,13 @@ const flattenBravoDepartmentOptions = (
   return out;
 };
 
-const stripHtmlToPlain = (html: string): string => {
-  if (!html || typeof html !== "string") return "";
-  let s = html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
-  s = s
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<\/div>/gi, "\n")
-    .replace(/<[^>]+>/g, " ");
-  s = s
-    .replace(/&nbsp;/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return s;
-};
+const normalizeSelectSearchText = (value: unknown): string =>
+  String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
 
 const DocumentCreatePage: React.FC = () => {
   const navigate = useNavigate();
@@ -198,16 +185,23 @@ const DocumentCreatePage: React.FC = () => {
   const [bravoDepartmentOptions, setBravoDepartmentOptions] = useState<
     BravoDepartmentOption[]
   >([]);
+  const [bravoDepartmentTree, setBravoDepartmentTree] = useState<
+    BravoDeptTreeNode[]
+  >([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [users, setUsers] = useState<BackendUser[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
   const [loadingOpts, setLoadingOpts] = useState(false);
   const [fileList, setFileList] = useState<any[]>([]);
-  const [contentTab, setContentTab] = useState<"pdf" | "template" | "repository">("template");
-  const [repositoryFiles, setRepositoryFiles] = useState<RepositoryFile[]>([]);
-  const [repositoryLoading, setRepositoryLoading] = useState(false);
-  const [selectedRepositoryFileId, setSelectedRepositoryFileId] = useState<number>();
+  const [contentTab, setContentTab] = useState<"pdf" | "template">("template");
+  const [officeDraftKey, setOfficeDraftKey] = useState<string | null>(null);
+  const [officeDraftConfig, setOfficeDraftConfig] =
+    useState<OnlyOfficeTemplateConfig | null>(null);
+  const [officeDraftLoading, setOfficeDraftLoading] = useState(false);
   const [showSuccessAnim, setShowSuccessAnim] = useState(false);
+  const [successAnimTitle, setSuccessAnimTitle] = useState("");
+  const [successAnimDesc, setSuccessAnimDesc] = useState("");
+  const [publishing, setPublishing] = useState(false);
   const [zoneEditorOpen, setZoneEditorOpen] = useState(false);
   const [selectedAttachmentUrl, setSelectedAttachmentUrl] = useState<
     string | null
@@ -228,6 +222,9 @@ const DocumentCreatePage: React.FC = () => {
   const templateZoneDraftIdRef = useRef<number | null>(null);
   const ensuringZoneDraftRef = useRef<Promise<number | null> | null>(null);
   const [zoneEditorPreparing, setZoneEditorPreparing] = useState(false);
+  const [zoneEditorInitialZones, setZoneEditorInitialZones] = useState<
+    SignatureZone[]
+  >([]);
 
   useEffect(() => {
     templateZoneDraftIdRef.current = templateZoneDraftId;
@@ -259,10 +256,11 @@ const DocumentCreatePage: React.FC = () => {
     setSelectedFileName(null);
     setZoneEditorAttachmentId(null);
     setZoneEditorDocumentId(null);
+    setZoneEditorInitialZones([]);
   }, []);
 
   const openZoneEditorWithPdfFile = React.useCallback(
-    (file: File, fileName: string) => {
+    (file: File, fileName: string, initialZones: SignatureZone[] = []) => {
       setSelectedAttachmentUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return URL.createObjectURL(file);
@@ -270,18 +268,41 @@ const DocumentCreatePage: React.FC = () => {
       setSelectedFileName(fileName);
       setZoneEditorAttachmentId(null);
       setZoneEditorDocumentId(null);
+      setZoneEditorInitialZones(initialZones);
       setZoneEditorOpen(true);
     },
     [],
   );
 
+  const openZoneEditorFromFileList = React.useCallback(
+    (file: UploadFile) => {
+      if (!file.originFileObj) {
+        message.warning("Không mở được file này để vẽ vùng ký");
+        return;
+      }
+      const fileName = file.name ?? (file.originFileObj as File).name;
+      openZoneEditorWithPdfFile(
+        file.originFileObj as File,
+        fileName,
+        pendingSignatureZones[fileName] ?? [],
+      );
+    },
+    [openZoneEditorWithPdfFile, pendingSignatureZones],
+  );
+
   const apiBase =
     (import.meta as ImportMeta & { env: Record<string, string> }).env
       .VITE_API_URL || "";
-  const uploadBase = apiBase
-    .replace(/\/api\/v1\/?$/i, "")
-    .replace(/\/api\/?$/i, "")
-    .replace(/\/$/, "");
+  const uploadBase = (() => {
+    const normalized = apiBase.trim();
+    if (/^https?:\/\//i.test(normalized)) {
+      return normalized
+        .replace(/\/api\/v1\/?$/i, "")
+        .replace(/\/api\/?$/i, "")
+        .replace(/\/$/, "");
+    }
+    return "";
+  })();
 
   const [specificAssignees, setSpecificAssignees] = useState<
     Record<string, number>
@@ -513,17 +534,6 @@ const DocumentCreatePage: React.FC = () => {
     }
   }, [workflowTemplateDirty, saveSourceWorkflowTemplate]);
 
-  const stepSignPayload = useMemo(
-    () =>
-      wfData?.WorkflowSteps
-        ? buildStepInitialSignOverridesPayload(
-            stepInitialSignOverrides,
-            wfData.WorkflowSteps,
-          )
-        : undefined,
-    [stepInitialSignOverrides, wfData],
-  );
-
   /** Vẽ vùng ký trên PDF: nếu mọi bước ký/duyệt đều bật Ký nháy thì chỉ cho vẽ nháy. */
   const zoneEditorInitialSignOnly = useMemo(() => {
     const signingSteps = flowEditSteps.filter((s) =>
@@ -632,122 +642,6 @@ const DocumentCreatePage: React.FC = () => {
     [getExistingTemplateDraftId],
   );
 
-  /**
-   * Tab soạn thảo (template):
-   * - Không yêu cầu người dùng upload/mở file PDF riêng.
-   * - Hệ thống render nội dung HTML hiện tại -> PDF attachment để vẽ vùng ký đúng theo PDF xuất.
-   */
-  const openPdfSignatureZoneEditor = React.useCallback(async () => {
-    // If user already attached a PDF manually, reuse that file.
-    const firstPdfFile = fileList.find((f) =>
-      String(f.name ?? "")
-        .toLowerCase()
-        .endsWith(".pdf"),
-    );
-    if (firstPdfFile?.originFileObj) {
-      openZoneEditorWithPdfFile(
-        firstPdfFile.originFileObj as File,
-        firstPdfFile.name,
-      );
-      return;
-    }
-
-    const values = form.getFieldsValue();
-    if (!values.title?.trim()) {
-      messageApi.warning(
-        "Vui lòng nhập tiêu đề văn bản trước khi chèn vùng ký.",
-      );
-      return;
-    }
-    if (!values.docType) {
-      messageApi.warning("Vui lòng chọn loại văn bản trước khi chèn vùng ký.");
-      return;
-    }
-    if (zoneEditorPreparing) return;
-
-    setZoneEditorPreparing(true);
-    try {
-      const templateContent = getTemplateContentFromEditor();
-      const submitContent = prepareTemplateHtmlForSubmit(templateContent);
-
-      const draftPayload = {
-        title: values.title,
-        documentNumber: values.number?.trim() || undefined,
-        documentTypeId: Number(values.docType),
-        workflowId: values.workflow ? Number(values.workflow) : undefined,
-        content: submitContent,
-        urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
-          | "thuong"
-          | "khan"
-          | "hoa_toc",
-        confidentiality: (SECURITY_MAP[values.security] ?? "cong_khai") as
-          | "cong_khai"
-          | "mat"
-          | "toi_mat",
-        notes: values.note,
-        receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
-          ? Number(values.receiverBravoDepartmentIds[0])
-          : undefined,
-        receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
-          ? values.receiverBravoDepartmentIds.map(Number)
-          : undefined,
-        receiverDepartmentId: values.receiverDepartmentId
-          ? Number(values.receiverDepartmentId)
-          : undefined,
-        contractValue: values.contractValue
-          ? Number(values.contractValue)
-          : undefined,
-        specificAssignees: specificAssignees,
-        stepInitialSignOverrides: stepSignPayload,
-      };
-
-      let docId = await ensureTemplateZoneDraft(draftPayload);
-
-      if (!docId) {
-        messageApi.error("Không thể tạo bản nháp để vẽ vùng ký.");
-        return;
-      }
-
-      const attRes = await documentService.ensureHtmlPdfAttachment(docId);
-      // Some APIs wrap payload as { data: ... }
-      const att =
-        (attRes as any)?.data ?? (attRes as any)?.attachment ?? attRes;
-      const filePath = (att as any)?.filePath ?? "";
-      const fileName = (att as any)?.fileName ?? "template.pdf";
-      const attachmentId = Number((att as any)?.id ?? 0) || null;
-
-      if (!filePath || !attachmentId) {
-        messageApi.error(
-          "Không thể tạo PDF từ nội dung soạn thảo để vẽ vùng ký.",
-        );
-        return;
-      }
-
-      setSelectedAttachmentUrl(`${uploadBase}${filePath}`);
-      setSelectedFileName(fileName);
-      setZoneEditorAttachmentId(attachmentId);
-      setZoneEditorDocumentId(docId);
-      setZoneEditorOpen(true);
-    } catch (err: any) {
-      messageApi.error(
-        err?.response?.data?.message ??
-          "Không thể tạo PDF từ nội dung soạn thảo.",
-      );
-    } finally {
-      setZoneEditorPreparing(false);
-    }
-  }, [
-    fileList,
-    form,
-    messageApi,
-    openZoneEditorWithPdfFile,
-    specificAssignees,
-    stepSignPayload,
-    zoneEditorPreparing,
-    uploadBase,
-    ensureTemplateZoneDraft,
-  ]);
-
   const directorRoleId = roles.find((r) => r.code === "ROLE_DIRECTOR")?.id;
   const managerRoleId = roles.find((r) => r.code === "ROLE_MANAGER")?.id;
   const secretaryRoleId = roles.find((r) => r.code === "ROLE_SECRETARY")?.id;
@@ -817,6 +711,7 @@ const DocumentCreatePage: React.FC = () => {
             dtList.filter((d: DocumentType) => d.status === "active"),
           );
           setDepartments(depts);
+          setBravoDepartmentTree(bravoTreeRes.data ?? []);
           setBravoDepartmentOptions(
             flattenBravoDepartmentOptions(bravoTreeRes.data ?? []),
           );
@@ -834,83 +729,6 @@ const DocumentCreatePage: React.FC = () => {
       )
       .finally(() => setLoadingOpts(false));
   }, [messageApi]);
-
-  const loadRepositoryPdfFiles = React.useCallback(async () => {
-    setRepositoryLoading(true);
-    try {
-      const res = await repositoryFileService.getFiles({
-        limit: 100,
-        visibility: "all",
-      });
-      setRepositoryFiles(
-        (res.data ?? []).filter((file) =>
-          file.originalName.toLowerCase().endsWith(".pdf"),
-        ),
-      );
-    } catch (error: any) {
-      messageApi.error(
-        error?.response?.data?.message ?? "Không tải được file từ kho văn bản",
-      );
-    } finally {
-      setRepositoryLoading(false);
-    }
-  }, [messageApi]);
-
-  useEffect(() => {
-    if (contentTab === "repository") {
-      void loadRepositoryPdfFiles();
-    }
-  }, [contentTab, loadRepositoryPdfFiles]);
-
-  const addRepositoryPdfToFileList = React.useCallback(async () => {
-    const repoFile = repositoryFiles.find(
-      (file) => file.id === selectedRepositoryFileId,
-    );
-    if (!repoFile) {
-      messageApi.warning("Vui lòng chọn file PDF trong kho văn bản");
-      return;
-    }
-    if (fileList.length >= 10) {
-      messageApi.warning("Đã đủ 10 tệp đính kèm");
-      return;
-    }
-    try {
-      setRepositoryLoading(true);
-      const blob = await repositoryFileService.getFileBlob(repoFile.id);
-      if (blob.size === 0) {
-        messageApi.error("File trong kho đang rỗng, không thể sử dụng");
-        return;
-      }
-      const header = await blob.slice(0, 5).text();
-      if (header !== "%PDF-") {
-        messageApi.error(
-          "File tải từ kho văn bản không phải PDF hợp lệ. Vui lòng kiểm tra lại file trong kho.",
-        );
-        return;
-      }
-      const pdfBlob = new Blob([blob], { type: "application/pdf" });
-      const file = new File([pdfBlob], repoFile.originalName, {
-        type: "application/pdf",
-      });
-      setFileList((prev) => [
-        ...prev,
-        {
-          uid: `repo-${repoFile.id}-${Date.now()}`,
-          name: repoFile.originalName,
-          status: "done",
-          size: file.size,
-          type: file.type,
-          originFileObj: file,
-        },
-      ].slice(0, 10));
-      setContentTab("pdf");
-      messageApi.success("Đã thêm file từ kho văn bản vào hồ sơ trình ký");
-    } catch (error: any) {
-      messageApi.error(error?.message ?? "Không lấy được file từ kho văn bản");
-    } finally {
-      setRepositoryLoading(false);
-    }
-  }, [fileList.length, messageApi, repositoryFiles, selectedRepositoryFileId]);
 
   /** Filter workflows by selected document type + receiver Bravo department/domain. */
   const filteredWorkflows = useMemo(() => {
@@ -942,15 +760,46 @@ const DocumentCreatePage: React.FC = () => {
   }, [workflows, watchedDocType, watchedReceiverBravoDepartmentId]);
 
   /** Phòng ban người soạn: local id, tên Bravo, hoặc JWT. */
-  const creatorDeptResolved = useMemo(() => {
+  const currentBackendUser = useMemo(() => {
     const currentUserId = user?.id ? Number(user.id) : NaN;
-    if (!Number.isNaN(currentUserId)) {
-      const backendUser = users.find((x) => x.id === currentUserId);
-      const fromBackend = resolveUserLocalDepartment(backendUser, departments);
+    if (Number.isNaN(currentUserId)) return null;
+    return users.find((x) => x.id === currentUserId) ?? null;
+  }, [user?.id, users]);
+
+  const creatorDeptResolved = useMemo(() => {
+    if (currentBackendUser) {
+      const fromBackend = resolveUserLocalDepartment(
+        currentBackendUser,
+        departments,
+      );
       if (fromBackend) return fromBackend;
     }
     return resolveUserLocalDepartment(user as any, departments);
-  }, [user, departments, users]);
+  }, [currentBackendUser, user, departments]);
+
+  const draftingUnitName = useMemo(() => {
+    const bravoParentName = formatNearestParentBravoDepartmentName(
+      currentBackendUser ?? (user as any),
+      bravoDepartmentTree,
+    );
+    if (bravoParentName) return bravoParentName;
+    return formatNearestParentDepartmentName(
+      creatorDeptResolved,
+      departments,
+      creatorDeptResolved?.name || user?.departmentName || "",
+    );
+  }, [
+    currentBackendUser,
+    user,
+    bravoDepartmentTree,
+    creatorDeptResolved,
+    departments,
+    user?.departmentName,
+  ]);
+
+  useEffect(() => {
+    form.setFieldValue("department", draftingUnitName);
+  }, [draftingUnitName, form]);
 
   /** Roadmap: "Trưởng phòng (Chưa chọn)" chỉ khi Nơi nhận = Ban lãnh đạo + có TP trước bước lãnh đạo (GĐ/PTGD/TGD/khối). */
   const tpBoardReceiverMismatch = useMemo(() => {
@@ -1263,51 +1112,326 @@ const DocumentCreatePage: React.FC = () => {
     });
   };
 
-  const loadTemplateToEditor = React.useCallback(
-    (templateHtml: string | undefined | null) => {
-      const raw = templateHtml ?? "";
-      const editorSafe = fillTemplateCurrentDate(
-        finalizeTemplateForTiptapEditor(raw),
-      );
-      form.setFieldsValue({ content: editorSafe });
-
-      // Keep sanitized value even if Quill drops unsupported parts.
-      requestAnimationFrame(() => {
-        const current = stripHtmlToPlain(
-          (form.getFieldValue("content") as string | undefined) ?? "",
-        );
-        const sanitizedPlain = stripHtmlToPlain(editorSafe);
-        if (current.length === 0 && sanitizedPlain.length > 0) {
-          form.setFieldsValue({ content: editorSafe });
+  const loadOnlyOfficeDraft = React.useCallback(async () => {
+    if (contentTab !== "template") return;
+    setOfficeDraftLoading(true);
+    try {
+      const title = form.getFieldValue("title");
+      const documentNumber = String(form.getFieldValue("number") ?? "").trim();
+      const documentTypeId = watchedDocType
+        ? Number(watchedDocType)
+        : undefined;
+      let res: any;
+      if (documentTypeId) {
+        try {
+          res = await documentService.createOfficeDraft({
+            documentTypeId,
+            documentNumber: documentNumber || undefined,
+            title,
+          });
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if (status !== 404) throw err;
+          res = await documentService.createBlankOfficeDraft({
+            documentTypeId,
+            documentNumber: documentNumber || undefined,
+            title,
+          });
+          messageApi.info(
+            "Loại văn bản này chưa có biểu mẫu DOCX, hệ thống đã mở văn bản trắng để soạn.",
+          );
         }
+      } else {
+        res = await documentService.createBlankOfficeDraft({
+          documentNumber: documentNumber || undefined,
+          title,
+        });
+      }
+      const payload = (res as any)?.data ?? res;
+      setOfficeDraftKey(payload.officeDraftKey ?? null);
+      setOfficeDraftConfig({
+        documentServerUrl: payload.documentServerUrl,
+        config: payload.config,
       });
+      form.setFieldsValue({ content: "" });
+    } catch (err: any) {
+      setOfficeDraftKey(null);
+      setOfficeDraftConfig(null);
+      messageApi.warning(
+        err?.response?.data?.message ?? "Không thể mở ONLYOFFICE để soạn thảo.",
+      );
+    } finally {
+      setOfficeDraftLoading(false);
+    }
+  }, [contentTab, form, messageApi, watchedDocType]);
+
+  const uploadOfficeDraftDocx = React.useCallback(
+    async (file: File) => {
+      const ext = `.${String(file.name ?? "")
+        .split(".")
+        .pop()
+        ?.toLowerCase()}`;
+      if (ext !== ".docx") {
+        messageApi.error("Chỉ chấp nhận file DOCX để soạn bằng ONLYOFFICE.");
+        return Upload.LIST_IGNORE;
+      }
+
+      setOfficeDraftLoading(true);
+      try {
+        const res = await documentService.createOfficeDraftFromUpload(file, {
+          documentTypeId: watchedDocType ? Number(watchedDocType) : undefined,
+          documentNumber:
+            String(form.getFieldValue("number") ?? "").trim() || undefined,
+          title: form.getFieldValue("title") || file.name,
+        });
+        const payload = (res as any)?.data ?? res;
+        setOfficeDraftKey(payload.officeDraftKey ?? null);
+        setOfficeDraftConfig({
+          documentServerUrl: payload.documentServerUrl,
+          config: payload.config,
+        });
+        form.setFieldsValue({ content: "" });
+        messageApi.success("Đã tải DOCX và mở ONLYOFFICE để soạn thảo.");
+      } catch (err: any) {
+        messageApi.error(
+          err?.response?.data?.message ||
+            "Không thể mở file DOCX bằng ONLYOFFICE.",
+        );
+      } finally {
+        setOfficeDraftLoading(false);
+      }
+
+      return Upload.LIST_IGNORE;
     },
-    [form],
+    [form, messageApi, watchedDocType],
   );
 
-  const getTemplateContentFromEditor = React.useCallback((): string => {
-    return (form.getFieldValue("content") as string | undefined) ?? "";
-  }, [form]);
+  const getOfficeDraftDocumentKey = React.useCallback(() => {
+    const documentConfig = (officeDraftConfig?.config as any)?.document;
+    const key = documentConfig?.key;
+    return typeof key === "string" && key.trim() ? key.trim() : undefined;
+  }, [officeDraftConfig]);
+
+  const forceSaveCurrentOfficeDraft = React.useCallback(async () => {
+    if (contentTab !== "template" || !officeDraftKey) return true;
+    try {
+      const result = await documentService.forceSaveOfficeDraft(
+        officeDraftKey,
+        getOfficeDraftDocumentKey(),
+      );
+      const payload = (result as any)?.data ?? result;
+      if (payload?.success === false) {
+        console.warn(
+          "ONLYOFFICE force-save did not complete immediately",
+          payload,
+        );
+        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      }
+    } catch (err) {
+      console.warn("ONLYOFFICE force-save request failed", err);
+      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+    }
+    return true;
+  }, [contentTab, getOfficeDraftDocumentKey, messageApi, officeDraftKey]);
+
+  const openOfficeDraftSignatureZoneEditor = React.useCallback(async () => {
+    messageApi.open({
+      key: "office-draft-signature-zone",
+      type: "loading",
+      content: "Đang chuẩn bị PDF để vẽ vùng ký...",
+      duration: 0,
+    });
+    console.info("Open ONLYOFFICE signature zone clicked", {
+      officeDraftKey,
+      contentTab,
+      zoneEditorPreparing,
+      title: form.getFieldValue("title"),
+      docType: form.getFieldValue("docType"),
+    });
+
+    const values = form.getFieldsValue();
+    if (!values.title?.trim()) {
+      messageApi.open({
+        key: "office-draft-signature-zone",
+        type: "warning",
+        content: "Vui lòng nhập tiêu đề văn bản trước khi chèn vùng ký.",
+      });
+      return;
+    }
+    if (!values.docType) {
+      messageApi.open({
+        key: "office-draft-signature-zone",
+        type: "warning",
+        content: "Vui lòng chọn loại văn bản trước khi chèn vùng ký.",
+      });
+      return;
+    }
+    if (!officeDraftKey) {
+      messageApi.open({
+        key: "office-draft-signature-zone",
+        type: "warning",
+        content:
+          "ONLYOFFICE chưa tạo xong file nháp. Bấm Tải lại ONLYOFFICE rồi thử lại.",
+      });
+      return;
+    }
+    if (zoneEditorPreparing) {
+      messageApi.open({
+        key: "office-draft-signature-zone",
+        type: "info",
+        content: "Hệ thống đang chuẩn bị vùng ký, vui lòng chờ...",
+      });
+      return;
+    }
+
+    setZoneEditorPreparing(true);
+    try {
+      const flow = wfData?.id
+        ? await ensureClonedWorkflowForDocument(values.title)
+        : {
+            workflowId: undefined,
+            workflowSteps: [],
+            specificAssignees,
+            stepInitialSignOverrides,
+            cloned: false,
+            failed: false,
+          };
+      if (flow.failed) {
+        messageApi.open({
+          key: "office-draft-signature-zone",
+          type: "error",
+          content:
+            "Không thể chuẩn bị luồng trình ký. Hãy chọn lại luồng hoặc thử Lưu nháp trước.",
+          duration: 6,
+        });
+        return;
+      }
+      if (flow.cloned) {
+        showInfoNotification(
+          "Đã tạo luồng trình ký riêng cho văn bản này (không đổi mẫu chung).",
+        );
+      }
+      const saved = await forceSaveCurrentOfficeDraft();
+      if (!saved) return;
+      const docStepSignPayload = buildStepInitialSignOverridesPayload(
+        flow.stepInitialSignOverrides,
+        flow.workflowSteps,
+      );
+      const draftPayload: CreateDocumentPayload = {
+        title: values.title,
+        documentNumber: values.number?.trim() || undefined,
+        documentTypeId: Number(values.docType),
+        workflowId: flow.workflowId || undefined,
+        content: "",
+        officeDraftKey,
+        urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
+          | "thuong"
+          | "khan"
+          | "hoa_toc",
+        confidentiality: (SECURITY_MAP[values.security] ?? "cong_khai") as
+          | "cong_khai"
+          | "mat"
+          | "toi_mat",
+        notes: values.note,
+        receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
+          ? Number(values.receiverBravoDepartmentIds[0])
+          : undefined,
+        receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
+          ? values.receiverBravoDepartmentIds.map(Number)
+          : undefined,
+        receiverDepartmentId: values.receiverDepartmentId
+          ? Number(values.receiverDepartmentId)
+          : undefined,
+        contractValue: values.contractValue
+          ? Number(values.contractValue)
+          : undefined,
+        specificAssignees: flow.specificAssignees,
+        stepInitialSignOverrides: docStepSignPayload,
+      };
+
+      const docId = await ensureTemplateZoneDraft(draftPayload);
+      if (!docId) {
+        messageApi.open({
+          key: "office-draft-signature-zone",
+          type: "error",
+          content: "Không thể tạo bản nháp để vẽ vùng ký.",
+        });
+        return;
+      }
+
+      const attRes = await documentService.ensureOfficeDraftPdfAttachment(
+        docId,
+        officeDraftKey,
+        getOfficeDraftDocumentKey(),
+      );
+      const att =
+        (attRes as any)?.data ?? (attRes as any)?.attachment ?? attRes;
+      const filePath = (att as any)?.filePath ?? "";
+      const fileName = (att as any)?.fileName ?? "template.pdf";
+      const attachmentId = Number((att as any)?.id ?? 0) || null;
+
+      if (!filePath || !attachmentId) {
+        messageApi.open({
+          key: "office-draft-signature-zone",
+          type: "error",
+          content: "Không thể tạo PDF từ DOCX để vẽ vùng ký.",
+        });
+        return;
+      }
+
+      setSelectedAttachmentUrl(encodeURI(`${uploadBase}${filePath}`));
+      setSelectedFileName(fileName);
+      setZoneEditorAttachmentId(attachmentId);
+      setZoneEditorDocumentId(docId);
+      setZoneEditorOpen(true);
+      messageApi.open({
+        key: "office-draft-signature-zone",
+        type: "success",
+        content: "Đã tạo PDF. Đang mở màn vẽ vùng ký...",
+        duration: 2,
+      });
+    } catch (err: any) {
+      const rawMessage =
+        err?.response?.data?.message ??
+        err?.response?.data?.error ??
+        err?.message ??
+        "Không thể chuyển DOCX sang PDF.";
+      const errorMessage = Array.isArray(rawMessage)
+        ? rawMessage.join("; ")
+        : String(rawMessage);
+      console.error("Cannot open signature zone editor", err);
+      messageApi.open({
+        key: "office-draft-signature-zone",
+        type: "error",
+        content: errorMessage,
+        duration: 6,
+      });
+    } finally {
+      setZoneEditorPreparing(false);
+    }
+  }, [
+    ensureClonedWorkflowForDocument,
+    ensureTemplateZoneDraft,
+    forceSaveCurrentOfficeDraft,
+    getOfficeDraftDocumentKey,
+    contentTab,
+    form,
+    messageApi,
+    officeDraftKey,
+    specificAssignees,
+    uploadBase,
+    wfData,
+    zoneEditorPreparing,
+  ]);
 
   useEffect(() => {
     // User changes selection => hide forced inline alert if any.
     setReceiverInlineAlert(null);
   }, [watchedReceiverDepartmentId, watchedWorkflowId]);
 
-  // Template HTML được lưu trong DocumentType.template (không cần API danh sách template Word).
-
-  // Auto-fill HTML editor content from DocumentType.template when entering template tab (nếu editor còn trống)
   useEffect(() => {
-    if (contentTab !== "template") return;
-    if (!watchedDocType) return;
-    const dt = docTypes.find((d) => d.id === Number(watchedDocType));
-    if (!dt?.template) return;
-    const cur = stripHtmlToPlain(
-      (form.getFieldValue("content") as string | undefined) ?? "",
-    );
-    if (cur.length > 0) return;
-    loadTemplateToEditor(dt.template);
-  }, [contentTab, watchedDocType, docTypes, form, loadTemplateToEditor]);
+    void loadOnlyOfficeDraft();
+  }, [loadOnlyOfficeDraft]);
 
   const handleSaveDraft = async () => {
     const values = form.getFieldsValue();
@@ -1328,15 +1452,44 @@ const DocumentCreatePage: React.FC = () => {
       return;
     }
 
+    if (!values.docType) {
+      await form.validateFields(["docType"]).catch(() => undefined);
+      messageApi.warning("Vui lòng chọn loại văn bản trước khi lưu nháp.");
+      return;
+    }
+
+    const selectedDocTypeId = Number(values.docType);
+    if (!docTypes.some((dt) => dt.id === selectedDocTypeId)) {
+      form.setFields([
+        {
+          name: "docType",
+          errors: ["Vui lòng chọn loại văn bản hợp lệ trong danh sách"],
+        },
+      ]);
+      messageApi.warning("Vui lòng chọn loại văn bản hợp lệ trong danh sách.");
+      return;
+    }
+
     const proceedSave = async () => {
       try {
-        const flow = await ensureClonedWorkflowForDocument(values.title);
+        const flow = wfData?.id
+          ? await ensureClonedWorkflowForDocument(values.title)
+          : {
+              workflowId: undefined,
+              workflowSteps: [],
+              specificAssignees,
+              stepInitialSignOverrides,
+              cloned: false,
+              failed: false,
+            };
         if (flow.failed) return;
         if (flow.cloned) {
           showInfoNotification(
             "Đã tạo luồng trình ký riêng cho văn bản này (không đổi mẫu chung).",
           );
         }
+        const officeSaved = await forceSaveCurrentOfficeDraft();
+        if (!officeSaved) return;
         const docStepSignPayload = buildStepInitialSignOverridesPayload(
           flow.stepInitialSignOverrides,
           flow.workflowSteps,
@@ -1347,10 +1500,11 @@ const DocumentCreatePage: React.FC = () => {
           documentNumber: values.number?.trim() || undefined,
           documentTypeId: Number(values.docType),
           workflowId: flow.workflowId,
-          content:
+          content: contentTab === "template" ? "" : (values.content ?? ""),
+          officeDraftKey:
             contentTab === "template"
-              ? getTemplateContentFromEditor()
-              : (values.content ?? ""),
+              ? (officeDraftKey ?? undefined)
+              : undefined,
           urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
             | "thuong"
             | "khan"
@@ -1404,8 +1558,8 @@ const DocumentCreatePage: React.FC = () => {
             }
           }
         }
-        messageApi.success("Đã lưu bản nháp");
-        navigate(-1);
+        message.success("Đã lưu bản nháp", 2);
+        navigate("/documents");
       } catch (err: any) {
         messageApi.error(err?.response?.data?.message ?? "Lưu nháp thất bại");
       } finally {
@@ -1480,6 +1634,8 @@ const DocumentCreatePage: React.FC = () => {
             "Đã tạo luồng trình ký riêng cho văn bản này (không đổi mẫu chung).",
           );
         }
+        const officeSaved = await forceSaveCurrentOfficeDraft();
+        if (!officeSaved) return;
         const docStepSignPayload = buildStepInitialSignOverridesPayload(
           workflowSync.stepInitialSignOverrides,
           workflowSync.workflowSteps,
@@ -1493,10 +1649,10 @@ const DocumentCreatePage: React.FC = () => {
         }
 
         if (contentTab === "template") {
-          const htmlContent = getTemplateContentFromEditor();
-          const plain = stripHtmlToPlain(htmlContent);
-          if (plain.length === 0) {
-            messageApi.warning("Vui lòng nhập nội dung soạn thảo văn bản.");
+          if (!officeDraftKey) {
+            messageApi.warning(
+              "Vui lòng chọn loại văn bản có biểu mẫu ONLYOFFICE.",
+            );
             return;
           }
         }
@@ -1516,21 +1672,17 @@ const DocumentCreatePage: React.FC = () => {
         }
 
         setSubmitting(true);
-        const templateContent =
-          contentTab === "template"
-            ? getTemplateContentFromEditor()
-            : (values.content ?? "");
-        const submitContent =
-          contentTab === "template"
-            ? prepareTemplateHtmlForSubmit(templateContent)
-            : (values.content ?? "");
         let draft;
         const draftData = {
           title: values.title,
           documentNumber: values.number?.trim() || undefined,
           documentTypeId: Number(values.docType),
           workflowId: workflowSync.workflowId,
-          content: submitContent,
+          content: contentTab === "template" ? "" : (values.content ?? ""),
+          officeDraftKey:
+            contentTab === "template"
+              ? (officeDraftKey ?? undefined)
+              : undefined,
           urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
             | "thuong"
             | "khan"
@@ -1561,9 +1713,6 @@ const DocumentCreatePage: React.FC = () => {
 
         if (contentTab === "template") {
           createdDraftId = await ensureTemplateZoneDraft(draftData);
-          if (createdDraftId) {
-            await documentService.ensureHtmlPdfAttachment(createdDraftId);
-          }
           draft = createdDraftId ? { id: createdDraftId } : null;
         } else {
           draft = await documentService.createDraft(draftData);
@@ -1592,6 +1741,8 @@ const DocumentCreatePage: React.FC = () => {
           await documentService.submitDoc(createdDraftId);
         }
 
+        setSuccessAnimTitle("Trình ký thành công!");
+        setSuccessAnimDesc("Hệ thống đang chuyển hướng...");
         setShowSuccessAnim(true);
         setTimeout(() => {
           messageApi.success("Đã trình ký thành công");
@@ -1654,6 +1805,128 @@ const DocumentCreatePage: React.FC = () => {
       });
     } else {
       await proceedSubmit();
+    }
+  };
+
+  const handlePublishDirectly = async () => {
+    const values = form.getFieldsValue();
+
+    if (!values.title?.trim()) {
+      messageApi.warning("Vui lòng nhập tiêu đề văn bản");
+      return;
+    }
+
+    if (!values.docType) {
+      await form.validateFields(["docType"]).catch(() => undefined);
+      messageApi.warning("Vui lòng chọn loại văn bản");
+      return;
+    }
+
+    if (contentTab === "pdf") {
+      const hasPdf = fileList.some(
+        (f) =>
+          f.name?.toLowerCase().endsWith(".pdf") ||
+          f.fileName?.toLowerCase().endsWith(".pdf"),
+      );
+      if (!hasPdf) {
+        messageApi.warning("Vui lòng tải lên ít nhất 1 file PDF để ban hành.");
+        return;
+      }
+    }
+
+    if (contentTab === "template" && !officeDraftKey) {
+      messageApi.warning("Vui lòng chọn loại văn bản có biểu mẫu ONLYOFFICE.");
+      return;
+    }
+
+    setPublishing(true);
+    let createdDocId: number | null = null;
+    try {
+      const officeSaved = await forceSaveCurrentOfficeDraft();
+      if (!officeSaved) return;
+
+      const draftPayload = {
+        title: values.title,
+        documentNumber: values.number?.trim() || undefined,
+        documentTypeId: Number(values.docType),
+        workflowId: undefined,
+        content: contentTab === "template" ? "" : (values.content ?? ""),
+        officeDraftKey:
+          contentTab === "template" ? (officeDraftKey ?? undefined) : undefined,
+        urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
+          | "thuong"
+          | "khan"
+          | "hoa_toc",
+        confidentiality: (SECURITY_MAP[values.security] ?? "cong_khai") as
+          | "cong_khai"
+          | "mat"
+          | "toi_mat",
+        notes: values.note,
+        receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
+          ? Number(values.receiverBravoDepartmentIds[0])
+          : undefined,
+        receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
+          ? values.receiverBravoDepartmentIds.map(Number)
+          : undefined,
+        receiverDepartmentId: values.receiverDepartmentId
+          ? Number(values.receiverDepartmentId)
+          : undefined,
+        contractValue: values.contractValue
+          ? Number(values.contractValue)
+          : undefined,
+      };
+
+      if (contentTab === "template") {
+        createdDocId = await ensureTemplateZoneDraft(draftPayload);
+      } else {
+        const draft = await documentService.createDraft(draftPayload);
+        createdDocId =
+          (draft as { id?: number })?.id ??
+          (draft as { data?: { id?: number } })?.data?.id ??
+          null;
+      }
+
+      if (createdDocId) {
+        if (contentTab === "template" && officeDraftKey) {
+          await documentService.ensureOfficeDraftPdfAttachment(
+            createdDocId,
+            officeDraftKey,
+          );
+        }
+        if (contentTab === "pdf" && fileList.length > 0) {
+          const filesToUpload = fileList
+            .map((f) => f.originFileObj as File)
+            .filter(Boolean);
+          if (filesToUpload.length > 0) {
+            await documentService.uploadAttachments(
+              createdDocId,
+              filesToUpload,
+              pendingSignatureZones,
+            );
+          }
+        }
+        await documentService.publishDirectlyDoc(createdDocId);
+      }
+
+      setSuccessAnimTitle("Ban hành thành công!");
+      setSuccessAnimDesc("Văn bản đã được ban hành và gửi đến người nhận.");
+      setShowSuccessAnim(true);
+      setTimeout(() => {
+        messageApi.success("Đã ban hành văn bản thành công");
+        setTimeout(() => navigate("/documents/" + createdDocId), 1200);
+      }, 1500);
+    } catch (err: any) {
+      if (createdDocId) {
+        try {
+          await documentService.deleteDocument(createdDocId);
+        } catch {
+          // ignore rollback failures
+        }
+      }
+      const rawMsg = err?.response?.data?.message ?? "Ban hành thất bại";
+      showErrorModal(rawMsg);
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -2163,20 +2436,6 @@ const DocumentCreatePage: React.FC = () => {
     ],
   );
 
-  const isFlowStepVisibleForSubmitter = React.useCallback(
-    (flowStep: FlowStep) => {
-      if (!wfData) return true;
-      const existing = sortedWfSteps.find((s) => String(s.id) === flowStep.id);
-      const stepView = flowStepToWorkflowStepView(
-        flowStep,
-        wfData.id,
-        existing,
-      );
-      return isWorkflowStepVisibleForSubmitter(stepView);
-    },
-    [wfData, sortedWfSteps, isWorkflowStepVisibleForSubmitter],
-  );
-
   const visibleSortedWfSteps = useMemo(
     () => sortedWfSteps.filter(isWorkflowStepVisibleForSubmitter),
     [sortedWfSteps, isWorkflowStepVisibleForSubmitter],
@@ -2519,7 +2778,7 @@ const DocumentCreatePage: React.FC = () => {
               animation: "slideUpFade 0.5s ease-out 0.3s both",
             }}
           >
-            Trình ký thành công!
+            {successAnimTitle}
           </h2>
           <p
             style={{
@@ -2529,7 +2788,7 @@ const DocumentCreatePage: React.FC = () => {
               animation: "slideUpFade 0.5s ease-out 0.4s both",
             }}
           >
-            Hệ thống đang chuyển hướng...
+            {successAnimDesc}
           </p>
           <style>{`
                         @keyframes popIn {
@@ -2646,7 +2905,7 @@ const DocumentCreatePage: React.FC = () => {
       <Form
         form={form}
         layout="vertical"
-        size="middle"
+        size="large"
         className="form-compact"
         style={{
           flex: 1,
@@ -2714,6 +2973,9 @@ const DocumentCreatePage: React.FC = () => {
                 >
                   <Input
                     placeholder={"Nhập tiêu đề văn bản"}
+                    showCount
+                    maxLength={500}
+                    style={{ fontSize: 16 }}
                     suffix={
                       <Tooltip title={"Tóm tắt nội dung chính của văn bản"}>
                         <InfoCircleOutlined style={{ color: "#94a3b8" }} />
@@ -2748,36 +3010,9 @@ const DocumentCreatePage: React.FC = () => {
                           setWorkflowSelectionSource("auto");
                         }
                       }
-
-                      // Auto-load template if editor is empty
-                      if (dt?.template) {
-                        const currentContent = getTemplateContentFromEditor();
-                        const plain = stripHtmlToPlain(currentContent);
-
-                        if (plain.length === 0) {
-                          loadTemplateToEditor(dt.template);
-                          setTemplateZoneDraftId(null); // Reset draft ID for new template
-                          messageApi.info(
-                            `Đã tự động nạp mẫu cho loại văn bản: ${dt.name}`,
-                          );
-                        } else {
-                          Modal.confirm({
-                            title: "Nạp biểu mẫu?",
-                            content:
-                              "Hệ thống tìm thấy biểu mẫu cho loại văn bản này. Bạn có muốn nạp mẫu mới và ghi đè nội dung hiện tại không?",
-                            okText: "Nạp mẫu (Ghi đè)",
-                            cancelText: "Giữ nội dung cũ",
-                            onOk: () => {
-                              loadTemplateToEditor(dt.template!);
-                              setTemplateZoneDraftId(null); // Reset draft ID for new template
-                              messageApi.success("Đã nạp biểu mẫu mới.");
-                            },
-                          });
-                        }
-                      } else {
-                        // Nếu loại văn bản mới không có template, cũng nên reset draft ID
-                        setTemplateZoneDraftId(null);
-                      }
+                      setTemplateZoneDraftId(null);
+                      setOfficeDraftKey(null);
+                      setOfficeDraftConfig(null);
                     }}
                   >
                     {docTypes.map((dt) => (
@@ -2811,21 +3046,45 @@ const DocumentCreatePage: React.FC = () => {
                   />
                 </Form.Item>
 
+                <div
+                  style={{
+                    gridColumn: isMobile ? "span 1" : "span 2",
+                    height: 1,
+                    background: "#e2e8f0",
+                    margin: "2px 0",
+                  }}
+                />
                 <Form.Item
                   label={"Độ khẩn"}
                   name="urgency"
                   initialValue="normal"
                 >
-                  <Select>
-                    <Option value="normal">{"Thường"}</Option>
+                  <Select
+                    labelRender={({ value }) => {
+                      if (value === "urgent")
+                        return (
+                          <Tag color="orange" style={{ margin: 0 }}>
+                            Khẩn
+                          </Tag>
+                        );
+                      if (value === "express")
+                        return (
+                          <Tag color="red" style={{ margin: 0 }}>
+                            Hỏa tốc
+                          </Tag>
+                        );
+                      return "Thường";
+                    }}
+                  >
+                    <Option value="normal">Thường</Option>
                     <Option value="urgent">
                       <Tag color="orange" style={{ margin: 0 }}>
-                        {"Khẩn"}
+                        Khẩn
                       </Tag>
                     </Option>
                     <Option value="express">
                       <Tag color="red" style={{ margin: 0 }}>
-                        {"Hỏa tốc"}
+                        Hỏa tốc
                       </Tag>
                     </Option>
                   </Select>
@@ -2836,10 +3095,34 @@ const DocumentCreatePage: React.FC = () => {
                   name="security"
                   initialValue="public"
                 >
-                  <Select>
-                    <Option value="public">{"Công khai"}</Option>
-                    <Option value="secret">{"Mật"}</Option>
-                    <Option value="top_secret">{"Tối mật"}</Option>
+                  <Select
+                    labelRender={({ value }) => {
+                      if (value === "secret")
+                        return (
+                          <Tag color="blue" style={{ margin: 0 }}>
+                            Mật
+                          </Tag>
+                        );
+                      if (value === "top_secret")
+                        return (
+                          <Tag color="red" style={{ margin: 0 }}>
+                            Tối mật
+                          </Tag>
+                        );
+                      return "Công khai";
+                    }}
+                  >
+                    <Option value="public">Công khai</Option>
+                    <Option value="secret">
+                      <Tag color="blue" style={{ margin: 0 }}>
+                        Mật
+                      </Tag>
+                    </Option>
+                    <Option value="top_secret">
+                      <Tag color="red" style={{ margin: 0 }}>
+                        Tối mật
+                      </Tag>
+                    </Option>
                   </Select>
                 </Form.Item>
 
@@ -2872,7 +3155,7 @@ const DocumentCreatePage: React.FC = () => {
                 <Form.Item
                   label={"Phòng ban / Đơn vị soạn thảo"}
                   name="department"
-                  initialValue={user?.departmentName}
+                  initialValue={draftingUnitName}
                 >
                   <Input
                     disabled
@@ -2885,8 +3168,8 @@ const DocumentCreatePage: React.FC = () => {
                   name="contractValue"
                 >
                   <InputNumber
-                    placeholder="Ví dụ: 1000000000"
-                    suffix="VNĐ"
+                    placeholder="Ví dụ: 1,000,000,000"
+                    addonAfter="VNĐ"
                     style={{ width: "100%" }}
                     formatter={(value) =>
                       `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
@@ -2895,9 +3178,18 @@ const DocumentCreatePage: React.FC = () => {
                   />
                 </Form.Item>
 
+                <div
+                  style={{
+                    gridColumn: isMobile ? "span 1" : "span 2",
+                    height: 1,
+                    background: "#e2e8f0",
+                    margin: "4px 0",
+                  }}
+                />
                 <Form.Item
                   label="Nơi nhận"
                   name="receiverBravoDepartmentIds"
+                  style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
                   help={(() => {
                     const receiverId = form.getFieldValue(
                       "receiverDepartmentId",
@@ -2946,15 +3238,29 @@ const DocumentCreatePage: React.FC = () => {
                     mode="multiple"
                     placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
                     allowClear
+                    showSearch
                     maxTagCount="responsive"
+                    optionFilterProp="label"
+                    filterOption={(input, option) =>
+                      normalizeSelectSearchText(option?.label).includes(
+                        normalizeSelectSearchText(input),
+                      )
+                    }
                     onChange={(values: number[]) => {
-                      form.setFieldValue("receiverBravoDepartmentId", values?.[0]);
+                      form.setFieldValue(
+                        "receiverBravoDepartmentId",
+                        values?.[0],
+                      );
                       form.validateFields(["receiverBravoDepartmentIds"]);
                     }}
                   >
                     <Select.OptGroup label="Tất cả phòng ban Bravo">
                       {bravoDepartmentOptions.map((dept) => (
-                        <Option key={dept.value} value={dept.value}>
+                        <Option
+                          key={dept.value}
+                          value={dept.value}
+                          label={dept.label}
+                        >
                           {dept.label}
                         </Option>
                       ))}
@@ -2977,9 +3283,7 @@ const DocumentCreatePage: React.FC = () => {
                 destroyOnHidden
                 className="doc-create-no-underline-tabs"
                 activeKey={contentTab}
-                onChange={(k) =>
-                  setContentTab(k as "pdf" | "template" | "repository")
-                }
+                onChange={(k) => setContentTab(k as "pdf" | "template")}
                 items={[
                   {
                     key: "template",
@@ -2987,8 +3291,8 @@ const DocumentCreatePage: React.FC = () => {
                     children: (
                       <div>
                         <div
-                          className="word-like-editor-shell"
-                          style={{ minWidth: 0 }}
+                          className="onlyoffice-create-shell"
+                          style={{ minWidth: 0, width: "100%" }}
                         >
                           <SectionHeader
                             color="#6366f1"
@@ -2998,98 +3302,94 @@ const DocumentCreatePage: React.FC = () => {
                             badgeColor="purple"
                             mb={12}
                             extra={
-                              <div className="doc-create-signature-actions">
-                                <Tooltip title="Vẽ vùng ký trên PDF (giống tab «Tải PDF trình ký»). Nếu chưa có file, bạn tải PDF trong cửa sổ này.">
+                              <Space size="small" wrap>
+                                <Upload
+                                  accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                  maxCount={1}
+                                  showUploadList={false}
+                                  beforeUpload={uploadOfficeDraftDocx}
+                                >
                                   <Button
                                     size="small"
-                                    icon={<SafetyCertificateOutlined />}
-                                    onClick={openPdfSignatureZoneEditor}
-                                    loading={zoneEditorPreparing}
-                                    disabled={zoneEditorPreparing}
-                                    className="doc-create-signature-btn"
+                                    icon={<FileTextOutlined />}
+                                    loading={officeDraftLoading}
                                   >
-                                    Chèn vùng ký
+                                    Tải DOCX lên
                                   </Button>
-                                </Tooltip>
-                              </div>
+                                </Upload>
+                                <Button
+                                  size="small"
+                                  icon={<SyncOutlined />}
+                                  loading={officeDraftLoading}
+                                  onClick={() => void loadOnlyOfficeDraft()}
+                                >
+                                  Tải lại ONLYOFFICE
+                                </Button>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  icon={<EditOutlined />}
+                                  loading={zoneEditorPreparing}
+                                  onClick={() =>
+                                    void openOfficeDraftSignatureZoneEditor()
+                                  }
+                                >
+                                  Vẽ vùng ký
+                                </Button>
+                              </Space>
                             }
                           />
 
-                          <div className="doc-create-signature-hint">
-                            Đây là phần soạn thảo theo template. Vùng ký là tọa
-                            độ trên PDF — bấm «Chèn vùng ký» để vẽ vùng trên
-                            file PDF.
-                          </div>
-
-                          <Form.Item name="content" style={{ marginBottom: 0 }}>
-                            <DocumentTemplateEditor
-                              embedded
-                              placeholder="Điền nội dung vào các chỗ trống theo biểu mẫu..."
-                              previewMinHeight={740}
-                              previewMaxHeight={780}
-                            />
-                          </Form.Item>
-                        </div>
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "repository",
-                    label: "Từ kho văn bản",
-                    children: (
-                      <div style={{ padding: "8px 0 16px" }}>
-                        <SectionHeader
-                          color="#8b5cf6"
-                          icon={<FolderOpenOutlined />}
-                          title="Chọn file PDF từ Kho văn bản"
-                          badge="PDF"
-                          badgeColor="purple"
-                          mb={12}
-                        />
-                        <Spin spinning={repositoryLoading}>
-                          <Space
-                            direction="vertical"
-                            size={12}
-                            style={{ width: "100%" }}
-                          >
-                            <Select
-                              showSearch
-                              optionFilterProp="label"
-                              placeholder="Chọn file PDF trong kho văn bản"
-                              value={selectedRepositoryFileId}
-                              onChange={setSelectedRepositoryFileId}
-                              style={{
-                                width: isMobile ? "100%" : 520,
-                                maxWidth: "100%",
-                              }}
-                              options={repositoryFiles.map((file) => ({
-                                value: file.id,
-                                label: `${file.title} - ${file.originalName}`,
-                              }))}
-                              notFoundContent="Không có file PDF phù hợp trong kho văn bản"
-                            />
-                            <Space wrap>
-                              <Button
-                                type="primary"
-                                icon={<PlusOutlined />}
-                                onClick={addRepositoryPdfToFileList}
-                                disabled={
-                                  !selectedRepositoryFileId || fileList.length >= 10
-                                }
+                          {!officeDraftConfig && !officeDraftLoading ? (
+                            <div style={{ marginBottom: 12 }}>
+                              <Upload.Dragger
+                                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                maxCount={1}
+                                showUploadList={false}
+                                beforeUpload={uploadOfficeDraftDocx}
+                                style={{
+                                  borderRadius: 12,
+                                  background: "#f8fafc",
+                                  border: "1px dashed #cbd5e1",
+                                  padding: "10px 16px",
+                                }}
                               >
-                                Thêm vào hồ sơ trình ký
-                              </Button>
-                              <Button onClick={loadRepositoryPdfFiles}>
-                                Tải lại danh sách
-                              </Button>
-                            </Space>
-                            <div style={{ color: "#64748b", fontSize: 12 }}>
-                              Chỉ hiển thị các file .pdf mà bạn có quyền xem trong
-                              Kho văn bản. Sau khi chọn, file sẽ được thêm vào tab
-                              "Tải PDF trình ký".
+                                <p
+                                  className="ant-upload-drag-icon"
+                                  style={{ fontSize: 24, marginBottom: 8 }}
+                                >
+                                  <FileTextOutlined
+                                    style={{ color: "#6366f1" }}
+                                  />
+                                </p>
+                                <p
+                                  className="ant-upload-text"
+                                  style={{ fontSize: 13, fontWeight: 700 }}
+                                >
+                                  Chưa có biểu mẫu? Tải file DOCX lên để soạn
+                                  bằng ONLYOFFICE
+                                </p>
+                                <p
+                                  className="ant-upload-hint"
+                                  style={{ fontSize: 12, color: "#64748b" }}
+                                >
+                                  File tải lên sẽ được mở thành bản nháp, có thể
+                                  chỉnh sửa và vẽ vùng ký như biểu mẫu có sẵn.
+                                </p>
+                              </Upload.Dragger>
                             </div>
-                          </Space>
-                        </Spin>
+                          ) : null}
+
+                          <Spin
+                            spinning={officeDraftLoading}
+                            tip="Đang mở ONLYOFFICE..."
+                          >
+                            <OnlyOfficeEditorFrame
+                              onlyOffice={officeDraftConfig}
+                              emptyText="Chọn loại văn bản có biểu mẫu DOCX hoặc tải file DOCX lên để soạn bằng ONLYOFFICE."
+                            />
+                          </Spin>
+                        </div>
                       </div>
                     ),
                   },
@@ -3135,40 +3435,6 @@ const DocumentCreatePage: React.FC = () => {
                                         Thêm tệp
                                       </Button>
                                     )}
-                                  {fileList.length > 0 && (
-                                    <Button
-                                      type="link"
-                                      size="small"
-                                      icon={<EditOutlined />}
-                                      style={{
-                                        padding: 0,
-                                        height: "auto",
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        color: "#52c41a",
-                                      }}
-                                      onClick={() => {
-                                        const firstPdfFile = fileList.find(
-                                          (f) =>
-                                            f.name
-                                              ?.toLowerCase()
-                                              .endsWith(".pdf"),
-                                        );
-                                        if (firstPdfFile?.originFileObj) {
-                                          openZoneEditorWithPdfFile(
-                                            firstPdfFile.originFileObj as File,
-                                            firstPdfFile.name,
-                                          );
-                                        } else {
-                                          message.warning(
-                                            "Vui lòng chọn file PDF để vẽ vùng ký",
-                                          );
-                                        }
-                                      }}
-                                    >
-                                      Vẽ vùng ký
-                                    </Button>
-                                  )}
                                 </Space>
                               )
                             }
@@ -3183,6 +3449,14 @@ const DocumentCreatePage: React.FC = () => {
                                 onChange={({ fileList }) => {
                                   setFileList(fileList.slice(0, 10));
                                 }}
+                                itemRender={(originNode, file) =>
+                                  renderPdfUploadListItem(originNode, file, {
+                                    zoneCount:
+                                      pendingSignatureZones[file.name ?? ""]
+                                        ?.length ?? 0,
+                                    onDrawZones: openZoneEditorFromFileList,
+                                  })
+                                }
                                 beforeUpload={(file, fl) => {
                                   const currentCount = fileList.length;
                                   const newCount = fl.length;
@@ -3484,11 +3758,7 @@ const DocumentCreatePage: React.FC = () => {
                           resolveAssigneeDisplayLabel={
                             resolveFlowStepAssigneeLabel
                           }
-                          isStepVisible={isFlowStepVisibleForSubmitter}
                           renderAfterStep={(flowStep) => {
-                            if (!isFlowStepVisibleForSubmitter(flowStep)) {
-                              return null;
-                            }
                             if (!wfData) return null;
                             const existing = sortedWfSteps.find(
                               (s) => String(s.id) === flowStep.id,
@@ -3500,7 +3770,6 @@ const DocumentCreatePage: React.FC = () => {
                             );
                             const displayOrder =
                               flowEditSteps
-                                .filter(isFlowStepVisibleForSubmitter)
                                 .sort((a, b) => a.order - b.order)
                                 .findIndex((s) => s.id === flowStep.id) + 1;
                             return renderWorkflowStepAssigneeExtras(
@@ -3889,18 +4158,23 @@ const DocumentCreatePage: React.FC = () => {
                     key={item.label}
                     style={{
                       display: "flex",
-                      justifyContent: "space-between",
                       gap: 8,
                     }}
                   >
-                    <span style={{ color: "var(--gray-400)", flexShrink: 0 }}>
+                    <span
+                      style={{
+                        color: "var(--gray-400)",
+                        minWidth: 90,
+                        flexShrink: 0,
+                      }}
+                    >
                       {item.label}
                     </span>
                     <span
                       style={{
                         fontWeight: 600,
                         color: "var(--gray-800)",
-                        textAlign: "right",
+                        wordBreak: "break-word",
                       }}
                     >
                       {item.value || "—"}
@@ -4021,11 +4295,9 @@ const DocumentCreatePage: React.FC = () => {
                       return;
                     }
                   } else {
-                    const htmlContent = getTemplateContentFromEditor();
-                    const plain = stripHtmlToPlain(htmlContent);
-                    if (plain.length === 0) {
+                    if (!officeDraftKey) {
                       messageApi.warning(
-                        "Vui lòng nhập nội dung soạn thảo văn bản.",
+                        "Vui lòng chọn loại văn bản có biểu mẫu ONLYOFFICE.",
                       );
                       return;
                     }
@@ -4075,23 +4347,42 @@ const DocumentCreatePage: React.FC = () => {
               Tiếp theo <RightOutlined />
             </Button>
           ) : (
-            <Button
-              type="primary"
-              size="middle"
-              icon={<SendOutlined />}
-              loading={submitting}
-              onClick={handleSubmit}
-              block={isMobile}
-              style={{
-                background: "var(--primary-gradient)",
-                border: "none",
-                borderRadius: 6,
-                padding: "0 24px",
-                fontWeight: 700,
-              }}
-            >
-              {"Trình ký"}
-            </Button>
+            <>
+              <Button
+                type="primary"
+                size="middle"
+                icon={<CheckCircleOutlined />}
+                loading={publishing}
+                onClick={handlePublishDirectly}
+                block={isMobile}
+                style={{
+                  background: "#10b981",
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "0 24px",
+                  fontWeight: 700,
+                }}
+              >
+                {"Ban hành"}
+              </Button>
+              <Button
+                type="primary"
+                size="middle"
+                icon={<SendOutlined />}
+                loading={submitting}
+                onClick={handleSubmit}
+                block={isMobile}
+                style={{
+                  background: "var(--primary-gradient)",
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "0 24px",
+                  fontWeight: 700,
+                }}
+              >
+                {"Trình ký"}
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -4162,7 +4453,9 @@ const DocumentCreatePage: React.FC = () => {
         ) : null}
         {selectedAttachmentUrl && selectedFileName ? (
           <PDFZoneEditor
+            key={selectedFileName}
             pdfUrl={selectedAttachmentUrl}
+            initialZones={zoneEditorInitialZones}
             initialSignOnly={zoneEditorInitialSignOnly}
             onSaveZones={async (zones) => {
               try {

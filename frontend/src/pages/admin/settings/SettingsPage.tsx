@@ -512,7 +512,20 @@ const SettingsPage: React.FC = () => {
         }
     };
 
-    const onTestSMTP = () => { message.loading('Đang gửi email test...', 1.5).then(() => message.success('Gửi email test thành công!')); };
+    const onTestSMTP = async () => {
+        try {
+            const values = await smtpForm.validateFields() as Record<string, string | number | boolean | null>;
+            setSaving('smtp-test');
+            await settingsService.updateGroup('smtp', values, branchId ?? undefined);
+            const to = String(values.fromEmail || values.username || '').trim();
+            const res = await settingsService.testSmtp(to, branchId ?? undefined);
+            message.success(res.data?.message || 'Đã gửi email test');
+        } catch (err: any) {
+            message.error(err?.response?.data?.message || 'Gửi email test thất bại');
+        } finally {
+            setSaving(null);
+        }
+    };
 
     const onSaveApp = async () => {
         try {
@@ -782,7 +795,7 @@ const SettingsPage: React.FC = () => {
                                 key: 'permissions', label: '🔑 Phân quyền', children: (
                                     <div className="tab-scroll-content">
                                         <h3 style={{ marginBottom: 24, fontWeight: 600 }}>Ma trận phân quyền</h3>
-                                        <PermissionMatrixPage editableModules={['workflows']} />
+                                        <PermissionMatrixPage editableModules={['workflows', 'documents']} />
                                     </div>
                                 )
                             },
@@ -809,7 +822,7 @@ const SettingsPage: React.FC = () => {
                                                     <div style={{ marginTop: 32 }}>
                                                         <Space size="middle" direction={isCompact ? 'vertical' : 'horizontal'} style={isCompact ? { width: '100%' } : undefined}>
                                                             <Button type="primary" size="middle" icon={<SaveOutlined />} loading={saving === 'smtp'} onClick={() => onSave('smtp', smtpForm)} block={isCompact}>Lưu cấu hình</Button>
-                                                            <Button size="middle" icon={<SendOutlined />} onClick={onTestSMTP} block={isCompact}>Gửi email test</Button>
+                                                            <Button size="middle" icon={<SendOutlined />} loading={saving === 'smtp-test'} onClick={onTestSMTP} block={isCompact}>Gửi email test</Button>
                                                         </Space>
                                                     </div>
                                                 </Col>

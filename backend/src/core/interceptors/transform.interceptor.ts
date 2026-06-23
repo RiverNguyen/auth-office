@@ -25,7 +25,16 @@ export class TransformInterceptor<T> implements NestInterceptor<
     next: CallHandler,
   ): Observable<ApiResponse<T>> {
     const httpCtx = context.switchToHttp();
+    const request = httpCtx.getRequest();
     const response = httpCtx.getResponse();
+    const originalUrl = String(request?.originalUrl ?? request?.url ?? '');
+
+    if (
+      /\/office-template\/callback$/i.test(originalUrl) ||
+      /\/office-draft\/[^/]+\/callback$/i.test(originalUrl)
+    ) {
+      return next.handle() as any;
+    }
 
     return next.handle().pipe(
       map((data) => {

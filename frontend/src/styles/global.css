@@ -200,12 +200,6 @@
 .form-compact .ant-form-item-label > label {
   font-size: 13px;
   font-weight: 600;
-  margin-left: 12px;
-}
-
-.form-compact .ant-form-item-label > label.ant-form-item-required::before {
-  position: absolute;
-  left: -12px;
 }
 
 [data-theme="dark"] .ant-upload-drag {
@@ -890,6 +884,17 @@ body {
   color: var(--primary);
 }
 
+.sidebar-footer .header-notification {
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-footer .header-notification:hover {
+  color: #ffffff;
+  background: rgba(79, 70, 229, 0.28);
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.35);
+}
+
 .header-user {
   display: flex;
   align-items: center;
@@ -1466,8 +1471,12 @@ body {
   background: #fff;
   outline: none;
   font-family: "Times New Roman", Times, serif;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: normal;
+}
+
+.template-admin-tiptap p {
+  margin: 0;
 }
 
 .template-admin-sheet .ProseMirror {
@@ -1481,14 +1490,15 @@ body {
 
 .template-admin-tiptap table {
   width: 100%;
+  border: 1px solid #1f2937;
   border-collapse: collapse;
   table-layout: fixed;
 }
 
 .template-admin-tiptap th,
 .template-admin-tiptap td {
-  border: none;
-  padding: 6px 8px;
+  border: 1px solid #1f2937;
+  padding: 2px 6px;
   vertical-align: top;
 }
 
@@ -1501,12 +1511,18 @@ body {
   background: rgba(99, 102, 241, 0.12);
 }
 
-.template-admin-tiptap table[data-border-mode="none"] {
+.template-admin-tiptap table[data-border-mode="none"],
+.template-admin-tiptap table[data-table-border-mode="none"],
+.template-admin-tiptap table.table-border-none {
   border: none !important;
 }
 
 .template-admin-tiptap table[data-border-mode="none"] th,
-.template-admin-tiptap table[data-border-mode="none"] td {
+.template-admin-tiptap table[data-border-mode="none"] td,
+.template-admin-tiptap table[data-table-border-mode="none"] th,
+.template-admin-tiptap table[data-table-border-mode="none"] td,
+.template-admin-tiptap table.table-border-none th,
+.template-admin-tiptap table.table-border-none td {
   border: none !important;
 }
 
@@ -1580,73 +1596,8 @@ body {
 .template-html-preview table[data-vn-layout="org-national"],
 .template-admin-tiptap table[data-vn-layout="org-national"] {
   margin-top: 0 !important;
-  width: 100% !important;
   border-collapse: collapse !important;
   table-layout: fixed !important;
-}
-
-.template-html-preview table[data-vn-layout="org-national"] col:first-child,
-.template-admin-tiptap table[data-vn-layout="org-national"] col:first-child,
-.template-html-preview table[data-vn-layout="org-national"] td:first-child,
-.template-admin-tiptap table[data-vn-layout="org-national"] td:first-child,
-.template-html-preview table[data-vn-layout="org-national"] th:first-child,
-.template-admin-tiptap table[data-vn-layout="org-national"] th:first-child {
-  width: 32% !important;
-}
-
-.template-html-preview table[data-vn-layout="org-national"] col:last-child,
-.template-admin-tiptap table[data-vn-layout="org-national"] col:last-child,
-.template-html-preview table[data-vn-layout="org-national"] td:last-child,
-.template-admin-tiptap table[data-vn-layout="org-national"] td:last-child,
-.template-html-preview table[data-vn-layout="org-national"] th:last-child,
-.template-admin-tiptap table[data-vn-layout="org-national"] th:last-child {
-  width: 68% !important;
-}
-
-.template-html-preview
-  table[data-vn-layout="org-national"]
-  tr:first-child
-  td:first-child,
-.template-admin-tiptap
-  table[data-vn-layout="org-national"]
-  tr:first-child
-  td:first-child {
-  text-align: center !important;
-  font-weight: 700;
-}
-
-.template-html-preview
-  table[data-vn-layout="org-national"]
-  tr:first-child
-  td:last-child,
-.template-admin-tiptap
-  table[data-vn-layout="org-national"]
-  tr:first-child
-  td:last-child {
-  text-align: center !important;
-  font-weight: 700;
-}
-
-.template-html-preview
-  table[data-vn-layout="org-national"]
-  tr:nth-child(2)
-  td:first-child,
-.template-admin-tiptap
-  table[data-vn-layout="org-national"]
-  tr:nth-child(2)
-  td:first-child {
-  text-align: left !important;
-}
-
-.template-html-preview
-  table[data-vn-layout="org-national"]
-  tr:nth-child(2)
-  td:last-child,
-.template-admin-tiptap
-  table[data-vn-layout="org-national"]
-  tr:nth-child(2)
-  td:last-child {
-  text-align: right !important;
 }
 
 .template-html-preview table.vn-signature-table,
@@ -3369,6 +3320,79 @@ button.ql-table::before {
   background: rgba(148, 163, 184, 0.22) !important;
 }
 
+.pdf-zone-editor-viewer {
+  scrollbar-width: auto;
+  scrollbar-color: #64748b #e2e8f0;
+}
+
+.pdf-zone-editor-viewer::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.pdf-zone-editor-viewer::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 999px;
+}
+
+.pdf-zone-editor-viewer::-webkit-scrollbar-thumb {
+  background: #64748b !important;
+  border: 3px solid #e2e8f0;
+  border-radius: 999px;
+}
+
+.pdf-zone-editor-viewer::-webkit-scrollbar-thumb:hover {
+  background: #475569 !important;
+}
+
+.pdf-zone-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff, #f8fafc);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.pdf-zone-toolbar-group-accent {
+  border-color: #dbeafe;
+  background: linear-gradient(180deg, #f8fbff, #eef6ff);
+}
+
+.pdf-zone-segmented.ant-segmented {
+  padding: 2px;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.pdf-zone-segmented .ant-segmented-item {
+  min-height: 28px;
+  border-radius: 7px;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.pdf-zone-segmented .ant-segmented-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  line-height: 19px;
+}
+
+.pdf-zone-segmented .ant-segmented-item-selected {
+  color: #1e293b;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+.pdf-zone-type-segmented .ant-segmented-item-selected {
+  color: #1d4ed8;
+  background: #ffffff;
+}
+
 /* For Ant Design Table specifically to ensure consistency */
 .ant-table-body::-webkit-scrollbar-thumb {
   background: transparent;
@@ -3715,6 +3739,26 @@ button.ql-table::before {
    :has() is supported in all modern browsers (Chrome 105+, Firefox 121+, Safari 15.4+). */
 .content-card:has(.word-like-editor-shell) {
   overflow: visible !important;
+}
+
+.content-card:has(.onlyoffice-create-shell) {
+  overflow: visible !important;
+}
+
+.onlyoffice-create-shell {
+  width: 100% !important;
+  max-width: none !important;
+  border-radius: 12px;
+}
+
+.onlyoffice-create-shell .ant-spin-nested-loading,
+.onlyoffice-create-shell .ant-spin-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.onlyoffice-create-shell iframe {
+  width: 100% !important;
 }
 
 /* Avoid artificial blank strip under the A4 sheet */
@@ -5416,6 +5460,22 @@ button.ql-table::before {
   font-size: 14px;
 }
 
+.document-detail-content-preview--pdf {
+  padding: 0;
+  max-height: none;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.document-detail-content-preview__pdf-frame {
+  width: 100%;
+  height: min(78vh, 920px);
+  min-height: 560px;
+  border: 0;
+  display: block;
+  background: #fff;
+}
+
 .document-detail-content-preview__shell.template-html-preview {
   font-family: "Times New Roman", Times, serif;
   font-size: 14px;
@@ -5484,6 +5544,13 @@ button.ql-table::before {
 
 [data-theme="dark"] .document-detail-content-preview--empty {
   background: rgba(30, 41, 59, 0.5);
+}
+
+@media (max-width: 768px) {
+  .document-detail-content-preview__pdf-frame {
+    height: 72vh;
+    min-height: 420px;
+  }
 }
 
 /* ============================================
@@ -5586,4 +5653,8 @@ button.ql-table::before {
   border-color: transparent !important;
   box-shadow: none !important;
   outline: none !important;
+}
+
+.header-logo {
+  display: none !important;
 }

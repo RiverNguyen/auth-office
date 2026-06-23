@@ -25,7 +25,6 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   UserOutlined,
-  FileTextOutlined,
   LockOutlined,
   ExclamationCircleOutlined,
   CheckOutlined,
@@ -104,6 +103,14 @@ const getActionLabel = (action: string, role?: string) => {
   return labels[action] || action;
 };
 
+const getStepDisplayName = (step: any, role?: string) => {
+  const rawName = String(step?.stepName ?? "").trim();
+  if (step?.actionType === "publish" && /ban\s*hành\s*ban/i.test(rawName)) {
+    return "Ban hành";
+  }
+  return rawName || getActionLabel(step?.actionType, role) || step?.actionType;
+};
+
 const URGENCY_LABEL: Record<string, { text: string; color: string }> = {
   thuong: { text: "Thường", color: "default" },
   khan: { text: "Khẩn", color: "orange" },
@@ -170,6 +177,9 @@ const DocumentDetailPage: React.FC = () => {
   const [summaryVisible, setSummaryVisible] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [docSummary, setDocSummary] = useState("");
+  const [selectedPreviewAttachmentId, setSelectedPreviewAttachmentId] = useState<
+    number | null
+  >(null);
   const [bravoDeptNameById, setBravoDeptNameById] = useState<
     Map<number, string>
   >(new Map());
@@ -367,6 +377,17 @@ const DocumentDetailPage: React.FC = () => {
     return prepareDocumentContentForReadOnlyView(doc.content);
   }, [doc?.content]);
 
+  const getAttachmentUrl = (path?: string | null) => {
+    if (!path) return "";
+    const url =
+      path.startsWith("/") || path.startsWith("http") ? path : `/${path}`;
+    return encodeURI(url);
+  };
+
+  useEffect(() => {
+    setSelectedPreviewAttachmentId(null);
+  }, [doc?.id]);
+
   if (loading) {
     return (
       <div
@@ -411,6 +432,21 @@ const DocumentDetailPage: React.FC = () => {
   const docSignatures: any[] = doc.DocSignatures ?? [];
   const docHistories: any[] = doc.DocHistories ?? [];
   const attachments: any[] = doc.DocAttachments ?? [];
+  const signingPdfAttachments = attachments.filter((f: any) => {
+    const name = String(f.fileName ?? f.name ?? "").toLowerCase();
+    const type = String(f.fileType ?? "").toLowerCase();
+    return type === "pdf" || name.endsWith(".pdf");
+  });
+  const selectedSigningPdf =
+    signingPdfAttachments.find(
+      (f: any) => Number(f.id) === selectedPreviewAttachmentId,
+    ) ?? signingPdfAttachments[0];
+  const selectedSigningPdfUrl = getAttachmentUrl(selectedSigningPdf?.filePath);
+  const hasDocxAttachment = attachments.some((f: any) => {
+    const name = String(f.fileName ?? f.name ?? "").toLowerCase();
+    const type = String(f.fileType ?? "").toLowerCase();
+    return type === "docx" || name.endsWith(".docx");
+  });
 
   const getApprovalsForStep = (stepId: number) =>
     docApprovals.filter((a: any) => a.stepId === stepId);
@@ -663,10 +699,7 @@ const DocumentDetailPage: React.FC = () => {
 
   const handleDownload = (path: string) => {
     if (!path) return;
-    // Nếu path không bắt đầu bằng / hoặc http, thêm /
-    const url =
-      path.startsWith("/") || path.startsWith("http") ? path : `/${path}`;
-    window.open(url, "_blank");
+    window.open(getAttachmentUrl(path), "_blank");
   };
 
   const openEditPublishModal = () => {
@@ -736,6 +769,8 @@ const DocumentDetailPage: React.FC = () => {
         submit: "Trình ký",
         approve: currentUser?.role === "MANAGER" ? "Ký duyệt" : "Phê duyệt",
         review: "Xét duyệt",
+        initial_sign: "Ký nháy",
+        initial_signing: "Ký nháy",
         reject: "Từ chối",
         reject_review: "Từ chối xét duyệt",
         reject_approve: "Từ chối phê duyệt",
@@ -756,6 +791,8 @@ const DocumentDetailPage: React.FC = () => {
         submit: "blue",
         approve: "green",
         review: "blue",
+        initial_sign: "gold",
+        initial_signing: "gold",
         reject: "red",
         reject_review: "red",
         reject_approve: "red",
@@ -771,10 +808,13 @@ const DocumentDetailPage: React.FC = () => {
         confirm_coords: "blue",
         delegate_confirm: "green",
       };
+      const actionKey = String(h.action ?? "")
+        .trim()
+        .toLowerCase();
       items.push({
         time: h.createdAt,
-        color: colorMap[h.action] ?? "gray",
-        title: actionMap[h.action] ?? h.action,
+        color: colorMap[actionKey] ?? "gray",
+        title: actionMap[actionKey] ?? (actionKey || "Thao tác"),
         desc: `${h.User?.fullName ?? ""} — ${h.description ?? ""}`,
       });
     });
@@ -1068,9 +1108,7 @@ const DocumentDetailPage: React.FC = () => {
                     className="font-semibold text-sm"
                     style={{ color: "var(--gray-800)" }}
                   >
-                    {step.stepName ||
-                      getActionLabel(step.actionType, currentUser?.role) ||
-                      step.actionType}
+                    {getStepDisplayName(step, currentUser?.role)}
                   </span>
                 ),
                 description: (
@@ -1481,7 +1519,7 @@ const DocumentDetailPage: React.FC = () => {
           </div>
 
           {/* Attachments (Bây giờ là phần chính yếu) */}
-          {attachments.length > 0 && (
+          {signingPdfAttachments.length > 0 && (
             <div className="content-card" style={{ padding: "24px" }}>
               <div className="flex items-center gap-2 mb-4">
                 <div
@@ -1493,41 +1531,44 @@ const DocumentDetailPage: React.FC = () => {
                   }}
                 />
                 <span className="font-bold text-gray-800">
-                  {`Tệp đính kèm (${attachments.length})`}
+                  {`Tệp trình ký (${signingPdfAttachments.length})`}
                 </span>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {attachments.map((f: any, i: number) => {
-                  const isPdf = (f.fileName || f.name)
-                    ?.toLowerCase()
-                    .endsWith(".pdf");
+                {signingPdfAttachments.map((f: any, i: number) => {
+                  const isSelected = selectedSigningPdf
+                    ? Number(selectedSigningPdf.id) === Number(f.id)
+                    : i === 0;
                   return (
                     <div
                       key={i}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedPreviewAttachmentId(Number(f.id))}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          setSelectedPreviewAttachmentId(Number(f.id));
+                        }
+                      }}
                       style={{
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
                         padding: "12px 16px",
-                        background: isPdf
-                          ? "rgba(59, 130, 246, 0.05)"
-                          : "var(--bg-body)",
+                        background: isSelected
+                          ? "rgba(79, 70, 229, 0.08)"
+                          : "rgba(59, 130, 246, 0.05)",
                         borderRadius: 10,
-                        border: isPdf
-                          ? "1px solid rgba(59, 130, 246, 0.2)"
-                          : "1px solid var(--border-color)",
+                        border: isSelected
+                          ? "1px solid rgba(79, 70, 229, 0.55)"
+                          : "1px solid rgba(59, 130, 246, 0.2)",
+                        cursor: "pointer",
                       }}
                     >
                       <div className="flex items-center gap-3">
-                        {isPdf ? (
-                          <FilePdfOutlined
-                            style={{ color: "#ef4444", fontSize: 18 }}
-                          />
-                        ) : (
-                          <FileTextOutlined
-                            style={{ color: "#64748b", fontSize: 18 }}
-                          />
-                        )}
+                        <FilePdfOutlined
+                          style={{ color: "#ef4444", fontSize: 18 }}
+                        />
                         <div
                           style={{ display: "flex", flexDirection: "column" }}
                         >
@@ -1538,23 +1579,24 @@ const DocumentDetailPage: React.FC = () => {
                             {f.fileSize
                               ? `${Math.round(f.fileSize / 1024)} KB`
                               : ""}
-                            {isPdf && (
-                              <Tag
-                                color="blue"
-                                style={{ marginLeft: 8, fontSize: 9 }}
-                              >
-                                FILE TRÌNH KÝ
-                              </Tag>
-                            )}
+                            <Tag
+                              color="blue"
+                              style={{ marginLeft: 8, fontSize: 9 }}
+                            >
+                              FILE TRÌNH KÝ
+                            </Tag>
                           </span>
                         </div>
                       </div>
                       <Button
                         size="middle"
                         icon={<DownloadOutlined />}
-                        type={isPdf ? "primary" : "default"}
-                        ghost={isPdf}
-                        onClick={() => handleDownload(f.filePath)}
+                        type="primary"
+                        ghost
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleDownload(f.filePath);
+                        }}
                       >
                         {"Tải xuống"}
                       </Button>
@@ -1582,7 +1624,15 @@ const DocumentDetailPage: React.FC = () => {
                 </span>
               </div>
             </div>
-            {documentContentPreviewHtml ? (
+            {selectedSigningPdfUrl ? (
+              <div className="document-detail-content-preview document-detail-content-preview--pdf">
+                <iframe
+                  src={selectedSigningPdfUrl}
+                  title={selectedSigningPdf?.fileName ?? "PDF trình ký"}
+                  className="document-detail-content-preview__pdf-frame"
+                />
+              </div>
+            ) : documentContentPreviewHtml ? (
               <div className="document-detail-content-preview">
                 <div className="document-detail-content-preview__shell template-html-preview">
                   <div className="document-detail-content-preview__page a4-preview-page">
@@ -1596,7 +1646,17 @@ const DocumentDetailPage: React.FC = () => {
               </div>
             ) : (
               <div className="document-detail-content-preview document-detail-content-preview--empty">
-                <i style={{ color: "#94a3b8" }}>Không có mô tả chi tiết</i>
+                {doc.contentText ? (
+                  <div style={{ whiteSpace: "pre-wrap", color: "#334155" }}>
+                    {doc.contentText}
+                  </div>
+                ) : hasDocxAttachment ? (
+                  <i style={{ color: "#94a3b8" }}>
+                    Nội dung văn bản nằm trong file Word. Chưa có PDF trình ký để hiển thị.
+                  </i>
+                ) : (
+                  <i style={{ color: "#94a3b8" }}>Không có mô tả chi tiết</i>
+                )}
               </div>
             )}
           </div>

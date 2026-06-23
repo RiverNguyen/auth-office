@@ -206,7 +206,7 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
                 const isDisabled = !canManagePermissions || !rowEditable;
                 const disabledTip = !canManagePermissions
                     ? 'Chỉ Quản trị viên được chỉnh phân quyền'
-                    : 'Chỉ được chỉnh quyền Luồng trình ký';
+                    : 'Không được chỉnh quyền ở nhóm này tại màn Cài đặt';
 
                 const checkbox = (
                     <Checkbox 
@@ -282,7 +282,7 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
                                                 const isDisabled = !canManagePermissions || !rowEditable;
                                                 const disabledTip = !canManagePermissions
                                                     ? 'Chỉ Quản trị viên được chỉnh phân quyền'
-                                                    : 'Chỉ được chỉnh quyền Luồng trình ký';
+                                                    : 'Không được chỉnh quyền ở nhóm này tại màn Cài đặt';
 
                                                 const checkbox = (
                                                     <Checkbox

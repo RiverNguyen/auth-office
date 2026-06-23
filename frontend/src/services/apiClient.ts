@@ -12,6 +12,9 @@ const apiClient = axios.create({
 // ─── Request interceptor: attach JWT Bearer token + branchId ─────────────────
 apiClient.interceptors.request.use(
     (config) => {
+        if (config.data instanceof FormData) {
+            delete config.headers['Content-Type'];
+        }
         const raw = localStorage.getItem('dms-auth');
         if (raw) {
             try {

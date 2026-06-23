@@ -9,13 +9,20 @@ RUN apk add --no-cache \
 	g++ \
 	openssl \
 	chromium \
+	libreoffice \
+	fontconfig \
 	nss \
 	freetype \
 	harfbuzz \
 	ca-certificates \
-	ttf-freefont
+	ttf-freefont \
+	ttf-dejavu \
+	ttf-liberation \
+	font-noto
 
 ENV CHROME_EXECUTABLE_PATH=/usr/bin/chromium
+ENV SOFFICE_BINARY=/usr/bin/soffice
+ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 # Copy package files
 COPY package*.json ./
@@ -23,6 +30,13 @@ RUN npm install
 
 # Copy source and prisma files
 COPY . .
+
+# Fonts for LibreOffice DOCX -> PDF conversion.
+# Put licensed Microsoft fonts (*.ttf/*.ttc/*.otf) in ./fonts to match Word more closely.
+RUN mkdir -p /usr/share/fonts/truetype/eoffice /etc/fonts/conf.d \
+	&& find ./fonts -type f \( -iname '*.ttf' -o -iname '*.ttc' -o -iname '*.otf' \) -exec cp {} /usr/share/fonts/truetype/eoffice/ \; \
+	&& cp ./deploy/fontconfig/99-eoffice-fonts.conf /etc/fonts/conf.d/99-eoffice-fonts.conf \
+	&& fc-cache -f
 
 # Generate Prisma Client
 RUN npx prisma generate
@@ -41,19 +55,34 @@ WORKDIR /usr/src/app
 RUN apk add --no-cache \
 	openssl \
 	chromium \
+	libreoffice \
+	fontconfig \
 	nss \
 	freetype \
 	harfbuzz \
 	ca-certificates \
-	ttf-freefont
+	ttf-freefont \
+	ttf-dejavu \
+	ttf-liberation \
+	font-noto
 
 ENV CHROME_EXECUTABLE_PATH=/usr/bin/chromium
+ENV SOFFICE_BINARY=/usr/bin/soffice
+ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 COPY package*.json ./
-# prisma CLI is required for migrate deploy in docker-entrypoint.sh
-RUN npm install --only=production && npm install prisma@^5.22.0 --no-save
+# prisma CLI is required for migrate deploy in docker-entrypoint.sh and is kept in dependencies.
+RUN npm ci --omit=dev --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
+
+COPY fonts ./fonts
+COPY deploy/fontconfig ./deploy/fontconfig
+RUN mkdir -p /usr/share/fonts/truetype/eoffice /etc/fonts/conf.d \
+	&& find ./fonts -type f \( -iname '*.ttf' -o -iname '*.ttc' -o -iname '*.otf' \) -exec cp {} /usr/share/fonts/truetype/eoffice/ \; \
+	&& cp ./deploy/fontconfig/99-eoffice-fonts.conf /etc/fonts/conf.d/99-eoffice-fonts.conf \
+	&& fc-cache -f
 
 COPY --from=build /usr/src/app/dist ./dist
+COPY --from=build /usr/src/app/public ./public
 COPY --from=build /usr/src/app/prisma ./prisma
 COPY --from=build /usr/src/app/node_modules/.prisma ./node_modules/.prisma
 COPY docker-entrypoint.sh ./

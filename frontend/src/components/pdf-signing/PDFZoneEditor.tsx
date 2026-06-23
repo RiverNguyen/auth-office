@@ -5,8 +5,6 @@ import {
   DeleteOutlined,
   ClearOutlined,
   SaveOutlined,
-  LeftOutlined,
-  RightOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
   EditOutlined,
@@ -41,6 +39,17 @@ type Props = {
   initialSignOnly?: boolean;
 };
 
+type ResizeHandle = "tl" | "tr" | "bl" | "br";
+type ZoneInteraction = {
+  type: "move" | "resize";
+  page: number;
+  zoneId: string;
+  startX: number;
+  startY: number;
+  original: SignatureZone;
+  handle?: ResizeHandle;
+};
+
 const PDFZoneEditor: React.FC<Props> = ({
   pdfUrl,
   onSaveZones,
@@ -55,21 +64,25 @@ const PDFZoneEditor: React.FC<Props> = ({
   const [zoom, setZoom] = useState(1);
   const [mode, setMode] = useState<"select" | "draw">("select");
   const [isDrawing, setIsDrawing] = useState(false);
-  const [startPos, setStartPos] = useState<{ x: number; y: number } | null>(
-    null,
-  );
+  const [startPos, setStartPos] = useState<{
+    page: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const [zones, setZones] = useState<SignatureZone[]>(initialZones);
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [drawType, setDrawType] = useState<"signature" | "initial">("initial");
+  const [pdfLoadError, setPdfLoadError] = useState<string | null>(null);
+  const [zoneInteraction, setZoneInteraction] = useState<ZoneInteraction | null>(null);
 
   useEffect(() => {
     if (initialSignOnly) setDrawType("initial");
   }, [initialSignOnly]);
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const pageRef = useRef<HTMLDivElement>(null);
+  const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const canvasRefs = useRef<Record<number, HTMLCanvasElement | null>>({});
 
   // Generate unique zone ID
   const generateZoneId = () =>
@@ -78,18 +91,100 @@ const PDFZoneEditor: React.FC<Props> = ({
   // Get zones for current page
   const currentPageZones = zones.filter((z) => z.page === currentPage);
 
-  // Handle mouse down for drawing
-  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (mode !== "draw") return;
+  const getCanvasPoint = (
+    canvas: HTMLCanvasElement,
+    e: React.MouseEvent<HTMLCanvasElement>,
+  ) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
 
-    const canvas = canvasRef.current;
+  const getZoneRect = (zone: SignatureZone, canvas: HTMLCanvasElement) => ({
+    x: zone.xPercent * canvas.width,
+    y: zone.yPercent * canvas.height,
+    w: zone.wPercent * canvas.width,
+    h: zone.hPercent * canvas.height,
+  });
+
+  const hitResizeHandle = (
+    zone: SignatureZone,
+    canvas: HTMLCanvasElement,
+    x: number,
+    y: number,
+  ): ResizeHandle | null => {
+    const rect = getZoneRect(zone, canvas);
+    const handles: Array<{ handle: ResizeHandle; x: number; y: number }> = [
+      { handle: "tl", x: rect.x, y: rect.y },
+      { handle: "tr", x: rect.x + rect.w, y: rect.y },
+      { handle: "bl", x: rect.x, y: rect.y + rect.h },
+      { handle: "br", x: rect.x + rect.w, y: rect.y + rect.h },
+    ];
+    const size = 10;
+    return (
+      handles.find(
+        (h) => Math.abs(x - h.x) <= size && Math.abs(y - h.y) <= size,
+      )?.handle ?? null
+    );
+  };
+
+  const hitZone = (
+    pageNumber: number,
+    canvas: HTMLCanvasElement,
+    x: number,
+    y: number,
+  ) => {
+    return [...zones]
+      .reverse()
+      .filter((zone) => zone.page === pageNumber)
+      .find((zone) => {
+        const rect = getZoneRect(zone, canvas);
+        return (
+          x >= rect.x &&
+          x <= rect.x + rect.w &&
+          y >= rect.y &&
+          y <= rect.y + rect.h
+        );
+      });
+  };
+
+  // Handle mouse down for drawing/selecting zones
+  const handleCanvasMouseDown = (
+    pageNumber: number,
+    e: React.MouseEvent<HTMLCanvasElement>,
+  ) => {
+    const canvas = canvasRefs.current[pageNumber];
     if (!canvas) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = getCanvasPoint(canvas, e);
 
-    setStartPos({ x, y });
+    setCurrentPage(pageNumber);
+
+    if (mode === "select") {
+      const selectedZone = selectedZoneId
+        ? zones.find((zone) => zone.id === selectedZoneId && zone.page === pageNumber)
+        : undefined;
+      const handle = selectedZone
+        ? hitResizeHandle(selectedZone, canvas, x, y)
+        : null;
+      const hit = selectedZone && handle ? selectedZone : hitZone(pageNumber, canvas, x, y);
+
+      setSelectedZoneId(hit?.id ?? null);
+      if (hit) {
+        setZoneInteraction({
+          type: handle ? "resize" : "move",
+          page: pageNumber,
+          zoneId: hit.id,
+          startX: x,
+          startY: y,
+          original: { ...hit },
+          handle: handle ?? undefined,
+        });
+      }
+      return;
+    }
+
+    if (mode !== "draw") return;
+    setStartPos({ page: pageNumber, x, y });
 
     if (drawType === "signature") {
       const hasExistingSignature = zones.some(
@@ -106,8 +201,8 @@ const PDFZoneEditor: React.FC<Props> = ({
   };
 
   // Redraw canvas with zones
-  const redrawCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
+  const redrawCanvas = useCallback((pageNumber: number) => {
+    const canvas = canvasRefs.current[pageNumber];
     if (!canvas) return;
 
     const ctx = canvas.getContext("2d");
@@ -117,9 +212,9 @@ const PDFZoneEditor: React.FC<Props> = ({
     ctx.fillStyle = "rgba(255, 255, 255, 0)";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Draw zones for current page
-    currentPageZones.forEach((zone) => {
-      if (zone.page !== currentPage) return;
+    zones
+      .filter((zone) => zone.page === pageNumber)
+      .forEach((zone) => {
 
       const x = zone.xPercent * canvas.width;
       const y = zone.yPercent * canvas.height;
@@ -153,60 +248,157 @@ const PDFZoneEditor: React.FC<Props> = ({
           ctx.fillRect(handle.x - 3, handle.y - 3, 6, 6);
         });
       }
-    });
-  }, [currentPageZones, currentPage, selectedZoneId]);
+      });
+  }, [selectedZoneId, zones]);
+
+  const redrawAllCanvases = useCallback(() => {
+    for (let page = 1; page <= numPages; page += 1) {
+      redrawCanvas(page);
+    }
+  }, [numPages, redrawCanvas]);
 
   // Redraw when zones/selection changes
   useEffect(() => {
-    redrawCanvas();
-  }, [redrawCanvas]);
+    redrawAllCanvases();
+  }, [redrawAllCanvases]);
 
   // Handle canvas resize
-  const resizeCanvas = useCallback(() => {
-    if (!pageRef.current || !canvasRef.current) return;
+  const resizeCanvas = useCallback((pageNumber: number) => {
+    const pageRef = pageRefs.current[pageNumber];
+    const overlayCanvas = canvasRefs.current[pageNumber];
+    if (!pageRef || !overlayCanvas) return;
 
-    const pageElement = pageRef.current.querySelector("canvas");
+    const pageElement = pageRef.querySelector(
+      ".react-pdf__Page__canvas",
+    ) as HTMLCanvasElement | null;
     if (!pageElement) return;
 
     const rect = pageElement.getBoundingClientRect();
-    const canvas = canvasRef.current;
 
-    canvas.width = rect.width;
-    canvas.height = rect.height;
-    canvas.style.position = "absolute";
-    canvas.style.left =
-      rect.left - pageElement.getBoundingClientRect().left + "px";
-    canvas.style.top = "0px";
+    overlayCanvas.width = rect.width;
+    overlayCanvas.height = rect.height;
+    overlayCanvas.style.position = "absolute";
+    overlayCanvas.style.left = "0px";
+    overlayCanvas.style.top = "0px";
+    overlayCanvas.style.width = `${rect.width}px`;
+    overlayCanvas.style.height = `${rect.height}px`;
 
-    redrawCanvas();
+    redrawCanvas(pageNumber);
   }, [redrawCanvas]);
+
+  const resizeAllCanvases = useCallback(() => {
+    for (let page = 1; page <= numPages; page += 1) {
+      resizeCanvas(page);
+    }
+  }, [numPages, resizeCanvas]);
 
   // Handle page load
   const onDocumentLoadSuccess = (pdf: any) => {
+    setPdfLoadError(null);
     setNumPages(pdf.numPages);
-    setTimeout(resizeCanvas, 100);
+    setTimeout(resizeAllCanvases, 100);
+  };
+
+  const onDocumentLoadError = (error: Error) => {
+    console.error("Failed to load PDF in zone editor", { pdfUrl, error });
+    setPdfLoadError(error.message || "Không tải được file PDF");
   };
 
   // Handle page render completion
   useEffect(() => {
-    resizeCanvas();
-    window.addEventListener("resize", resizeCanvas);
-    return () => window.removeEventListener("resize", resizeCanvas);
-  }, [currentPage, zoom, resizeCanvas]);
+    resizeAllCanvases();
+    window.addEventListener("resize", resizeAllCanvases);
+    return () => window.removeEventListener("resize", resizeAllCanvases);
+  }, [resizeAllCanvases, zoom]);
+
+  const handleScroll = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    const centerY = containerRect.top + containerRect.height / 2;
+    let closestPage = currentPage;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (let page = 1; page <= numPages; page += 1) {
+      const el = pageRefs.current[page];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const pageCenter = rect.top + rect.height / 2;
+      const distance = Math.abs(pageCenter - centerY);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestPage = page;
+      }
+    }
+    if (closestPage !== currentPage) setCurrentPage(closestPage);
+  }, [currentPage, numPages]);
 
   // Handle mouse move for live preview
-  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || !startPos || mode !== "draw") return;
-
-    const canvas = canvasRef.current;
+  const handleCanvasMouseMove = (
+    pageNumber: number,
+    e: React.MouseEvent<HTMLCanvasElement>,
+  ) => {
+    const canvas = canvasRefs.current[pageNumber];
     if (!canvas) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const currentX = e.clientX - rect.left;
-    const currentY = e.clientY - rect.top;
+    if (zoneInteraction && zoneInteraction.page === pageNumber) {
+      const { x: currentX, y: currentY } = getCanvasPoint(canvas, e);
+      const dx = currentX - zoneInteraction.startX;
+      const dy = currentY - zoneInteraction.startY;
+      const original = getZoneRect(zoneInteraction.original, canvas);
+      const minSize = 20;
+      let nextX = original.x;
+      let nextY = original.y;
+      let nextW = original.w;
+      let nextH = original.h;
+
+      if (zoneInteraction.type === "move") {
+        nextX = Math.min(Math.max(0, original.x + dx), canvas.width - original.w);
+        nextY = Math.min(Math.max(0, original.y + dy), canvas.height - original.h);
+      } else {
+        const handle = zoneInteraction.handle;
+        if (handle?.includes("l")) {
+          nextX = Math.min(original.x + dx, original.x + original.w - minSize);
+          nextW = original.x + original.w - nextX;
+        }
+        if (handle?.includes("r")) {
+          nextW = Math.max(minSize, original.w + dx);
+        }
+        if (handle?.includes("t")) {
+          nextY = Math.min(original.y + dy, original.y + original.h - minSize);
+          nextH = original.y + original.h - nextY;
+        }
+        if (handle?.includes("b")) {
+          nextH = Math.max(minSize, original.h + dy);
+        }
+        if (nextX + nextW > canvas.width) nextW = canvas.width - nextX;
+        if (nextY + nextH > canvas.height) nextH = canvas.height - nextY;
+        nextX = Math.max(0, nextX);
+        nextY = Math.max(0, nextY);
+      }
+
+      setZones((prev) =>
+        prev.map((zone) =>
+          zone.id === zoneInteraction.zoneId
+            ? {
+                ...zone,
+                xPercent: nextX / canvas.width,
+                yPercent: nextY / canvas.height,
+                wPercent: nextW / canvas.width,
+                hPercent: nextH / canvas.height,
+              }
+            : zone,
+        ),
+      );
+      return;
+    }
+
+    if (!isDrawing || !startPos || mode !== "draw") return;
+    if (startPos.page !== pageNumber) return;
+
+    const { x: currentX, y: currentY } = getCanvasPoint(canvas, e);
 
     // Redraw and show live preview
-    redrawCanvas();
+    redrawCanvas(pageNumber);
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -222,10 +414,19 @@ const PDFZoneEditor: React.FC<Props> = ({
   };
 
   // Handle mouse up
-  const handleCanvasMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || !startPos || mode !== "draw") return;
+  const handleCanvasMouseUp = (
+    pageNumber: number,
+    e: React.MouseEvent<HTMLCanvasElement>,
+  ) => {
+    if (zoneInteraction) {
+      setZoneInteraction(null);
+      return;
+    }
 
-    const canvas = canvasRef.current;
+    if (!isDrawing || !startPos || mode !== "draw") return;
+    if (startPos.page !== pageNumber) return;
+
+    const canvas = canvasRefs.current[pageNumber];
     if (!canvas) return;
 
     const rect = canvas.getBoundingClientRect();
@@ -250,7 +451,7 @@ const PDFZoneEditor: React.FC<Props> = ({
 
       const newZone: SignatureZone = {
         id: generateZoneId(),
-        page: currentPage,
+        page: pageNumber,
         xPercent: x / canvas.width,
         yPercent: y / canvas.height,
         wPercent: w / canvas.width,
@@ -325,10 +526,10 @@ const PDFZoneEditor: React.FC<Props> = ({
   };
 
   const resolvedPageWidth = pageWidth ?? (embedded ? 520 : 600);
+  const pageNumbers = Array.from({ length: numPages }, (_, index) => index + 1);
 
   return (
     <div
-      ref={containerRef}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -355,29 +556,34 @@ const PDFZoneEditor: React.FC<Props> = ({
           background: "var(--bg-container)",
         }}
       >
-        <Segmented
-          value={mode}
-          onChange={(value) => setMode(value as any)}
-          options={[
-            { label: "Chọn", value: "select", icon: <SelectOutlined /> },
-            { label: "Vẽ", value: "draw", icon: <EditOutlined /> },
-          ]}
-        />
-
-        {mode === "draw" && !initialSignOnly && (
+        <div className="pdf-zone-toolbar-group">
           <Segmented
-            size="small"
-            value={drawType}
-            onChange={(value) => setDrawType(value as any)}
+            className="pdf-zone-segmented"
+            value={mode}
+            onChange={(value) => setMode(value as any)}
             options={[
-              {
-                label: "Ký nội bộ",
-                value: "signature",
-                icon: <HighlightOutlined />,
-              },
-              { label: "Ký nháy", value: "initial", icon: <CheckOutlined /> },
+              { label: "Chọn", value: "select", icon: <SelectOutlined /> },
+              { label: "Vẽ vùng", value: "draw", icon: <EditOutlined /> },
             ]}
           />
+        </div>
+
+        {mode === "draw" && !initialSignOnly && (
+          <div className="pdf-zone-toolbar-group pdf-zone-toolbar-group-accent">
+            <Segmented
+              className="pdf-zone-segmented pdf-zone-type-segmented"
+              value={drawType}
+              onChange={(value) => setDrawType(value as any)}
+              options={[
+                {
+                  label: "Ký nội bộ",
+                  value: "signature",
+                  icon: <HighlightOutlined />,
+                },
+                { label: "Ký nháy", value: "initial", icon: <CheckOutlined /> },
+              ]}
+            />
+          </div>
         )}
         {mode === "draw" && initialSignOnly && (
           <span style={{ fontSize: 12, fontWeight: 600, color: "#6366f1" }}>
@@ -465,31 +671,17 @@ const PDFZoneEditor: React.FC<Props> = ({
           padding: "0 8px",
         }}
       >
-        <Space>
-          <Button
-            type="text"
-            size="small"
-            icon={<LeftOutlined />}
-            disabled={currentPage <= 1}
-            onClick={() => setCurrentPage(currentPage - 1)}
-          />
-          <span>
-            Trang {currentPage} / {numPages}
-          </span>
-          <Button
-            type="text"
-            size="small"
-            icon={<RightOutlined />}
-            disabled={currentPage >= numPages}
-            onClick={() => setCurrentPage(currentPage + 1)}
-          />
-        </Space>
+        <span>
+          Trang đang xem {currentPage} / {numPages}
+        </span>
         <span>Vùng ký: {currentPageZones.length}</span>
       </div>
 
       {/* PDF Viewer with Canvas Overlay */}
       <div
-        ref={pageRef}
+        className="pdf-zone-editor-viewer"
+        ref={containerRef}
+        onScroll={handleScroll}
         style={{
           flex: embedded ? "none" : 1,
           position: "relative",
@@ -504,53 +696,122 @@ const PDFZoneEditor: React.FC<Props> = ({
           minHeight: embedded ? 280 : undefined,
         }}
       >
-        <div style={{ position: "relative" }}>
-          <Document file={pdfUrl} onLoadSuccess={onDocumentLoadSuccess}>
-            <Page
-              pageNumber={currentPage}
-              width={resolvedPageWidth * zoom}
-              renderTextLayer={false}
-              renderAnnotationLayer={false}
-            />
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 18,
+            padding: 18,
+            minWidth: resolvedPageWidth * zoom + 36,
+          }}
+        >
+          {pdfLoadError ? (
+            <div style={{ padding: 16, color: "#cf1322", fontSize: 13 }}>
+              Không tải được PDF: {pdfLoadError}
+            </div>
+          ) : null}
+          <Document
+            file={pdfUrl}
+            onLoadSuccess={onDocumentLoadSuccess}
+            onLoadError={onDocumentLoadError}
+          >
+            {pageNumbers.map((pageNumber) => (
+              <div
+                key={pageNumber}
+                ref={(el) => {
+                  pageRefs.current[pageNumber] = el;
+                }}
+                style={{
+                  position: "relative",
+                  background: "#fff",
+                  marginBottom: pageNumber < numPages ? 32 : 0,
+                }}
+              >
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 8,
+                    left: 8,
+                    zIndex: 3,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    background: "rgba(255, 255, 255, 0.92)",
+                    border: "1px solid #dbeafe",
+                    color: "#2563eb",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    boxShadow: "0 2px 8px rgba(15, 23, 42, 0.08)",
+                    pointerEvents: "none",
+                  }}
+                >
+                  Trang {pageNumber}
+                </div>
+                <Page
+                  pageNumber={pageNumber}
+                  width={resolvedPageWidth * zoom}
+                  renderTextLayer={false}
+                  renderAnnotationLayer={false}
+                  onRenderSuccess={() => {
+                    setTimeout(() => resizeCanvas(pageNumber), 0);
+                  }}
+                />
+                <canvas
+                  ref={(el) => {
+                    canvasRefs.current[pageNumber] = el;
+                  }}
+                  onMouseDown={(e) => handleCanvasMouseDown(pageNumber, e)}
+                  onMouseMove={(e) => handleCanvasMouseMove(pageNumber, e)}
+                  onMouseUp={(e) => handleCanvasMouseUp(pageNumber, e)}
+                  onMouseLeave={() => {
+                    if (zoneInteraction?.page === pageNumber) {
+                      setZoneInteraction(null);
+                    }
+                    if (isDrawing && startPos?.page === pageNumber) {
+                      setIsDrawing(false);
+                      setStartPos(null);
+                      redrawCanvas(pageNumber);
+                    }
+                  }}
+                  onClick={(e) => {
+                    setCurrentPage(pageNumber);
+                    if (mode === "select") {
+                      const canvas = canvasRefs.current[pageNumber];
+                      if (!canvas) return;
+                      const rect = canvas.getBoundingClientRect();
+                      const x = (e.clientX - rect.left) / canvas.width;
+                      const y = (e.clientY - rect.top) / canvas.height;
+
+                      const clicked = zones
+                        .filter((zone) => zone.page === pageNumber)
+                        .find((zone) => {
+                          return (
+                            x >= zone.xPercent &&
+                            x <= zone.xPercent + zone.wPercent &&
+                            y >= zone.yPercent &&
+                            y <= zone.yPercent + zone.hPercent
+                          );
+                        });
+
+                      setSelectedZoneId(clicked?.id ?? null);
+                    }
+                  }}
+                  style={{
+                    cursor:
+                      mode === "draw"
+                        ? "crosshair"
+                        : zoneInteraction
+                          ? "grabbing"
+                          : "pointer",
+                    display: "block",
+                    position: "absolute",
+                    left: 0,
+                    top: 0,
+                  }}
+                />
+              </div>
+            ))}
           </Document>
-          <canvas
-            ref={canvasRef}
-            onMouseDown={handleCanvasMouseDown}
-            onMouseMove={handleCanvasMouseMove}
-            onMouseUp={handleCanvasMouseUp}
-            onMouseLeave={() => {
-              if (isDrawing) {
-                setIsDrawing(false);
-                setStartPos(null);
-                redrawCanvas();
-              }
-            }}
-            onClick={(e) => {
-              if (mode === "select") {
-                const canvas = canvasRef.current;
-                if (!canvas) return;
-                const rect = canvas.getBoundingClientRect();
-                const x = (e.clientX - rect.left) / canvas.width;
-                const y = (e.clientY - rect.top) / canvas.height;
-
-                // Find clicked zone
-                const clicked = currentPageZones.find((zone) => {
-                  return (
-                    x >= zone.xPercent &&
-                    x <= zone.xPercent + zone.wPercent &&
-                    y >= zone.yPercent &&
-                    y <= zone.yPercent + zone.hPercent
-                  );
-                });
-
-                setSelectedZoneId(clicked?.id ?? null);
-              }
-            }}
-            style={{
-              cursor: mode === "draw" ? "crosshair" : "pointer",
-              display: "block",
-            }}
-          />
         </div>
       </div>
 
@@ -576,6 +837,10 @@ const PDFZoneEditor: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedZoneId(zone.id);
                   setCurrentPage(zone.page);
+                  pageRefs.current[zone.page]?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center",
+                  });
                 }}
                 style={{
                   padding: "4px 8px",

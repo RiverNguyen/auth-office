@@ -259,6 +259,7 @@ export class ApprovalsService {
         `Văn bản "${doc.title}" đang chờ bạn ban hành`,
       );
     }
+    void this.notifyAssigneeStepArrival(approverId, doc, publishStep);
 
     return { ensured: true, created: true };
   }
@@ -470,6 +471,11 @@ export class ApprovalsService {
               `Văn bản "${doc.title}" đang chờ bạn xử lý`,
             );
           }
+          void this.notifyAssigneeStepArrival(
+            nextAssigneeId,
+            doc,
+            currentStep!,
+          );
           return {
             message: `Phê duyệt thành công (${totalAfterApprove}/${subAssignees.length})`,
           };
@@ -503,6 +509,7 @@ export class ApprovalsService {
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
       const isCompleted = !nextStep;
 
+      let stepArrivalAssigneeId: number | null = null;
       const txOps: any[] = [
         ...initialTxOps,
         ...(initialTxOps.length === 0
@@ -580,18 +587,27 @@ export class ApprovalsService {
             );
           }
         }
-        await this.createApprovalForStep(txOps, nextStep, doc);
+        stepArrivalAssigneeId = await this.createApprovalForStep(
+          txOps,
+          nextStep,
+          doc,
+        );
       }
 
       if (isCompleted) {
-        // Thông báo cho người tạo khi hoàn tất các bước trước ban hành
         txOps.push(
           this.prisma.notification.create({
             data: {
               branchId: doc.branchId,
               userId: doc.createdBy,
-              title: 'Văn bản đã hoàn tất phê duyệt',
-              message: `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`,
+              title:
+                currentStep?.actionType === 'publish'
+                  ? 'Văn bản đã hoàn tất phê duyệt'
+                  : 'Văn bản đã được ban hành',
+              message:
+                currentStep?.actionType === 'publish'
+                  ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`
+                  : `Văn bản "${doc.title}" đã hoàn tất luồng xử lý và được ban hành tự động.`,
               type: 'success',
               referenceType: 'document',
               referenceId: documentId,
@@ -599,7 +615,6 @@ export class ApprovalsService {
           }),
         );
 
-        // Nếu bước hoàn tất CHÍNH LÀ bước ban hành, gửi thông báo diện rộng
         if (currentStep?.actionType === 'publish') {
           const { userIds, scope, targetDeptIds } =
             await this.publishingService.resolveAllPublishRecipients(
@@ -651,10 +666,14 @@ export class ApprovalsService {
 
       // Notify creator via SMS if doc is completed or approved
       const creatorTitle = isCompleted
-        ? 'Văn bản đã hoàn tất phê duyệt'
+        ? currentStep?.actionType === 'publish'
+          ? 'Văn bản đã hoàn tất phê duyệt'
+          : 'Văn bản đã được ban hành'
         : 'Văn bản đã được duyệt';
       const creatorMsg = isCompleted
-        ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`
+        ? currentStep?.actionType === 'publish'
+          ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`
+          : `Văn bản "${doc.title}" đã hoàn tất luồng xử lý và được ban hành tự động.`
         : `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`;
       void this.notificationsService.dispatchSmsForUsers(
         [doc.createdBy],
@@ -662,36 +681,28 @@ export class ApprovalsService {
         creatorMsg,
       );
 
-      // Notify next approvers via SMS if exists
-      if (nextStep) {
-        const nextApproverId = await this.resolveAssignee(
-          nextStep,
-          doc.branchId,
-          doc.createdBy,
-          doc.receiverDepartmentId,
-          doc.specificAssignees,
-        );
-        if (nextApproverId) {
-          const smsEnabled =
-            await this.notificationsService.isStepArrivalSmsEnabled(
-              nextApproverId,
-              doc.branchId,
-            );
-          if (smsEnabled) {
-            void this.notificationsService.dispatchSmsForUsers(
-              [nextApproverId],
-              `Văn bản cần ${nextStep.stepName}`,
-              `Văn bản "${doc.title}" đang chờ bạn xử lý`,
-            );
-          }
+      // Thông báo người xử lý bước tiếp theo (SMS + email)
+      if (nextStep && stepArrivalAssigneeId) {
+        const smsEnabled =
+          await this.notificationsService.isStepArrivalSmsEnabled(
+            stepArrivalAssigneeId,
+            doc.branchId,
+          );
+        if (smsEnabled) {
+          void this.notificationsService.dispatchSmsForUsers(
+            [stepArrivalAssigneeId],
+            `Văn bản cần ${nextStep.stepName}`,
+            `Văn bản "${doc.title}" đang chờ bạn xử lý`,
+          );
         }
+        void this.notifyAssigneeStepArrival(
+          stepArrivalAssigneeId,
+          doc,
+          nextStep,
+        );
       }
 
-      if (
-        isCompleted &&
-        currentStep &&
-        ['approve', 'review'].includes(currentStep.actionType)
-      ) {
+      if (isCompleted && currentStep) {
         void this.workflowStepMail.sendForWorkflowStep({
           documentId,
           documentNumber: doc.documentNumber,
@@ -703,7 +714,19 @@ export class ApprovalsService {
         });
       }
 
-      /** Ban hành từ màn chi tiết (approve bước publish) — trước đây không gọi PublishingService nên không gửi email. */
+      if (
+        isCompleted &&
+        currentStep?.actionType !== 'publish' &&
+        doc.branchId != null
+      ) {
+        void this.publishingService.autoPublishOnWorkflowComplete(
+          documentId,
+          approverId,
+          doc.branchId,
+        );
+      }
+
+      /** Ban hành từ màn chi tiết (approve bước publish) */
       let publishEmail:
         | {
             attempted: boolean;
@@ -726,25 +749,14 @@ export class ApprovalsService {
             hint: 'Không tìm thấy bước Ban hành đang hiệu lực (stepOrder > 0) trên quy trình — kiểm tra cấu hình luồng.',
           };
         } else {
-          const sent = await this.workflowStepMail.sendForWorkflowStep({
-            documentId,
-            documentNumber: doc.documentNumber,
-            title: doc.title,
-            branchId: doc.branchId,
-            stepConditions: activePublish.conditions,
-            subject: `Văn bản đã ban hành: ${doc.documentNumber}`,
-            template: 'publish',
-          });
-
-          publishEmail = {
-            attempted: true,
-            sent: sent.length > 0,
-            recipients: sent.length ? sent : undefined,
-            hint:
-              sent.length === 0
-                ? 'Không gửi được email (chưa cấu hình người nhận, SMTP chưa cấu hình, hoặc lỗi gửi). Xem log backend.'
-                : undefined,
-          };
+          const { userIds, scope, targetDeptIds } =
+            await this.publishingService.resolveAllPublishRecipients(
+              documentId,
+              doc.branchId,
+              approverId,
+            );
+          const recipients =
+            await this.publishingService.getPublishEmailRecipients(userIds);
 
           await this.prisma.docPublish.upsert({
             where: { documentId },
@@ -754,21 +766,48 @@ export class ApprovalsService {
               publishedBy: approverId,
               publishDate: new Date(),
               publishNumber: doc.documentNumber,
-              distributionScope: (doc as any)._tempPublishScope ?? 'department',
-              distributionList: (doc as any)._tempPublishDeptIds ?? [],
-              emailSent: sent.length > 0,
-              emailRecipients: sent.length ? (sent as any) : undefined,
-              emailSentAt: sent.length ? new Date() : null,
+              distributionScope: scope,
+              distributionList: targetDeptIds as any,
+              emailSent: false,
+              emailRecipients: recipients,
+              emailSentAt: null,
             },
             update: {
               publishedBy: approverId,
-              distributionScope: (doc as any)._tempPublishScope ?? 'department',
-              distributionList: (doc as any)._tempPublishDeptIds ?? [],
-              emailSent: sent.length > 0,
-              emailRecipients: sent.length ? (sent as any) : undefined,
-              emailSentAt: sent.length ? new Date() : null,
+              distributionScope: scope,
+              distributionList: targetDeptIds as any,
+              emailSent: false,
+              emailRecipients: recipients,
+              emailSentAt: null,
             },
           });
+
+          publishEmail = {
+            attempted: true,
+            sent: false,
+            recipients,
+            hint: recipients.length
+              ? 'Email đang được gửi nền. Trạng thái sẽ cập nhật sau khi gửi xong.'
+              : 'Không có người nhận email hợp lệ trong phạm vi ban hành.',
+          };
+
+          void (async () => {
+            const emailResult = await this.publishingService.sendPublishEmails({
+              documentId,
+              documentNumber: doc.documentNumber,
+              title: doc.title,
+              branchId: doc.branchId,
+              userIds,
+            });
+            await this.prisma.docPublish.update({
+              where: { documentId },
+              data: {
+                emailSent: emailResult.sent,
+                emailRecipients: emailResult.recipients ?? recipients,
+                emailSentAt: emailResult.sent ? new Date() : null,
+              },
+            });
+          })();
         }
       }
 
@@ -1030,7 +1069,7 @@ export class ApprovalsService {
       }),
     );
 
-    await this.createApprovalForStep(
+    const returnAssigneeId = await this.createApprovalForStep(
       txOps,
       targetStep,
       doc,
@@ -1047,6 +1086,12 @@ export class ApprovalsService {
       returnApproverId,
       doc.createdBy,
     ]);
+    if (returnAssigneeId) {
+      void this.notifyAssigneeStepArrival(returnAssigneeId, doc, targetStep, {
+        title: `[Từ chối] Văn bản #${doc.documentNumber}`,
+        message: `Văn bản "${doc.title}" đã bị từ chối trả lại. Lý do: ${dto.comment || 'Không có lý do cụ thể'}`,
+      });
+    }
     return { message: `Đã gửi lại văn bản về bước "${targetStep.stepName}"` };
   }
 
@@ -1170,6 +1215,10 @@ export class ApprovalsService {
     ];
     await this.prisma.$transaction(txOps);
     void this.notificationsService.dispatchPushForUsers([dto.toUserId]);
+    void this.notifyAssigneeStepArrival(dto.toUserId, doc, currentStep, {
+      title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
+      message: `Văn bản "${doc.title}" (${doc.documentNumber}) được chuyển cho bạn ký hộ.`,
+    });
     return { message: `Đã chuyển cho ${toUser.fullName} ký hộ` };
   }
 
@@ -1219,7 +1268,7 @@ export class ApprovalsService {
     forcedApproverId?: number | null,
     forcedDeadline?: Date | null,
     notifOverride?: { title: string; message: string } | null,
-  ) {
+  ): Promise<number | null> {
     const subAssignees = step.Assignees ?? [];
     let assigneeId: number | null = forcedApproverId ?? null;
     let deadlineHours: number | null = null;
@@ -1277,7 +1326,7 @@ export class ApprovalsService {
       select: { id: true },
     });
     if (existingWaiting) {
-      return;
+      return null;
     }
 
     const stepAction = step.actionType as string;
@@ -1349,6 +1398,103 @@ export class ApprovalsService {
         }),
       );
     }
+
+    return assigneeId;
+  }
+
+  async completeWithAutoPublish(
+    documentId: number,
+    publishedBy: number,
+    branchId: number,
+  ) {
+    return this.publishingService.autoPublishOnWorkflowComplete(
+      documentId,
+      publishedBy,
+      branchId,
+    );
+  }
+
+  notifyAssigneeStepArrival(
+    assigneeId: number,
+    doc: {
+      id: number;
+      documentNumber: string;
+      title: string;
+      branchId: number;
+    },
+    step: { stepName?: string | null; actionType: string },
+    override?: { title?: string; message?: string },
+  ) {
+    const actionLabelMap: Record<string, string> = {
+      review: 'xét duyệt',
+      approve: 'ký duyệt',
+      sign: 'ký số',
+      initial_sign: 'ký nháy',
+      publish: 'ban hành',
+      submit: 'trình ký',
+    };
+    const actionLabel =
+      actionLabelMap[step.actionType] ??
+      step.stepName?.toLowerCase?.() ??
+      'xử lý';
+    const needLeaderSign = [
+      'sign',
+      'approve',
+      'review',
+      'initial_sign',
+    ].includes(step.actionType);
+
+    if (override?.title && override?.message) {
+      void this.notificationsService.dispatchSigningEmailForUsers(
+        [assigneeId],
+        doc.branchId,
+        {
+          variant: 'custom',
+          documentId: doc.id,
+          documentNumber: doc.documentNumber,
+          documentTitle: doc.title,
+          headline: override.title,
+          introParagraphs: [override.message],
+        },
+      );
+      return;
+    }
+
+    void this.notificationsService.dispatchSigningEmailForUsers(
+      [assigneeId],
+      doc.branchId,
+      {
+        variant: 'action_required',
+        documentId: doc.id,
+        documentNumber: doc.documentNumber,
+        documentTitle: doc.title,
+        stepName: step.stepName ?? actionLabel,
+        actionLabel,
+        politeTone: needLeaderSign,
+      },
+    );
+  }
+
+  /** Sau trình ký: chỉ gửi email cho người đang đến lượt xử lý bước hiện tại. */
+  async notifyWorkflowOnSubmit(params: {
+    doc: {
+      id: number;
+      documentNumber: string;
+      title: string;
+      branchId: number;
+      createdBy: number;
+    };
+    steps: any[];
+    specificAssignees?: Record<string, number> | null;
+    receiverDepartmentId?: number | null;
+    currentAssigneeId: number;
+    currentStep: { stepName?: string | null; actionType: string };
+  }) {
+    void this.notifyAssigneeStepArrival(
+      params.currentAssigneeId,
+      params.doc,
+      params.currentStep,
+    );
   }
 
   private async resolveAssignee(

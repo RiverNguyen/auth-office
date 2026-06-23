@@ -15,6 +15,8 @@ interface MisaSignatureCreatorModalProps {
     onCancel: () => void;
     onSave: (file: File, name: string, certId?: string) => Promise<void>;
     userFullName: string;
+    mode?: 'create' | 'edit';
+    initialName?: string;
 }
 
 const FONTS = [
@@ -55,6 +57,8 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     onCancel,
     onSave,
     userFullName,
+    mode = 'create',
+    initialName,
 }) => {
     const [activeTab, setActiveTab] = useState<'draw' | 'type' | 'upload'>('draw');
     const [layout, setLayout] = useState<'horizontal' | 'vertical'>('horizontal');
@@ -88,7 +92,9 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     // Scale and font settings
     const [fontSize, setFontSize] = useState<number>(12);
     const [sigScale, setSigScale] = useState<number>(1.0);
-    const [imageName, setImageName] = useState<string>('Chữ ký MISA eSign');
+    const [sigOffsetX, setSigOffsetX] = useState<number>(0);
+    const [sigOffsetY, setSigOffsetY] = useState<number>(0);
+    const [imageName, setImageName] = useState<string>(initialName || 'Chữ ký MISA eSign');
 
     const [saving, setSaving] = useState(false);
 
@@ -156,6 +162,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     // ─── Load certificates ───
     useEffect(() => {
         if (!visible) return;
+        setImageName(initialName || 'Chữ ký MISA eSign');
         const load = async () => {
             setLoadingCerts(true);
             try {
@@ -173,7 +180,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             }
         };
         void load();
-    }, [visible, userFullName]);
+    }, [visible, userFullName, initialName]);
 
     const applySelectedCert = (cert: any) => {
         const key = cert.keyAlias ?? cert.certAlias ?? cert.serialNumber ?? cert.id;
@@ -214,7 +221,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     }, [
         visible, activeTab, layout, lang, penColor, typedText, selectedFont, uploadedImgSrc,
         showLabel, labelText, showOwner, ownerText, showTime, timeText, showCert, certText,
-        watermarkMode, fontSize, sigScale, misaLogoImg, greenTickImg,
+        watermarkMode, fontSize, sigScale, sigOffsetX, sigOffsetY, misaLogoImg, greenTickImg,
     ]);
 
     // ─── Init draw canvas ───
@@ -360,7 +367,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             if (sigImg) {
                 ctx.save();
                 const sigW = 220 * sigScale, sigH = 100 * sigScale;
-                ctx.drawImage(sigImg, 120 - sigW / 2, 120 - sigH / 2, sigW, sigH);
+                ctx.drawImage(sigImg, 120 + sigOffsetX - sigW / 2, 120 + sigOffsetY - sigH / 2, sigW, sigH);
                 ctx.restore();
             } else {
                 ctx.save();
@@ -423,7 +430,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             if (sigImg) {
                 ctx.save();
                 const sigW = 260 * sigScale, sigH = 90 * sigScale;
-                ctx.drawImage(sigImg, 300 - sigW / 2, 60 - sigH / 2, sigW, sigH);
+                ctx.drawImage(sigImg, 300 + sigOffsetX - sigW / 2, 60 + sigOffsetY - sigH / 2, sigW, sigH);
                 ctx.restore();
             } else {
                 ctx.save();
@@ -524,7 +531,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
 
     return (
         <Modal
-            title={<Typography.Title level={4} style={{ margin: 0 }}>Thiết lập & Thiết kế Chữ ký số MISA eSign</Typography.Title>}
+            title={<Typography.Title level={4} style={{ margin: 0 }}>{mode === 'edit' ? 'Sửa ảnh Chữ ký số MISA eSign' : 'Thiết lập & Thiết kế Chữ ký số MISA eSign'}</Typography.Title>}
             open={visible}
             onCancel={onCancel}
             width={1100}
@@ -534,7 +541,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             footer={[
                 <Button key="back" onClick={onCancel} size="large">Hủy</Button>,
                 <Button key="submit" type="primary" size="large" loading={saving} onClick={handleSave}>
-                    Lưu & Đồng bộ chữ ký
+                    {mode === 'edit' ? 'Lưu thay thế chữ ký' : 'Lưu & Đồng bộ chữ ký'}
                 </Button>,
             ]}
         >
@@ -725,6 +732,47 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                             </Form.Item>
                         </Col>
                     </Row>
+
+                    <Row gutter={12}>
+                        <Col span={12}>
+                            <Form.Item label="Vị trí chữ ký X" style={{ marginBottom: 10 }}>
+                                <Slider
+                                    min={-90}
+                                    max={90}
+                                    step={1}
+                                    value={sigOffsetX}
+                                    onChange={setSigOffsetX}
+                                    tooltip={{ formatter: v => `${v || 0}px` }}
+                                />
+                            </Form.Item>
+                        </Col>
+                        <Col span={12}>
+                            <Form.Item label="Vị trí chữ ký Y" style={{ marginBottom: 10 }}>
+                                <Slider
+                                    min={-60}
+                                    max={60}
+                                    step={1}
+                                    value={sigOffsetY}
+                                    onChange={setSigOffsetY}
+                                    tooltip={{ formatter: v => `${v || 0}px` }}
+                                />
+                            </Form.Item>
+                        </Col>
+                    </Row>
+
+                    {(sigOffsetX !== 0 || sigOffsetY !== 0) && (
+                        <Button
+                            size="small"
+                            type="link"
+                            onClick={() => {
+                                setSigOffsetX(0);
+                                setSigOffsetY(0);
+                            }}
+                            style={{ padding: 0, marginTop: -4, marginBottom: 8 }}
+                        >
+                            Đưa chữ ký về giữa
+                        </Button>
+                    )}
 
                     <Form.Item label="Tên mẫu chữ ký" style={{ marginBottom: 0 }}>
                         <Input size="middle" value={imageName} onChange={(e) => setImageName(e.target.value)} placeholder="Nhập tên nhận diện chữ ký" />

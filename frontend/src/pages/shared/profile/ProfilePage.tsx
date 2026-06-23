@@ -26,6 +26,7 @@ import {
   IdcardOutlined,
   CheckCircleFilled,
   DeleteOutlined,
+  EditOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import { useAuthStore } from "@/store/authStore";
@@ -130,6 +131,10 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
   >([]);
   const [loading, setLoading] = useState(false);
   const [isCreatorOpen, setIsCreatorOpen] = useState(false);
+  const [editingImage, setEditingImage] = useState<{
+    id: string;
+    name?: string;
+  } | null>(null);
   const { user } = useAuthStore();
 
   const loadImages = async () => {
@@ -210,22 +215,42 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
               >
                 {img.name}
               </Typography.Text>
-              <Button
-                type="text"
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                style={{ position: "absolute", top: 4, right: 4 }}
-                onClick={async () => {
-                  try {
-                    await signatureService.deleteMisaSignatureImage(img.id);
-                    message.success("Đã xóa ảnh");
-                    void loadImages();
-                  } catch (e: any) {
-                    message.error(e?.response?.data?.message ?? "Xóa thất bại");
-                  }
+              <div
+                style={{
+                  position: "absolute",
+                  top: 4,
+                  right: 4,
+                  display: "flex",
+                  gap: 2,
                 }}
-              />
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<EditOutlined />}
+                  title="Sửa ảnh chữ ký"
+                  onClick={() => {
+                    setEditingImage({ id: img.id, name: img.name });
+                    setIsCreatorOpen(true);
+                  }}
+                />
+                <Button
+                  type="text"
+                  danger
+                  size="small"
+                  icon={<DeleteOutlined />}
+                  title="Xóa ảnh chữ ký"
+                  onClick={async () => {
+                    try {
+                      await signatureService.deleteMisaSignatureImage(img.id);
+                      message.success("Đã xóa ảnh");
+                      void loadImages();
+                    } catch (e: any) {
+                      message.error(e?.response?.data?.message ?? "Xóa thất bại");
+                    }
+                  }}
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -233,17 +258,31 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
         <Button
           type="primary"
           icon={<PlusOutlined />}
-          onClick={() => setIsCreatorOpen(true)}
+          onClick={() => {
+            setEditingImage(null);
+            setIsCreatorOpen(true);
+          }}
         >
           Tạo ảnh chữ ký MISA
         </Button>
 
         <MisaSignatureCreatorModal
+          key={editingImage?.id ?? "new"}
           visible={isCreatorOpen}
-          onCancel={() => setIsCreatorOpen(false)}
+          mode={editingImage ? "edit" : "create"}
+          initialName={editingImage?.name}
+          onCancel={() => {
+            setIsCreatorOpen(false);
+            setEditingImage(null);
+          }}
           onSave={async (file, name, certId) => {
             await signatureService.uploadMisaSignatureImage(file, name, certId);
+            if (editingImage) {
+              await signatureService.deleteMisaSignatureImage(editingImage.id);
+              message.success("Đã thay thế ảnh chữ ký");
+            }
             setIsCreatorOpen(false);
+            setEditingImage(null);
             void loadImages();
           }}
           userFullName={user?.fullName || ""}

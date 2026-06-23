@@ -37,6 +37,7 @@ interface PendingItem {
     taskType: 'signature';
     stepName?: string;
     totalPdfCount?: number;
+    requiredPdfCount?: number;
     signedCount?: number;
     allSigned?: boolean;
 }
@@ -101,6 +102,7 @@ const SignaturePendingPage: React.FC = () => {
                 DocumentType: d.DocumentType,
                 taskType: 'signature',
                 totalPdfCount: d.totalPdfCount,
+                requiredPdfCount: d.requiredPdfCount,
                 signedCount: d.signedCount,
                 allSigned: d.allSigned,
             }));
@@ -159,8 +161,9 @@ const SignaturePendingPage: React.FC = () => {
     };
 
     const handleSignFinalize = async (doc: PendingItem) => {
-        if (!doc.allSigned) {
-            message.warning(`Vui lòng ký đủ ${doc.totalPdfCount} file PDF trước khi xác nhận ký số.`);
+        const needCount = doc.requiredPdfCount ?? doc.totalPdfCount ?? 0;
+        if (!doc.allSigned && needCount > 0) {
+            message.warning(`Vui lòng ký đủ ${needCount} file PDF cần ký trước khi xác nhận ký số.`);
             return;
         }
         setProcessingId(doc.key);
@@ -226,9 +229,10 @@ const SignaturePendingPage: React.FC = () => {
         {
             title: 'Thao tác', width: 180,
             render: (_: unknown, r: PendingItem) => {
-                const signDisabled = (r.totalPdfCount || 0) > 0 && !r.allSigned;
+                const needCount = r.requiredPdfCount ?? r.totalPdfCount ?? 0;
+                const signDisabled = needCount > 0 && !r.allSigned;
                 const tooltipTitle = signDisabled
-                    ? `Cần ký đủ ${r.totalPdfCount} file PDF (đã ký: ${r.signedCount || 0})`
+                    ? `Cần ký đủ ${needCount} file PDF (đã ký: ${r.signedCount || 0})`
                     : 'Ký số';
 
                 return (
@@ -353,9 +357,10 @@ const SignaturePendingPage: React.FC = () => {
                             <>
                                 <div style={{ padding: '0 12px 12px' }}>
                                     {pagedDocsForMobile.map((r) => {
-                                        const signDisabled = (r.totalPdfCount || 0) > 0 && !r.allSigned;
+                                        const needCount = r.requiredPdfCount ?? r.totalPdfCount ?? 0;
+                                        const signDisabled = needCount > 0 && !r.allSigned;
                                         const tooltipTitle = signDisabled
-                                            ? `Cần ký đủ ${r.totalPdfCount} file PDF (đã ký: ${r.signedCount || 0})`
+                                            ? `Cần ký đủ ${needCount} file PDF (đã ký: ${r.signedCount || 0})`
                                             : 'Ký số';
                                         const urgencyInfo = URGENCY_MAP[r.urgency] ?? { color: 'default', label: r.urgency };
 

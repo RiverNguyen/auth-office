@@ -195,6 +195,8 @@ export class ArchiveService {
           select: {
             id: true,
             name: true,
+            parentId: true,
+            sortOrder: true,
             Users: {
               where: {
                 deletedAt: null,
@@ -215,6 +217,7 @@ export class ArchiveService {
               select: { id: true },
             },
           },
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
         }),
       ]);
 
@@ -243,7 +246,37 @@ export class ArchiveService {
       },
     });
 
-    const deptStats = departments.map((d: any) => {
+    const departmentIds = new Set(departments.map((d: any) => d.id));
+    const departmentsByParent = new Map<number | null, any[]>();
+
+    for (const department of departments) {
+      const parentId = departmentIds.has(department.parentId)
+        ? department.parentId
+        : null;
+      const siblings = departmentsByParent.get(parentId) ?? [];
+      siblings.push(department);
+      departmentsByParent.set(parentId, siblings);
+    }
+
+    const compareDepartments = (a: any, b: any) =>
+      (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+      String(a.name ?? '').localeCompare(String(b.name ?? ''), 'vi') ||
+      a.id - b.id;
+
+    for (const siblings of departmentsByParent.values()) {
+      siblings.sort(compareDepartments);
+    }
+
+    const orderedDepartments: any[] = [];
+    const appendDepartmentTree = (parentId: number | null) => {
+      for (const department of departmentsByParent.get(parentId) ?? []) {
+        orderedDepartments.push(department);
+        appendDepartmentTree(department.id);
+      }
+    };
+    appendDepartmentTree(null);
+
+    const deptStats = orderedDepartments.map((d: any) => {
       const docsInDept = yearDocs.filter(
         (doc) => doc.Creator?.departmentId === d.id,
       );

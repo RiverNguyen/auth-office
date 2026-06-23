@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateRepositoryFileDto } from './dto/create-repository-file.dto';
 import { QueryRepositoryFilesDto } from './dto/query-repository-files.dto';
 import { UpdateRepositoryFileDto } from './dto/update-repository-file.dto';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
 
 @Injectable()
 export class RepositoryFilesService {
@@ -24,7 +25,7 @@ export class RepositoryFilesService {
         branchId,
         title: dto.title.trim() || file.originalname,
         description: dto.description?.trim() || null,
-        originalName: Buffer.from(file.originalname, 'latin1').toString('utf8'),
+        originalName: decodeUploadedFileName(file.originalname),
         fileName: file.filename,
         filePath: `/uploads/repository/${file.filename}`,
         mimeType: file.mimetype,

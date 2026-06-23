@@ -57,6 +57,7 @@ const DocumentTemplateEditor = React.forwardRef<
     editorProps: {
       attributes: {
         class: "template-admin-tiptap",
+        spellcheck: "false",
       },
     },
   });

@@ -4,9 +4,10 @@ import { UploadController } from './upload.controller';
 import { SettingsService } from './settings.service';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
+import { MailerModule } from '../mailer/mailer.module';
 
 @Module({
-  imports: [PrismaModule, AuthModule],
+  imports: [PrismaModule, AuthModule, MailerModule],
   controllers: [SettingsController, UploadController],
   providers: [SettingsService],
   exports: [SettingsService],

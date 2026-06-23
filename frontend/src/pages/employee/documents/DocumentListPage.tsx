@@ -102,8 +102,9 @@ const DocumentListPage: React.FC = () => {
         setActiveTab(key);
     };
 
-    const IN_PROGRESS_STATUSES = ['submitted', 'reviewing', 'initial_signing', 'signing', 'publishing'];
+    const IN_PROGRESS_STATUSES = ['submitted', 'reviewing', 'initial_signing', 'signing', 'publishing', 'overdue'];
     const DONE_STATUSES = ['approved', 'published', 'signed'];
+    const CLOSED_STATUSES = ['cancelled', 'withdrawn'];
 
     const tabCounts = {
         all:        docs.length,
@@ -111,6 +112,7 @@ const DocumentListPage: React.FC = () => {
         inprogress: docs.filter(d => IN_PROGRESS_STATUSES.includes(d.status)).length,
         done:       docs.filter(d => DONE_STATUSES.includes(d.status)).length,
         rejected:   docs.filter(d => d.status === 'rejected').length,
+        closed:     docs.filter(d => CLOSED_STATUSES.includes(d.status)).length,
     };
 
     const filtered = useMemo(
@@ -132,7 +134,9 @@ const DocumentListPage: React.FC = () => {
                                     ? DONE_STATUSES.includes(d.status)
                                     : activeTab === 'rejected'
                                         ? d.status === 'rejected'
-                                        : true;
+                                        : activeTab === 'closed'
+                                            ? CLOSED_STATUSES.includes(d.status)
+                                            : true;
                 return matchSearch && matchType && matchTab;
             }),
         [docs, search, filterType, activeTab],
@@ -383,6 +387,19 @@ const DocumentListPage: React.FC = () => {
                                         count={tabCounts.rejected}
                                         showZero
                                         style={{ backgroundColor: '#ef4444' }}
+                                    />
+                                </span>
+                            ),
+                        },
+                        {
+                            key: 'closed',
+                            label: (
+                                <span>
+                                    {'Đã hủy/Thu hồi'}{' '}
+                                    <Badge
+                                        count={tabCounts.closed}
+                                        showZero
+                                        style={{ backgroundColor: '#64748b' }}
                                     />
                                 </span>
                             ),

@@ -47,7 +47,6 @@ import SignatureDetailPage from "@/pages/employee/signatures/SignatureDetailPage
 import ProfilePage from "@/pages/shared/profile/ProfilePage";
 import ArchivePage from "@/pages/shared/archive/ArchivePage";
 import ReportPage from "@/pages/shared/archive/ReportPage";
-import DocumentRepositoryPage from "@/pages/shared/repository/DocumentRepositoryPage";
 import AIChatPage from "@/pages/shared/ai/AIChatPage";
 import NotificationsPage from "@/pages/shared/notifications/NotificationsPage";
 import Error403Page from "@/pages/shared/error/Error403Page";
@@ -265,7 +264,7 @@ const App: React.FC = () => {
               <Route
                 path="/admin/document-types"
                 element={
-                  <ProtectedRoute permissions={["WORKFLOW_MANAGE"]}>
+                  <ProtectedRoute permissions={["WORKFLOW_MANAGE", "DOC_TYPE_CREATE", "DOC_TYPE_UPDATE", "DOC_TYPE_DELETE"]}>
                     <DocumentTypesPage />
                   </ProtectedRoute>
                 }
@@ -353,7 +352,7 @@ const App: React.FC = () => {
                 element={<DocumentDetailPage />}
               />
               <Route path="/archive/reports" element={<ReportPage />} />
-              <Route path="/repository" element={<DocumentRepositoryPage />} />
+              <Route path="/repository" element={<Navigate to="/dashboard" replace />} />
 
               {/* ─── Contextual detail views (proper breadcrumbs) ─── */}
               <Route

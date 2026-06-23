@@ -1,0 +1,21 @@
+{
+  "services": {
+    "CoAuthoring": {
+      "server": {
+        "externalUrl": "http://localhost:8081"
+      },
+      "token": {
+        "enable": {
+          "browser": false,
+          "request": {
+            "inbox": false,
+            "outbox": false
+          }
+        }
+      },
+      "request-filtering-agent": {
+        "allowPrivateIPAddress": true
+      }
+    }
+  }
+}

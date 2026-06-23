@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Put,
+  Post,
   Body,
   Param,
   UseGuards,
@@ -48,6 +49,17 @@ export class SettingsController {
     @Query('branchId') branchId?: number | string,
   ) {
     return this.settingsService.getByGroup(group, user, branchId);
+  }
+
+  @Post('smtp/test')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Gửi email test bằng cấu hình SMTP hiện tại' })
+  testSmtp(
+    @Body() body: { to?: string },
+    @CurrentUser() user: JwtUser,
+    @Query('branchId') branchId?: number | string,
+  ) {
+    return this.settingsService.testSmtp(body?.to, user, branchId);
   }
 
   @Put(':group')

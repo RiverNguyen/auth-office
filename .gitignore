@@ -72,6 +72,7 @@ frontend/src/assets/  <-- Handled by exception below
 *.mkv
 
 # Local env files
+.npmrc
 .env
 .env.local
 .env.*.local
@@ -100,3 +101,5 @@ tmp/
 
 docs/E-Sign-Integration-*.md
 docs/Test-Guide-*.md
+
+frontend/.agents

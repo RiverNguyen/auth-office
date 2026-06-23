@@ -70,15 +70,25 @@ const ArchivePage: React.FC = () => {
     const [mobilePage, setMobilePage] = useState(1);
     const pageSize = 10;
 
+    const mergeDocs = (...lists: Doc[][]) => {
+        const map = new Map<number, Doc>();
+        lists.flat().forEach((doc) => map.set(doc.id, doc));
+        return Array.from(map.values());
+    };
+
     const fetchDocs = async (tab: ArchiveTab) => {
         try {
             setLoading(true);
-            const params: any = {
-                limit: 100,
-                filterType: tab === 'all' ? 'managed_all' : tab,
-            };
-            const res = await documentService.getDocuments(params);
-            setDocs(res.data);
+            if (tab === 'all') {
+                const [incomingRes, outgoingRes] = await Promise.all([
+                    documentService.getDocuments({ limit: 100, filterType: 'incoming' }),
+                    documentService.getDocuments({ limit: 100, filterType: 'outgoing' }),
+                ]);
+                setDocs(mergeDocs(incomingRes.data, outgoingRes.data));
+            } else {
+                const res = await documentService.getDocuments({ limit: 100, filterType: tab });
+                setDocs(res.data);
+            }
         } catch {
             message.error('Không thể tải danh sách văn bản');
         } finally {
@@ -108,23 +118,20 @@ const ArchivePage: React.FC = () => {
         const init = async () => {
             try {
                 setLoading(true);
-                const [incomingRes, outgoingRes, allRes] = await Promise.all([
+                const [incomingRes, outgoingRes] = await Promise.all([
                     documentService.getDocuments({ limit: 100, filterType: 'incoming' }),
                     documentService.getDocuments({ limit: 100, filterType: 'outgoing' }),
-                    canViewAllTab
-                        ? documentService.getDocuments({ limit: 100, filterType: 'managed_all' })
-                        : Promise.resolve({ data: [] }),
                 ]);
+                const allData = mergeDocs(incomingRes.data, outgoingRes.data);
                 setIncomingCount(incomingRes.data.length);
                 setOutgoingCount(outgoingRes.data.length);
-                setAllCount(Array.isArray((allRes as any)?.data) ? (allRes as any).data.length : 0);
+                setAllCount(allData.length);
                 
                 const targetTab: ArchiveTab =
                     urlTab === 'all'
                         ? (canViewAllTab ? 'all' : 'incoming')
                         : (urlTab || activeTab);
 
-                const allData = Array.isArray((allRes as any)?.data) ? (allRes as any).data : [];
                 const tabDataMap: Record<ArchiveTab, Doc[]> = {
                     incoming: incomingRes.data,
                     outgoing: outgoingRes.data,

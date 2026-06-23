@@ -41,6 +41,11 @@ export class CreateDocumentDto {
   @IsString()
   content?: string;
 
+  @ApiPropertyOptional({ description: 'Khóa file nháp DOCX ONLYOFFICE' })
+  @IsOptional()
+  @IsString()
+  officeDraftKey?: string;
+
   @ApiPropertyOptional({
     enum: ['thuong', 'khan', 'hoa_toc'],
     default: 'thuong',

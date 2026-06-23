@@ -1,10 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
+import { MailerService } from '../mailer/mailer.service';
 
 @Injectable()
 export class SettingsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private mailer: MailerService,
+  ) {}
 
   async getBranches(currentUser: JwtUser) {
     // Chỉ admin mới được thấy list chi nhánh; branch-level admin vẫn chỉ xem active branches
@@ -110,5 +114,38 @@ export class SettingsService {
     );
     await this.prisma.$transaction(ops);
     return { message: `Cập nhật cài đặt ${group} thành công` };
+  }
+
+  async testSmtp(
+    to: string | undefined,
+    currentUser: JwtUser,
+    targetBranchId?: number | string | null,
+  ) {
+    const branchId = this.resolveBranchId(currentUser, targetBranchId);
+    const settings = await this.getByGroup('smtp', currentUser, targetBranchId);
+    const smtp = settings.data ?? {};
+    const recipient = String(to || smtp.fromEmail || smtp.username || '').trim();
+
+    if (!recipient || !recipient.includes('@')) {
+      throw new BadRequestException('Chưa có email nhận test hợp lệ');
+    }
+
+    const result = await this.mailer.sendMailDetailed(
+      recipient,
+      'Bateco E-Office - Test cấu hình SMTP',
+      `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937">
+        <p>Đây là email test cấu hình SMTP từ hệ thống Bateco E-Office.</p>
+        <p>Nếu bạn nhận được email này, cấu hình SMTP đang hoạt động.</p>
+      </div>`,
+      branchId ?? undefined,
+    );
+
+    if (!result.ok) {
+      throw new BadRequestException(
+        `Gửi email test thất bại: ${result.error ?? 'Vui lòng kiểm tra SMTP host/port/tài khoản/mật khẩu ứng dụng và log backend.'}`,
+      );
+    }
+
+    return { message: `Đã gửi email test tới ${recipient}` };
   }
 }

@@ -66,11 +66,13 @@ export interface AttachmentLite {
   id: number;
   fileName: string;
   isConfirmed: boolean;
+  requiresSigning?: boolean;
 }
 
 /** Toàn bộ response GET /signatures/:documentId/coords */
 export interface SignatureCoordsResponse {
   totalPdfCount: number;
+  requiredPdfCount?: number;
   signedByCurrentUser: number;
   allSigned: boolean;
   attachments: AttachmentLite[];

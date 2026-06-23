@@ -30,6 +30,7 @@ export interface Document {
   urgency: "thuong" | "khan" | "hoa_toc";
   confidentiality: "cong_khai" | "mat" | "toi_mat";
   content?: string;
+  officeDraftKey?: string;
   status: DocStatus;
   currentStep?: number;
   notes?: string;
@@ -66,6 +67,7 @@ export interface CreateDocumentPayload {
   contractValue?: number;
   specificAssignees?: any;
   stepInitialSignOverrides?: Record<string, boolean>;
+  officeDraftKey?: string;
 }
 
 const documentService = {
@@ -86,6 +88,39 @@ const documentService = {
   createDraft: (payload: CreateDocumentPayload) =>
     apiClient.post("/api/v1/documents", payload).then((r) => r.data),
 
+  createOfficeDraft: (payload: { documentTypeId: number; documentNumber?: string; title?: string }) =>
+    apiClient.post("/api/v1/documents/office-draft", payload).then((r) => r.data),
+
+  createBlankOfficeDraft: (payload?: { documentTypeId?: number; documentNumber?: string; title?: string }) =>
+    apiClient.post("/api/v1/documents/office-draft/blank", payload ?? {}).then((r) => r.data),
+
+  createOfficeDraftFromUpload: (file: File, payload?: { documentTypeId?: number; documentNumber?: string; title?: string }) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (payload?.documentTypeId) formData.append("documentTypeId", String(payload.documentTypeId));
+    if (payload?.documentNumber) formData.append("documentNumber", payload.documentNumber);
+    if (payload?.title) formData.append("title", payload.title);
+    return apiClient
+      .post("/api/v1/documents/office-draft/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      .then((r) => r.data);
+  },
+
+  createOfficeDraftFromDocument: (documentId: number, payload: { title?: string }) =>
+    apiClient
+      .post(`/api/v1/documents/${documentId}/office-draft`, payload)
+      .then((r) => r.data),
+
+  forceSaveOfficeDraft: (officeDraftKey: string, documentKey?: string) =>
+    apiClient
+      .post(
+        `/api/v1/documents/office-draft/${officeDraftKey}/forcesave`,
+        { documentKey },
+        { timeout: 120000 },
+      )
+      .then((r) => r.data),
+
   /** Cập nhật văn bản (chỉ được sửa khi draft/rejected) */
   updateDraft: (id: number, payload: Partial<CreateDocumentPayload>) =>
     apiClient.put(`/api/v1/documents/${id}`, payload).then((r) => r.data),
@@ -97,6 +132,10 @@ const documentService = {
   /** Trình ký — chuyển trạng thái từ draft → submitted */
   submitDoc: (id: number) =>
     apiClient.post(`/api/v1/documents/${id}/submit`).then((r) => r.data),
+
+  /** Ban hành trực tiếp — chuyển trạng thái từ draft → published (không qua luồng ký) */
+  publishDirectlyDoc: (id: number) =>
+    apiClient.post(`/api/v1/documents/${id}/publish-directly`).then((r) => r.data),
 
   /** Đảm bảo docApproval waiting cho bước publish (dùng cho UI bật nút Ban hành/Từ chối). */
   ensurePublishPending: (id: number) =>
@@ -168,6 +207,15 @@ const documentService = {
   ensureHtmlPdfAttachment: (documentId: number, html?: string) =>
     apiClient
       .post(`/api/v1/documents/${documentId}/ensure-html-pdf`, { html })
+      .then((r) => r.data),
+
+  ensureOfficeDraftPdfAttachment: (documentId: number, officeDraftKey: string, documentKey?: string) =>
+    apiClient
+      .post(
+        `/api/v1/documents/${documentId}/ensure-office-draft-pdf`,
+        { officeDraftKey, documentKey },
+        { timeout: 120000 },
+      )
       .then((r) => r.data),
 
   /** Lưu vùng ký cho attachment thuộc document */

@@ -4,9 +4,11 @@ import { DocumentsService } from './documents.service';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SystemLogModule } from '../system-log/system-log.module';
 import { DepartmentsModule } from '../departments/departments.module';
+import { ApprovalsModule } from '../approvals/approvals.module';
+import { PublishingModule } from '../publishing/publishing.module';
 
 @Module({
-  imports: [PrismaModule, SystemLogModule, DepartmentsModule],
+  imports: [PrismaModule, SystemLogModule, DepartmentsModule, ApprovalsModule, PublishingModule],
   controllers: [DocumentsController],
   providers: [DocumentsService],
   exports: [DocumentsService],

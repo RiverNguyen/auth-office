@@ -1,17 +1,17 @@
 import {
+  BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
-  ForbiddenException,
-  BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DepartmentsService } from '../departments/departments.service';
+import { MailerService } from '../mailer/mailer.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { emailLogoUrl, emailPublicBaseUrl } from '../../utils/email-public-url.util';
 import { PublishDocumentDto } from './dto/publish-document.dto';
 import { UpdatePublishInfoDto } from './dto/update-publish-info.dto';
-import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
-import { getActivePublishStep } from '../workflows/workflow-publish-step.util';
-import { DepartmentsService } from '../departments/departments.service';
-import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class PublishingService {
@@ -19,10 +19,201 @@ export class PublishingService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly workflowStepMail: WorkflowStepMailService,
+    private readonly mailer: MailerService,
     private readonly departments: DepartmentsService,
     private readonly notificationsService: NotificationsService,
   ) {}
+
+  private escapeHtml(value: string | null | undefined) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  private buildEmailLogoHeader() {
+    const logoUrl = emailLogoUrl();
+    if (!logoUrl) {
+      return '<div style="color:#0077ee;font-size:26px;font-weight:800;letter-spacing:-0.04em;line-height:1;text-align:center">BATECO GROUP</div>';
+    }
+    const safeUrl = this.escapeHtml(logoUrl);
+    return `<img src="${safeUrl}" alt="BATECO GROUP" width="180" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;max-width:200px;height:auto" />`;
+  }
+
+  async getPublishEmailRecipients(userIds: number[]) {
+    const uniqueUserIds = Array.from(new Set(userIds));
+    if (uniqueUserIds.length === 0) return [];
+
+    const users = await this.prisma.user.findMany({
+      where: {
+        id: { in: uniqueUserIds },
+        status: 'active',
+        deletedAt: null,
+      },
+      select: { email: true },
+    });
+
+    return Array.from(
+      new Set(
+        users
+          .map((user) =>
+            String(user.email ?? '')
+              .trim()
+              .toLowerCase(),
+          )
+          .filter((email) => email.includes('@')),
+      ),
+    );
+  }
+
+  async sendPublishEmails(params: {
+    documentId: number;
+    documentNumber: string | null;
+    title: string;
+    branchId: number;
+    userIds: number[];
+  }): Promise<{
+    attempted: boolean;
+    sent: boolean;
+    recipients?: string[];
+    sentRecipients?: string[];
+    hint?: string;
+  }> {
+    const uniqueUserIds = Array.from(new Set(params.userIds));
+    if (uniqueUserIds.length === 0) {
+      return {
+        attempted: false,
+        sent: false,
+        hint: 'Không có người nhận email trong phạm vi ban hành.',
+      };
+    }
+
+    const recipients = await this.getPublishEmailRecipients(uniqueUserIds);
+
+    if (recipients.length === 0) {
+      return {
+        attempted: true,
+        sent: false,
+        recipients: [],
+        hint: 'Những người nhận trong phạm vi ban hành chưa có email hợp lệ.',
+      };
+    }
+
+    this.logger.log(
+      `Document #${params.documentId}: sending publish email to ${recipients.length} recipient(s): ${recipients.join(', ')}`,
+    );
+
+    const frontend = emailPublicBaseUrl();
+    const documentNumber = this.escapeHtml(
+      params.documentNumber || 'Chưa có số',
+    );
+    const title = this.escapeHtml(params.title);
+    const publishDate = new Intl.DateTimeFormat('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(new Date());
+    const viewUrl = `${frontend}/archive/incoming/${params.documentId}`;
+    const logoHeader = this.buildEmailLogoHeader();
+    const actionButton = frontend
+      ? `<a href="${viewUrl}" style="display:inline-block;background:#0077ee;color:#ffffff;font-size:16px;font-weight:700;line-height:20px;text-align:center;text-decoration:none;padding:13px 24px;border-radius:4px">Mở văn bản trên E-Office</a>`
+      : '';
+    const html = `
+      <div style="margin:0;padding:0;background:#f6f9fc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#334e68">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#f6f9fc;margin:0;padding:0">
+          <tr>
+            <td align="center" style="padding:10px 16px 36px">
+              <table role="presentation" width="552" cellspacing="0" cellpadding="0" style="width:100%;max-width:552px;background:#ffffff;margin:0 auto">
+                <tr>
+                  <td align="center" style="padding:26px 48px 20px">
+                    ${logoHeader}
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:0 48px">
+                    <div style="height:1px;background:#e6ebf1;line-height:1px;font-size:1px">&nbsp;</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:22px 48px 0">
+                    <h1 style="color:#32325d;font-size:18px;font-weight:500;line-height:28px;margin:0 0 18px">Văn bản <strong style="font-weight:700">${documentNumber}</strong> đã được ban hành.</h1>
+                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0 0 16px">Bạn có một văn bản mới trong phạm vi nhận/xem trên hệ thống Bateco E-Office.</p>
+                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0 0 24px">Vui lòng mở hệ thống để xem nội dung chi tiết, tệp trình ký và thông tin phân phối liên quan.</p>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:0 48px 24px">
+                    ${actionButton}
+                    <div style="height:1px;background:#e6ebf1;line-height:1px;font-size:1px;margin-top:24px">&nbsp;</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:0 48px 18px">
+                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0 0 18px">Thông tin văn bản:</p>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse">
+                      <tr>
+                        <td style="width:35%;color:#8898aa;font-size:13px;font-weight:700;line-height:20px;padding:0 12px 10px 0">Số/Ký hiệu</td>
+                        <td style="color:#32325d;font-size:14px;font-weight:700;line-height:20px;padding:0 0 10px">${documentNumber}</td>
+                      </tr>
+                      <tr>
+                        <td style="color:#8898aa;font-size:13px;font-weight:700;line-height:20px;padding:0 12px 10px 0">Tiêu đề</td>
+                        <td style="color:#32325d;font-size:14px;line-height:20px;padding:0 0 10px">${title}</td>
+                      </tr>
+                      <tr>
+                        <td style="color:#8898aa;font-size:13px;font-weight:700;line-height:20px;padding:0 12px 10px 0">Ngày ban hành</td>
+                        <td style="color:#32325d;font-size:14px;line-height:20px;padding:0 0 10px">${publishDate}</td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:0 48px 24px">
+                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0">Trân trọng,<br/>Bateco E-Office</p>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:0 48px">
+                    <div style="height:1px;background:#e6ebf1;line-height:1px;font-size:1px">&nbsp;</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:20px 48px 34px;color:#8898aa;font-size:12px;line-height:20px">
+                    Email này được gửi tự động từ hệ thống Bateco E-Office. Vui lòng không trả lời trực tiếp email này.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </div>
+    `;
+
+    const sent: string[] = [];
+    for (const to of recipients) {
+      const ok = await this.mailer.sendMail(
+        to,
+        `Văn bản đã ban hành: ${params.documentNumber || params.title}`,
+        html,
+        params.branchId,
+      );
+      if (ok) sent.push(to);
+    }
+
+    return {
+      attempted: true,
+      sent: sent.length > 0,
+      recipients,
+      sentRecipients: sent.length > 0 ? sent : undefined,
+      hint:
+        sent.length === 0
+          ? 'Không gửi được email. Vui lòng kiểm tra cấu hình SMTP hoặc log MailerService.'
+          : sent.length < recipients.length
+            ? `Chỉ gửi được ${sent.length}/${recipients.length} email. Vui lòng kiểm tra log MailerService.`
+            : undefined,
+    };
+  }
 
   async findPending(userId: number, branchId: number) {
     // Lọc văn bản đang chờ người dùng hiện tại ban hành (có DocApproval waiting)
@@ -105,24 +296,6 @@ export class PublishingService {
 
     const effectiveBranchId = doc.branchId ?? branchId;
 
-    const condObj =
-      typeof publishStep?.conditions === 'string'
-        ? (() => {
-            try {
-              return JSON.parse(publishStep.conditions) as Record<
-                string,
-                unknown
-              >;
-            } catch {
-              return null;
-            }
-          })()
-        : (publishStep?.conditions as Record<string, unknown> | null);
-    const rawRecipients = condObj?.notifications as
-      | { email?: { recipients?: unknown } }
-      | undefined;
-    const emailTokens = rawRecipients?.email?.recipients;
-
     // Lấy danh sách người nhận thông báo trong app hoàn chỉnh (bao gồm phân cấp và người tham gia)
     const { userIds, scope, targetDeptIds } =
       await this.resolveAllPublishRecipients(
@@ -142,8 +315,8 @@ export class PublishingService {
           distributionScope: scope,
           distributionList: targetDeptIds as any,
           notes: dto.notes,
-          emailSent: !!emailTokens,
-          emailRecipients: emailTokens as any,
+          emailSent: false,
+          emailRecipients: [],
         },
       }),
       this.prisma.document.update({
@@ -192,60 +365,146 @@ export class PublishingService {
       `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
     );
 
-    type EmailResult = {
-      attempted: boolean;
-      sent: boolean;
-      recipients?: string[];
-      /** Gợi ý cho admin khi không gửi được */
-      hint?: string;
-    };
+    const emailResult = await this.sendPublishEmails({
+      documentId,
+      documentNumber: doc.documentNumber,
+      title: doc.title,
+      branchId: effectiveBranchId,
+      userIds,
+    });
 
-    let emailResult: EmailResult = {
-      attempted: false,
-      sent: false,
-    };
-
-    if (!publishStep) {
-      emailResult.hint =
-        'Không tìm thấy bước Ban hành đang hiệu lực (stepOrder > 0) trên quy trình — kiểm tra cấu hình luồng.';
-    } else if (!Array.isArray(emailTokens) || emailTokens.length === 0) {
-      emailResult.hint =
-        'Bước Ban hành không có danh sách email trong conditions (Thông báo email).';
-    } else {
-      const sent = await this.workflowStepMail.sendForWorkflowStep({
-        documentId,
-        documentNumber: doc.documentNumber,
-        title: doc.title,
-        branchId: effectiveBranchId,
-        stepConditions: condObj ?? publishStep?.conditions,
-        subject: `Văn bản đã ban hành: ${doc.documentNumber}`,
-        template: 'publish',
-      });
-
-      emailResult = {
-        attempted: true,
-        sent: sent.length > 0,
-        recipients: sent.length ? sent : undefined,
-        hint:
-          sent.length === 0
-            ? 'Không gửi được email (SMTP chưa cấu hình, lỗi gửi, hoặc không giải mã được địa chỉ). Xem log backend (WorkflowStepMailService / MailerService).'
-            : undefined,
-      };
-
-      await this.prisma.docPublish.update({
-        where: { documentId },
-        data: {
-          emailSent: sent.length > 0,
-          emailRecipients: sent.length > 0 ? sent : undefined,
-          emailSentAt: sent.length > 0 ? new Date() : null,
-        },
-      });
-    }
+    await this.prisma.docPublish.update({
+      where: { documentId },
+      data: {
+        emailSent: emailResult.sent,
+        emailRecipients: emailResult.recipients ?? [],
+        emailSentAt: emailResult.sent ? new Date() : null,
+      },
+    });
 
     return {
       message: 'Ban hành văn bản thành công',
       email: emailResult,
     };
+  }
+
+  /**
+   * Tự động ban hành khi luồng ký/duyệt kết thúc mà không cần bước Ban hành thủ công.
+   */
+  async autoPublishOnWorkflowComplete(
+    documentId: number,
+    publishedBy: number,
+    branchId: number,
+  ): Promise<{ published: boolean; reason?: string }> {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        branchId: true,
+        documentNumber: true,
+        title: true,
+        currentStep: true,
+      },
+    });
+    if (!doc) return { published: false, reason: 'not_found' };
+    if (doc.status === 'published') {
+      return { published: true, reason: 'already_published' };
+    }
+
+    const effectiveBranchId = doc.branchId ?? branchId;
+    const { userIds, scope, targetDeptIds } =
+      await this.resolveAllPublishRecipients(
+        documentId,
+        effectiveBranchId,
+        publishedBy,
+      );
+    const recipients = await this.getPublishEmailRecipients(userIds);
+
+    await this.prisma.$transaction([
+      this.prisma.docPublish.upsert({
+        where: { documentId },
+        create: {
+          branchId: effectiveBranchId,
+          documentId,
+          publishedBy,
+          publishDate: new Date(),
+          publishNumber: doc.documentNumber,
+          distributionScope: scope,
+          distributionList: targetDeptIds as any,
+          notes: 'Tự động ban hành sau khi hoàn tất luồng xử lý',
+          emailSent: false,
+          emailRecipients: recipients,
+          emailSentAt: null,
+        },
+        update: {
+          publishedBy,
+          publishDate: new Date(),
+          publishNumber: doc.documentNumber,
+          distributionScope: scope,
+          distributionList: targetDeptIds as any,
+          emailSent: false,
+          emailRecipients: recipients,
+          emailSentAt: null,
+        },
+      }),
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: {
+          status: 'published',
+          completedAt: new Date(),
+        },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: effectiveBranchId,
+          documentId,
+          userId: publishedBy,
+          action: 'publish',
+          description: 'Tự động ban hành sau khi hoàn tất luồng xử lý',
+        },
+      }),
+      ...userIds.map((userId) =>
+        this.prisma.notification.create({
+          data: {
+            branchId: effectiveBranchId,
+            userId,
+            title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
+            message: `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
+            type: 'publish',
+            referenceType: 'document',
+            referenceId: documentId,
+          },
+        }),
+      ),
+    ]);
+
+    void this.notificationsService.dispatchPushForUsers(userIds);
+    void this.notificationsService.dispatchSmsForUsers(
+      userIds,
+      `Văn bản đã ban hành: ${doc.documentNumber}`,
+      `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
+    );
+
+    void (async () => {
+      const emailResult = await this.sendPublishEmails({
+        documentId,
+        documentNumber: doc.documentNumber,
+        title: doc.title,
+        branchId: effectiveBranchId,
+        userIds,
+      });
+      await this.prisma.docPublish.update({
+        where: { documentId },
+        data: {
+          emailSent: emailResult.sent,
+          emailRecipients: emailResult.recipients ?? recipients,
+          emailSentAt: emailResult.sent ? new Date() : null,
+        },
+      });
+    })();
+
+    return { published: true };
   }
 
   async updatePublishInfo(
@@ -347,6 +606,7 @@ export class PublishingService {
     }
 
     const targetDeptIds = new Set<number>();
+    const targetBravoDeptIds = new Set<number>();
 
     // 2. Thu thập các phòng ban theo phạm vi (scope) của NGƯỜI TẠO
     if (scope === 'block' && creator?.departmentId) {
@@ -367,6 +627,33 @@ export class PublishingService {
     if (doc.receiverDepartmentId) {
       targetDeptIds.add(doc.receiverDepartmentId);
     }
+    const docReceiverDepartmentIds = Array.isArray(
+      (doc as any).receiverDepartmentIds,
+    )
+      ? ((doc as any).receiverDepartmentIds as unknown[])
+          .map((id) => Number(id))
+          .filter((id) => Number.isFinite(id) && id > 0)
+      : [];
+    docReceiverDepartmentIds.forEach((id) => targetDeptIds.add(id));
+
+    const docReceiverBravoDepartmentIds = Array.isArray(
+      (doc as any).receiverBravoDepartmentIds,
+    )
+      ? ((doc as any).receiverBravoDepartmentIds as unknown[])
+          .map((id) => Number(id))
+          .filter((id) => Number.isFinite(id) && id > 0)
+      : [];
+    if ((doc as any).receiverBravoDepartmentId) {
+      targetBravoDeptIds.add(Number((doc as any).receiverBravoDepartmentId));
+    }
+    docReceiverBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
+
+    const targetDeptNames = targetDeptIds.size
+      ? await this.prisma.department.findMany({
+          where: { id: { in: Array.from(targetDeptIds) }, status: 'active' },
+          select: { name: true },
+        })
+      : [];
 
     // 3. Xây dựng điều kiện lọc User
     const recipientConditions: any[] = [{ id: doc.createdBy }];
@@ -379,18 +666,45 @@ export class PublishingService {
       });
     }
 
-    const users = await this.prisma.user.findMany({
-      where: {
-        branchId,
-        status: 'active',
-        deletedAt: null,
-        OR: recipientConditions,
-      },
-      select: { id: true },
-    });
+    for (const id of Array.from(targetBravoDeptIds)) {
+      recipientConditions.push({ bravoDepartmentIds: { array_contains: id } });
+    }
+    for (const dept of targetDeptNames) {
+      recipientConditions.push({
+        bravoDepartmentNames: { array_contains: dept.name },
+      });
+    }
+
+    const [users, approvalUsers, signatureUsers] = await Promise.all([
+      this.prisma.user.findMany({
+        where: {
+          branchId,
+          status: 'active',
+          deletedAt: null,
+          OR: recipientConditions,
+        },
+        select: { id: true },
+      }),
+      this.prisma.docApproval.findMany({
+        where: { documentId },
+        select: { approverId: true },
+      }),
+      this.prisma.docSignature.findMany({
+        where: { documentId },
+        select: { signerId: true },
+      }),
+    ]);
 
     return {
-      userIds: Array.from(new Set(users.map((u) => u.id))),
+      userIds: Array.from(
+        new Set([
+          ...users.map((u) => u.id),
+          ...approvalUsers.map((u) => u.approverId),
+          ...signatureUsers.map((u) => u.signerId),
+          publishedById,
+          doc.createdBy,
+        ]),
+      ),
       scope,
       targetDeptIds: Array.from(targetDeptIds),
     };

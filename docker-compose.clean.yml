@@ -1,5 +1,8 @@
 services:
   frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
     image: eoffice-frontend:latest
     container_name: eoffice_frontend_prod
     restart: always
@@ -9,6 +12,9 @@ services:
       - backend
 
   backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     image: eoffice-backend:latest
     container_name: eoffice_backend_prod
     restart: always
@@ -17,8 +23,12 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=4000
-      # Compose expands ${...} from .env; env_file alone does not substitute DATABASE_URL
-      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      - DATABASE_URL=${DATABASE_URL}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL}
+      - FRONTEND_URL=${FRONTEND_URL}
+      - ONLYOFFICE_DOCUMENT_SERVER_URL=${ONLYOFFICE_DOCUMENT_SERVER_URL}
+      - ONLYOFFICE_INTERNAL_URL=${ONLYOFFICE_INTERNAL_URL:-http://onlyoffice}
+      - ONLYOFFICE_JWT_ENABLED=${ONLYOFFICE_JWT_ENABLED:-false}
     volumes:
       - eoffice_uploads_prod:/usr/src/app/uploads
     depends_on:
@@ -26,6 +36,23 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      onlyoffice:
+        condition: service_started
+
+  onlyoffice:
+    image: onlyoffice/documentserver:latest
+    container_name: eoffice_onlyoffice_prod
+    restart: always
+    ports:
+      - "${ONLYOFFICE_PORT:-8080}:80"
+    environment:
+      - JWT_ENABLED=${ONLYOFFICE_JWT_ENABLED:-false}
+      - ALLOW_PRIVATE_IP_ADDRESS=true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - eoffice_onlyoffice_data:/var/www/onlyoffice/Data
+      - eoffice_onlyoffice_logs:/var/log/onlyoffice
 
   postgres:
     image: postgres:14-alpine
@@ -58,3 +85,5 @@ services:
 volumes:
   eoffice_pgdata_prod:
   eoffice_uploads_prod:
+  eoffice_onlyoffice_data:
+  eoffice_onlyoffice_logs:

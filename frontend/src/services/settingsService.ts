@@ -39,6 +39,13 @@ const settingsService = {
             data,
             branchId ? { params: { branchId } } : undefined,
         ),
+
+    testSmtp: (to?: string | null, branchId?: number | null) =>
+        apiClient.post(
+            '/api/v1/settings/smtp/test',
+            { to },
+            branchId ? { params: { branchId } } : undefined,
+        ),
 };
 
 export default settingsService;

@@ -24,6 +24,10 @@ services:
       - NODE_ENV=production
       - PORT=4000
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://backend:4000}
+      - ONLYOFFICE_DOCUMENT_SERVER_URL=${ONLYOFFICE_DOCUMENT_SERVER_URL:-http://localhost:8080}
+      - ONLYOFFICE_INTERNAL_URL=${ONLYOFFICE_INTERNAL_URL:-http://onlyoffice}
+      - ONLYOFFICE_JWT_ENABLED=${ONLYOFFICE_JWT_ENABLED:-false}
       # - REDIS_HOST=redis
       # - REDIS_PORT=6379
       # - JWT_SECRET=${JWT_SECRET:-please_change_this_secret_in_real_production}
@@ -35,6 +39,23 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      onlyoffice:
+        condition: service_started
+
+  onlyoffice:
+    image: onlyoffice/documentserver:latest
+    container_name: eoffice_onlyoffice_local
+    restart: always
+    ports:
+      - "${ONLYOFFICE_PORT:-8080}:80"
+    environment:
+      - JWT_ENABLED=${ONLYOFFICE_JWT_ENABLED:-false}
+      - ALLOW_PRIVATE_IP_ADDRESS=true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - eoffice_onlyoffice_data:/var/www/onlyoffice/Data
+      - eoffice_onlyoffice_logs:/var/log/onlyoffice
 
   postgres:
     image: postgres:14-alpine
@@ -68,3 +89,5 @@ services:
 volumes:
   eoffice_pgdata_prod:
   eoffice_uploads_prod:
+  eoffice_onlyoffice_data:
+  eoffice_onlyoffice_logs:

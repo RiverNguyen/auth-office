@@ -51,7 +51,10 @@ import workflowService, {
   WorkflowStep,
 } from "@/services/workflowService";
 import documentService from "@/services/documentService";
-import departmentService, { Department } from "@/services/departmentService";
+import departmentService, {
+  type BravoDeptTreeNode,
+  Department,
+} from "@/services/departmentService";
 import roleService, { Role } from "@/services/roleService";
 import userService, { BackendUser } from "@/services/userService";
 import positionService, { Position } from "@/services/positionService";
@@ -69,12 +72,14 @@ import {
 import settingsService from "@/services/settingsService";
 import dayjs from "dayjs";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import {
-  fillTemplateCurrentDate,
-  finalizeTemplateForTiptapEditor,
-  prepareTemplateHtmlForSubmit,
-} from "@/utils/documentTemplateHtml";
-import DocumentTemplateEditor from "@/components/editor/DocumentTemplateEditor";
+import { OnlyOfficeEditorFrame } from "@/components/editor/OnlyOfficeEditorModal";
+import type { OnlyOfficeTemplateConfig } from "@/services/onlyOfficeTemplateService";
+import PDFZoneEditor, {
+  SignatureZone,
+} from "@/components/pdf-signing/PDFZoneEditor";
+import { renderPdfUploadListItem } from "@/components/pdf-signing/renderPdfUploadListItem";
+import { parseDocAttachmentSignatureZones } from "@/utils/parseDocAttachmentSignatureZones";
+import type { UploadFile } from "antd/es/upload/interface";
 import {
   buildStepInitialSignOverridesPayload,
   canConfigureInitialSignForAction,
@@ -82,6 +87,8 @@ import {
 } from "@/utils/workflowStepSigning";
 import {
   findDepartmentHeadUser,
+  formatNearestParentBravoDepartmentName,
+  formatNearestParentDepartmentName,
   resolveUserLocalDepartment,
   userBelongsToDepartment,
 } from "@/utils/userDepartment";
@@ -110,22 +117,13 @@ const REVERSE_SECURITY_MAP: Record<string, string> = {
   toi_mat: "top_secret",
 };
 
-const stripHtmlToPlain = (html: string): string => {
-  if (!html || typeof html !== "string") return "";
-  let s = html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
-  s = s
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<\/div>/gi, "\n")
-    .replace(/<[^>]+>/g, " ");
-  s = s
-    .replace(/&nbsp;/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return s;
-};
+const normalizeSelectSearchText = (value: unknown): string =>
+  String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
 
 const DocumentEditPage: React.FC = () => {
   const { id } = useParams();
@@ -164,6 +162,7 @@ const DocumentEditPage: React.FC = () => {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [bravoDepartmentTree, setBravoDepartmentTree] = useState<BravoDeptTreeNode[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [users, setUsers] = useState<BackendUser[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
@@ -181,6 +180,25 @@ const DocumentEditPage: React.FC = () => {
   const [editingStep, setEditingStep] = useState<FlowStep | null>(null);
   const [crmCustomers, setCrmCustomers] = useState<Customer[]>([]);
   const [contentTab, setContentTab] = useState<"pdf" | "template">("template");
+  const [officeDraftKey, setOfficeDraftKey] = useState<string | null>(null);
+  const [officeDraftConfig, setOfficeDraftConfig] =
+    useState<OnlyOfficeTemplateConfig | null>(null);
+  const [officeDraftLoading, setOfficeDraftLoading] = useState(false);
+  const [zoneEditorOpen, setZoneEditorOpen] = useState(false);
+  const [selectedAttachmentUrl, setSelectedAttachmentUrl] = useState<
+    string | null
+  >(null);
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  const [zoneEditorAttachmentId, setZoneEditorAttachmentId] = useState<
+    number | null
+  >(null);
+  const [zoneEditorPreparing, setZoneEditorPreparing] = useState(false);
+  const [pendingSignatureZones, setPendingSignatureZones] = useState<
+    Record<string, SignatureZone[]>
+  >({});
+  const [zoneEditorInitialZones, setZoneEditorInitialZones] = useState<
+    SignatureZone[]
+  >([]);
   const [showSuccessAnim, setShowSuccessAnim] = useState(false);
   const [generalSettings, setGeneralSettings] = useState<any>(null);
   useEffect(() => {
@@ -198,6 +216,79 @@ const DocumentEditPage: React.FC = () => {
     const docExts = exts.filter((x: string) => x === ".pdf");
     return docExts.length > 0 ? docExts.join(",") : ".pdf";
   }, [generalSettings]);
+
+  const apiBase =
+    (import.meta as ImportMeta & { env: Record<string, string> }).env
+      .VITE_API_URL || "";
+  const uploadBase = (() => {
+    const normalized = apiBase.trim();
+    if (/^https?:\/\//i.test(normalized)) {
+      return normalized
+        .replace(/\/api\/v1\/?$/i, "")
+        .replace(/\/api\/?$/i, "")
+        .replace(/\/$/, "");
+    }
+    return "";
+  })();
+
+  const closeZoneEditorModal = React.useCallback(() => {
+    setZoneEditorOpen(false);
+    setSelectedAttachmentUrl((prev) => {
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setSelectedFileName(null);
+    setZoneEditorAttachmentId(null);
+    setZoneEditorInitialZones([]);
+  }, []);
+
+  const openZoneEditorWithPdfFile = React.useCallback(
+    (
+      file: File,
+      fileName: string,
+      initialZones: SignatureZone[] = [],
+      attachmentId: number | null = null,
+    ) => {
+      setSelectedAttachmentUrl((prev) => {
+        if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(file);
+      });
+      setSelectedFileName(fileName);
+      setZoneEditorAttachmentId(attachmentId);
+      setZoneEditorInitialZones(initialZones);
+      setZoneEditorOpen(true);
+    },
+    [],
+  );
+
+  const openZoneEditorFromFileList = React.useCallback(
+    (file: UploadFile & { savedSignatureZones?: SignatureZone[] }) => {
+      const fileName = file.name ?? "";
+      if (file.originFileObj) {
+        openZoneEditorWithPdfFile(
+          file.originFileObj as File,
+          fileName,
+          pendingSignatureZones[fileName] ?? [],
+        );
+        return;
+      }
+      const filePath = file.url ?? "";
+      const attachmentId = Number(file.uid);
+      if (!filePath || !Number.isFinite(attachmentId) || attachmentId <= 0) {
+        messageApi.warning("Không mở được file này để vẽ vùng ký");
+        return;
+      }
+      setSelectedAttachmentUrl((prev) => {
+        if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return encodeURI(`${uploadBase}${filePath}`);
+      });
+      setSelectedFileName(fileName);
+      setZoneEditorAttachmentId(attachmentId);
+      setZoneEditorInitialZones(file.savedSignatureZones ?? []);
+      setZoneEditorOpen(true);
+    },
+    [messageApi, openZoneEditorWithPdfFile, pendingSignatureZones, uploadBase],
+  );
 
   // Resolve "phòng ban người tạo" theo đúng văn bản đang sửa (createdBy), tránh lấy theo người đang đăng nhập.
   const directorRoleId = roles.find((r) => r.code === "ROLE_DIRECTOR")?.id;
@@ -220,6 +311,7 @@ const DocumentEditPage: React.FC = () => {
       workflowService.getWorkflows({ limit: 1000 }),
       documentTypeService.getDocTypes({ limit: 100 }),
       departmentService.getDepartments(),
+      departmentService.getBravoTree().catch(() => ({ data: [] })),
       roleService.getRoles().catch(() => []),
       userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
       positionService.getPositions({ includeInactive: true }).catch(() => []),
@@ -227,8 +319,7 @@ const DocumentEditPage: React.FC = () => {
         .getCustomers({ limit: 10000, status: "active" })
         .catch(() => ({ data: [] })),
     ])
-      .then(
-        ([wfs, dtRes, depts, roleRes, userRes, positionRes, custRes]) => {
+      .then(([wfs, dtRes, depts, bravoTreeRes, roleRes, userRes, positionRes, custRes]) => {
         const wfList = Array.isArray(wfs) ? wfs : ((wfs as any).data ?? []);
         setWorkflows(wfList.filter((w: any) => w.status === "active"));
         const dtList = Array.isArray(dtRes)
@@ -236,16 +327,16 @@ const DocumentEditPage: React.FC = () => {
           : ((dtRes as any).data ?? []);
         setDocTypes(dtList.filter((d: DocumentType) => d.status === "active"));
         setDepartments(depts);
+        setBravoDepartmentTree(bravoTreeRes.data ?? []);
         setRoles(Array.isArray(roleRes) ? roleRes : []);
         setUsers(userRes.data || []);
         setPositions(Array.isArray(positionRes) ? positionRes : []);
-          setCrmCustomers(
-            Array.isArray(custRes)
-              ? custRes
-              : ((custRes as { data?: Customer[] }).data ?? []),
-          );
-        },
-      )
+        setCrmCustomers(
+          Array.isArray(custRes)
+            ? custRes
+            : ((custRes as { data?: Customer[] }).data ?? []),
+        );
+      })
       .catch(() =>
         messageApi.error("Không thể tải danh sách loại văn bản / quy trình"),
       )
@@ -378,12 +469,49 @@ const DocumentEditPage: React.FC = () => {
             name: a.fileName,
             status: "done",
             url: a.filePath,
+            savedSignatureZones:
+              parseDocAttachmentSignatureZones(
+                a.signatureZones ?? a.signature_zones,
+              ) ?? [],
           })) ?? [],
         );
       })
       .catch(() => messageApi.error("Không thể tải thông tin văn bản"))
       .finally(() => setFetching(false));
   }, [id, form, messageApi]);
+
+  const loadOnlyOfficeDraft = React.useCallback(async () => {
+    if (!id || contentTab !== "template") return;
+    setOfficeDraftLoading(true);
+    try {
+      const res = await documentService.createOfficeDraftFromDocument(
+        Number(id),
+        {
+          title: form.getFieldValue("title"),
+        },
+      );
+      const payload = (res as any)?.data ?? res;
+      setOfficeDraftKey(payload.officeDraftKey ?? null);
+      setOfficeDraftConfig({
+        documentServerUrl: payload.documentServerUrl,
+        config: payload.config,
+      });
+      form.setFieldsValue({ content: "" });
+    } catch (err: any) {
+      setOfficeDraftKey(null);
+      setOfficeDraftConfig(null);
+      messageApi.warning(
+        err?.response?.data?.message ??
+          "Văn bản này chưa có file DOCX hoặc biểu mẫu ONLYOFFICE.",
+      );
+    } finally {
+      setOfficeDraftLoading(false);
+    }
+  }, [contentTab, form, id, messageApi]);
+
+  useEffect(() => {
+    void loadOnlyOfficeDraft();
+  }, [loadOnlyOfficeDraft]);
 
   const wfData =
     selectedWf !== null
@@ -414,6 +542,20 @@ const DocumentEditPage: React.FC = () => {
     const draft = buildWorkflowStepsPayload(flowEditSteps);
     return JSON.stringify(saved) !== JSON.stringify(draft);
   }, [wfData?.WorkflowSteps, flowEditSteps]);
+
+  /** Vẽ vùng ký trên PDF: nếu mọi bước ký/duyệt đều bật Ký nháy thì chỉ cho vẽ nháy. */
+  const zoneEditorInitialSignOnly = useMemo(() => {
+    const signingSteps = flowEditSteps.filter((s) =>
+      ["review", "approve", "sign", "initial_sign"].includes(s.action),
+    );
+    if (signingSteps.length === 0) return false;
+    return signingSteps.every((s) => {
+      const key = s.id;
+      if (stepInitialSignOverrides[key] === true) return true;
+      if (stepInitialSignOverrides[key] === false) return false;
+      return Boolean(s.initialSignOnly);
+    });
+  }, [flowEditSteps, stepInitialSignOverrides]);
 
   const handleFlowStepsChange = React.useCallback((nextSteps: FlowStep[]) => {
     setFlowEditSteps(nextSteps);
@@ -458,6 +600,26 @@ const DocumentEditPage: React.FC = () => {
     if (!docCreatedById) return null;
     return users.find((u) => u.id === docCreatedById) ?? null;
   }, [docCreatedById, users]);
+
+  const draftingUnitName = React.useMemo(
+    () => {
+      const bravoParentName = formatNearestParentBravoDepartmentName(
+        docCreatorUser ?? (user as any),
+        bravoDepartmentTree,
+      );
+      if (bravoParentName) return bravoParentName;
+      return formatNearestParentDepartmentName(
+        creatorDeptResolved,
+        departments,
+        creatorDeptResolved?.name || user?.departmentName || "",
+      );
+    },
+    [docCreatorUser, user, bravoDepartmentTree, creatorDeptResolved, departments, user?.departmentName],
+  );
+
+  React.useEffect(() => {
+    form.setFieldValue("department", draftingUnitName);
+  }, [draftingUnitName, form]);
 
   /** Get candidates for Leadership roles */
   const getLeadershipCandidates = React.useCallback(
@@ -937,7 +1099,9 @@ const DocumentEditPage: React.FC = () => {
     const proceedSave = async () => {
       setSaving(true);
       try {
-        const workflowSync = await ensureClonedWorkflowForDocument(values.title);
+        const workflowSync = await ensureClonedWorkflowForDocument(
+          values.title,
+        );
         if (workflowSync.failed) return;
         const docStepSignPayload = buildStepInitialSignOverridesPayload(
           workflowSync.stepInitialSignOverrides,
@@ -947,10 +1111,11 @@ const DocumentEditPage: React.FC = () => {
           title: values.title,
           documentTypeId: Number(values.docType),
           workflowId: workflowSync.workflowId,
-          content:
+          content: contentTab === "template" ? "" : (values.content ?? ""),
+          officeDraftKey:
             contentTab === "template"
-              ? getTemplateContentFromEditor()
-              : (values.content ?? ""),
+              ? (officeDraftKey ?? undefined)
+              : undefined,
           urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
             | "thuong"
             | "khan"
@@ -982,6 +1147,7 @@ const DocumentEditPage: React.FC = () => {
               await documentService.uploadAttachments(
                 Number(id),
                 filesToUpload,
+                pendingSignatureZones,
               );
             } catch (err: any) {
               messageApi.error(
@@ -1061,10 +1227,10 @@ const DocumentEditPage: React.FC = () => {
         }
 
         if (contentTab === "template") {
-          const htmlContent = getTemplateContentFromEditor();
-          const plain = stripHtmlToPlain(htmlContent);
-          if (plain.length === 0) {
-            messageApi.warning("Vui lòng nhập nội dung soạn thảo văn bản.");
+          if (!officeDraftKey) {
+            messageApi.warning(
+              "ONLYOFFICE chưa tạo xong file nháp. Bấm Tải lại ONLYOFFICE rồi thử lại.",
+            );
             return;
           }
         }
@@ -1082,7 +1248,9 @@ const DocumentEditPage: React.FC = () => {
         }
 
         setSubmitting(true);
-        const workflowSync = await ensureClonedWorkflowForDocument(values.title);
+        const workflowSync = await ensureClonedWorkflowForDocument(
+          values.title,
+        );
         if (workflowSync.failed) return;
         if (workflowSync.cloned) {
           messageApi.info(
@@ -1093,19 +1261,15 @@ const DocumentEditPage: React.FC = () => {
           workflowSync.stepInitialSignOverrides,
           workflowSync.workflowSteps,
         );
-        const templateContent =
-          contentTab === "template"
-            ? getTemplateContentFromEditor()
-            : (values.content ?? "");
-        const submitContent =
-          contentTab === "template"
-            ? prepareTemplateHtmlForSubmit(templateContent)
-            : (values.content ?? "");
         await documentService.updateDraft(Number(id), {
           title: values.title,
           documentTypeId: Number(values.docType),
           workflowId: workflowSync.workflowId,
-          content: submitContent,
+          content: contentTab === "template" ? "" : (values.content ?? ""),
+          officeDraftKey:
+            contentTab === "template"
+              ? (officeDraftKey ?? undefined)
+              : undefined,
           urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
             | "thuong"
             | "khan"
@@ -1137,6 +1301,7 @@ const DocumentEditPage: React.FC = () => {
               await documentService.uploadAttachments(
                 Number(id),
                 filesToUpload,
+                pendingSignatureZones,
               );
             } catch (err: any) {
               message.error(
@@ -1265,7 +1430,13 @@ const DocumentEditPage: React.FC = () => {
   };
 
   const getAssigneeLabel = React.useCallback(
-    (aType: string, aId?: number, stepId?: number, order?: number, actionType?: string): string => {
+    (
+      aType: string,
+      aId?: number,
+      stepId?: number,
+      order?: number,
+      actionType?: string,
+    ): string => {
       // Bước Trình ký — hiển thị tên người tạo văn bản
       if (order === 1 && actionType === "submit") {
         return user?.fullName ?? "Người tạo";
@@ -1598,56 +1769,64 @@ const DocumentEditPage: React.FC = () => {
     users,
   ]);
 
-  const saveSourceWorkflowTemplate = React.useCallback(async (): Promise<boolean> => {
-    if (!wfData || !canEditWorkflow || !workflowTemplateDirty) return false;
+  const saveSourceWorkflowTemplate =
+    React.useCallback(async (): Promise<boolean> => {
+      if (!wfData || !canEditWorkflow || !workflowTemplateDirty) return false;
 
-    const previousFlowSteps = flowEditSteps;
-    const previousAssignees = { ...specificAssignees };
-    const previousSignOverrides = { ...stepInitialSignOverrides };
+      const previousFlowSteps = flowEditSteps;
+      const previousAssignees = { ...specificAssignees };
+      const previousSignOverrides = { ...stepInitialSignOverrides };
 
-    setSavingWorkflowTemplate(true);
-    try {
-      const full = await workflowService.getWorkflowById(wfData.id);
-      await workflowService.updateWorkflow(wfData.id, {
-        name: full.name,
-        code: full.code,
-        description: full.description ?? undefined,
-        documentTypeId: full.documentTypeId ?? undefined,
-        bravoDepartmentIds: full.bravoDepartmentIds ?? [],
-        status: full.status,
-        steps: buildWorkflowStepsPayload(flowEditSteps),
-      });
-      const updated = await workflowService.getWorkflowById(wfData.id);
-      const savedSteps = updated.WorkflowSteps ?? [];
-      setWorkflows((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
-      setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
-      setSpecificAssignees(
-        remapStepKeyedOverrides(previousFlowSteps, previousAssignees, savedSteps),
-      );
-      setStepInitialSignOverrides(
-        remapStepKeyedOverrides(
-          previousFlowSteps,
-          previousSignOverrides,
-          savedSteps,
-        ),
-      );
-      return true;
-    } catch (err: any) {
-      showErrorModal(
-        err?.response?.data?.message ?? "Không thể lưu thay đổi luồng trình ký",
-      );
-      return false;
-    } finally {
-      setSavingWorkflowTemplate(false);
-    }
-  }, [
-    wfData,
-    canEditWorkflow,
-    workflowTemplateDirty,
-    flowEditSteps,
-    specificAssignees,
-    stepInitialSignOverrides,
-  ]);
+      setSavingWorkflowTemplate(true);
+      try {
+        const full = await workflowService.getWorkflowById(wfData.id);
+        await workflowService.updateWorkflow(wfData.id, {
+          name: full.name,
+          code: full.code,
+          description: full.description ?? undefined,
+          documentTypeId: full.documentTypeId ?? undefined,
+          bravoDepartmentIds: full.bravoDepartmentIds ?? [],
+          status: full.status,
+          steps: buildWorkflowStepsPayload(flowEditSteps),
+        });
+        const updated = await workflowService.getWorkflowById(wfData.id);
+        const savedSteps = updated.WorkflowSteps ?? [];
+        setWorkflows((prev) =>
+          prev.map((w) => (w.id === updated.id ? updated : w)),
+        );
+        setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
+        setSpecificAssignees(
+          remapStepKeyedOverrides(
+            previousFlowSteps,
+            previousAssignees,
+            savedSteps,
+          ),
+        );
+        setStepInitialSignOverrides(
+          remapStepKeyedOverrides(
+            previousFlowSteps,
+            previousSignOverrides,
+            savedSteps,
+          ),
+        );
+        return true;
+      } catch (err: any) {
+        showErrorModal(
+          err?.response?.data?.message ??
+            "Không thể lưu thay đổi luồng trình ký",
+        );
+        return false;
+      } finally {
+        setSavingWorkflowTemplate(false);
+      }
+    }, [
+      wfData,
+      canEditWorkflow,
+      workflowTemplateDirty,
+      flowEditSteps,
+      specificAssignees,
+      stepInitialSignOverrides,
+    ]);
 
   const handleSaveWorkflowTemplate = React.useCallback(async () => {
     if (!workflowTemplateDirty) return;
@@ -1690,7 +1869,10 @@ const DocumentEditPage: React.FC = () => {
           previousSignOverrides,
           savedSteps,
         );
-        setWorkflows((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
+        setWorkflows((prev) => [
+          created,
+          ...prev.filter((w) => w.id !== created.id),
+        ]);
         setSelectedWf(created.id);
         form.setFieldsValue({ workflow: created.id });
         setFlowEditSteps(mapWfStepsToFlowSteps(savedSteps));
@@ -1706,7 +1888,8 @@ const DocumentEditPage: React.FC = () => {
         };
       } catch (err: any) {
         showErrorModal(
-          err?.response?.data?.message ?? "Không thể tạo luồng riêng cho văn bản",
+          err?.response?.data?.message ??
+            "Không thể tạo luồng riêng cho văn bản",
         );
         return { ...base, failed: true };
       }
@@ -1768,30 +1951,115 @@ const DocumentEditPage: React.FC = () => {
     });
   }
 
-  const loadTemplateToEditor = React.useCallback(
-    (templateHtml: string | undefined | null) => {
-      const raw = templateHtml ?? "";
-      const editorSafe = fillTemplateCurrentDate(
-        finalizeTemplateForTiptapEditor(raw),
+  const openOfficeDraftSignatureZoneEditor = React.useCallback(async () => {
+    if (!id) return;
+    const values = form.getFieldsValue();
+    if (!values.title?.trim()) {
+      messageApi.warning(
+        "Vui lòng nhập tiêu đề văn bản trước khi chèn vùng ký.",
       );
-      form.setFieldsValue({ content: editorSafe });
+      return;
+    }
+    if (!officeDraftKey) {
+      messageApi.warning(
+        "ONLYOFFICE chưa tạo xong file nháp. Bấm Tải lại ONLYOFFICE rồi thử lại.",
+      );
+      return;
+    }
+    if (zoneEditorPreparing) return;
 
-      requestAnimationFrame(() => {
-        const current = stripHtmlToPlain(
-          (form.getFieldValue("content") as string | undefined) ?? "",
-        );
-        const sanitizedPlain = stripHtmlToPlain(editorSafe);
-        if (current.length === 0 && sanitizedPlain.length > 0) {
-          form.setFieldsValue({ content: editorSafe });
-        }
+    setZoneEditorPreparing(true);
+    messageApi.open({
+      key: "office-edit-signature-zone",
+      type: "loading",
+      content: "Đang chuyển Word sang PDF để vẽ vùng ký...",
+      duration: 0,
+    });
+    try {
+      await documentService.updateDraft(Number(id), {
+        title: values.title,
+        documentTypeId: Number(values.docType),
+        workflowId: values.workflow ? Number(values.workflow) : undefined,
+        content: "",
+        officeDraftKey,
+        urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
+          | "thuong"
+          | "khan"
+          | "hoa_toc",
+        confidentiality: (SECURITY_MAP[values.security] ?? "cong_khai") as
+          | "cong_khai"
+          | "mat"
+          | "toi_mat",
+        notes: values.note,
+        receiverDepartmentId: values.receiverDepartmentIds?.[0]
+          ? Number(values.receiverDepartmentIds[0])
+          : undefined,
+        receiverDepartmentIds: values.receiverDepartmentIds?.length
+          ? values.receiverDepartmentIds.map(Number)
+          : undefined,
+        contractValue:
+          values.contractValue != null
+            ? Number(values.contractValue)
+            : undefined,
+        specificAssignees,
+        stepInitialSignOverrides,
       });
-    },
-    [form],
-  );
 
-  const getTemplateContentFromEditor = React.useCallback((): string => {
-    return (form.getFieldValue("content") as string | undefined) ?? "";
-  }, [form]);
+      const attRes = await documentService.ensureOfficeDraftPdfAttachment(
+        Number(id),
+        officeDraftKey,
+      );
+      const att =
+        (attRes as any)?.data ?? (attRes as any)?.attachment ?? attRes;
+      const filePath = (att as any)?.filePath ?? "";
+      const fileName = (att as any)?.fileName ?? "template.pdf";
+      const attachmentId = Number((att as any)?.id ?? 0) || null;
+
+      if (!filePath || !attachmentId) {
+        messageApi.open({
+          key: "office-edit-signature-zone",
+          type: "error",
+          content: "Không thể tạo PDF từ DOCX để vẽ vùng ký.",
+        });
+        return;
+      }
+
+      setSelectedAttachmentUrl(encodeURI(`${uploadBase}${filePath}`));
+      setSelectedFileName(fileName);
+      setZoneEditorAttachmentId(attachmentId);
+      setZoneEditorOpen(true);
+      messageApi.open({
+        key: "office-edit-signature-zone",
+        type: "success",
+        content: "Đã tạo PDF. Đang mở màn vẽ vùng ký...",
+        duration: 2,
+      });
+    } catch (err: any) {
+      const rawMessage =
+        err?.response?.data?.message ??
+        err?.message ??
+        "Không thể chuyển DOCX sang PDF.";
+      messageApi.open({
+        key: "office-edit-signature-zone",
+        type: "error",
+        content: Array.isArray(rawMessage)
+          ? rawMessage.join("; ")
+          : String(rawMessage),
+        duration: 6,
+      });
+    } finally {
+      setZoneEditorPreparing(false);
+    }
+  }, [
+    form,
+    id,
+    messageApi,
+    officeDraftKey,
+    specificAssignees,
+    stepInitialSignOverrides,
+    uploadBase,
+    zoneEditorPreparing,
+  ]);
 
   React.useEffect(() => {
     setReceiverInlineAlert(null);
@@ -2012,15 +2280,11 @@ const DocumentEditPage: React.FC = () => {
                           );
                           return;
                         }
-                      } else {
-                        const htmlContent = getTemplateContentFromEditor();
-                        const plain = stripHtmlToPlain(htmlContent);
-                        if (plain.length === 0) {
-                          messageApi.warning(
-                            "Bạn chưa nhập vào các chỗ cần điền, không thể chuyển qua bước tiếp theo.",
-                          );
-                          return;
-                        }
+                      } else if (!officeDraftKey) {
+                        messageApi.warning(
+                          "ONLYOFFICE chưa tạo xong file nháp. Bấm Tải lại ONLYOFFICE rồi thử lại.",
+                        );
+                        return;
                       }
                       await form.validateFields(["workflow"]);
                     }
@@ -2117,6 +2381,9 @@ const DocumentEditPage: React.FC = () => {
                   >
                     <Input
                       placeholder={"Nhập tiêu đề văn bản"}
+                      showCount
+                      maxLength={500}
+                      style={{ fontSize: 16 }}
                       suffix={
                         <Tooltip title={"Tóm tắt nội dung chính của văn bản"}>
                           <InfoCircleOutlined style={{ color: "#94a3b8" }} />
@@ -2152,34 +2419,10 @@ const DocumentEditPage: React.FC = () => {
                           }
                         }
 
-                        // Auto-load template if editor is empty
-                        if (dt?.template) {
-                          const currentContent = getTemplateContentFromEditor();
-                          const plain = stripHtmlToPlain(currentContent);
-
-                          if (plain.length === 0) {
-                            loadTemplateToEditor(dt.template);
-                            messageApi.info(
-                              `Đã tự động nạp mẫu cho loại văn bản: ${dt.name}`,
-                            );
-                            // Nếu đang sửa mà chưa có nội dung HTML, tự động chuyển tab sang template để người dùng thấy
-                            if (contentTab === "pdf") setContentTab("template");
-                          } else {
-                            Modal.confirm({
-                              title: "Nạp biểu mẫu?",
-                              content:
-                                "Hệ thống tìm thấy biểu mẫu cho loại văn bản này. Bạn có muốn nạp mẫu mới và ghi đè nội dung hiện tại không?",
-                              okText: "Nạp mẫu (Ghi đè)",
-                              cancelText: "Giữ nội dung cũ",
-                              onOk: () => {
-                                loadTemplateToEditor(dt.template);
-                                messageApi.success("Đã nạp biểu mẫu mới.");
-                                if (contentTab === "pdf")
-                                  setContentTab("template");
-                              },
-                            });
-                          }
-                        }
+                        setOfficeDraftKey(null);
+                        setOfficeDraftConfig(null);
+                        if (contentTab === "template")
+                          void loadOnlyOfficeDraft();
                       }}
                     >
                       {docTypes.map((dt) => (
@@ -2214,22 +2457,34 @@ const DocumentEditPage: React.FC = () => {
                     />
                   </Form.Item>
 
+                  <div
+                    style={{
+                      gridColumn: isMobile ? "span 1" : "span 2",
+                      height: 1,
+                      background: "#e2e8f0",
+                      margin: "2px 0",
+                    }}
+                  />
                   <Form.Item
                     label={"Độ khẩn"}
                     name="urgency"
                     initialValue="normal"
                   >
-                    <Select>
-                      <Option value="normal">{"Thường"}</Option>
+                    <Select
+                      labelRender={({ value }) => {
+                        if (value === "urgent")
+                          return <Tag color="orange" style={{ margin: 0 }}>Khẩn</Tag>;
+                        if (value === "express")
+                          return <Tag color="red" style={{ margin: 0 }}>Hỏa tốc</Tag>;
+                        return "Thường";
+                      }}
+                    >
+                      <Option value="normal">Thường</Option>
                       <Option value="urgent">
-                        <Tag color="orange" style={{ margin: 0 }}>
-                          {"Khẩn"}
-                        </Tag>
+                        <Tag color="orange" style={{ margin: 0 }}>Khẩn</Tag>
                       </Option>
                       <Option value="express">
-                        <Tag color="red" style={{ margin: 0 }}>
-                          {"Hỏa tốc"}
-                        </Tag>
+                        <Tag color="red" style={{ margin: 0 }}>Hỏa tốc</Tag>
                       </Option>
                     </Select>
                   </Form.Item>
@@ -2239,10 +2494,22 @@ const DocumentEditPage: React.FC = () => {
                     name="security"
                     initialValue="public"
                   >
-                    <Select>
-                      <Option value="public">{"Công khai"}</Option>
-                      <Option value="secret">{"Mật"}</Option>
-                      <Option value="top_secret">{"Tối mật"}</Option>
+                    <Select
+                      labelRender={({ value }) => {
+                        if (value === "secret")
+                          return <Tag color="blue" style={{ margin: 0 }}>Mật</Tag>;
+                        if (value === "top_secret")
+                          return <Tag color="red" style={{ margin: 0 }}>Tối mật</Tag>;
+                        return "Công khai";
+                      }}
+                    >
+                      <Option value="public">Công khai</Option>
+                      <Option value="secret">
+                        <Tag color="blue" style={{ margin: 0 }}>Mật</Tag>
+                      </Option>
+                      <Option value="top_secret">
+                        <Tag color="red" style={{ margin: 0 }}>Tối mật</Tag>
+                      </Option>
                     </Select>
                   </Form.Item>
 
@@ -2275,7 +2542,7 @@ const DocumentEditPage: React.FC = () => {
                   <Form.Item
                     label={"Phòng ban / Đơn vị soạn thảo"}
                     name="department"
-                    initialValue={user?.departmentName}
+                    initialValue={draftingUnitName}
                   >
                     <Input
                       disabled
@@ -2288,8 +2555,8 @@ const DocumentEditPage: React.FC = () => {
                     name="contractValue"
                   >
                     <InputNumber
-                      placeholder="Ví dụ: 1000000000"
-                      suffix="VNĐ"
+                      placeholder="Ví dụ: 1,000,000,000"
+                      addonAfter="VNĐ"
                       style={{ width: "100%" }}
                       formatter={(value) =>
                         `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
@@ -2298,9 +2565,18 @@ const DocumentEditPage: React.FC = () => {
                     />
                   </Form.Item>
 
+                  <div
+                    style={{
+                      gridColumn: isMobile ? "span 1" : "span 2",
+                      height: 1,
+                      background: "#e2e8f0",
+                      margin: "4px 0",
+                    }}
+                  />
                   <Form.Item
                     label="Nơi nhận"
                     name="receiverDepartmentIds"
+                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
                     help={(() => {
                       const receiverId = form.getFieldValue(
                         "receiverDepartmentId",
@@ -2348,14 +2624,21 @@ const DocumentEditPage: React.FC = () => {
                       );
                     })()}
                   >
-                    <Select
-                      mode="multiple"
-                      placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
-                      allowClear
-                      maxTagCount="responsive"
-                      onChange={(values: number[]) => {
-                        form.setFieldValue("receiverDepartmentId", values?.[0]);
-                        form.validateFields(["receiverDepartmentIds"]);
+                      <Select
+                        mode="multiple"
+                        placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
+                        allowClear
+                        showSearch
+                        maxTagCount="responsive"
+                        optionFilterProp="label"
+                        filterOption={(input, option) =>
+                          normalizeSelectSearchText(option?.label).includes(
+                            normalizeSelectSearchText(input),
+                          )
+                        }
+                        onChange={(values: number[]) => {
+                          form.setFieldValue("receiverDepartmentId", values?.[0]);
+                          form.validateFields(["receiverDepartmentIds"]);
                       }}
                     >
                       {(() => {
@@ -2415,7 +2698,7 @@ const DocumentEditPage: React.FC = () => {
                             }
                           >
                             {finalDepts.map((d) => (
-                              <Option key={d.id} value={d.id}>
+                              <Option key={d.id} value={d.id} label={d.name}>
                                 {d.name}
                               </Option>
                             ))}
@@ -2494,6 +2777,21 @@ const DocumentEditPage: React.FC = () => {
                               onChange={({ fileList }) =>
                                 setFileList(fileList.slice(0, 10))
                               }
+                              itemRender={(originNode, file) => {
+                                const savedZones = (
+                                  file as UploadFile & {
+                                    savedSignatureZones?: SignatureZone[];
+                                  }
+                                ).savedSignatureZones;
+                                const zoneCount =
+                                  pendingSignatureZones[file.name ?? ""]?.length ??
+                                  savedZones?.length ??
+                                  0;
+                                return renderPdfUploadListItem(originNode, file, {
+                                  zoneCount,
+                                  onDrawZones: openZoneEditorFromFileList,
+                                });
+                              }}
                               beforeUpload={(file) => {
                                 const allowedExts = generalSettings?.allowedExts
                                   ? generalSettings.allowedExts
@@ -2561,8 +2859,8 @@ const DocumentEditPage: React.FC = () => {
                       ),
                       children: (
                         <div
-                          className="word-like-editor-shell"
-                          style={{ minWidth: 0 }}
+                          className="onlyoffice-create-shell"
+                          style={{ minWidth: 0, width: "100%" }}
                         >
                           <SectionHeader
                             color="#6366f1"
@@ -2571,16 +2869,46 @@ const DocumentEditPage: React.FC = () => {
                             badge="Soạn thảo"
                             badgeColor="purple"
                             mb={12}
+                            extra={
+                              <div
+                                style={{
+                                  display: "flex",
+                                  gap: 8,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<SyncOutlined />}
+                                  loading={officeDraftLoading}
+                                  onClick={() => void loadOnlyOfficeDraft()}
+                                >
+                                  Tải lại ONLYOFFICE
+                                </Button>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  icon={<SafetyCertificateOutlined />}
+                                  loading={zoneEditorPreparing}
+                                  onClick={() =>
+                                    void openOfficeDraftSignatureZoneEditor()
+                                  }
+                                >
+                                  Vẽ vùng ký
+                                </Button>
+                              </div>
+                            }
                           />
 
-                          <Form.Item name="content" style={{ marginBottom: 0 }}>
-                            <DocumentTemplateEditor
-                              embedded
-                              placeholder="Điền nội dung vào các chỗ trống theo biểu mẫu..."
-                              previewMinHeight={740}
-                              previewMaxHeight={780}
+                          <Spin
+                            spinning={officeDraftLoading}
+                            tip="Đang mở ONLYOFFICE..."
+                          >
+                            <OnlyOfficeEditorFrame
+                              onlyOffice={officeDraftConfig}
+                              emptyText="Văn bản này chưa có file DOCX hoặc biểu mẫu DOCX ONLYOFFICE."
                             />
-                          </Form.Item>
+                          </Spin>
                         </div>
                       ),
                     },
@@ -2754,7 +3082,8 @@ const DocumentEditPage: React.FC = () => {
                                 icon={<SaveOutlined />}
                                 loading={savingWorkflowTemplate}
                                 disabled={
-                                  !workflowTemplateDirty || savingWorkflowTemplate
+                                  !workflowTemplateDirty ||
+                                  savingWorkflowTemplate
                                 }
                                 onClick={handleSaveWorkflowTemplate}
                               >
@@ -2797,7 +3126,7 @@ const DocumentEditPage: React.FC = () => {
                               );
                             }}
                             initialSignOverrides={stepInitialSignOverrides}
-                              resolveAssigneeDisplayLabel={(step) =>
+                            resolveAssigneeDisplayLabel={(step) =>
                               getAssigneeLabel(
                                 step.assigneeType,
                                 step.assigneeId,
@@ -2860,358 +3189,424 @@ const DocumentEditPage: React.FC = () => {
                         </>
                       ) : (
                         <>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "center",
-                          marginBottom: 16,
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: "4px 14px",
-                            borderRadius: 999,
-                            background: "#10b981",
-                            color: "#fff",
-                            fontSize: 11,
-                            fontWeight: 800,
-                            letterSpacing: 1,
-                            boxShadow: "0 2px 8px rgba(16,185,129,.25)",
-                          }}
-                        >
-                          ● BẮT ĐẦU
-                        </div>
-                      </div>
-
-                      {wfData.WorkflowSteps.sort(
-                        (a, b) => a.stepOrder - b.stepOrder,
-                      ).map((step, idx, arr) => {
-                        const cfg =
-                          ACTION_CFG[step.actionType] || ACTION_CFG.review;
-                        const assigneeLabel = getAssigneeLabel(
-                          step.assigneeType,
-                          step.assigneeId,
-                          step.id,
-                          step.stepOrder,
-                          step.actionType,
-                        );
-                        const subs = step.Assignees ?? [];
-                        const hasSubs = subs.length > 0;
-                        const hasSendBack = !!step.sendBackToStep;
-                        const sendBackTarget = hasSendBack
-                          ? arr.find((s) => s.stepOrder === step.sendBackToStep)
-                          : null;
-
-                        return (
-                          <div key={step.id}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "center",
+                              marginBottom: 16,
+                            }}
+                          >
                             <div
                               style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 12,
-                                borderRadius: 14,
-                                padding: "12px 16px",
-                                border: `2px solid ${cfg.border}`,
-                                background: cfg.bg,
-                                marginBottom: 4,
-                                transform: "scale(1)",
-                                transition: "transform 0.2s",
+                                padding: "4px 14px",
+                                borderRadius: 999,
+                                background: "#10b981",
+                                color: "#fff",
+                                fontSize: 11,
+                                fontWeight: 800,
+                                letterSpacing: 1,
+                                boxShadow: "0 2px 8px rgba(16,185,129,.25)",
                               }}
                             >
-                              <div
-                                style={{
-                                  width: 32,
-                                  height: 32,
-                                  borderRadius: 10,
-                                  background: cfg.color,
-                                  color: "#fff",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  fontWeight: 900,
-                                  fontSize: 14,
-                                  flexShrink: 0,
-                                  boxShadow: `0 2px 10px ${cfg.color}40`,
-                                }}
-                              >
-                                {step.stepOrder}
-                              </div>
-                              <div style={{ flex: 1 }}>
+                              ● BẮT ĐẦU
+                            </div>
+                          </div>
+
+                          {wfData.WorkflowSteps.sort(
+                            (a, b) => a.stepOrder - b.stepOrder,
+                          ).map((step, idx, arr) => {
+                            const cfg =
+                              ACTION_CFG[step.actionType] || ACTION_CFG.review;
+                            const assigneeLabel = getAssigneeLabel(
+                              step.assigneeType,
+                              step.assigneeId,
+                              step.id,
+                              step.stepOrder,
+                              step.actionType,
+                            );
+                            const subs = step.Assignees ?? [];
+                            const hasSubs = subs.length > 0;
+                            const hasSendBack = !!step.sendBackToStep;
+                            const sendBackTarget = hasSendBack
+                              ? arr.find(
+                                  (s) => s.stepOrder === step.sendBackToStep,
+                                )
+                              : null;
+
+                            return (
+                              <div key={step.id}>
                                 <div
                                   style={{
                                     display: "flex",
                                     alignItems: "center",
-                                    gap: 8,
-                                    marginBottom: 2,
+                                    gap: 12,
+                                    borderRadius: 14,
+                                    padding: "12px 16px",
+                                    border: `2px solid ${cfg.border}`,
+                                    background: cfg.bg,
+                                    marginBottom: 4,
+                                    transform: "scale(1)",
+                                    transition: "transform 0.2s",
                                   }}
                                 >
-                                  <span
+                                  <div
                                     style={{
-                                      fontWeight: 800,
-                                      color: "#0f172a",
-                                      fontSize: 14,
-                                    }}
-                                  >
-                                    {step.stepName}
-                                  </span>
-                                  <Tag
-                                    style={{
-                                      color: cfg.color,
-                                      borderColor: cfg.border,
-                                      background: "#fff",
-                                      fontSize: 11,
-                                    }}
-                                  >
-                                    {cfg.icon}{" "}
-                                    {STEP_ACTION_LABEL[step.actionType] ??
-                                      step.actionType}
-                                  </Tag>
-                                  {hasSubs && (
-                                    <Tag
-                                      icon={<TeamOutlined />}
-                                      color="processing"
-                                      style={{ fontSize: 10 }}
-                                    >
-                                      {subs.length} người ký
-                                    </Tag>
-                                  )}
-                                  {hasSendBack && (
-                                    <Tag
-                                      icon={<SyncOutlined spin={false} />}
-                                      color="warning"
-                                      style={{ fontSize: 10 }}
-                                    >
-                                      Gửi lại
-                                    </Tag>
-                                  )}
-                                </div>
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    gap: 16,
-                                    fontSize: 12,
-                                    color: "#64748b",
-                                    flexWrap: "wrap",
-                                  }}
-                                >
-                                  <span
-                                    style={{
+                                      width: 32,
+                                      height: 32,
+                                      borderRadius: 10,
+                                      background: cfg.color,
+                                      color: "#fff",
                                       display: "flex",
                                       alignItems: "center",
-                                      gap: 4,
+                                      justifyContent: "center",
+                                      fontWeight: 900,
+                                      fontSize: 14,
+                                      flexShrink: 0,
+                                      boxShadow: `0 2px 10px ${cfg.color}40`,
                                     }}
                                   >
-                                    <span style={{ fontSize: 13 }}>👤</span>{" "}
-                                    {assigneeLabel}
-                                  </span>
-                                  <span>
-                                    ⏱{" "}
-                                    {step.deadlineHours
-                                      ? `${step.deadlineHours} giờ`
-                                      : "Không giới hạn"}
-                                  </span>
-                                </div>
-
-                                {canConfigureInitialSignForAction(
-                                  step.actionType,
-                                ) && (
-                                  <div style={{ marginTop: 8 }}>
-                                    <Tooltip title="Người nhận chỉ thấy giao diện ký nháy (ảnh), không ký số CA">
-                                      <Checkbox
-                                        checked={
-                                          stepInitialSignOverrides[
-                                            String(step.id)
-                                          ] ??
-                                          isWorkflowStepInitialSignOnly(step)
-                                        }
-                                        onChange={(e) =>
-                                          setStepInitialSignOverrides(
-                                            (prev) => ({
-                                              ...prev,
-                                              [String(step.id)]:
-                                                e.target.checked,
-                                            }),
-                                          )
-                                        }
-                                        style={{ fontSize: 12 }}
+                                    {step.stepOrder}
+                                  </div>
+                                  <div style={{ flex: 1 }}>
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 8,
+                                        marginBottom: 2,
+                                      }}
+                                    >
+                                      <span
+                                        style={{
+                                          fontWeight: 800,
+                                          color: "#0f172a",
+                                          fontSize: 14,
+                                        }}
                                       >
-                                        Ký nháy
-                                      </Checkbox>
-                                    </Tooltip>
-                                  </div>
-                                )}
-
-                                {/* Sequential signers mini display if exists */}
-                                {hasSubs && (
-                                  <div
-                                    style={{
-                                      marginTop: 8,
-                                      paddingTop: 8,
-                                      borderTop: `1px dashed ${cfg.border}`,
-                                      display: "flex",
-                                      flexWrap: "wrap",
-                                      gap: 4,
-                                    }}
-                                  >
-                                    {subs
-                                      .sort((a, b) => a.signOrder - b.signOrder)
-                                      .map((sa, si) => (
+                                        {step.stepName}
+                                      </span>
+                                      <Tag
+                                        style={{
+                                          color: cfg.color,
+                                          borderColor: cfg.border,
+                                          background: "#fff",
+                                          fontSize: 11,
+                                        }}
+                                      >
+                                        {cfg.icon}{" "}
+                                        {STEP_ACTION_LABEL[step.actionType] ??
+                                          step.actionType}
+                                      </Tag>
+                                      {hasSubs && (
                                         <Tag
-                                          key={si}
-                                          style={{
-                                            fontSize: 10,
-                                            margin: 0,
-                                            padding: "0 4px",
-                                            background: "#fff",
-                                          }}
+                                          icon={<TeamOutlined />}
+                                          color="processing"
+                                          style={{ fontSize: 10 }}
                                         >
-                                          {sa.signOrder}.{" "}
-                                          {getAssigneeLabel(
-                                            sa.assigneeType || "",
-                                            sa.assigneeId,
-                                            step.id,
-                                            step.stepOrder,
-                                            step.actionType,
-                                          )}
+                                          {subs.length} người ký
                                         </Tag>
-                                      ))}
-                                  </div>
-                                )}
-
-                                {/* Send back target mini info */}
-                                {hasSendBack && sendBackTarget && (
-                                  <div
-                                    style={{
-                                      marginTop: 4,
-                                      fontSize: 10,
-                                      color: "#d97706",
-                                      fontWeight: 600,
-                                    }}
-                                  >
-                                    ↩ Có thể gửi lại → Bước{" "}
-                                    {sendBackTarget.stepOrder}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            {renderWorkflowStepAssigneeExtras(step, arr)}
-
-                            {/* Legacy inline picker is kept disabled; DocumentCreatePage and EditPage now share WorkflowStepAssigneeExtras. */}
-                            {false && shouldShowLeaderPickerForStep(step) && (
-                              <div
-                                style={{
-                                  marginTop: 10,
-                                  padding: "12px 14px",
-                                  background: "#f8fafc",
-                                  borderRadius: 12,
-                                  border: "1px solid #e2e8f0",
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    fontWeight: 700,
-                                    fontSize: 12,
-                                    color: "#475569",
-                                    marginBottom: 8,
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 8,
-                                  }}
-                                >
-                                  <TeamOutlined
-                                    style={{ color: "var(--primary)" }}
-                                  />
-                                  Chọn lãnh đạo phê duyệt (bước {step.stepOrder}
-                                  )
-                                </div>
-
-                                {step.assigneeType === "role" &&
-                                directorRoleId != null &&
-                                step.assigneeId === directorRoleId ? (
-                                  (() => {
-                                    const stepKey = String(step.id);
-                                    const selectedUid =
-                                      specificAssignees[stepKey];
-                                    const tgdUsers =
-                                      getLeadershipCandidates("tgd");
-                                    const ptgdUsers =
-                                      getLeadershipCandidates("ptgd");
-                                    const blockHeadUsers =
-                                      getLeadershipCandidates("block_head");
-                                    const missingUser =
-                                      selectedUid &&
-                                      ![
-                                        ...tgdUsers,
-                                        ...ptgdUsers,
-                                        ...blockHeadUsers,
-                                      ].find((u) => u.id === selectedUid)
-                                        ? {
-                                            id: selectedUid,
-                                            fullName: "Người dùng cũ",
-                                          }
-                                        : null;
-
-                                    return (
-                                      <div
+                                      )}
+                                      {hasSendBack && (
+                                        <Tag
+                                          icon={<SyncOutlined spin={false} />}
+                                          color="warning"
+                                          style={{ fontSize: 10 }}
+                                        >
+                                          Gửi lại
+                                        </Tag>
+                                      )}
+                                    </div>
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        gap: 16,
+                                        fontSize: 12,
+                                        color: "#64748b",
+                                        flexWrap: "wrap",
+                                      }}
+                                    >
+                                      <span
                                         style={{
                                           display: "flex",
-                                          flexDirection: "column",
+                                          alignItems: "center",
+                                          gap: 4,
+                                        }}
+                                      >
+                                        <span style={{ fontSize: 13 }}>👤</span>{" "}
+                                        {assigneeLabel}
+                                      </span>
+                                      <span>
+                                        ⏱{" "}
+                                        {step.deadlineHours
+                                          ? `${step.deadlineHours} giờ`
+                                          : "Không giới hạn"}
+                                      </span>
+                                    </div>
+
+                                    {canConfigureInitialSignForAction(
+                                      step.actionType,
+                                    ) && (
+                                      <div style={{ marginTop: 8 }}>
+                                        <Tooltip title="Người nhận chỉ thấy giao diện ký nháy (ảnh), không ký số CA">
+                                          <Checkbox
+                                            checked={
+                                              stepInitialSignOverrides[
+                                                String(step.id)
+                                              ] ??
+                                              isWorkflowStepInitialSignOnly(
+                                                step,
+                                              )
+                                            }
+                                            onChange={(e) =>
+                                              setStepInitialSignOverrides(
+                                                (prev) => ({
+                                                  ...prev,
+                                                  [String(step.id)]:
+                                                    e.target.checked,
+                                                }),
+                                              )
+                                            }
+                                            style={{ fontSize: 12 }}
+                                          >
+                                            Ký nháy
+                                          </Checkbox>
+                                        </Tooltip>
+                                      </div>
+                                    )}
+
+                                    {/* Sequential signers mini display if exists */}
+                                    {hasSubs && (
+                                      <div
+                                        style={{
+                                          marginTop: 8,
+                                          paddingTop: 8,
+                                          borderTop: `1px dashed ${cfg.border}`,
+                                          display: "flex",
+                                          flexWrap: "wrap",
+                                          gap: 4,
+                                        }}
+                                      >
+                                        {subs
+                                          .sort(
+                                            (a, b) => a.signOrder - b.signOrder,
+                                          )
+                                          .map((sa, si) => (
+                                            <Tag
+                                              key={si}
+                                              style={{
+                                                fontSize: 10,
+                                                margin: 0,
+                                                padding: "0 4px",
+                                                background: "#fff",
+                                              }}
+                                            >
+                                              {sa.signOrder}.{" "}
+                                              {getAssigneeLabel(
+                                                sa.assigneeType || "",
+                                                sa.assigneeId,
+                                                step.id,
+                                                step.stepOrder,
+                                                step.actionType,
+                                              )}
+                                            </Tag>
+                                          ))}
+                                      </div>
+                                    )}
+
+                                    {/* Send back target mini info */}
+                                    {hasSendBack && sendBackTarget && (
+                                      <div
+                                        style={{
+                                          marginTop: 4,
+                                          fontSize: 10,
+                                          color: "#d97706",
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        ↩ Có thể gửi lại → Bước{" "}
+                                        {sendBackTarget.stepOrder}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {renderWorkflowStepAssigneeExtras(step, arr)}
+
+                                {/* Legacy inline picker is kept disabled; DocumentCreatePage and EditPage now share WorkflowStepAssigneeExtras. */}
+                                {false &&
+                                  shouldShowLeaderPickerForStep(step) && (
+                                    <div
+                                      style={{
+                                        marginTop: 10,
+                                        padding: "12px 14px",
+                                        background: "#f8fafc",
+                                        borderRadius: 12,
+                                        border: "1px solid #e2e8f0",
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          fontWeight: 700,
+                                          fontSize: 12,
+                                          color: "#475569",
+                                          marginBottom: 8,
+                                          display: "flex",
+                                          alignItems: "center",
                                           gap: 8,
                                         }}
                                       >
-                                        <div
-                                          style={{
-                                            fontWeight: 700,
-                                            fontSize: 12,
-                                            color: "#64748b",
-                                            marginTop: -2,
-                                          }}
-                                        >
-                                          Chọn lãnh đạo (TGD / PTGD / Trưởng
-                                          khối)
-                                        </div>
+                                        <TeamOutlined
+                                          style={{ color: "var(--primary)" }}
+                                        />
+                                        Chọn lãnh đạo phê duyệt (bước{" "}
+                                        {step.stepOrder})
+                                      </div>
 
+                                      {step.assigneeType === "role" &&
+                                      directorRoleId != null &&
+                                      step.assigneeId === directorRoleId ? (
+                                        (() => {
+                                          const stepKey = String(step.id);
+                                          const selectedUid =
+                                            specificAssignees[stepKey];
+                                          const tgdUsers =
+                                            getLeadershipCandidates("tgd");
+                                          const ptgdUsers =
+                                            getLeadershipCandidates("ptgd");
+                                          const blockHeadUsers =
+                                            getLeadershipCandidates(
+                                              "block_head",
+                                            );
+                                          const missingUser =
+                                            selectedUid &&
+                                            ![
+                                              ...tgdUsers,
+                                              ...ptgdUsers,
+                                              ...blockHeadUsers,
+                                            ].find((u) => u.id === selectedUid)
+                                              ? {
+                                                  id: selectedUid,
+                                                  fullName: "Người dùng cũ",
+                                                }
+                                              : null;
+
+                                          return (
+                                            <div
+                                              style={{
+                                                display: "flex",
+                                                flexDirection: "column",
+                                                gap: 8,
+                                              }}
+                                            >
+                                              <div
+                                                style={{
+                                                  fontWeight: 700,
+                                                  fontSize: 12,
+                                                  color: "#64748b",
+                                                  marginTop: -2,
+                                                }}
+                                              >
+                                                Chọn lãnh đạo (TGD / PTGD /
+                                                Trưởng khối)
+                                              </div>
+
+                                              <Select
+                                                placeholder="Chọn lãnh đạo phê duyệt"
+                                                style={{ width: "100%" }}
+                                                onChange={(val) =>
+                                                  setSpecificAssignees(
+                                                    (prev) => ({
+                                                      ...prev,
+                                                      [stepKey]: val,
+                                                    }),
+                                                  )
+                                                }
+                                                value={selectedUid}
+                                                showSearch
+                                                optionFilterProp="children"
+                                              >
+                                                {missingUser ? (
+                                                  <Select.OptGroup label="Hiện tại">
+                                                    <Option
+                                                      key={`ext-${missingUser!.id}`}
+                                                      value={missingUser!.id}
+                                                    >
+                                                      {missingUser!.fullName}{" "}
+                                                      (Đã gán)
+                                                    </Option>
+                                                  </Select.OptGroup>
+                                                ) : null}
+                                                <Select.OptGroup label="Tổng Giám đốc (TGD)">
+                                                  {tgdUsers.map((u) => (
+                                                    <Option
+                                                      key={`tgd-${u.id}`}
+                                                      value={u.id}
+                                                    >
+                                                      {u.fullName} -{" "}
+                                                      {departments.find(
+                                                        (d) =>
+                                                          d.managerId ===
+                                                            u.id &&
+                                                          d.code === "DEPT_TGD",
+                                                      )?.name ||
+                                                        "Tổng Giám đốc"}
+                                                    </Option>
+                                                  ))}
+                                                </Select.OptGroup>
+                                                <Select.OptGroup label="Phó Tổng Giám đốc (PTGD)">
+                                                  {ptgdUsers.map((u) => (
+                                                    <Option
+                                                      key={`ptgd-${u.id}`}
+                                                      value={u.id}
+                                                    >
+                                                      {u.fullName} -{" "}
+                                                      {departments.find(
+                                                        (d) =>
+                                                          d.managerId ===
+                                                            u.id &&
+                                                          d.code?.startsWith(
+                                                            "DEPT_PTGD",
+                                                          ),
+                                                      )?.name ||
+                                                        "Phó Tổng Giám đốc"}
+                                                    </Option>
+                                                  ))}
+                                                </Select.OptGroup>
+                                                <Select.OptGroup label="Trưởng khối">
+                                                  {blockHeadUsers.map((u) => (
+                                                    <Option
+                                                      key={`block-${u.id}`}
+                                                      value={u.id}
+                                                    >
+                                                      {u.fullName} -{" "}
+                                                      {departments.find(
+                                                        (d) =>
+                                                          d.type === "block" &&
+                                                          d.managerId === u.id,
+                                                      )?.name || "Trưởng khối"}
+                                                    </Option>
+                                                  ))}
+                                                </Select.OptGroup>
+                                              </Select>
+                                            </div>
+                                          );
+                                        })()
+                                      ) : step.assigneeType === "ptgd" ? (
                                         <Select
-                                          placeholder="Chọn lãnh đạo phê duyệt"
+                                          placeholder="Chọn Phó Tổng Giám đốc (PTGD)"
                                           style={{ width: "100%" }}
                                           onChange={(val) =>
                                             setSpecificAssignees((prev) => ({
                                               ...prev,
-                                              [stepKey]: val,
+                                              [String(step.id)]: val,
                                             }))
                                           }
-                                          value={selectedUid}
-                                          showSearch
-                                          optionFilterProp="children"
+                                          value={
+                                            specificAssignees[String(step.id)]
+                                          }
                                         >
-                                          {missingUser ? (
-                                            <Select.OptGroup label="Hiện tại">
-                                              <Option
-                                                key={`ext-${missingUser!.id}`}
-                                                value={missingUser!.id}
-                                              >
-                                                {missingUser!.fullName} (Đã gán)
-                                              </Option>
-                                            </Select.OptGroup>
-                                          ) : null}
-                                          <Select.OptGroup label="Tổng Giám đốc (TGD)">
-                                            {tgdUsers.map((u) => (
-                                              <Option
-                                                key={`tgd-${u.id}`}
-                                                value={u.id}
-                                              >
-                                                {u.fullName} -{" "}
-                                                {departments.find(
-                                                  (d) =>
-                                                    d.managerId === u.id &&
-                                                    d.code === "DEPT_TGD",
-                                                )?.name || "Tổng Giám đốc"}
-                                              </Option>
-                                            ))}
-                                          </Select.OptGroup>
-                                          <Select.OptGroup label="Phó Tổng Giám đốc (PTGD)">
-                                            {ptgdUsers.map((u) => (
+                                          {getLeadershipCandidates("ptgd").map(
+                                            (u) => (
                                               <Option
                                                 key={`ptgd-${u.id}`}
                                                 value={u.id}
@@ -3225,242 +3620,215 @@ const DocumentEditPage: React.FC = () => {
                                                     ),
                                                 )?.name || "Phó Tổng Giám đốc"}
                                               </Option>
-                                            ))}
-                                          </Select.OptGroup>
-                                          <Select.OptGroup label="Trưởng khối">
-                                            {blockHeadUsers.map((u) => (
+                                            ),
+                                          )}
+                                        </Select>
+                                      ) : step.assigneeType === "tgd" ? (
+                                        <Select
+                                          placeholder="Chọn Tổng Giám đốc (TGD)"
+                                          style={{ width: "100%" }}
+                                          onChange={(val) =>
+                                            setSpecificAssignees((prev) => ({
+                                              ...prev,
+                                              [String(step.id)]: val,
+                                            }))
+                                          }
+                                          value={
+                                            specificAssignees[String(step.id)]
+                                          }
+                                        >
+                                          {getLeadershipCandidates("tgd").map(
+                                            (u) => (
                                               <Option
-                                                key={`block-${u.id}`}
+                                                key={`tgd-${u.id}`}
                                                 value={u.id}
                                               >
                                                 {u.fullName} -{" "}
                                                 {departments.find(
                                                   (d) =>
-                                                    d.type === "block" &&
-                                                    d.managerId === u.id,
-                                                )?.name || "Trưởng khối"}
+                                                    d.managerId === u.id &&
+                                                    d.code === "DEPT_TGD",
+                                                )?.name || "Tổng Giám đốc"}
                                               </Option>
-                                            ))}
-                                          </Select.OptGroup>
-                                        </Select>
-                                      </div>
-                                    );
-                                  })()
-                                ) : step.assigneeType === "ptgd" ? (
-                                  <Select
-                                    placeholder="Chọn Phó Tổng Giám đốc (PTGD)"
-                                    style={{ width: "100%" }}
-                                    onChange={(val) =>
-                                      setSpecificAssignees((prev) => ({
-                                        ...prev,
-                                        [String(step.id)]: val,
-                                      }))
-                                    }
-                                    value={specificAssignees[String(step.id)]}
-                                  >
-                                    {getLeadershipCandidates("ptgd").map(
-                                      (u) => (
-                                        <Option
-                                          key={`ptgd-${u.id}`}
-                                          value={u.id}
-                                        >
-                                          {u.fullName} -{" "}
-                                          {departments.find(
-                                            (d) =>
-                                              d.managerId === u.id &&
-                                              d.code?.startsWith("DEPT_PTGD"),
-                                          )?.name || "Phó Tổng Giám đốc"}
-                                        </Option>
-                                      ),
-                                    )}
-                                  </Select>
-                                ) : step.assigneeType === "tgd" ? (
-                                  <Select
-                                    placeholder="Chọn Tổng Giám đốc (TGD)"
-                                    style={{ width: "100%" }}
-                                    onChange={(val) =>
-                                      setSpecificAssignees((prev) => ({
-                                        ...prev,
-                                        [String(step.id)]: val,
-                                      }))
-                                    }
-                                    value={specificAssignees[String(step.id)]}
-                                  >
-                                    {getLeadershipCandidates("tgd").map((u) => (
-                                      <Option key={`tgd-${u.id}`} value={u.id}>
-                                        {u.fullName} -{" "}
-                                        {departments.find(
-                                          (d) =>
-                                            d.managerId === u.id &&
-                                            d.code === "DEPT_TGD",
-                                        )?.name || "Tổng Giám đốc"}
-                                      </Option>
-                                    ))}
-                                  </Select>
-                                ) : step.assigneeType === "block_head" ? (
-                                  <Select
-                                    placeholder="Chọn Trưởng khối"
-                                    style={{ width: "100%" }}
-                                    onChange={(val) =>
-                                      setSpecificAssignees((prev) => ({
-                                        ...prev,
-                                        [String(step.id)]: val,
-                                      }))
-                                    }
-                                    value={specificAssignees[String(step.id)]}
-                                  >
-                                    {getLeadershipCandidates("block_head").map(
-                                      (u) => (
-                                        <Option
-                                          key={`block-${u.id}`}
-                                          value={u.id}
-                                        >
-                                          {u.fullName} -{" "}
-                                          {departments.find(
-                                            (d) =>
-                                              d.type === "block" &&
-                                              d.managerId === u.id,
-                                          )?.name || "—"}
-                                        </Option>
-                                      ),
-                                    )}
-                                  </Select>
-                                ) : step.assigneeType === "position" &&
-                                  step.assigneeId ? (
-                                  (() => {
-                                    const positionId = Number(step.assigneeId);
-                                    const position = positions.find(
-                                      (p) => p.id === positionId,
-                                    );
-                                    const candidates =
-                                      findUsersByPositionIdForAction(
-                                        users,
-                                        positionId,
-                                        step.actionType,
-                                      );
-                                    const stepKey = String(step.id);
-                                    return (
-                                      <div
-                                        style={{
-                                          display: "flex",
-                                          flexDirection: "column",
-                                          gap: 8,
-                                        }}
-                                      >
-                                        <div
-                                          style={{
-                                            fontWeight: 700,
-                                            fontSize: 12,
-                                            color: "#64748b",
-                                          }}
-                                        >
-                                          Chức danh:{" "}
-                                          {formatPositionLabel(
-                                            position,
-                                            positionId,
+                                            ),
                                           )}
-                                        </div>
+                                        </Select>
+                                      ) : step.assigneeType === "block_head" ? (
                                         <Select
-                                          placeholder="Chọn người theo chức danh"
+                                          placeholder="Chọn Trưởng khối"
                                           style={{ width: "100%" }}
                                           onChange={(val) =>
                                             setSpecificAssignees((prev) => ({
                                               ...prev,
-                                              [stepKey]: val,
+                                              [String(step.id)]: val,
                                             }))
                                           }
-                                          value={specificAssignees[stepKey]}
-                                          showSearch
-                                          optionFilterProp="children"
-                                          notFoundContent="Chưa có nhân viên active với chức danh này và đủ quyền xử lý bước"
+                                          value={
+                                            specificAssignees[String(step.id)]
+                                          }
                                         >
-                                          {candidates.map((u) => (
+                                          {getLeadershipCandidates(
+                                            "block_head",
+                                          ).map((u) => (
                                             <Option
-                                              key={`pos-${u.id}`}
+                                              key={`block-${u.id}`}
                                               value={u.id}
                                             >
-                                              {u.fullName}
-                                              {u.Department?.name
-                                                ? ` — ${u.Department.name}`
-                                                : ""}
+                                              {u.fullName} -{" "}
+                                              {departments.find(
+                                                (d) =>
+                                                  d.type === "block" &&
+                                                  d.managerId === u.id,
+                                              )?.name || "—"}
                                             </Option>
                                           ))}
                                         </Select>
-                                      </div>
-                                    );
-                                  })()
-                                ) : (
+                                      ) : step.assigneeType === "position" &&
+                                        step.assigneeId ? (
+                                        (() => {
+                                          const positionId = Number(
+                                            step.assigneeId,
+                                          );
+                                          const position = positions.find(
+                                            (p) => p.id === positionId,
+                                          );
+                                          const candidates =
+                                            findUsersByPositionIdForAction(
+                                              users,
+                                              positionId,
+                                              step.actionType,
+                                            );
+                                          const stepKey = String(step.id);
+                                          return (
+                                            <div
+                                              style={{
+                                                display: "flex",
+                                                flexDirection: "column",
+                                                gap: 8,
+                                              }}
+                                            >
+                                              <div
+                                                style={{
+                                                  fontWeight: 700,
+                                                  fontSize: 12,
+                                                  color: "#64748b",
+                                                }}
+                                              >
+                                                Chức danh:{" "}
+                                                {formatPositionLabel(
+                                                  position,
+                                                  positionId,
+                                                )}
+                                              </div>
+                                              <Select
+                                                placeholder="Chọn người theo chức danh"
+                                                style={{ width: "100%" }}
+                                                onChange={(val) =>
+                                                  setSpecificAssignees(
+                                                    (prev) => ({
+                                                      ...prev,
+                                                      [stepKey]: val,
+                                                    }),
+                                                  )
+                                                }
+                                                value={
+                                                  specificAssignees[stepKey]
+                                                }
+                                                showSearch
+                                                optionFilterProp="children"
+                                                notFoundContent="Chưa có nhân viên active với chức danh này và đủ quyền xử lý bước"
+                                              >
+                                                {candidates.map((u) => (
+                                                  <Option
+                                                    key={`pos-${u.id}`}
+                                                    value={u.id}
+                                                  >
+                                                    {u.fullName}
+                                                    {u.Department?.name
+                                                      ? ` — ${u.Department.name}`
+                                                      : ""}
+                                                  </Option>
+                                                ))}
+                                              </Select>
+                                            </div>
+                                          );
+                                        })()
+                                      ) : (
+                                        <div
+                                          style={{
+                                            color: "#94a3b8",
+                                            fontSize: 12,
+                                          }}
+                                        >
+                                          —
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                {idx < arr.length - 1 && (
                                   <div
-                                    style={{ color: "#94a3b8", fontSize: 12 }}
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "center",
+                                      padding: "6px 0",
+                                    }}
                                   >
-                                    —
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        alignItems: "center",
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          width: 2,
+                                          height: 16,
+                                          background: "#cbd5e1",
+                                        }}
+                                      />
+                                      <div
+                                        style={{
+                                          width: 0,
+                                          height: 0,
+                                          borderLeft: "6px solid transparent",
+                                          borderRight: "6px solid transparent",
+                                          borderTop: "8px solid #cbd5e1",
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                {idx === arr.length - 1 && (
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "center",
+                                      marginTop: 12,
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        padding: "4px 14px",
+                                        borderRadius: 999,
+                                        background: "#475569",
+                                        color: "#fff",
+                                        fontSize: 11,
+                                        fontWeight: 800,
+                                        letterSpacing: 1,
+                                        boxShadow:
+                                          "0 2px 8px rgba(71,85,105,.25)",
+                                      }}
+                                    >
+                                      ■ KẾT THÚC
+                                    </div>
                                   </div>
                                 )}
                               </div>
-                            )}
-
-                            {idx < arr.length - 1 && (
-                              <div
-                                style={{
-                                  display: "flex",
-                                  justifyContent: "center",
-                                  padding: "6px 0",
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    flexDirection: "column",
-                                    alignItems: "center",
-                                  }}
-                                >
-                                  <div
-                                    style={{
-                                      width: 2,
-                                      height: 16,
-                                      background: "#cbd5e1",
-                                    }}
-                                  />
-                                  <div
-                                    style={{
-                                      width: 0,
-                                      height: 0,
-                                      borderLeft: "6px solid transparent",
-                                      borderRight: "6px solid transparent",
-                                      borderTop: "8px solid #cbd5e1",
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-
-                            {idx === arr.length - 1 && (
-                              <div
-                                style={{
-                                  display: "flex",
-                                  justifyContent: "center",
-                                  marginTop: 12,
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    padding: "4px 14px",
-                                    borderRadius: 999,
-                                    background: "#475569",
-                                    color: "#fff",
-                                    fontSize: 11,
-                                    fontWeight: 800,
-                                    letterSpacing: 1,
-                                    boxShadow: "0 2px 8px rgba(71,85,105,.25)",
-                                  }}
-                                >
-                                  ■ KẾT THÚC
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                            );
+                          })}
                         </>
                       )}
                     </div>
@@ -3532,18 +3900,23 @@ const DocumentEditPage: React.FC = () => {
                       key={item.label}
                       style={{
                         display: "flex",
-                        justifyContent: "space-between",
                         gap: 8,
                       }}
                     >
-                      <span style={{ color: "var(--gray-400)", flexShrink: 0 }}>
+                      <span
+                        style={{
+                          color: "var(--gray-400)",
+                          minWidth: 90,
+                          flexShrink: 0,
+                        }}
+                      >
                         {item.label}
                       </span>
                       <span
                         style={{
                           fontWeight: 600,
                           color: "var(--gray-800)",
-                          textAlign: "right",
+                          wordBreak: "break-word",
                         }}
                       >
                         {item.value || "—"}
@@ -3665,15 +4038,11 @@ const DocumentEditPage: React.FC = () => {
                         );
                         return;
                       }
-                    } else {
-                      const htmlContent = getTemplateContentFromEditor();
-                      const plain = stripHtmlToPlain(htmlContent);
-                      if (plain.length === 0) {
-                        message.warning(
-                          "Vui lòng nhập nội dung soạn thảo văn bản.",
-                        );
-                        return;
-                      }
+                    } else if (!officeDraftKey) {
+                      message.warning(
+                        "ONLYOFFICE chưa tạo xong file nháp. Bấm Tải lại ONLYOFFICE rồi thử lại.",
+                      );
+                      return;
                     }
                     setCurrentStep(2);
                     scrollToAnchor(stepTopRef.current);
@@ -3708,6 +4077,59 @@ const DocumentEditPage: React.FC = () => {
             )}
           </div>
         </div>
+
+        <Modal
+          title="Vẽ vùng ký trên PDF"
+          open={zoneEditorOpen}
+          onCancel={closeZoneEditorModal}
+          width="90vw"
+          style={{ top: 20, maxWidth: 1200 }}
+          footer={null}
+          bodyStyle={{
+            padding: 0,
+            height: "calc(100vh - 140px)",
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          {selectedAttachmentUrl && selectedFileName ? (
+            <PDFZoneEditor
+              key={`${selectedFileName}-${zoneEditorAttachmentId ?? "new"}`}
+              pdfUrl={selectedAttachmentUrl}
+              initialZones={zoneEditorInitialZones}
+              initialSignOnly={zoneEditorInitialSignOnly}
+              onSaveZones={async (zones) => {
+                try {
+                  if (zoneEditorAttachmentId) {
+                    await documentService.saveAttachmentSignatureZones(
+                      Number(id),
+                      zoneEditorAttachmentId,
+                      zones,
+                    );
+                    setFileList((prev) =>
+                      prev.map((f) =>
+                        f.uid === String(zoneEditorAttachmentId)
+                          ? { ...f, savedSignatureZones: zones }
+                          : f,
+                      ),
+                    );
+                  } else if (selectedFileName) {
+                    setPendingSignatureZones((prev) => ({
+                      ...prev,
+                      [selectedFileName]: zones,
+                    }));
+                  }
+                  messageApi.success(`✓ Đã lưu ${zones.length} vùng ký`);
+                  closeZoneEditorModal();
+                } catch {
+                  messageApi.error("Lỗi khi lưu vùng ký");
+                }
+              }}
+              onClose={closeZoneEditorModal}
+            />
+          ) : null}
+        </Modal>
       </Spin>
     </div>
   );

@@ -588,9 +588,6 @@ function tableLooksLikeOrgNationalHeader(table: HTMLTableElement): boolean {
   return hasNational && hasOrg;
 }
 
-/** Cột trái hẹp hơn để quốc hiệu bên phải đủ chỗ trên một dòng. */
-const ORG_NATIONAL_COL_WIDTHS = ["32%", "68%"] as const;
-
 const NATIONAL_VIETNAM_ONLY_RE = /^việt\s*nam\.?$/i;
 
 /** Word hay tách "CỘNG HÒA XÃ HỘI CHỦ NGHĨA" và "VIỆT NAM" thành 2 dòng — gộp lại. */
@@ -612,17 +609,6 @@ function mergeSplitQuocHieuLines(lines: string[]): string[] {
     }
   }
   return filtered;
-}
-
-function mergeCellWidth(
-  existing: string | undefined | null,
-  width: string,
-): string {
-  let s = (existing ?? "").replace(/\bwidth\s*:\s*[^;]+;?/gi, "").trim();
-  const add = `width:${width}`;
-  if (!s) return add;
-  s = s.replace(/;+\s*$/, "");
-  return `${s}; ${add}`;
 }
 
 function extractLinesFromCell(cell: HTMLElement): string[] {
@@ -667,30 +653,42 @@ function mergeQuocHieuInNationalHeaderCell(cell: HTMLElement): void {
   writeLinesToCell(cell, merged);
 }
 
-function ensureOrgNationalColumnWidths(table: HTMLTableElement): void {
-  table.setAttribute("data-vn-layout", "org-national");
-  table.classList.add("vn-org-national-table");
+function stripLegacyOrgNationalForcedWidths(table: HTMLTableElement): void {
+  if (table.getAttribute("data-vn-layout") !== "org-national") return;
 
-  let colgroup = table.querySelector("colgroup");
-  if (!colgroup) {
-    colgroup = document.createElement("colgroup");
-    table.insertBefore(colgroup, table.firstChild);
+  const cols = Array.from(table.querySelectorAll("col")) as HTMLElement[];
+  const hasLegacyColWidths =
+    cols.length >= 2 &&
+    /width\s*:\s*32%/i.test(cols[0].getAttribute("style") ?? "") &&
+    /width\s*:\s*68%/i.test(cols[1].getAttribute("style") ?? "");
+  if (hasLegacyColWidths) {
+    table.querySelector("colgroup")?.remove();
   }
-  colgroup.innerHTML = ORG_NATIONAL_COL_WIDTHS.map(
-    (w) => `<col style="width:${w}" />`,
-  ).join("");
 
   table.querySelectorAll("tr").forEach((row) => {
-    const cells = Array.from(row.querySelectorAll(":scope > td, :scope > th"));
-    cells.forEach((cell, idx) => {
-      const w = ORG_NATIONAL_COL_WIDTHS[idx];
-      if (!w) return;
-      cell.setAttribute(
-        "style",
-        mergeCellWidth(cell.getAttribute("style"), w),
-      );
+    const cells = Array.from(
+      row.querySelectorAll(":scope > td, :scope > th"),
+    ) as HTMLElement[];
+    const firstStyle = cells[0]?.getAttribute("style") ?? "";
+    const secondStyle = cells[1]?.getAttribute("style") ?? "";
+    if (!/width\s*:\s*32%/i.test(firstStyle) || !/width\s*:\s*68%/i.test(secondStyle)) {
+      return;
+    }
+
+    cells.slice(0, 2).forEach((cell) => {
+      const cleaned = (cell.getAttribute("style") ?? "")
+        .replace(/\bwidth\s*:\s*(?:32|68)%;?/gi, "")
+        .replace(/;+\s*$/, "")
+        .trim();
+      if (cleaned) cell.setAttribute("style", cleaned);
+      else cell.removeAttribute("style");
     });
   });
+}
+
+function markOrgNationalTable(table: HTMLTableElement): void {
+  table.setAttribute("data-vn-layout", "org-national");
+  table.classList.add("vn-org-national-table");
 }
 
 function normalizeOrgNationalTable(table: HTMLTableElement): void {
@@ -701,7 +699,8 @@ function normalizeOrgNationalTable(table: HTMLTableElement): void {
     return;
   }
 
-  ensureOrgNationalColumnWidths(table);
+  markOrgNationalTable(table);
+  stripLegacyOrgNationalForcedWidths(table);
 
   const firstRow = table.querySelector("tr");
   if (!firstRow) return;
@@ -767,9 +766,10 @@ function normalizeTablesForEditor(html: string): string {
 
     const isOrgNationalHeader =
       maxCols === 2 && tableLooksLikeOrgNationalHeader(table);
-    const widths = isOrgNationalHeader
-      ? [...ORG_NATIONAL_COL_WIDTHS]
-      : Array.from({ length: maxCols }, () => `${(100 / maxCols).toFixed(2)}%`);
+    const widths = Array.from(
+      { length: maxCols },
+      () => `${(100 / maxCols).toFixed(2)}%`,
+    );
 
     const tableClass = isOrgNationalHeader
       ? "ql-table-border table-border-all vn-org-national-table"
@@ -797,9 +797,7 @@ function normalizeTablesForEditor(html: string): string {
       })
       .join("");
 
-    const colgroupHtml = isOrgNationalHeader
-      ? `<colgroup>${ORG_NATIONAL_COL_WIDTHS.map((w) => `<col style="width:${w}" />`).join("")}</colgroup>`
-      : "";
+    const colgroupHtml = "";
     const rebuilt = `<table class="${tableClass}"${isOrgNationalHeader ? ' data-vn-layout="org-national"' : ""} style="width:100%;border-collapse:collapse;margin:12px 0">${colgroupHtml}<tbody>${normalizedRows}</tbody></table>`;
     const temp = document.createElement("div");
     temp.innerHTML = rebuilt;

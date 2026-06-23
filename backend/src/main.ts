@@ -22,14 +22,16 @@ async function bootstrap() {
   app.use(json({ limit: '100mb' }));
   app.use(urlencoded({ limit: '100mb', extended: true }));
 
-  // Serve uploaded files statically
+  // CORS
+  app.enableCors();
+
+  // Serve uploaded files statically. CORS must be enabled before this so PDF.js
+  // can fetch converted PDFs from the frontend dev origin.
   app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
+  app.useStaticAssets(join(process.cwd(), 'public'), { prefix: '/public/' });
 
   // Global prefix
   app.setGlobalPrefix('api/v1');
-
-  // CORS
-  app.enableCors();
 
   // Global exception filter — uniform error response
   app.useGlobalFilters(new HttpExceptionFilter());

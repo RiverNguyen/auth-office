@@ -41,8 +41,154 @@ export class MailerService {
       const enc = String(map.encryption).toLowerCase();
       map.secure = enc === 'ssl' || enc === 'true' ? 'true' : 'false';
     }
+    if (!map.encryption && map.secure) {
+      map.encryption = map.secure === 'true' ? 'ssl' : 'tls';
+    }
 
     return map;
+  }
+
+  private buildFromAddress(smtp: Record<string, string>) {
+    const address = (smtp.from || smtp.user || '').trim();
+    const name = (smtp.fromName || smtp.senderName || '').trim();
+    if (!name) return address;
+    const safeName = name.replace(/"/g, "'");
+    return `"${safeName}" <${address}>`;
+  }
+
+  private graphConfig() {
+    const tenantId = process.env.MS_GRAPH_TENANT_ID?.trim();
+    const clientId = process.env.MS_GRAPH_CLIENT_ID?.trim();
+    const clientSecret = process.env.MS_GRAPH_CLIENT_SECRET?.trim();
+    const fromEmail = process.env.MS_GRAPH_FROM_EMAIL?.trim();
+    if (!tenantId || !clientId || !clientSecret || !fromEmail) return null;
+    return { tenantId, clientId, clientSecret, fromEmail };
+  }
+
+  private async getGraphAccessToken(config: {
+    tenantId: string;
+    clientId: string;
+    clientSecret: string;
+  }) {
+    const response = await fetch(
+      `https://login.microsoftonline.com/${config.tenantId}/oauth2/v2.0/token`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: config.clientId,
+          client_secret: config.clientSecret,
+          scope: 'https://graph.microsoft.com/.default',
+          grant_type: 'client_credentials',
+        }),
+      },
+    );
+
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload?.access_token) {
+      throw new Error(
+        payload?.error_description ||
+          payload?.error ||
+          `Graph token request failed (${response.status})`,
+      );
+    }
+    return String(payload.access_token);
+  }
+
+  private async sendViaGraph(
+    to: string,
+    subject: string,
+    html: string,
+    config: NonNullable<ReturnType<MailerService['graphConfig']>>,
+  ) {
+    const token = await this.getGraphAccessToken(config);
+    const response = await fetch(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(
+        config.fromEmail,
+      )}/sendMail`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: {
+            subject,
+            body: { contentType: 'HTML', content: html },
+            toRecipients: [
+              { emailAddress: { address: to } },
+            ],
+          },
+          saveToSentItems: false,
+        }),
+      },
+    );
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new Error(
+        `Graph sendMail failed (${response.status}): ${text || response.statusText}`,
+      );
+    }
+  }
+
+  async sendMailDetailed(
+    to: string,
+    subject: string,
+    html: string,
+    branchId?: number,
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const graph = this.graphConfig();
+      if (graph) {
+        await this.sendViaGraph(to, subject, html, graph);
+        this.logger.log(`Graph email sent to ${to}: ${subject}`);
+        return { ok: true };
+      }
+
+      const smtp = await this.getSmtpSettings(branchId);
+      if (!smtp.host || !smtp.user || !smtp.pass) {
+        this.logger.warn('SMTP chưa được cấu hình, bỏ qua gửi email');
+        return { ok: false, error: 'SMTP chưa được cấu hình đầy đủ' };
+      }
+
+      const host = smtp.host.trim();
+      const encryption = String(smtp.encryption ?? '').toLowerCase();
+      const secure = smtp.secure === 'true' || encryption === 'ssl';
+      const requireTLS = !secure && ['tls', 'starttls', 'true'].includes(encryption);
+
+      const transporter = nodemailer.createTransport({
+        host,
+        port: Number(smtp.port) || 587,
+        secure,
+        requireTLS,
+        auth: { user: smtp.user, pass: smtp.pass },
+        authMethod: 'LOGIN',
+        tls: {
+          servername: host,
+        },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+      });
+
+      await transporter.sendMail({
+        from: this.buildFromAddress(smtp),
+        to,
+        subject,
+        html,
+      });
+
+      this.logger.log(`Email sent to ${to}: ${subject}`);
+      return { ok: true };
+    } catch (err: any) {
+      const error = `${err?.code ? `[${err.code}] ` : ''}${err?.responseCode ? `[SMTP ${err.responseCode}] ` : ''}${err?.message ?? err}`;
+      this.logger.error(
+        `Failed to send email to ${to}: ${error}`,
+      );
+      return { ok: false, error };
+    }
   }
 
   async sendMail(
@@ -51,34 +197,7 @@ export class MailerService {
     html: string,
     branchId?: number,
   ): Promise<boolean> {
-    try {
-      const smtp = await this.getSmtpSettings(branchId);
-      if (!smtp.host || !smtp.user || !smtp.pass) {
-        this.logger.warn('SMTP chưa được cấu hình, bỏ qua gửi email');
-        return false;
-      }
-
-      const transporter = nodemailer.createTransport({
-        host: smtp.host,
-        port: Number(smtp.port) || 587,
-        secure: smtp.secure === 'true',
-        auth: { user: smtp.user, pass: smtp.pass },
-      });
-
-      await transporter.sendMail({
-        from: smtp.from || smtp.user,
-        to,
-        subject,
-        html,
-      });
-
-      this.logger.log(`Email sent to ${to}: ${subject}`);
-      return true;
-    } catch (err) {
-      this.logger.error(
-        `Failed to send email to ${to}: ${(err as Error).message}`,
-      );
-      return false;
-    }
+    const result = await this.sendMailDetailed(to, subject, html, branchId);
+    return result.ok;
   }
 }

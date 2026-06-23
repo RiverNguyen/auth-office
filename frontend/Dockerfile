@@ -11,7 +11,8 @@ RUN if [ -f pnpm-lock.yaml ]; then npm install -g pnpm && pnpm install --frozen-
     fi
 
 COPY . .
-RUN cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs
+RUN cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs \
+    && cp src/assets/logo.png public/logo.png
 
 # Build the app using Vite
 RUN npm run build

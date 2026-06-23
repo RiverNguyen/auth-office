@@ -1,4 +1,4 @@
-import type { Department } from "@/services/departmentService";
+import type { BravoDeptTreeNode, Department } from "@/services/departmentService";
 import type { BackendUser } from "@/services/userService";
 
 type DeptNameSource = {
@@ -68,6 +68,51 @@ export function resolveUserLocalDepartment(
   }
 
   return null;
+}
+
+export function resolveNearestParentDepartment(
+  department: Department | null | undefined,
+  departments: Department[],
+): Department | null {
+  if (!department?.parentId) return null;
+  return departments.find((dep) => dep.id === department.parentId) ?? null;
+}
+
+export function formatNearestParentDepartmentName(
+  department: Department | null | undefined,
+  departments: Department[],
+  fallback = "",
+): string {
+  return resolveNearestParentDepartment(department, departments)?.name || fallback;
+}
+
+function findBravoNodeWithParent(
+  nodes: BravoDeptTreeNode[],
+  id: number,
+  parent: BravoDeptTreeNode | null = null,
+): { node: BravoDeptTreeNode; parent: BravoDeptTreeNode | null } | null {
+  for (const node of nodes) {
+    if (node.id === id || node.bravoId === id) return { node, parent };
+    const found = findBravoNodeWithParent(node.children ?? [], id, node);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function formatNearestParentBravoDepartmentName(
+  user: { bravoDepartmentIds?: number[]; bravoDepartmentNames?: string[] } | null | undefined,
+  bravoTree: BravoDeptTreeNode[],
+): string {
+  const ids = (user?.bravoDepartmentIds ?? [])
+    .map((id) => Number(id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
+  for (const id of ids) {
+    const found = findBravoNodeWithParent(bravoTree, id);
+    if (found?.parent?.name) return found.parent.name;
+  }
+
+  return "";
 }
 
 export function userBelongsToDepartment(

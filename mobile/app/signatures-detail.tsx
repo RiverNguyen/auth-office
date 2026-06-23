@@ -52,9 +52,10 @@ export default function SignatureDetailScreen() {
   const [busy, setBusy] = useState(false);
   const [doc, setDoc] = useState<Document | null>(null);
   const [coords, setCoords] = useState<{
-    attachments?: { id: number; fileName: string; isConfirmed: boolean }[];
+    attachments?: { id: number; fileName: string; isConfirmed: boolean; requiresSigning?: boolean }[];
     signatures?: any[];
     totalPdfCount?: number;
+    requiredPdfCount?: number;
     signedByCurrentUser?: number;
     allSigned?: boolean;
   } | null>(null);
@@ -385,15 +386,17 @@ export default function SignatureDetailScreen() {
 
   const isInitialMode = currentStep?.actionType === 'initial_sign';
 
-  const signedCount = (coords?.attachments ?? []).filter((a) => a.isConfirmed).length;
-  const totalPdf = coords?.totalPdfCount ?? (coords?.attachments?.length ?? 0);
-  const allSigned = Boolean(totalPdf > 0 && signedCount >= totalPdf);
+  const requiredPdf = coords?.requiredPdfCount ?? 0;
+  const signedCount = coords?.signedByCurrentUser ?? 0;
+  const allSigned = Boolean(
+    coords?.allSigned ?? (requiredPdf === 0 || signedCount >= requiredPdf),
+  );
   const providerSessionReadyForFinalize = Boolean(
     providerSessionId &&
       (!providerRequireFinalizeSession || providerSessionStatus === 'success'),
   );
   const canFinalizeDocument = Boolean(
-    providerSessionReadyForFinalize || allSigned || totalPdf === 0,
+    providerSessionReadyForFinalize || allSigned || requiredPdf === 0,
   );
   const isMisaProvider =
     selectedProvider === 'MISA_ESIGN' || userSignatureConfig?.provider === 'MISA_ESIGN';
@@ -503,7 +506,7 @@ export default function SignatureDetailScreen() {
     if (!doc) return;
     if (!canFinalizeDocument) {
       await hapticError();
-      showAlert('Chưa ký đủ', `Bạn cần ký đủ ${totalPdf} file PDF trước khi xác nhận.`, 'error');
+      showAlert('Chưa ký đủ', `Bạn cần ký đủ ${requiredPdf} file PDF cần ký trước khi xác nhận.`, 'error');
       return;
     }
     if (
@@ -1052,11 +1055,14 @@ export default function SignatureDetailScreen() {
       <View style={[s.card, { marginTop: 16, backgroundColor: colors.card, borderColor: colors.border }]}>
         <View style={s.topRow}>
           <Text style={[s.sectionTitle, { color: colors.textPrimary }]}>Danh sách tệp {isInitialMode ? 'ký nháy' : 'ký số'}</Text>
-          <Text style={[s.countText, { color: colors.primary }]}>{signedCount}/{totalPdf}</Text>
+          <Text style={[s.countText, { color: colors.primary }]}>
+            {requiredPdf > 0 ? `${signedCount}/${requiredPdf}` : `${coords?.totalPdfCount ?? 0} tệp`}
+          </Text>
         </View>
         {(coords?.attachments ?? []).map((a) => {
           const sigs = (coords?.signatures ?? []).filter((s) => s.attachmentId === a.id);
           const attachment = (doc.DocAttachments ?? []).find((x: any) => x.id === a.id);
+          const requiresSigning = a.requiresSigning === true;
           return (
             <TouchableOpacity
               key={a.id}
@@ -1069,20 +1075,25 @@ export default function SignatureDetailScreen() {
                     (a as any)?.filePath ??
                     (a as any)?.fileUrl,
                 );
-                const base = `/pdf-viewer?documentId=${doc.id}&attachmentId=${a.id}&signMode=1&name=${encodeURIComponent(a.fileName)}${isInitialMode ? '&initialMode=1' : ''}`;
+                const signModeParam = requiresSigning ? '&signMode=1' : '';
+                const base = `/pdf-viewer?documentId=${doc.id}&attachmentId=${a.id}${signModeParam}&name=${encodeURIComponent(a.fileName)}${isInitialMode ? '&initialMode=1' : ''}`;
                 router.push((url ? `${base}&uri=${encodeURIComponent(url)}` : base) as any);
               }}
             >
               <View style={{ flex: 1 }}>
                 <Text style={[s.fileName, { color: colors.textPrimary }]}>{a.fileName}</Text>
                 <Text style={[s.fileSub, { color: colors.textMuted }]}>
-                  {sigs.length} chữ ký • {a.isConfirmed ? 'Đã xác nhận' : 'Chưa xác nhận'}
+                  {requiresSigning
+                    ? `${sigs.length} chữ ký • ${a.isConfirmed ? 'Đã xác nhận' : 'Chưa xác nhận'}`
+                    : 'Chỉ tham khảo'}
                 </Text>
               </View>
-              <View style={[s.inlineViewSignBtn, { borderColor: colors.primary }]}>
-                <Ionicons name="eye-outline" size={14} color={colors.primary} />
-                <Text style={[s.inlineViewSignText, { color: colors.primary }]}>Xem & {isInitialMode ? 'ký nháy' : 'ký số'}</Text>
-              </View>
+              {requiresSigning ? (
+                <View style={[s.inlineViewSignBtn, { borderColor: colors.primary }]}>
+                  <Ionicons name="eye-outline" size={14} color={colors.primary} />
+                  <Text style={[s.inlineViewSignText, { color: colors.primary }]}>Xem & {isInitialMode ? 'ký nháy' : 'ký số'}</Text>
+                </View>
+              ) : null}
               <Ionicons
                 name={a.isConfirmed ? 'checkmark-circle' : 'ellipse-outline'}
                 size={18}

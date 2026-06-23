@@ -30,24 +30,20 @@ import {
   EyeOutlined,
   SearchOutlined,
   CloudUploadOutlined,
-  FolderOpenOutlined,
+  SaveOutlined,
 } from "@ant-design/icons";
-import DocumentTemplateEditor from "@/components/editor/DocumentTemplateEditor";
+import { OnlyOfficeEditorFrame } from "@/components/editor/OnlyOfficeEditorModal";
 import documentTypeService, {
   DocumentType,
 } from "../../../services/documentTypeService";
 import workflowService from "../../../services/workflowService";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { usePermissions } from "@/hooks/usePermissions";
 import { showErrorNotification } from "../../../utils/notificationUtils";
-import * as mammoth from "mammoth";
-import {
-  finalizeTemplateHtml,
-  finalizeTemplateForTiptapEditor,
-} from "@/utils/documentTemplateHtml";
 import settingsService from "@/services/settingsService";
-import repositoryFileService, {
-  RepositoryFile,
-} from "@/services/repositoryFileService";
+import onlyOfficeTemplateService, {
+  OnlyOfficeTemplateConfig,
+} from "@/services/onlyOfficeTemplateService";
 import {
   formatExtList,
   getAllowedTemplateExtensions,
@@ -71,6 +67,10 @@ const DocumentTypesPage: React.FC = () => {
   const isMobile = useMediaQuery("(max-width: 768px)");
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
   const isCompact = isMobile || isTablet;
+  const { hasPermission } = usePermissions();
+  const canCreateDocType = hasPermission("DOC_TYPE_CREATE");
+  const canUpdateDocType = hasPermission("DOC_TYPE_UPDATE");
+  const canDeleteDocType = hasPermission("DOC_TYPE_DELETE");
   const [adminTab, setAdminTab] = React.useState<AdminTabKey>("types");
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -81,6 +81,9 @@ const DocumentTypesPage: React.FC = () => {
 
   const [types, setTypes] = useState<DocumentType[]>([]);
   const [loading, setLoading] = useState(false);
+  const [templateUploadLoading, setTemplateUploadLoading] = useState(false);
+  const [templateForceSaving, setTemplateForceSaving] = useState(false);
+  const [onlyOfficeConfig, setOnlyOfficeConfig] = useState<OnlyOfficeTemplateConfig | null>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<DocumentType | null>(null);
   const [form] = Form.useForm();
@@ -90,11 +93,6 @@ const DocumentTypesPage: React.FC = () => {
     { value: string; label: string }[]
   >([]);
   const [templateTypeId, setTemplateTypeId] = useState<number | null>(null);
-  const [templateDraft, setTemplateDraft] = useState<string>("");
-  const [repositoryModalOpen, setRepositoryModalOpen] = useState(false);
-  const [repositoryFiles, setRepositoryFiles] = useState<RepositoryFile[]>([]);
-  const [repositoryLoading, setRepositoryLoading] = useState(false);
-  const [selectedRepositoryFileId, setSelectedRepositoryFileId] = useState<number>();
   const [searchInput, setSearchInput] = useState(search);
   const [isSearchComposing, setIsSearchComposing] = useState(false);
   const [generalSettings, setGeneralSettings] = useState<{
@@ -104,7 +102,6 @@ const DocumentTypesPage: React.FC = () => {
     () => getAllowedTemplateExtensions(generalSettings?.allowedExts),
     [generalSettings],
   );
-  const allowedTemplateAccept = allowedTemplateExts.join(",");
   const allowedTemplateLabel = formatExtList(
     allowedTemplateExts,
     "chưa cấu hình",
@@ -177,9 +174,12 @@ const DocumentTypesPage: React.FC = () => {
 
   useEffect(() => {
     if (templateTypeId == null) return;
-    const t = types.find((x) => x.id === templateTypeId);
-    setTemplateDraft(finalizeTemplateForTiptapEditor(t?.template ?? ""));
-  }, [templateTypeId, types]);
+    setOnlyOfficeConfig(null);
+    onlyOfficeTemplateService
+      .getConfig(templateTypeId)
+      .then(setOnlyOfficeConfig)
+      .catch(() => setOnlyOfficeConfig(null));
+  }, [templateTypeId]);
 
   useEffect(() => {
     if (!isSearchComposing) {
@@ -268,99 +268,63 @@ const DocumentTypesPage: React.FC = () => {
       return false;
     }
 
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const arrayBuffer = e.target?.result as ArrayBuffer;
-      try {
-        setLoading(true);
-        const result = await mammoth.convertToHtml({
-          arrayBuffer: arrayBuffer,
-        });
-        const html = result.value;
+    if (ext !== ".docx") {
+      messageApi.warning("ONLYOFFICE chỉ hỗ trợ chỉnh sửa biểu mẫu .docx. Vui lòng lưu file Word sang .docx rồi tải lại.");
+      return false;
+    }
 
-        const normalizedHtml = finalizeTemplateHtml(html);
-
-        await documentTypeService.updateDocType(templateTypeId, {
-          template: normalizedHtml,
-        });
-
-        setTemplateDraft(normalizedHtml);
-        message.success("Đã tải lên và chuyển đổi biểu mẫu Word thành công!");
-        fetchTypes();
-      } catch (err) {
-        console.error("Word conversion error:", err);
-        message.error(
-          "Không thể chuyển đổi file Word. Vui lòng thử lại hoặc dán nội dung trực tiếp.",
-        );
-      } finally {
-        setLoading(false);
-      }
-    };
-    reader.readAsArrayBuffer(file);
+    try {
+      setTemplateUploadLoading(true);
+      const config = await onlyOfficeTemplateService.upload(templateTypeId, file);
+      setOnlyOfficeConfig(config);
+      message.success("Đã tải file Word lên ONLYOFFICE. Bạn có thể chỉnh trực tiếp bên dưới.");
+    } catch (err: any) {
+      console.error("ONLYOFFICE upload error:", err);
+      messageApi.error(err?.response?.data?.message ?? "Không tải được file Word lên ONLYOFFICE.");
+    } finally {
+      setTemplateUploadLoading(false);
+    }
     return false;
   };
 
-  const handleUploadWord = async (file: File) => importWordTemplate(file);
-
-  const openRepositoryTemplateModal = async () => {
+  const openOnlyOfficeTemplate = async () => {
     if (templateTypeId == null) {
       message.warning("Vui lòng chọn loại văn bản trước.");
       return;
     }
-    setRepositoryModalOpen(true);
-    setRepositoryLoading(true);
     try {
-      const res = await repositoryFileService.getFiles({ limit: 100, visibility: "all" });
-      setRepositoryFiles(
-        (res.data ?? []).filter((file) =>
-          file.originalName.toLowerCase().endsWith(".docx"),
-        ),
-      );
+      setTemplateUploadLoading(true);
+      const config = await onlyOfficeTemplateService.getConfig(templateTypeId);
+      setOnlyOfficeConfig(config);
     } catch (error: any) {
-      messageApi.error(error?.response?.data?.message ?? "Không tải được file từ kho văn bản");
+      messageApi.error(error?.response?.data?.message ?? "Không mở được ONLYOFFICE cho biểu mẫu này.");
     } finally {
-      setRepositoryLoading(false);
+      setTemplateUploadLoading(false);
     }
   };
 
-  const importTemplateFromRepository = async () => {
-    const repoFile = repositoryFiles.find((file) => file.id === selectedRepositoryFileId);
-    if (!repoFile) {
-      messageApi.warning("Vui lòng chọn file Word trong kho văn bản");
+  const forceSaveOnlyOfficeTemplate = async () => {
+    if (templateTypeId == null) {
+      message.warning("Vui lòng chọn loại văn bản trước.");
       return;
     }
     try {
-      setRepositoryLoading(true);
-      const blob = await repositoryFileService.getStoredFileBlob(repoFile);
-      if (blob.size === 0) {
-        messageApi.error("File trong kho đang rỗng, không thể nhập biểu mẫu.");
+      setTemplateForceSaving(true);
+      const result = await onlyOfficeTemplateService.forceSave(templateTypeId);
+      if (result.success === false) {
+        messageApi.warning(result.message ?? "ONLYOFFICE chưa lưu được định dạng hiện tại.");
         return;
       }
-      if (blob.type.includes("application/json") || blob.type.includes("text/html")) {
-        const text = await blob.text().catch(() => "");
-        try {
-          messageApi.error(JSON.parse(text)?.message ?? "Không tải được file từ kho văn bản");
-        } catch {
-          messageApi.error(text || "Không tải được file từ kho văn bản");
-        }
-        return;
-      }
-      if (!repoFile.originalName.toLowerCase().endsWith(".docx")) {
-        messageApi.warning("Chỉ hỗ trợ nhập biểu mẫu từ file .docx. File .doc cần mở bằng Word và lưu lại dạng .docx trước.");
-        return;
-      }
-      const file = new File([blob], repoFile.originalName, {
-        type: repoFile.mimeType || blob.type,
-      });
-      await importWordTemplate(file);
-      setRepositoryModalOpen(false);
-      setSelectedRepositoryFileId(undefined);
+      messageApi.success("Đã gửi yêu cầu lưu định dạng loại văn bản.");
+      await openOnlyOfficeTemplate();
     } catch (error: any) {
-      messageApi.error(error?.message ?? "Không nhập được biểu mẫu từ kho văn bản");
+      messageApi.error(error?.response?.data?.message ?? "Không lưu được định dạng loại văn bản.");
     } finally {
-      setRepositoryLoading(false);
+      setTemplateForceSaving(false);
     }
   };
+
+  const handleUploadWord = async (file: File) => importWordTemplate(file);
 
   const onSave = () => {
     form.validateFields().then(async (values) => {
@@ -453,11 +417,25 @@ const DocumentTypesPage: React.FC = () => {
     {
       title: "Mô tả",
       dataIndex: "description",
-      width: 250,
+      width: 220,
       render: (t: string) => (
         <span className="text-clamp-2 text-sm text-gray-500" title={t}>
           {t ?? "—"}
         </span>
+      ),
+    },
+    {
+      title: "Người tạo",
+      width: 170,
+      render: (_: unknown, r: DocumentType) => (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <span style={{ fontWeight: 700, color: "#334155" }}>
+            {r.creatorName || "—"}
+          </span>
+          <span style={{ color: "#94a3b8", fontSize: 11 }}>
+            {r.departmentName || "Dùng chung"}
+          </span>
+        </div>
       ),
     },
     {
@@ -500,20 +478,22 @@ const DocumentTypesPage: React.FC = () => {
               style={{ borderRadius: 8 }}
             />
           </Tooltip>
-          <Tooltip title="Chỉnh sửa">
-            <Button
-              type="text"
-              size="small"
-              icon={<EditOutlined />}
-              onClick={() => openEdit(r)}
-              style={{
-                border: "1px solid #e2e8f0",
-                background: "#fff",
-                borderRadius: 8,
-              }}
-            />
-          </Tooltip>
-          {!r.isSystem && (
+          {canUpdateDocType && (
+            <Tooltip title="Chỉnh sửa">
+              <Button
+                type="text"
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => openEdit(r)}
+                style={{
+                  border: "1px solid #e2e8f0",
+                  background: "#fff",
+                  borderRadius: 8,
+                }}
+              />
+            </Tooltip>
+          )}
+          {canDeleteDocType && !r.isSystem && (
             <Tooltip title="Xóa">
               <Popconfirm
                 title="Xóa loại văn bản?"
@@ -590,15 +570,17 @@ const DocumentTypesPage: React.FC = () => {
                 onCompositionStart={handleSearchCompositionStart}
                 onCompositionEnd={handleSearchCompositionEnd}
               />
-              <Button
-                className="btn-premium-add"
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={openCreate}
-                block={isCompact}
-              >
-                Thêm loại văn bản
-              </Button>
+              {canCreateDocType && (
+                <Button
+                  className="btn-premium-add"
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={openCreate}
+                  block={isCompact}
+                >
+                  Thêm loại văn bản
+                </Button>
+              )}
             </div>
             <Spin spinning={loading}>
               {isCompact ? (
@@ -694,6 +676,16 @@ const DocumentTypesPage: React.FC = () => {
                                   fontSize: 12,
                                 }}
                               >
+                                Người tạo: <strong>{r.creatorName || "—"}</strong>
+                                {r.departmentName ? ` · ${r.departmentName}` : " · Dùng chung"}
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: 4,
+                                  color: "var(--gray-500)",
+                                  fontSize: 12,
+                                }}
+                              >
                                 Lượt dùng: <strong>{r.docCount ?? 0}</strong>
                               </div>
                             </div>
@@ -711,14 +703,16 @@ const DocumentTypesPage: React.FC = () => {
                               >
                                 Xem
                               </Button>
-                              <Button
-                                type="text"
-                                icon={<EditOutlined />}
-                                onClick={() => openEdit(r)}
-                              >
-                                Sửa
-                              </Button>
-                              {!r.isSystem && (
+                              {canUpdateDocType && (
+                                <Button
+                                  type="text"
+                                  icon={<EditOutlined />}
+                                  onClick={() => openEdit(r)}
+                                >
+                                  Sửa
+                                </Button>
+                              )}
+                              {canDeleteDocType && !r.isSystem && (
                                 <Popconfirm
                                   title="Xóa loại văn bản?"
                                   description={`Xóa "${r.name}"?`}
@@ -832,62 +826,43 @@ const DocumentTypesPage: React.FC = () => {
                   <Upload
                     beforeUpload={handleUploadWord}
                     showUploadList={false}
-                    accept={allowedTemplateAccept || ".doc,.docx"}
-                    disabled={allowedTemplateExts.length === 0}
+                    accept=".docx"
+                    disabled={templateUploadLoading || !canUpdateDocType}
                   >
                     <Button
                       icon={<CloudUploadOutlined />}
                       style={{ borderRadius: 8 }}
-                      disabled={allowedTemplateExts.length === 0}
+                      disabled={templateUploadLoading || !canUpdateDocType}
+                      loading={templateUploadLoading}
                     >
-                      Tải file Word ({allowedTemplateLabel})
+                      {templateUploadLoading
+                        ? "Đang tải lên ONLYOFFICE..."
+                        : "Tải file Word (.docx)"}
                     </Button>
                   </Upload>
                   <Button
-                    icon={<FolderOpenOutlined />}
+                    icon={<FileTextOutlined />}
                     style={{ borderRadius: 8 }}
-                    disabled={allowedTemplateExts.length === 0}
-                    onClick={openRepositoryTemplateModal}
+                    loading={templateUploadLoading}
+                    onClick={openOnlyOfficeTemplate}
+                    disabled={templateTypeId == null || !canUpdateDocType}
                   >
-                    Chọn từ Kho văn bản
+                    Tải lại ONLYOFFICE
                   </Button>
                   <Button
                     type="primary"
-                    icon={<PlusOutlined />}
-                    style={{
-                      borderRadius: 8,
-                      background: "var(--primary-gradient)",
-                      border: "none",
-                    }}
-                    onClick={async () => {
-                      if (templateTypeId == null) {
-                        message.warning("Chọn loại văn bản trước.");
-                        return;
-                      }
-                      try {
-                        const normalized = finalizeTemplateHtml(templateDraft);
-                        await documentTypeService.updateDocType(
-                          templateTypeId,
-                          {
-                            template: normalized.trim()
-                              ? normalized
-                              : undefined,
-                          },
-                        );
-                        message.success("Đã lưu biểu mẫu thành công!");
-                        fetchTypes();
-                      } catch (err: any) {
-                        const msg =
-                          err?.response?.data?.message ?? err?.message;
-                        const text = Array.isArray(msg)
-                          ? msg[0]
-                          : msg || "Lưu thất bại";
-                        showErrorNotification(text);
-                      }
-                    }}
-                    disabled={!!selectedTemplateType?.isSystem}
+                    icon={<SaveOutlined />}
+                    style={{ borderRadius: 8 }}
+                    loading={templateForceSaving}
+                    onClick={forceSaveOnlyOfficeTemplate}
+                    disabled={
+                      templateTypeId == null ||
+                      !onlyOfficeConfig ||
+                      !canUpdateDocType ||
+                      !!selectedTemplateType?.isSystem
+                    }
                   >
-                    Lưu nội dung
+                    Lưu định dạng loại văn bản
                   </Button>
                 </div>
 
@@ -900,55 +875,26 @@ const DocumentTypesPage: React.FC = () => {
                 >
                   {selectedTemplateType?.isSystem
                     ? "Loại hệ thống: chỉ xem, không chỉnh sửa."
-                    : "Chỉnh sửa trực tiếp ngay trên khung A4 bên dưới."}
+                    : !canUpdateDocType
+                      ? "Bạn chưa có quyền chỉnh sửa biểu mẫu loại văn bản."
+                    : "Có thể soạn mới trực tiếp bằng ONLYOFFICE hoặc tải file .docx có sẵn để chỉnh sửa."}
                 </div>
 
-                <DocumentTemplateEditor
-                  value={templateDraft}
-                  onChange={setTemplateDraft}
-                  disabled={!!selectedTemplateType?.isSystem}
-                  placeholder="Nhập/dán nội dung biểu mẫu tại đây..."
-                  previewMinHeight={isCompact ? 520 : 740}
-                  previewMaxHeight={isCompact ? 620 : 780}
-                />
+                <Spin
+                  spinning={templateUploadLoading}
+                  tip="Đang tải file Word lên ONLYOFFICE..."
+                >
+                  <OnlyOfficeEditorFrame
+                    onlyOffice={onlyOfficeConfig}
+                    height={isCompact ? "68vh" : "78vh"}
+                    emptyText="Chọn loại văn bản để mở ONLYOFFICE và soạn biểu mẫu."
+                  />
+                </Spin>
               </div>
             </Card>
           </div>
         )}
       </div>
-
-      <Modal
-        title="Chọn biểu mẫu từ Kho văn bản"
-        open={repositoryModalOpen}
-        onCancel={() => {
-          setRepositoryModalOpen(false);
-          setSelectedRepositoryFileId(undefined);
-        }}
-        onOk={importTemplateFromRepository}
-        okText="Nhập biểu mẫu"
-        cancelText="Hủy"
-        confirmLoading={repositoryLoading}
-        destroyOnClose
-      >
-        <Spin spinning={repositoryLoading}>
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="Chọn file Word trong kho văn bản"
-            value={selectedRepositoryFileId}
-            onChange={setSelectedRepositoryFileId}
-            style={{ width: "100%" }}
-            options={repositoryFiles.map((file) => ({
-              value: file.id,
-              label: `${file.title} — ${file.originalName}`,
-            }))}
-            notFoundContent="Không có file Word phù hợp trong kho văn bản"
-          />
-          <div style={{ marginTop: 10, color: "#64748b", fontSize: 12 }}>
-            Chỉ hiển thị các file .docx mà bạn có quyền xem trong Kho văn bản.
-          </div>
-        </Spin>
-      </Modal>
 
       <Modal
         title={
@@ -1047,9 +993,19 @@ const DocumentTypesPage: React.FC = () => {
 
             <div>
               <Form.Item name="defaultWorkflow" label="Quy trình mặc định">
-                <Select placeholder="Chọn quy trình ký">
+                <Select
+                  showSearch
+                  allowClear
+                  placeholder="Chọn quy trình ký"
+                  optionFilterProp="label"
+                  filterOption={(input, option) =>
+                    String(option?.label ?? "")
+                      .toLowerCase()
+                      .includes(input.toLowerCase())
+                  }
+                >
                   {workflowOptions.map((w) => (
-                    <Option key={w.value} value={w.value}>
+                    <Option key={w.value} value={w.value} label={w.label}>
                       {w.label}
                     </Option>
                   ))}
@@ -1165,6 +1121,12 @@ const DocumentTypesPage: React.FC = () => {
                 (w) => w.value === String(viewing.defaultWorkflowId),
               )?.label ??
                 (viewing.defaultWorkflowId || "—")}
+            </Descriptions.Item>
+            <Descriptions.Item label="Người tạo">
+              {viewing.creatorName || "—"}
+            </Descriptions.Item>
+            <Descriptions.Item label="Phòng ban áp dụng">
+              {viewing.departmentName || "Dùng chung"}
             </Descriptions.Item>
             <Descriptions.Item label="Văn bản đã dùng">
               <Badge

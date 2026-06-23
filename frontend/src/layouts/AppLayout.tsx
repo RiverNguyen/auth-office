@@ -385,7 +385,7 @@ const AppLayout: React.FC = () => {
                     {user.role !== 'ADMIN' && (
                         <Badge count={unreadCount} size="small">
                             <div className="header-notification" onClick={() => navigate('/notifications')}>
-                                <BellOutlined style={{ fontSize: 18, color: '#e5e7eb' }} />
+                                <BellOutlined style={{ fontSize: 18 }} />
                             </div>
                         </Badge>
                     )}
