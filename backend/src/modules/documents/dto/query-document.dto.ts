@@ -24,6 +24,7 @@ export class QueryDocumentDto {
       'signed',
       'publishing',
       'published',
+      'uploaded',
       'rejected',
       'cancelled',
     ],
@@ -38,6 +39,7 @@ export class QueryDocumentDto {
     'signed',
     'publishing',
     'published',
+    'uploaded',
     'rejected',
     'cancelled',
   ])

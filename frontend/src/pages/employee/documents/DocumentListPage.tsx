@@ -18,6 +18,7 @@ import { TABLE_SCROLL_Y } from '@/constants/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { usePermissions } from '@/hooks/usePermissions';
 import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
+import { useAuthStore } from '@/store/authStore';
 
 const STATUS_MAP: Record<DocStatus, { color: string; label: string; icon: React.ReactNode }> = {
     draft:      { color: 'default',  label: 'Nháp',           icon: <FileTextOutlined /> },
@@ -29,6 +30,7 @@ const STATUS_MAP: Record<DocStatus, { color: string; label: string; icon: React.
     signed:     { color: 'cyan',     label: 'Đã ký',          icon: <CheckCircleOutlined /> },
     publishing: { color: 'geekblue', label: 'Đang ban hành',  icon: <ClockCircleOutlined /> },
     published:  { color: 'green',    label: 'Đã ban hành',    icon: <CheckCircleOutlined /> },
+    uploaded:   { color: 'green',    label: 'Đã upload',      icon: <CheckCircleOutlined /> },
     rejected:   { color: 'red',      label: 'Từ chối',        icon: <CloseCircleOutlined /> },
     cancelled:  { color: 'default',  label: 'Đã hủy',         icon: <CloseCircleOutlined /> },
     withdrawn:  { color: 'default',  label: 'Thu hồi',        icon: <CloseCircleOutlined /> },
@@ -43,14 +45,23 @@ const URGENCY_MAP: Record<string, { color: string; label: string }> = {
 
 const MOBILE_MAX = '(max-width: 768px)';
 
+const formatDate = (value?: string) => {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleDateString('vi-VN');
+};
+
 const DocumentListPage: React.FC = () => {
     const navigate = useNavigate();
+    const currentUser = useAuthStore((s) => s.user);
     const { hasPermission } = usePermissions();
     const canCreate = hasPermission('DOC_CREATE');
     const isMobile = useMediaQuery(MOBILE_MAX);
     const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
     const isCompact = isMobile || isTablet;
-    const [docs, setDocs] = useState<Doc[]>([]);
+    const [myDocs, setMyDocs] = useState<Doc[]>([]);
+    const [lookupDocs, setLookupDocs] = useState<Doc[]>([]);
     const [messageApi, contextHolder] = message.useMessage();
     const [loading, setLoading] = useState(false);
     const [search, setSearch] = useState('');
@@ -59,12 +70,29 @@ const DocumentListPage: React.FC = () => {
     const [mobilePage, setMobilePage] = useState(1);
     const pageSize = 10;
 
+    const mergeDocs = (...lists: Doc[][]) => {
+        const map = new Map<number, Doc>();
+        lists.flat().forEach((doc) => map.set(doc.id, doc));
+        return Array.from(map.values());
+    };
+
+    const allDocs = mergeDocs(myDocs, lookupDocs);
+    const docs = activeTab === 'lookup'
+        ? lookupDocs
+        : activeTab === 'mine'
+            ? myDocs
+            : allDocs;
+
     const fetchDocs = useCallback(async () => {
         try {
             setLoading(true);
-            const params: any = { limit: 100, filterType: 'my_documents' };
-            const res = await documentService.getDocuments(params);
-            setDocs(res.data);
+            const [myRes, incomingRes, outgoingRes] = await Promise.all([
+                documentService.getDocuments({ limit: 100, filterType: 'my_documents' }),
+                documentService.getDocuments({ limit: 100, filterType: 'incoming' }),
+                documentService.getDocuments({ limit: 100, filterType: 'outgoing' }),
+            ]);
+            setMyDocs(myRes.data);
+            setLookupDocs(mergeDocs(incomingRes.data, outgoingRes.data));
         } catch {
             messageApi.error('Không thể tải danh sách văn bản');
         } finally {
@@ -102,17 +130,33 @@ const DocumentListPage: React.FC = () => {
         setActiveTab(key);
     };
 
-    const IN_PROGRESS_STATUSES = ['submitted', 'reviewing', 'initial_signing', 'signing', 'publishing', 'overdue'];
-    const DONE_STATUSES = ['approved', 'published', 'signed'];
+    const IN_PROGRESS_STATUSES = ['submitted', 'reviewing', 'approved', 'initial_signing', 'signing', 'publishing'];
+    const DONE_STATUSES = ['published', 'signed'];
     const CLOSED_STATUSES = ['cancelled', 'withdrawn'];
+    const isInProgressDoc = (doc: Doc) =>
+        IN_PROGRESS_STATUSES.includes(doc.status) ||
+        ![
+            'draft',
+            'uploaded',
+            'published',
+            'signed',
+            'rejected',
+            'cancelled',
+            'withdrawn',
+            'overdue',
+        ].includes(doc.status);
 
     const tabCounts = {
-        all:        docs.length,
-        draft:      docs.filter(d => d.status === 'draft').length,
-        inprogress: docs.filter(d => IN_PROGRESS_STATUSES.includes(d.status)).length,
-        done:       docs.filter(d => DONE_STATUSES.includes(d.status)).length,
-        rejected:   docs.filter(d => d.status === 'rejected').length,
-        closed:     docs.filter(d => CLOSED_STATUSES.includes(d.status)).length,
+        all:        allDocs.length,
+        mine:       myDocs.length,
+        draft:      allDocs.filter(d => d.status === 'draft').length,
+        uploaded:   allDocs.filter(d => d.status === 'uploaded').length,
+        inprogress: allDocs.filter(isInProgressDoc).length,
+        overdue:    allDocs.filter(d => d.status === 'overdue').length,
+        done:       allDocs.filter(d => DONE_STATUSES.includes(d.status)).length,
+        rejected:   allDocs.filter(d => d.status === 'rejected').length,
+        closed:     allDocs.filter(d => CLOSED_STATUSES.includes(d.status)).length,
+        lookup:     lookupDocs.length,
     };
 
     const filtered = useMemo(
@@ -126,17 +170,25 @@ const DocumentListPage: React.FC = () => {
                 const matchTab =
                     activeTab === 'all'
                         ? true
+                        : activeTab === 'mine'
+                            ? true
+                        : activeTab === 'lookup'
+                            ? true
                         : activeTab === 'draft'
                             ? d.status === 'draft'
-                            : activeTab === 'inprogress'
-                                ? IN_PROGRESS_STATUSES.includes(d.status)
-                                : activeTab === 'done'
-                                    ? DONE_STATUSES.includes(d.status)
-                                    : activeTab === 'rejected'
-                                        ? d.status === 'rejected'
-                                        : activeTab === 'closed'
-                                            ? CLOSED_STATUSES.includes(d.status)
-                                            : true;
+                            : activeTab === 'uploaded'
+                                ? d.status === 'uploaded'
+                                : activeTab === 'inprogress'
+                                    ? isInProgressDoc(d)
+                                    : activeTab === 'overdue'
+                                        ? d.status === 'overdue'
+                                        : activeTab === 'done'
+                                            ? DONE_STATUSES.includes(d.status)
+                                            : activeTab === 'rejected'
+                                                ? d.status === 'rejected'
+                                                : activeTab === 'closed'
+                                                    ? CLOSED_STATUSES.includes(d.status)
+                                                    : true;
                 return matchSearch && matchType && matchTab;
             }),
         [docs, search, filterType, activeTab],
@@ -170,7 +222,10 @@ const DocumentListPage: React.FC = () => {
             messageApi.error('Không thể trình duyệt văn bản');
         }
     };
-    const renderRowActions = (r: Doc) => (
+    const renderRowActions = (r: Doc) => {
+        const isOwner = Number(r.createdBy) === Number(currentUser?.id);
+        const isLookupTab = activeTab === 'lookup';
+        return (
         <Space size={2} wrap>
             <Button
                 type="text"
@@ -179,7 +234,7 @@ const DocumentListPage: React.FC = () => {
                 title={'Xem chi tiết'}
                 onClick={() => navigate(`/documents/${r.id}`)}
             />
-            {r.status === 'draft' && (
+            {!isLookupTab && isOwner && (r.status === 'draft' || r.status === 'uploaded') && (
                 <>
                     <Button
                         type="text"
@@ -188,14 +243,16 @@ const DocumentListPage: React.FC = () => {
                         title={'Sửa nội dung'}
                         onClick={() => navigate(`/documents/${r.id}/edit`)}
                     />
-                    <Button
-                        type="text"
-                        size="small"
-                        icon={<SendOutlined />}
-                        title={'Trình duyệt'}
-                        style={{ color: '#3b82f6' }}
-                        onClick={() => handleSubmit(r.id)}
-                    />
+                    {r.status === 'draft' && (
+                        <Button
+                            type="text"
+                            size="small"
+                            icon={<SendOutlined />}
+                            title={'Trình duyệt'}
+                            style={{ color: '#3b82f6' }}
+                            onClick={() => handleSubmit(r.id)}
+                        />
+                    )}
                     <Popconfirm
                         title={'Bạn có chắc chắn muốn xóa văn bản này?'}
                         okText={'Xóa'}
@@ -207,7 +264,7 @@ const DocumentListPage: React.FC = () => {
                     </Popconfirm>
                 </>
             )}
-            {r.status === 'rejected' && (
+            {!isLookupTab && isOwner && r.status === 'rejected' && (
                 <Button
                     type="text"
                     size="small"
@@ -217,7 +274,8 @@ const DocumentListPage: React.FC = () => {
                 />
             )}
         </Space>
-    );
+        );
+    };
 
     const columns = [
         {
@@ -281,6 +339,15 @@ const DocumentListPage: React.FC = () => {
             ),
         },
         {
+            title: 'Ngày tạo',
+            dataIndex: 'createdAt',
+            width: 120,
+            sorter: (a: Doc, b: Doc) =>
+                new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+            defaultSortOrder: 'descend' as const,
+            render: (value: string) => formatDate(value),
+        },
+        {
             title: 'Người tạo',
             key: 'creator',
             width: 160,
@@ -308,6 +375,20 @@ const DocumentListPage: React.FC = () => {
                     className={isCompact ? 'document-list-tabs-mobile' : undefined}
                     tabBarExtraContent={
                         !isCompact ? (
+                            <Space>
+                                <Button
+                                    icon={<PlusOutlined />}
+                                    size="large"
+                                    onClick={() => {
+                                        if (!canCreate) {
+                                            messageApi.warning('Bạn không có quyền thực hiện hành động này');
+                                            return;
+                                        }
+                                        navigate('/documents/upload');
+                                    }}
+                                >
+                                    {'Upload văn bản'}
+                                </Button>
                             <Button
                                 type="primary"
                                 icon={<PlusOutlined />}
@@ -322,6 +403,7 @@ const DocumentListPage: React.FC = () => {
                             >
                                 {'Tạo mới'}
                             </Button>
+                            </Space>
                         ) : undefined
                     }
                     style={{ padding: isCompact ? '0 12px' : '0 24px' }}
@@ -340,6 +422,19 @@ const DocumentListPage: React.FC = () => {
                             ),
                         },
                         {
+                            key: 'mine',
+                            label: (
+                                <span>
+                                    {'Của tôi'}{' '}
+                                    <Badge
+                                        count={tabCounts.mine}
+                                        showZero
+                                        style={{ backgroundColor: '#64748b' }}
+                                    />
+                                </span>
+                            ),
+                        },
+                        {
                             key: 'draft',
                             label: (
                                 <span>
@@ -348,6 +443,19 @@ const DocumentListPage: React.FC = () => {
                                         count={tabCounts.draft}
                                         showZero
                                         style={{ backgroundColor: '#94a3b8' }}
+                                    />
+                                </span>
+                            ),
+                        },
+                        {
+                            key: 'uploaded',
+                            label: (
+                                <span>
+                                    {'Tải lên'}{' '}
+                                    <Badge
+                                        count={tabCounts.uploaded}
+                                        showZero
+                                        style={{ backgroundColor: '#22c55e' }}
                                     />
                                 </span>
                             ),
@@ -379,6 +487,19 @@ const DocumentListPage: React.FC = () => {
                             ),
                         },
                         {
+                            key: 'overdue',
+                            label: (
+                                <span>
+                                    {'Quá hạn'}{' '}
+                                    <Badge
+                                        count={tabCounts.overdue}
+                                        showZero
+                                        style={{ backgroundColor: '#ec4899' }}
+                                    />
+                                </span>
+                            ),
+                        },
+                        {
                             key: 'rejected',
                             label: (
                                 <span>
@@ -404,11 +525,39 @@ const DocumentListPage: React.FC = () => {
                                 </span>
                             ),
                         },
+                        {
+                            key: 'lookup',
+                            label: (
+                                <span>
+                                    {'Tra cứu'}{' '}
+                                    <Badge
+                                        count={tabCounts.lookup}
+                                        showZero
+                                        style={{ backgroundColor: '#3b82f6' }}
+                                    />
+                                </span>
+                            ),
+                        },
                     ]}
                 />
 
                 {isCompact && (
                     <div style={{ padding: '0 12px 12px' }}>
+                        <Space direction="vertical" style={{ width: '100%' }}>
+                        <Button
+                            icon={<PlusOutlined />}
+                            size="large"
+                            block
+                            onClick={() => {
+                                if (!canCreate) {
+                                    messageApi.warning('Bạn không có quyền thực hiện hành động này');
+                                    return;
+                                }
+                                navigate('/documents/upload');
+                            }}
+                        >
+                            {'Upload văn bản'}
+                        </Button>
                         <Button
                             type="primary"
                             icon={<PlusOutlined />}
@@ -424,6 +573,7 @@ const DocumentListPage: React.FC = () => {
                         >
                             {'Tạo mới'}
                         </Button>
+                        </Space>
                     </div>
                 )}
 
@@ -495,7 +645,9 @@ const DocumentListPage: React.FC = () => {
                                                 {STATUS_MAP[r.status]?.label ?? r.status}
                                             </Tag>
                                         </div>
-                                        <div style={{ color: 'var(--gray-500)', fontSize: 13, marginBottom: 8 }}>{r.updatedAt}</div>
+                                        <div style={{ color: 'var(--gray-500)', fontSize: 13, marginBottom: 8 }}>
+                                            Ngày tạo: {formatDate(r.createdAt)}
+                                        </div>
                                         {renderRowActions(r)}
                                     </Card>
                                 ))

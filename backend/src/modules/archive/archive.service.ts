@@ -1,15 +1,23 @@
-import { Injectable } from '@nestjs/common';
+import { containsIns } from '../../utils/prisma-db.util';
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SearchArchiveDto } from './dto/search-archive.dto';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { DepartmentsService } from '../departments/departments.service';
+import { MailerService } from '../mailer/mailer.service';
 import ExcelJS from 'exceljs';
+import { parseStringArray } from '../../utils/json-array.util';
+import { isValidInternalEmailRecipient, normalizeRecipientEmail } from '../../utils/email-recipient.util';
 
 @Injectable()
 export class ArchiveService {
+  private readonly logger = new Logger(ArchiveService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly deptsService: DepartmentsService,
+    private readonly mailerService: MailerService,
   ) { }
 
   async search(query: SearchArchiveDto) {
@@ -26,9 +34,9 @@ export class ArchiveService {
     }
     if (keyword) {
       where.OR = [
-        { title: { contains: keyword, mode: 'insensitive' } },
-        { documentNumber: { contains: keyword, mode: 'insensitive' } },
-        { contentText: { contains: keyword, mode: 'insensitive' } },
+        { title: containsIns(keyword) },
+        { documentNumber: containsIns(keyword) },
+        { contentText: containsIns(keyword) },
       ];
     }
 
@@ -133,118 +141,52 @@ export class ArchiveService {
         lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
       },
     };
-    if (managedDeptIds) {
-      docWhere.Creator = { departmentId: { in: managedDeptIds } };
-    }
 
-    const [byType, byStatus, totalPublished, managedEmployees, departments] =
-      await Promise.all([
-        // Count by Document Type (only published)
-        this.prisma.document.groupBy({
-          by: ['documentTypeId'],
-          _count: true,
-          where: { ...docWhere, status: 'published' },
-        }),
-        // Count by Status
-        this.prisma.document.groupBy({
-          by: ['status'],
-          _count: true,
-          where: docWhere,
-        }),
-        // Total published
-        this.prisma.document.count({
-          where: { ...docWhere, status: 'published' },
-        }),
-        this.prisma.user.findMany({
-          where: {
-            branchId: branchId ?? undefined,
-            deletedAt: null,
-            status: 'active',
-            OR: [
-              {
-                joinDate: {
-                  lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
-                },
-              },
-              {
-                createdAt: {
-                  lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
-                },
-              },
-            ],
-            ...(managedDeptIds && managedDeptIds.length > 0
-              ? { departmentId: { in: managedDeptIds } }
-              : {}),
-          },
-          select: {
-            id: true,
-            employeeCode: true,
-            fullName: true,
-            Department: { select: { id: true, name: true } },
-            Position: { select: { name: true } },
-            Role: { select: { code: true, name: true } },
-          },
-          orderBy: [{ departmentId: 'asc' }, { fullName: 'asc' }],
-        }),
-        this.prisma.department.findMany({
-          where: {
-            status: 'active',
-            branchId: branchId ?? undefined,
-            ...(managedDeptIds ? { id: { in: managedDeptIds } } : {}),
-          },
-          select: {
-            id: true,
-            name: true,
-            parentId: true,
-            sortOrder: true,
-            Users: {
-              where: {
-                deletedAt: null,
-                status: 'active',
-                OR: [
-                  {
-                    joinDate: {
-                      lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
-                    },
-                  },
-                  {
-                    createdAt: {
-                      lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
-                    },
-                  },
-                ],
-              },
-              select: { id: true },
-            },
-          },
-          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
-        }),
-      ]);
-
-    // Format results
-    const typeNames = await this.prisma.documentType.findMany({
-      select: { id: true, name: true },
+    const departments = await this.prisma.department.findMany({
+      where: {
+        status: 'active',
+        branchId: branchId ?? undefined,
+      },
+      select: {
+        id: true,
+        name: true,
+        parentId: true,
+        sortOrder: true,
+      },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     });
-    const typeMapping: Record<number, string> = {};
-    typeNames.forEach((t) => (typeMapping[t.id] = t.name));
-
-    const typeStats = byType.map((t: any) => ({
-      typeId: t.documentTypeId,
-      typeName: typeMapping[t.documentTypeId] || 'Khác',
-      count: t._count,
-    }));
 
     // High precision monthly and department stats from yearDocs
     const yearDocs = await this.prisma.document.findMany({
       where: docWhere,
       select: {
+        id: true,
+        createdBy: true,
+        documentNumber: true,
+        title: true,
         status: true,
         createdAt: true,
+        completedAt: true,
         Creator: {
-          select: { departmentId: true },
+          select: { id: true, fullName: true, departmentId: true, bravoDepartmentNames: true },
         },
+        DocumentType: { select: { id: true, name: true } },
       },
     });
+
+    const belongsToDepartment = (
+      user: { Department?: { id: number } | null; departmentId?: number | null; bravoDepartmentNames?: unknown },
+      department: { id: number; name: string },
+    ) => {
+      if (user.departmentId === department.id || user.Department?.id === department.id) {
+        return true;
+      }
+      const departmentKeys = this.departmentNameKeys(department.name);
+      return parseStringArray(user.bravoDepartmentNames).some((name) => {
+        const userKeys = this.departmentNameKeys(name);
+        return Array.from(userKeys).some((key) => departmentKeys.has(key));
+      });
+    };
 
     const departmentIds = new Set(departments.map((d: any) => d.id));
     const departmentsByParent = new Map<number | null, any[]>();
@@ -267,37 +209,115 @@ export class ArchiveService {
       siblings.sort(compareDepartments);
     }
 
-    const orderedDepartments: any[] = [];
-    const appendDepartmentTree = (parentId: number | null) => {
+    const orderedDepartments: Array<any & { depth: number }> = [];
+    const appendDepartmentTree = (parentId: number | null, depth = 0) => {
       for (const department of departmentsByParent.get(parentId) ?? []) {
-        orderedDepartments.push(department);
-        appendDepartmentTree(department.id);
+        orderedDepartments.push({ ...department, depth });
+        appendDepartmentTree(department.id, depth + 1);
       }
     };
     appendDepartmentTree(null);
 
-    const deptStats = orderedDepartments.map((d: any) => {
-      const docsInDept = yearDocs.filter(
-        (doc) => doc.Creator?.departmentId === d.id,
+    const departmentById = new Map(departments.map((d: any) => [d.id, d]));
+    const resolveDepartmentId = (user?: {
+      departmentId?: number | null;
+      bravoDepartmentNames?: unknown;
+    } | null) => {
+      if (!user) return null;
+      if (user.departmentId && departmentById.has(user.departmentId)) {
+        return user.departmentId;
+      }
+      const matchedDepartment = orderedDepartments.find((department) =>
+        belongsToDepartment(user, department),
       );
+      return matchedDepartment?.id ?? null;
+    };
+
+    const statusCounts = (docs: Array<{ status: string }>) => {
+      const pendingStatuses = new Set([
+        'approved',
+        'submitted',
+        'reviewing',
+        'initial_signing',
+        'signing',
+        'publishing',
+      ]);
+      const published = docs.filter((doc) => ['published', 'signed'].includes(doc.status)).length;
+      const signed = 0;
+      const pending = docs.filter((doc) => pendingStatuses.has(doc.status)).length;
+      const rejected = docs.filter((doc) => doc.status === 'rejected').length;
+      const overdue = docs.filter((doc) => doc.status === 'overdue').length;
+      const total = published + signed + pending + rejected + overdue;
+      return {
+        total,
+        published,
+        signed,
+        pending,
+        rejected,
+        overdue,
+      };
+    };
+
+    const [incomingApprovalRows, incomingNotificationRows] = await Promise.all([
+      this.prisma.docApproval.findMany({
+        where: {
+          approverId: user.sub,
+          Document: docWhere,
+        },
+        select: { documentId: true },
+      }),
+      this.prisma.notification.findMany({
+        where: {
+          userId: user.sub,
+          referenceType: 'document',
+          referenceId: { not: null },
+          createdAt: {
+            gte: new Date(`${currentYear}-01-01T00:00:00.000Z`),
+            lte: new Date(`${currentYear}-12-31T23:59:59.999Z`),
+          },
+        },
+        select: { referenceId: true },
+      }),
+    ]);
+    const incomingDocIds = new Set([
+      ...incomingApprovalRows.map((row) => row.documentId),
+      ...incomingNotificationRows
+        .map((row) => Number(row.referenceId))
+        .filter((id) => Number.isFinite(id) && id > 0),
+    ]);
+    const outgoingDocs = yearDocs.filter((doc) => doc.createdBy === user.sub);
+    const incomingDocs = yearDocs.filter(
+      (doc) => doc.createdBy !== user.sub && incomingDocIds.has(doc.id),
+    );
+    const userDocsById = new Map<number, (typeof yearDocs)[number]>();
+    [...outgoingDocs, ...incomingDocs].forEach((doc) => userDocsById.set(doc.id, doc));
+    const userScopedDocs = Array.from(userDocsById.values());
+
+    const typeStats = Array.from(
+      userScopedDocs.reduce((map, doc) => {
+        const typeId = doc.DocumentType?.id ?? 0;
+        const current = map.get(typeId) ?? {
+          typeId,
+          typeName: doc.DocumentType?.name || 'Khác',
+          count: 0,
+        };
+        current.count += 1;
+        map.set(typeId, current);
+        return map;
+      }, new Map<number, { typeId: number; typeName: string; count: number }>()).values(),
+    ).sort((a, b) => b.count - a.count || a.typeName.localeCompare(b.typeName, 'vi'));
+
+    const deptStats = orderedDepartments.map((d: any) => {
+      const docsInDept = userScopedDocs.filter((doc) =>
+        doc.Creator ? resolveDepartmentId(doc.Creator) === d.id : false,
+      );
+      const counts = statusCounts(docsInDept);
       return {
         deptId: d.id,
         deptName: d.name,
-        employeeCount: (d.Users || []).length,
-        total: docsInDept.length,
-        published: docsInDept.filter((doc) => doc.status === 'published').length,
-        signed: docsInDept.filter((doc) => doc.status === 'signed').length,
-        pending: docsInDept.filter((doc) =>
-          [
-            'submitted',
-            'reviewing',
-            'initial_signing',
-            'signing',
-            'publishing',
-          ].includes(doc.status),
-        ).length,
-        rejected: docsInDept.filter((doc) => doc.status === 'rejected').length,
-        overdue: docsInDept.filter((doc) => doc.status === 'overdue').length,
+        parentId: d.parentId,
+        depth: d.depth,
+        ...counts,
       };
     });
 
@@ -316,13 +336,13 @@ export class ArchiveService {
       'Tháng 12',
     ];
     const monthlyStats = monthNames.map((name, index) => {
-      const docsInMonth = yearDocs.filter(
+      const docsInMonth = userScopedDocs.filter(
         (d) => d.createdAt.getMonth() === index,
       );
       return {
         month: name,
-        published: docsInMonth.filter((d) => d.status === 'published').length,
-        signed: docsInMonth.filter((d) => d.status === 'signed').length,
+        published: docsInMonth.filter((d) => ['published', 'signed'].includes(d.status)).length,
+        signed: 0,
         pending: docsInMonth.filter((d) =>
           [
             'submitted',
@@ -335,39 +355,399 @@ export class ArchiveService {
       };
     });
 
+    const summaryCounts = statusCounts(userScopedDocs);
+
+    const completedDocuments = userScopedDocs
+      .filter((doc) => ['published', 'signed'].includes(doc.status))
+      .sort(
+        (a, b) =>
+          (b.completedAt ?? b.createdAt).getTime() -
+          (a.completedAt ?? a.createdAt).getTime(),
+      )
+      .slice(0, 200);
+
     return {
       year: currentYear,
       typeStats,
       deptStats,
       monthlyStats,
       summary: {
-        total: yearDocs.length,
-        published: yearDocs.filter((d) => d.status === 'published').length,
-        signed: yearDocs.filter((d) => d.status === 'signed').length,
-        pending: yearDocs.filter((d) =>
-          [
-            'submitted',
-            'reviewing',
-            'initial_signing',
-            'signing',
-            'publishing',
-          ].includes(d.status),
-        ).length,
-        rejected: yearDocs.filter((d) => d.status === 'rejected').length,
-        overdue: yearDocs.filter((d) => d.status === 'overdue').length,
+        ...summaryCounts,
       },
-      managedEmployees: managedEmployees.map((u) => ({
-        id: u.id,
-        employeeCode: u.employeeCode,
-        fullName: u.fullName,
-        departmentId: u.Department?.id ?? null,
-        departmentName: u.Department?.name ?? 'Chưa phân phòng',
-        positionName: u.Position?.name ?? '',
-        roleCode: u.Role?.code ?? '',
-        roleName: u.Role?.name ?? '',
-      })),
+      incomingSummary: statusCounts(incomingDocs),
+      outgoingSummary: statusCounts(outgoingDocs),
+      signedDocuments: completedDocuments,
       scopeDepartmentIds: managedDeptIds ?? [],
     };
+  }
+
+  private async getSignedDocumentsForUser(
+    signerId: number,
+    start: Date,
+    end: Date,
+    branchId?: number,
+    take = 100,
+  ) {
+    const rows = await this.prisma.docSignature.findMany({
+      where: {
+        signerId,
+        branchId: branchId ?? undefined,
+        isConfirmed: true,
+        isDraft: false,
+        signTime: { gte: start, lte: end },
+        Document: { deletedAt: null },
+      },
+      select: {
+        signTime: true,
+        createdAt: true,
+        Document: {
+          select: {
+            id: true,
+            documentNumber: true,
+            title: true,
+            status: true,
+            createdAt: true,
+            Creator: { select: { id: true, fullName: true } },
+            DocumentType: { select: { id: true, name: true, code: true } },
+          },
+        },
+      },
+      orderBy: { signTime: 'desc' },
+      take: take * 3,
+    });
+
+    const map = new Map<number, any>();
+    for (const row of rows) {
+      const doc = row.Document;
+      if (!doc || map.has(doc.id)) continue;
+      map.set(doc.id, {
+        ...doc,
+        signedAt: row.signTime ?? row.createdAt,
+      });
+      if (map.size >= take) break;
+    }
+
+    return Array.from(map.values());
+  }
+
+  @Cron('0 8 1 * *')
+  async sendMonthlyDocumentSummaryEmails() {
+    const now = new Date();
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1, 0, 0, 0, 0));
+    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999));
+    const monthLabel = `${String(start.getUTCMonth() + 1).padStart(2, '0')}/${start.getUTCFullYear()}`;
+
+    const users = await this.prisma.user.findMany({
+      where: { status: 'active', deletedAt: null },
+      include: { Role: true },
+      orderBy: { id: 'asc' },
+    });
+
+    for (const user of users) {
+      if (!isValidInternalEmailRecipient(user)) continue;
+
+      const [signedDocuments, submittedDocuments] = await Promise.all([
+        this.getSignedDocumentsForUser(user.id, start, end, user.branchId, 50),
+        this.prisma.document.findMany({
+          where: {
+            createdBy: user.id,
+            branchId: user.branchId,
+            deletedAt: null,
+            submittedAt: { gte: start, lte: end },
+          },
+          select: {
+            id: true,
+            documentNumber: true,
+            title: true,
+            status: true,
+            submittedAt: true,
+            DocumentType: { select: { name: true } },
+          },
+          orderBy: { submittedAt: 'desc' },
+          take: 50,
+        }),
+      ]);
+
+      if (signedDocuments.length === 0 && submittedDocuments.length === 0) continue;
+
+      const html = this.buildMonthlyDocumentSummaryHtml(
+        user.fullName,
+        monthLabel,
+        signedDocuments,
+        submittedDocuments,
+      );
+      const attachment = await this.buildMonthlyDocumentSummaryExcel(
+        monthLabel,
+        signedDocuments,
+        submittedDocuments,
+      );
+      const ok = await this.mailerService.sendMail(
+        normalizeRecipientEmail(user.email),
+        `Thống kê văn bản tháng ${monthLabel}`,
+        html,
+        user.branchId,
+        [attachment],
+      );
+
+      if (!ok) {
+        this.logger.warn(`Không gửi được email thống kê tháng ${monthLabel} cho user #${user.id}`);
+      }
+    }
+  }
+
+  private buildMonthlyDocumentSummaryHtml(
+    fullName: string,
+    monthLabel: string,
+    signedDocuments: any[],
+    submittedDocuments: any[],
+  ) {
+    const esc = (value: unknown) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const date = (value: unknown) =>
+      value ? new Date(value as any).toLocaleDateString('vi-VN') : '-';
+    const total = signedDocuments.length + submittedDocuments.length;
+    const preview = (items: any[], dateKey: string) =>
+      items.length
+        ? items
+            .slice(0, 6)
+            .map(
+              (item) => `<tr>
+                <td style="padding:10px 0;border-bottom:1px solid #eef2f7;vertical-align:top;">
+                  <div style="font-size:13px;font-weight:700;color:#1d4ed8;line-height:18px;">${esc(item.documentNumber)}</div>
+                  <div style="font-size:14px;color:#111827;line-height:20px;margin-top:2px;">${esc(item.title)}</div>
+                </td>
+                <td style="padding:10px 0 10px 12px;border-bottom:1px solid #eef2f7;vertical-align:top;text-align:right;white-space:nowrap;color:#64748b;font-size:13px;line-height:18px;">${date(item[dateKey])}</td>
+              </tr>`,
+            )
+            .join('')
+        : '<tr><td colspan="2" style="padding:14px 0;color:#64748b;font-size:14px;">Không có phát sinh trong tháng này.</td></tr>';
+
+    return `
+      <div style="margin:0;padding:0;background:#f4f7fb;font-family:Arial,'Helvetica Neue',sans-serif;color:#0f172a;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f7fb;margin:0;padding:0;">
+          <tr>
+            <td align="center" style="padding:28px 14px;">
+              <table role="presentation" width="720" cellspacing="0" cellpadding="0" border="0" style="width:720px;max-width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 12px 32px rgba(15,23,42,0.08);">
+                <tr>
+                  <td style="background:#0f4c81;padding:26px 30px;color:#ffffff;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td style="vertical-align:top;">
+                          <div style="font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:#bfdbfe;font-weight:700;">BATECO E-OFFICE</div>
+                          <div style="font-size:26px;line-height:34px;font-weight:800;margin-top:8px;color:#ffffff;">Báo cáo văn bản tháng ${esc(monthLabel)}</div>
+                          <div style="font-size:14px;line-height:22px;margin-top:8px;color:#dbeafe;">Tổng hợp các văn bản đã ký và đã trình ký của anh/chị.</div>
+                        </td>
+                        <td align="right" style="vertical-align:top;width:120px;">
+                          <div style="display:inline-block;background:#ffffff;color:#0f4c81;border-radius:999px;padding:8px 14px;font-size:13px;font-weight:700;">${total} văn bản</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:28px 30px 8px;background:#ffffff;">
+                    <div style="font-size:15px;line-height:24px;color:#334155;">Kính gửi <strong style="color:#0f172a;">${esc(fullName)}</strong>,</div>
+                    <div style="font-size:15px;line-height:24px;color:#475569;margin-top:10px;">Hệ thống gửi anh/chị bảng thống kê văn bản trong tháng ${esc(monthLabel)}. File Excel chi tiết đã được đính kèm trong email này.</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:18px 30px 8px;background:#ffffff;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td width="50%" style="padding:0 7px 0 0;">
+                          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:16px;">
+                            <tr>
+                              <td style="padding:18px;">
+                                <div style="font-size:13px;color:#1d4ed8;font-weight:800;text-transform:uppercase;letter-spacing:.4px;">Văn bản đã ký</div>
+                                <div style="font-size:34px;line-height:40px;font-weight:900;color:#1e3a8a;margin-top:8px;">${signedDocuments.length}</div>
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                        <td width="50%" style="padding:0 0 0 7px;">
+                          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#ecfdf5;border:1px solid #bbf7d0;border-radius:16px;">
+                            <tr>
+                              <td style="padding:18px;">
+                                <div style="font-size:13px;color:#047857;font-weight:800;text-transform:uppercase;letter-spacing:.4px;">Văn bản đã trình ký</div>
+                                <div style="font-size:34px;line-height:40px;font-weight:900;color:#065f46;margin-top:8px;">${submittedDocuments.length}</div>
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:18px 30px 0;background:#ffffff;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td style="font-size:17px;font-weight:800;color:#0f172a;padding-bottom:6px;">Văn bản đã ký gần đây</td>
+                      </tr>
+                      ${preview(signedDocuments, 'signedAt')}
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:20px 30px 0;background:#ffffff;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td style="font-size:17px;font-weight:800;color:#0f172a;padding-bottom:6px;">Văn bản đã trình ký gần đây</td>
+                      </tr>
+                      ${preview(submittedDocuments, 'submittedAt')}
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:24px 30px 30px;background:#ffffff;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f8fafc;border:1px dashed #cbd5e1;border-radius:14px;">
+                      <tr>
+                        <td style="padding:14px 16px;font-size:14px;line-height:22px;color:#475569;">
+                          <strong style="color:#0f172a;">File đính kèm:</strong> mở file Excel để xem đầy đủ danh sách, loại văn bản, trạng thái và ngày xử lý.
+                        </td>
+                      </tr>
+                    </table>
+                    <div style="font-size:12px;line-height:18px;color:#94a3b8;margin-top:18px;text-align:center;">Email được gửi tự động từ hệ thống Bateco E-Office. Vui lòng không trả lời email này.</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </div>`;
+  }
+
+  private async buildMonthlyDocumentSummaryExcel(
+    monthLabel: string,
+    signedDocuments: any[],
+    submittedDocuments: any[],
+  ) {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Bateco E-Office';
+    workbook.created = new Date();
+
+    const date = (value: unknown) =>
+      value ? new Date(value as any).toLocaleDateString('vi-VN') : '';
+    const statusLabelMap: Record<string, string> = {
+      draft: 'Nháp',
+      submitted: 'Đã trình',
+      reviewing: 'Đang duyệt',
+      approved: 'Đã duyệt',
+      initial_signing: 'Chờ ký nháy',
+      signing: 'Đang ký',
+      signed: 'Đã ký',
+      publishing: 'Chờ ban hành',
+      published: 'Đã ban hành',
+      rejected: 'Bị từ chối',
+      cancelled: 'Đã hủy',
+      withdrawn: 'Thu hồi',
+      overdue: 'Quá hạn',
+      uploaded: 'Tải lên',
+    };
+    const setupSheet = (sheet: ExcelJS.Worksheet, dateHeader: string) => {
+      sheet.columns = [
+        { header: 'STT', key: 'stt', width: 8 },
+        { header: 'Số/Ký hiệu', key: 'documentNumber', width: 22 },
+        { header: 'Tiêu đề', key: 'title', width: 60 },
+        { header: 'Loại văn bản', key: 'documentTypeName', width: 24 },
+        { header: 'Trạng thái', key: 'statusLabel', width: 18 },
+        { header: dateHeader, key: 'actionDate', width: 16 },
+      ];
+      const header = sheet.getRow(1);
+      header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D4ED8' } };
+      header.alignment = { vertical: 'middle', horizontal: 'center' };
+      header.height = 24;
+      sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    };
+    const addRows = (sheet: ExcelJS.Worksheet, docs: any[], dateKey: string) => {
+      docs.forEach((doc, index) => {
+        sheet.addRow({
+          stt: index + 1,
+          documentNumber: doc.documentNumber,
+          title: doc.title,
+          documentTypeName: doc.DocumentType?.name || '',
+          statusLabel: statusLabelMap[doc.status] || doc.status || '',
+          actionDate: date(doc[dateKey]),
+        });
+      });
+      sheet.eachRow((row, rowNumber) => {
+        row.eachCell((cell) => {
+          cell.border = {
+            top: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+            left: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+            bottom: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+            right: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+          };
+          cell.alignment = { vertical: 'middle', wrapText: rowNumber > 1 };
+        });
+      });
+    };
+
+    const signedSheet = workbook.addWorksheet('Văn bản đã ký');
+    setupSheet(signedSheet, 'Ngày ký');
+    addRows(signedSheet, signedDocuments, 'signedAt');
+
+    const submittedSheet = workbook.addWorksheet('Văn bản đã trình ký');
+    setupSheet(submittedSheet, 'Ngày trình');
+    addRows(submittedSheet, submittedDocuments, 'submittedAt');
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    return {
+      filename: `Thong-ke-van-ban-thang-${monthLabel.replace('/', '-')}.xlsx`,
+      content: Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer),
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+  }
+
+  private departmentNameKeys(name?: string | null) {
+    const raw = String(name ?? '').trim();
+    const normalize = (value: string) =>
+      value
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .replace(/\s+/g, ' ');
+
+    const keys = new Set<string>();
+    const add = (value: string) => {
+      const normalized = normalize(value);
+      if (!normalized) return;
+      keys.add(normalized);
+      keys.add(
+        normalized
+          .replace(/^(phong|ban|khoi|trung tam|bo phan)\s+/, '')
+          .trim(),
+      );
+    };
+
+    add(raw);
+
+    const normalized = normalize(raw);
+    if (/\b(cn?tt|cong nghe tt|cntt)\b/.test(normalized)) {
+      add('cong nghe thong tin');
+    }
+    if (/\b(hcns|hanh chinh nhan su)\b/.test(normalized)) {
+      add('hanh chinh nhan su');
+    }
+    if (/\b(tc kt|tckt|tai chinh ke toan|ke toan)\b/.test(normalized)) {
+      add('tai chinh ke toan');
+      add('ke toan');
+    }
+    if (/\b(kd|kinh doanh)\b/.test(normalized)) {
+      add('kinh doanh');
+    }
+
+    keys.delete('');
+    return keys;
   }
 
   async buildReportsExcel(user: JwtUser, year?: number) {
@@ -385,8 +765,7 @@ export class ArchiveService {
     summarySheet.addRows([
       { label: 'Năm báo cáo', value: currentYear },
       { label: 'Tổng số văn bản phát sinh', value: report.summary.total },
-      { label: 'Số văn bản đã ký', value: (report.summary as any).signed ?? 0 },
-      { label: 'Số văn bản đã ban hành', value: report.summary.published },
+      { label: 'Số văn bản đã hoàn tất/ban hành', value: report.summary.published },
       { label: 'Số văn bản đang xử lý', value: report.summary.pending },
       { label: 'Số văn bản bị từ chối', value: report.summary.rejected },
       { label: 'Số văn bản quá hạn', value: report.summary.overdue ?? 0 },
@@ -400,11 +779,10 @@ export class ArchiveService {
     const deptSheet = workbook.addWorksheet('Thống kê theo phòng ban');
     deptSheet.columns = [
       { header: 'Tên phòng ban', key: 'deptName', width: 35 },
-      { header: 'Nhân sự', key: 'employeeCount', width: 12 },
       { header: 'Tổng VB', key: 'total', width: 12 },
-      { header: 'Đã ký', key: 'signed', width: 12 },
-      { header: 'Đã ban hành', key: 'published', width: 15 },
+      { header: 'Đã hoàn tất/ban hành', key: 'published', width: 24 },
       { header: 'Đang xử lý', key: 'pending', width: 15 },
+      { header: 'Bị từ chối', key: 'rejected', width: 12 },
       { header: 'Quá hạn', key: 'overdue', width: 12 },
       { header: 'Tỷ lệ ban hành (%)', key: 'publishRate', width: 20 },
     ];
@@ -449,18 +827,7 @@ export class ArchiveService {
       });
     }
 
-    // 3. Sheet Nhân sự (Employees)
-    const employeesSheet = workbook.addWorksheet('Nhân sự quản lý');
-    employeesSheet.columns = [
-      { header: 'Mã NV', key: 'employeeCode', width: 15 },
-      { header: 'Họ và tên', key: 'fullName', width: 30 },
-      { header: 'Phòng ban', key: 'departmentName', width: 30 },
-      { header: 'Chức danh', key: 'positionName', width: 25 },
-      { header: 'Vai trò', key: 'roleName', width: 20 },
-    ];
-    (report.managedEmployees || []).forEach((u: any) => employeesSheet.addRow(u));
-
-    // 4. Sheet Chi tiết văn bản (Detailed Docs)
+    // 3. Sheet Chi tiết văn bản (Detailed Docs)
     const detailSheet = workbook.addWorksheet('Chi tiết văn bản');
     detailSheet.columns = [
       { header: 'STT', key: 'stt', width: 8 },
@@ -475,7 +842,7 @@ export class ArchiveService {
 
     const statusLabelMap: Record<string, string> = {
       draft: 'Nháp', submitted: 'Đã trình', reviewing: 'Đang duyệt', approved: 'Đã duyệt',
-      initial_signing: 'Chờ ký ban đầu', signing: 'Đang ký', signed: 'Đã ký',
+      initial_signing: 'Chờ ký ban đầu', signing: 'Đang ký', signed: 'Đã ban hành',
       publishing: 'Chờ ban hành', published: 'Đã ban hành', rejected: 'Bị từ chối',
       cancelled: 'Đã huỷ', withdrawn: 'Thu hồi', overdue: 'Quá hạn',
     };
@@ -510,7 +877,7 @@ export class ArchiveService {
     });
 
     // Final Styling
-    [summarySheet, deptSheet, employeesSheet, detailSheet].forEach((sheet) => {
+    [summarySheet, deptSheet, detailSheet].forEach((sheet) => {
       const header = sheet.getRow(1);
       header.font = { bold: true };
       header.alignment = { vertical: 'middle', horizontal: 'center' };

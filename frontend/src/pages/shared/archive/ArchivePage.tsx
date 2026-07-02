@@ -29,6 +29,7 @@ const STATUS_MAP: Record<DocStatus, { color: string; label: string; icon: React.
     signed:     { color: 'cyan',     label: 'Đã ký',          icon: <CheckCircleOutlined /> },
     publishing: { color: 'geekblue', label: 'Đang ban hành',  icon: <ClockCircleOutlined /> },
     published:  { color: 'green',    label: 'Đã ban hành',    icon: <CheckCircleOutlined /> },
+    uploaded:   { color: 'green',    label: 'Đã upload',      icon: <CheckCircleOutlined /> },
     rejected:   { color: 'red',      label: 'Từ chối',        icon: <CloseCircleOutlined /> },
     cancelled:  { color: 'default',  label: 'Đã hủy',         icon: <CloseCircleOutlined /> },
     withdrawn:  { color: 'default',  label: 'Thu hồi',        icon: <CloseCircleOutlined /> },

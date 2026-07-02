@@ -1,3 +1,4 @@
+import { jsonInput } from '../../utils/prisma-json.util';
 import {
   Injectable,
   NotFoundException,
@@ -769,7 +770,7 @@ export class ApprovalsService {
               distributionScope: scope,
               distributionList: targetDeptIds as any,
               emailSent: false,
-              emailRecipients: recipients,
+              emailRecipients: jsonInput(recipients),
               emailSentAt: null,
             },
             update: {
@@ -777,7 +778,7 @@ export class ApprovalsService {
               distributionScope: scope,
               distributionList: targetDeptIds as any,
               emailSent: false,
-              emailRecipients: recipients,
+              emailRecipients: jsonInput(recipients),
               emailSentAt: null,
             },
           });
@@ -803,7 +804,7 @@ export class ApprovalsService {
               where: { documentId },
               data: {
                 emailSent: emailResult.sent,
-                emailRecipients: emailResult.recipients ?? recipients,
+                emailRecipients: jsonInput(emailResult.recipients ?? recipients),
                 emailSentAt: emailResult.sent ? new Date() : null,
               },
             });

@@ -53,17 +53,20 @@ import {
 } from "@/utils/allowedFileExtensions";
 import { MisaSignatureCreatorModal } from "./MisaSignatureCreatorModal";
 
+import { parseStringArray } from "@/utils/parseJsonArray";
+
 function formatProfileDepartment(
   profile:
     | {
         Department?: { name?: string } | null;
-        bravoDepartmentNames?: string[];
+        bravoDepartmentNames?: string[] | string;
       }
     | null
     | undefined,
 ): string {
-  if (profile?.bravoDepartmentNames?.length) {
-    return profile.bravoDepartmentNames.join(", ");
+  const deptNames = parseStringArray(profile?.bravoDepartmentNames);
+  if (deptNames.length) {
+    return deptNames.join(", ");
   }
   return profile?.Department?.name?.trim() || "";
 }

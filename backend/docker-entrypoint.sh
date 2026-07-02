@@ -39,10 +39,6 @@ wait_for_postgres
 echo "🔄 Synchronizing database migrations..."
 npx prisma migrate deploy
 
-# 2. Seed production data (Idempotent)
-echo "🌱 Seeding system data..."
-npm run seed:prod
-
-# 3. Start the application
+# 2. Start the application
 echo "🟢 Starting application..."
 exec node dist/main

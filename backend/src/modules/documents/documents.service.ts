@@ -1,13 +1,20 @@
 import {
+  containsIns,
+  jsonArrayContains,
+} from '../../utils/prisma-db.util';
+import { jsonInput } from '../../utils/prisma-json.util';
+import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
+import { RecallDocumentDto } from './dto/recall-document.dto';
 import { SystemLogService } from '../system-log/system-log.service';
 import { DepartmentsService } from '../departments/departments.service';
 import { basename, extname, join } from 'path';
@@ -42,6 +49,10 @@ import {
 } from '../../utils/onlyoffice-jwt.util';
 import { ApprovalsService } from '../approvals/approvals.service';
 import { PublishingService } from '../publishing/publishing.service';
+import { MailerService } from '../mailer/mailer.service';
+import { buildSigningEmail } from '../mailer/signing-email.template';
+import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
+import { parseNumberArray } from '../../utils/json-array.util';
 
 const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
   submit: null,
@@ -65,6 +76,7 @@ export class DocumentsService {
     private readonly departments: DepartmentsService,
     private readonly approvalsService: ApprovalsService,
     private readonly publishingService: PublishingService,
+    private readonly mailer: MailerService,
   ) {}
 
   private async generateDocumentNumberByRule(
@@ -685,6 +697,7 @@ export class DocumentsService {
     branchId: number,
     documentNumber: string,
     excludeDocumentId?: number,
+    options?: { releaseReusable?: boolean },
   ): Promise<void> {
     const existing = await this.prisma.document.findFirst({
       where: {
@@ -692,13 +705,67 @@ export class DocumentsService {
         documentNumber,
         ...(excludeDocumentId ? { id: { not: excludeDocumentId } } : {}),
       },
-      select: { id: true, title: true, status: true },
+      select: { id: true, title: true, status: true, deletedAt: true },
     });
     if (existing) {
+      const canReuseNumber =
+        !!existing.deletedAt ||
+        ['overdue', 'cancelled', 'withdrawn', 'rejected'].includes(existing.status);
+      if (canReuseNumber) {
+        if (options?.releaseReusable) {
+          await this.prisma.document.update({
+            where: { id: existing.id },
+            data: {
+              documentNumber: this.releasedDocumentNumber(
+                documentNumber,
+                existing.id,
+              ),
+            },
+          });
+        }
+        return;
+      }
       throw new BadRequestException(
         `Số/ký hiệu văn bản "${documentNumber}" đã được sử dụng (văn bản #${existing.id}: ${existing.title}). Vui lòng chọn số khác hoặc để trống để hệ thống tự sinh.`,
       );
     }
+  }
+
+  private releasedDocumentNumber(documentNumber: string, documentId: number) {
+    const suffix = `~OLD${documentId}`;
+    return `${documentNumber}`.slice(0, Math.max(1, 50 - suffix.length)) + suffix;
+  }
+
+  async validateCreateInfo(
+    dto: { title?: string | null; documentTypeId?: number | null; documentNumber?: string | null },
+    branchId: number,
+  ) {
+    const title = String(dto.title ?? '').trim();
+    if (!title) {
+      throw new BadRequestException('Vui lòng nhập tiêu đề văn bản');
+    }
+    if (title.length > 500) {
+      throw new BadRequestException('Tiêu đề văn bản không được vượt quá 500 ký tự');
+    }
+
+    const documentTypeId = Number(dto.documentTypeId);
+    if (!Number.isInteger(documentTypeId) || documentTypeId <= 0) {
+      throw new BadRequestException('Vui lòng chọn loại văn bản');
+    }
+    const docType = await this.prisma.documentType.findFirst({
+      where: { id: documentTypeId, status: 'active' },
+      select: { id: true },
+    });
+    if (!docType) {
+      throw new BadRequestException('Loại văn bản không tồn tại hoặc đã bị xóa');
+    }
+
+    const documentNumber = String(dto.documentNumber ?? '').trim();
+    if (documentNumber) {
+      await this.assertDocumentNumberAvailable(branchId, documentNumber);
+    }
+
+    return { ok: true };
   }
 
   private resolveChromeExecutablePath(): string | undefined {
@@ -1290,7 +1357,7 @@ export class DocumentsService {
 
     return this.prisma.docAttachment.update({
       where: { id: attachmentId },
-      data: { signatureZones: zones ?? [] },
+      data: { signatureZones: jsonInput(zones ?? []) },
     });
   }
 
@@ -1356,8 +1423,8 @@ export class DocumentsService {
     if (status) where.status = status;
     if (keyword) {
       where.OR = [
-        { title: { contains: keyword, mode: 'insensitive' } },
-        { documentNumber: { contains: keyword, mode: 'insensitive' } },
+        { title: containsIns(keyword) },
+        { documentNumber: containsIns(keyword) },
       ];
     }
 
@@ -1394,8 +1461,43 @@ export class DocumentsService {
         : [];
 
       if (filterType === 'my_documents') {
-        // Giữ scope cũ: chỉ văn bản do chính người dùng tạo.
-        where.createdBy = userId;
+        const receivedUploadNotifications = await this.prisma.notification.findMany({
+          where: {
+            userId,
+            referenceType: 'document',
+            referenceId: { not: null },
+          },
+          select: { referenceId: true },
+        });
+        const notifiedDocIds = Array.from(
+          new Set(
+            receivedUploadNotifications
+              .map((item) => Number(item.referenceId))
+              .filter((id) => Number.isFinite(id) && id > 0),
+          ),
+        );
+        const receivedUploadedDocs = notifiedDocIds.length
+          ? await this.prisma.document.findMany({
+              where: {
+                id: { in: notifiedDocIds },
+                branchId: branchId ?? undefined,
+                deletedAt: null,
+                status: 'uploaded',
+              },
+              select: { id: true },
+            })
+          : [];
+        const accessOr: any[] = [{ createdBy: userId }];
+        if (receivedUploadedDocs.length > 0) {
+          accessOr.push({ id: { in: receivedUploadedDocs.map((doc) => doc.id) } });
+        }
+        const existingOr = where.OR;
+        delete where.OR;
+        where.AND = [
+          ...(where.AND ?? []),
+          ...(existingOr ? [{ OR: existingOr }] : []),
+          { OR: accessOr },
+        ];
       } else if (filterType === 'managed_all') {
         if (me?.Role?.code === 'ROLE_CUSTOMER') {
           where.createdBy = userId;
@@ -1533,11 +1635,11 @@ export class DocumentsService {
             const targetDeptIdsArr = Array.from(targetDeptIds);
             const localReceiverMatches = targetDeptIdsArr.flatMap((id) => [
               { receiverDepartmentId: id },
-              { receiverDepartmentIds: { array_contains: id } },
+              { receiverDepartmentIds: jsonArrayContains(id) },
             ]);
             const bravoReceiverMatches = myBravoDeptIds.flatMap((id) => [
               { receiverBravoDepartmentId: id },
-              { receiverBravoDepartmentIds: { array_contains: id } },
+              { receiverBravoDepartmentIds: jsonArrayContains(id) },
             ]);
             const receiverMatches = [
               ...localReceiverMatches,
@@ -1555,9 +1657,7 @@ export class DocumentsService {
                           {
                             distributionScope: { in: ['block', 'department'] },
                             OR: targetDeptIdsArr.map((id) => ({
-                              distributionList: {
-                                array_contains: id,
-                              },
+                              distributionList: jsonArrayContains(id),
                             })),
                           },
                         ]
@@ -2194,7 +2294,9 @@ export class DocumentsService {
     const autoGenerate = !manualNumber;
 
     if (manualNumber) {
-      await this.assertDocumentNumberAvailable(branchId, manualNumber);
+      await this.assertDocumentNumberAvailable(branchId, manualNumber, undefined, {
+        releaseReusable: true,
+      });
     }
 
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -2245,6 +2347,13 @@ export class DocumentsService {
             ? [receiverBravoDepartmentId]
             : [];
 
+        const uploadRecipientUserIds = Array.isArray(dto.uploadRecipientUserIds)
+          ? Array.from(new Set(dto.uploadRecipientUserIds.map(Number).filter((id) => id > 0)))
+          : [];
+        const specificAssignees = uploadRecipientUserIds.length > 0 && !dto.workflowId
+          ? { __uploadRecipientUserIds: uploadRecipientUserIds }
+          : dto.specificAssignees;
+
         const doc = await this.prisma.document.create({
           data: {
             title: dto.title,
@@ -2256,11 +2365,11 @@ export class DocumentsService {
             confidentiality: dto.confidentiality,
             receiverDepartmentId,
             receiverBravoDepartmentId,
-            receiverDepartmentIds: finalReceiverDepartmentIds,
-            receiverBravoDepartmentIds: finalReceiverBravoDepartmentIds,
+            receiverDepartmentIds: jsonInput(finalReceiverDepartmentIds),
+            receiverBravoDepartmentIds: jsonInput(finalReceiverBravoDepartmentIds),
             contractValue: dto.contractValue,
-            specificAssignees: dto.specificAssignees,
-            stepInitialSignOverrides: dto.stepInitialSignOverrides,
+            specificAssignees: jsonInput(specificAssignees),
+            stepInitialSignOverrides: jsonInput(dto.stepInitialSignOverrides),
             createdBy,
             branchId,
             status: 'draft',
@@ -2307,17 +2416,22 @@ export class DocumentsService {
     );
   }
 
-  async update(id: number, dto: UpdateDocumentDto) {
+  async update(id: number, dto: UpdateDocumentDto, userId: number) {
     const doc = await this.findOne(id);
-    if (!['draft', 'rejected'].includes(doc.status)) {
+    if (doc.createdBy !== userId) {
+      throw new ForbiddenException('Chỉ người tạo văn bản mới được chỉnh sửa');
+    }
+    if (!['draft', 'rejected', 'uploaded'].includes(doc.status)) {
       throw new BadRequestException(
-        'Chỉ được sửa văn bản ở trạng thái Nháp hoặc Bị từ chối',
+        'Chỉ được sửa văn bản ở trạng thái Nháp, Upload hoặc Bị từ chối',
       );
     }
     if (dto.documentNumber !== undefined) {
       const nextNumber = String(dto.documentNumber ?? '').trim();
       if (nextNumber && nextNumber !== doc.documentNumber) {
-        await this.assertDocumentNumberAvailable(doc.branchId, nextNumber, id);
+        await this.assertDocumentNumberAvailable(doc.branchId, nextNumber, id, {
+          releaseReusable: true,
+        });
       }
     }
     const documentData: Prisma.DocumentUpdateInput = {};
@@ -2347,7 +2461,7 @@ export class DocumentsService {
       const receiverDepartmentIds = this.normalizeReceiverIds(
         dto.receiverDepartmentIds,
       );
-      documentData.receiverDepartmentIds = receiverDepartmentIds;
+      documentData.receiverDepartmentIds = jsonInput(receiverDepartmentIds);
       documentData.ReceiverDepartment = receiverDepartmentIds[0]
         ? { connect: { id: receiverDepartmentIds[0] } }
         : { disconnect: true };
@@ -2359,19 +2473,32 @@ export class DocumentsService {
       const receiverBravoDepartmentIds = this.normalizeReceiverIds(
         dto.receiverBravoDepartmentIds,
       );
-      documentData.receiverBravoDepartmentIds = receiverBravoDepartmentIds;
+      documentData.receiverBravoDepartmentIds = jsonInput(receiverBravoDepartmentIds);
       documentData.receiverBravoDepartmentId = receiverBravoDepartmentIds[0] ?? null;
     }
     if (dto.contractValue !== undefined) {
       documentData.contractValue = dto.contractValue;
     }
-    if (dto.specificAssignees !== undefined) {
-      documentData.specificAssignees =
-        dto.specificAssignees as Prisma.InputJsonValue;
+    if (dto.uploadRecipientUserIds !== undefined && !doc.workflowId) {
+      const uploadRecipientUserIds = Array.from(
+        new Set(
+          dto.uploadRecipientUserIds
+            .map(Number)
+            .filter((recipientId) => recipientId > 0),
+        ),
+      );
+      documentData.specificAssignees = jsonInput(
+        uploadRecipientUserIds.length > 0
+          ? { __uploadRecipientUserIds: uploadRecipientUserIds }
+          : {},
+      );
+    } else if (dto.specificAssignees !== undefined) {
+      documentData.specificAssignees = jsonInput(dto.specificAssignees);
     }
     if (dto.stepInitialSignOverrides !== undefined) {
-      documentData.stepInitialSignOverrides =
-        dto.stepInitialSignOverrides as Prisma.InputJsonValue;
+      documentData.stepInitialSignOverrides = jsonInput(
+        dto.stepInitialSignOverrides,
+      );
     }
 
     let updated;
@@ -2415,8 +2542,8 @@ export class DocumentsService {
 
   async remove(id: number) {
     const doc = await this.findOne(id);
-    if (doc.status !== 'draft') {
-      throw new BadRequestException('Chỉ được xóa văn bản ở trạng thái Nháp');
+    if (!['draft', 'uploaded'].includes(doc.status)) {
+      throw new BadRequestException('Chỉ được xóa văn bản ở trạng thái Nháp hoặc Upload');
     }
     const removed = await this.prisma.document.update({
       where: { id },
@@ -2460,6 +2587,9 @@ export class DocumentsService {
       throw new BadRequestException(
         'Chỉ trình ký văn bản ở trạng thái Nháp hoặc Bị từ chối',
       );
+    }
+    if (doc.createdBy !== userId) {
+      throw new ForbiddenException('Chỉ người tạo văn bản mới được trình ký');
     }
 
     const workflowSteps = doc.Workflow?.WorkflowSteps ?? [];
@@ -2712,6 +2842,201 @@ export class DocumentsService {
       .catch(() => undefined);
 
     return { message: 'Trình ký văn bản thành công' };
+  }
+
+  async recall(id: number, userId: number, dto: RecallDocumentDto) {
+    const reason = dto.reason?.trim();
+    if (!reason) {
+      throw new BadRequestException('Vui lòng nhập lý do thu hồi');
+    }
+
+    const doc = await this.prisma.document.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        title: true,
+        documentNumber: true,
+        branchId: true,
+        status: true,
+        createdBy: true,
+        currentStep: true,
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${id} not found`);
+
+    if (doc.createdBy !== userId) {
+      throw new ForbiddenException('Chỉ người trình mới có thể thu hồi văn bản');
+    }
+
+    const recallableStatuses = [
+      'submitted',
+      'reviewing',
+      'initial_signing',
+      'signing',
+      'publishing',
+      'overdue',
+    ];
+    if (!recallableStatuses.includes(doc.status)) {
+      throw new BadRequestException(
+        'Chỉ thu hồi được văn bản đang chờ xử lý, chưa hoàn tất luồng',
+      );
+    }
+
+    const completedApproval = await this.prisma.docApproval.findFirst({
+      where: {
+        documentId: id,
+        status: 'done',
+        action: { notIn: ['reset', 'submit'] },
+      },
+      select: { id: true },
+    });
+    if (completedApproval) {
+      throw new BadRequestException(
+        'Không thể thu hồi vì đã có bước được xử lý',
+      );
+    }
+
+    const processingApproval = await this.prisma.docApproval.findFirst({
+      where: { documentId: id, status: 'processing' },
+      select: { id: true },
+    });
+    if (processingApproval) {
+      throw new BadRequestException(
+        'Văn bản đang được xử lý, vui lòng thử lại sau',
+      );
+    }
+
+    const confirmedSignature = await this.prisma.docSignature.findFirst({
+      where: { documentId: id, isConfirmed: true },
+      select: { id: true },
+    });
+    if (confirmedSignature) {
+      throw new BadRequestException(
+        'Không thể thu hồi vì người ký đã xác nhận chữ ký',
+      );
+    }
+
+    const waitingApprovals = await this.prisma.docApproval.findMany({
+      where: {
+        documentId: id,
+        status: { in: ['waiting', 'processing'] },
+      },
+      select: { approverId: true },
+    });
+    const notifyUserIds = [
+      ...new Set(waitingApprovals.map((a) => a.approverId)),
+    ];
+
+    const submitter = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { fullName: true },
+    });
+
+    await this.prisma.$transaction([
+      this.prisma.docApproval.deleteMany({
+        where: {
+          documentId: id,
+          status: { in: ['waiting', 'processing'] },
+        },
+      }),
+      this.prisma.docSignature.deleteMany({
+        where: { documentId: id, isConfirmed: false },
+      }),
+      this.prisma.signingSession.deleteMany({
+        where: { documentId: id },
+      }),
+      this.prisma.document.update({
+        where: { id },
+        data: {
+          status: 'draft',
+          currentStep: 0,
+          submittedAt: null,
+          rejectionReason: null,
+        },
+      }),
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId: id,
+          userId,
+          action: 'recall',
+          description: `Thu hồi văn bản: ${reason}`,
+        },
+      }),
+    ]);
+
+    for (const approverId of notifyUserIds) {
+      if (approverId === userId) continue;
+      await this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          userId: approverId,
+          title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
+          message: `${submitter?.fullName ?? 'Người trình'} đã thu hồi văn bản "${doc.title}". Lý do: ${reason}`,
+          type: 'warning',
+          referenceType: 'document',
+          referenceId: id,
+        },
+      });
+    }
+
+    if (notifyUserIds.length > 0) {
+      const recipients = await this.prisma.user.findMany({
+        where: {
+          id: { in: notifyUserIds.filter((uid) => uid !== userId) },
+          status: 'active',
+          deletedAt: null,
+          email: { not: '' },
+        },
+        select: { email: true, fullName: true, Role: { select: { code: true } } },
+      });
+
+      for (const recipient of recipients) {
+        if (!isValidInternalEmailRecipient(recipient)) continue;
+        const { subject, html } = buildSigningEmail({
+          variant: 'custom',
+          recipientName: recipient.fullName || 'Anh/Chị',
+          documentId: id,
+          documentNumber: doc.documentNumber,
+          documentTitle: doc.title,
+          headline: `Văn bản ${doc.documentNumber} đã được thu hồi`,
+          introParagraphs: [
+            `${submitter?.fullName ?? 'Người trình'} đã thu hồi văn bản "${doc.title}".`,
+            `Lý do thu hồi: ${reason}`,
+            'Văn bản đã được đưa về trạng thái nháp và không còn cần anh/chị xử lý ở bước hiện tại.',
+          ],
+        });
+
+        void this.mailer
+          .sendMail(
+            recipient.email,
+            `[Thu hồi] ${doc.documentNumber} — ${doc.title}` || subject,
+            html,
+            doc.branchId,
+          )
+          .catch((error) => {
+            console.warn(
+              `[DocumentsService] Không gửi được email thu hồi document #${id} tới ${recipient.email}:`,
+              error,
+            );
+          });
+      }
+    }
+
+    void this.systemLog
+      .createLog({
+        userId,
+        branchId: doc.branchId ?? undefined,
+        action: 'DOC_RECALL',
+        module: 'documents',
+        description: `Thu hồi văn bản #${id}: ${doc.title}. Lý do: ${reason}`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/documents/${id}/recall`,
+      })
+      .catch(() => undefined);
+
+    return { message: 'Thu hồi văn bản thành công' };
   }
 
   async publishDirectly(
@@ -2994,9 +3319,9 @@ export class DocumentsService {
       );
     }
 
-    if (!['draft', 'rejected'].includes(doc.status)) {
+    if (!['draft', 'rejected', 'uploaded'].includes(doc.status)) {
       throw new BadRequestException(
-        'Chỉ được thêm tệp ở trạng thái Nháp hoặc Bị từ chối',
+        'Chỉ được thêm tệp ở trạng thái Nháp, Upload hoặc Bị từ chối',
       );
     }
 
@@ -3012,8 +3337,9 @@ export class DocumentsService {
         mimeType: file.mimetype,
         fileHash: file.filename, // Using filename as hash for simplicity
         uploadedBy: userId,
-        signatureZones:
+        signatureZones: jsonInput(
           zonesMap?.[fileName] ?? zonesMap?.[file.originalname] ?? undefined,
+        ),
       };
     });
 
@@ -3042,6 +3368,268 @@ export class DocumentsService {
     }
 
     return { message: 'Tải tệp đính kèm thành công', count: files.length };
+  }
+
+  async notifyUploadedDocument(documentId: number, userId: number) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        title: true,
+        documentNumber: true,
+        branchId: true,
+        createdBy: true,
+        receiverDepartmentId: true,
+        receiverDepartmentIds: true,
+        receiverBravoDepartmentId: true,
+        receiverBravoDepartmentIds: true,
+        specificAssignees: true,
+        Creator: {
+          select: {
+            fullName: true,
+            departmentId: true,
+            bravoDepartmentIds: true,
+          },
+        },
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+    if (doc.createdBy !== userId) {
+      throw new ForbiddenException('Bạn không có quyền gửi thông báo cho văn bản này');
+    }
+
+    await this.markUploadedDocument(documentId, userId);
+
+    let localDeptIds = Array.from(
+      new Set([
+        ...(doc.receiverDepartmentId ? [doc.receiverDepartmentId] : []),
+        ...parseNumberArray(doc.receiverDepartmentIds),
+      ]),
+    );
+    let bravoDeptIds = Array.from(
+      new Set([
+        ...(doc.receiverBravoDepartmentId ? [doc.receiverBravoDepartmentId] : []),
+        ...parseNumberArray(doc.receiverBravoDepartmentIds),
+      ]),
+    );
+
+    const uploadRecipientUserIds = Array.isArray(
+      (doc.specificAssignees as any)?.__uploadRecipientUserIds,
+    )
+      ? (doc.specificAssignees as any).__uploadRecipientUserIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isFinite(id) && id > 0)
+      : [];
+
+    const isPublicUpload = localDeptIds.length === 0 && bravoDeptIds.length === 0;
+
+    const orWhere: any[] = [];
+    if (localDeptIds.length > 0) {
+      orWhere.push({ departmentId: { in: localDeptIds } });
+    }
+    for (const deptId of bravoDeptIds) {
+      orWhere.push({ bravoDepartmentIds: jsonArrayContains(deptId) });
+    }
+    const selectedRecipientIds = uploadRecipientUserIds.filter(
+      (id) => id !== userId,
+    );
+    const audienceType = uploadRecipientUserIds.length > 0
+      ? 'private'
+      : isPublicUpload
+        ? 'public'
+        : 'department';
+    if (uploadRecipientUserIds.length > 0 && selectedRecipientIds.length === 0) {
+      await this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId,
+          action: 'upload_notify',
+          description: 'Không có người nhận hợp lệ để gửi thông báo văn bản upload',
+          newData: jsonInput({ audienceType, recipients: [], notified: 0, emailed: 0 }),
+        },
+      });
+      return { notified: 0, emailed: 0, recipients: [] };
+    }
+    const recipients = await this.prisma.user.findMany({
+      where: {
+        branchId: doc.branchId ?? undefined,
+        deletedAt: null,
+        status: 'active',
+        id:
+          selectedRecipientIds.length > 0
+            ? { in: selectedRecipientIds }
+            : { not: userId },
+        ...(uploadRecipientUserIds.length > 0
+          ? {}
+          : isPublicUpload
+            ? {}
+            : { OR: orWhere }),
+      },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        branchId: true,
+        Role: { select: { code: true } },
+      },
+    });
+    if (recipients.length === 0) {
+      await this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          userId,
+          action: 'upload_notify',
+          description: 'Không có người nhận phù hợp để gửi thông báo văn bản upload',
+          newData: jsonInput({ audienceType, recipients: [], notified: 0, emailed: 0 }),
+        },
+      });
+      return { notified: 0, emailed: 0, recipients: [] };
+    }
+
+    await this.prisma.notification.createMany({
+      data: recipients.map((recipient) => ({
+        branchId: recipient.branchId ?? doc.branchId,
+        userId: recipient.id,
+        title: `Văn bản mới được upload: ${doc.documentNumber}`,
+        message: `${doc.Creator?.fullName ?? 'Người dùng'} đã upload văn bản "${doc.title}".`,
+        type: 'info',
+        referenceType: 'document',
+        referenceId: doc.id,
+      })),
+      skipDuplicates: true,
+    } as any);
+
+    let emailed = 0;
+    const emailSentUserIds: number[] = [];
+    const recipientResults: Array<{
+      id: number;
+      fullName: string | null;
+      email: string | null;
+      emailSent: boolean;
+    }> = [];
+    for (const recipient of recipients) {
+      let emailSent = false;
+      if (!isValidInternalEmailRecipient(recipient)) {
+        recipientResults.push({
+          id: recipient.id,
+          fullName: recipient.fullName,
+          email: recipient.email,
+          emailSent: false,
+        });
+        continue;
+      }
+      const { subject, html } = buildSigningEmail({
+        variant: 'custom',
+        recipientName: recipient.fullName || 'Anh/Chị',
+        documentId: doc.id,
+        documentNumber: doc.documentNumber,
+        documentTitle: doc.title,
+        headline: `Văn bản mới được upload: ${doc.documentNumber}`,
+        introParagraphs: [
+          `${doc.Creator?.fullName ?? 'Người dùng'} đã upload văn bản "${doc.title}" lên hệ thống.`,
+          'Bạn có thể mở liên kết bên dưới để xem chi tiết văn bản.',
+        ],
+      });
+      const ok = await this.mailer.sendMail(
+        recipient.email!,
+        subject,
+        html,
+        recipient.branchId ?? doc.branchId ?? undefined,
+      );
+      if (ok) {
+        emailed += 1;
+        emailSent = true;
+        emailSentUserIds.push(recipient.id);
+      }
+      recipientResults.push({
+        id: recipient.id,
+        fullName: recipient.fullName,
+        email: recipient.email,
+        emailSent,
+      });
+    }
+
+    if (emailSentUserIds.length > 0) {
+      await this.prisma.notification.updateMany({
+        where: {
+          referenceType: 'document',
+          referenceId: doc.id,
+          userId: { in: emailSentUserIds },
+        },
+        data: { isEmailSent: true },
+      });
+    }
+
+    await this.prisma.docHistory.create({
+      data: {
+        branchId: doc.branchId,
+        documentId,
+        userId,
+        action: 'upload_notify',
+        description: `Đã gửi thông báo văn bản upload tới ${recipients.length} người nhận, email thành công ${emailed} người`,
+        newData: jsonInput({
+          audienceType,
+          recipients: recipientResults,
+          notified: recipients.length,
+          emailed,
+        }),
+      },
+    });
+
+    return { notified: recipients.length, emailed, recipients: recipientResults };
+  }
+
+  async markUploadedDocument(documentId: number, userId: number) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: { DocAttachments: { where: { deletedAt: null } } },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+    if (doc.createdBy !== userId) {
+      throw new ForbiddenException('Chỉ người tạo văn bản mới được cập nhật trạng thái upload');
+    }
+    if (doc.workflowId || doc.DocAttachments.length === 0) {
+      throw new BadRequestException('Chỉ đánh dấu upload cho văn bản không có luồng ký và đã có file');
+    }
+    if (!['draft', 'uploaded'].includes(doc.status)) {
+      throw new BadRequestException('Chỉ cập nhật trạng thái upload cho văn bản upload hoặc nháp');
+    }
+    if (doc.status === 'uploaded') return { id: doc.id, status: doc.status };
+
+    const updated = await this.prisma.document.update({
+      where: { id: documentId },
+      data: { status: 'uploaded' },
+    });
+    return { id: updated.id, status: updated.status };
+  }
+
+  async deleteAttachment(documentId: number, attachmentId: number, userId: number) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: { DocAttachments: { where: { deletedAt: null } } },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+    if (doc.createdBy !== userId) {
+      throw new ForbiddenException('Chỉ người tạo văn bản mới được xóa file đính kèm');
+    }
+    if (!['draft', 'rejected', 'uploaded'].includes(doc.status)) {
+      throw new BadRequestException('Chỉ được xóa file ở trạng thái Nháp, Upload hoặc Bị từ chối');
+    }
+    const attachment = doc.DocAttachments.find((item) => item.id === attachmentId);
+    if (!attachment) {
+      throw new NotFoundException(`Attachment #${attachmentId} not found`);
+    }
+    if (doc.status === 'uploaded' && doc.DocAttachments.length <= 1) {
+      throw new BadRequestException('Văn bản upload phải còn ít nhất 1 file PDF');
+    }
+
+    await this.prisma.docAttachment.update({
+      where: { id: attachmentId },
+      data: { deletedAt: new Date() },
+    });
+    return { id: attachmentId, deleted: true };
   }
 
   /**

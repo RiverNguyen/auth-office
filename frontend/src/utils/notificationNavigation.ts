@@ -13,6 +13,10 @@ export async function navigateFromDocumentNotification(
   currentUser: NotifUser,
   item: Pick<Notification, "referenceType" | "referenceId">,
 ): Promise<void> {
+  if (item.referenceType === "repository_file") {
+    return;
+  }
+
   if (item.referenceType !== "document" || !item.referenceId) return;
 
   const role = currentUser?.role;
@@ -22,6 +26,11 @@ export async function navigateFromDocumentNotification(
     const res = await documentService.getDocumentById(docId);
     const doc = (res as any)?.data ?? res;
     const docStatus = doc?.status;
+
+    if (docStatus === "uploaded") {
+      navigate(`/documents/${docId}`);
+      return;
+    }
 
     if (docStatus === "published" || docStatus === "overdue") {
       navigate(`/archive/incoming/${docId}`);

@@ -1,3 +1,5 @@
+import { parseStringArray } from '../../utils/json-array.util';
+import { equalsIns } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -62,10 +64,7 @@ export class AuthService {
   }
 
   private normalizeStringArray(value: unknown): string[] {
-    if (Array.isArray(value)) {
-      return value.map((item) => String(item).trim()).filter(Boolean);
-    }
-    return [];
+    return parseStringArray(value);
   }
 
   private attachStoredOrgDisplay(
@@ -158,6 +157,13 @@ export class AuthService {
     } else {
       enriched = this.attachStoredOrgDisplay(enriched);
     }
+
+    enriched.bravoDepartmentNames = this.normalizeStringArray(
+      enriched.bravoDepartmentNames,
+    );
+    enriched.bravoDepartmentIds = this.normalizeBravoDepartmentIds(
+      enriched.bravoDepartmentIds,
+    );
 
     if (!this.resolvePositionName(enriched)) {
       enriched = this.attachStoredOrgDisplay(enriched);
@@ -374,7 +380,7 @@ export class AuthService {
     const username = dto.username.trim();
     let user = await this.prisma.user.findFirst({
       where: {
-        username: { equals: username, mode: 'insensitive' },
+        username: equalsIns(username),
         deletedAt: null,
       },
       include: { Role: true, Department: true, Position: true },
@@ -388,7 +394,7 @@ export class AuthService {
       }
       user = await this.prisma.user.findFirst({
         where: {
-          username: { equals: username, mode: 'insensitive' },
+          username: equalsIns(username),
           deletedAt: null,
         },
         include: { Role: true, Department: true, Position: true },

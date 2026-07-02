@@ -17,6 +17,7 @@ import { DocumentsService } from './documents.service';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
+import { RecallDocumentDto } from './dto/recall-document.dto';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
@@ -47,6 +48,23 @@ export class DocumentsController {
   @ApiOperation({ summary: 'Lấy danh sách văn bản (phân trang, filter)' })
   findAll(@Query() query: QueryDocumentDto, @CurrentUser() user: JwtUser) {
     return this.service.findAll(query, user.sub, user.roleCode, user.branchId);
+  }
+
+  @Post('validate-info')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Kiểm tra thông tin cơ bản trước khi tạo văn bản' })
+  validateInfo(
+    @Body() body: { title?: string; documentTypeId?: number; documentNumber?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.validateCreateInfo(
+      {
+        title: body?.title,
+        documentTypeId: body?.documentTypeId,
+        documentNumber: body?.documentNumber,
+      },
+      user.branchId ?? 0,
+    );
   }
 
   @Get(':id')
@@ -188,8 +206,9 @@ export class DocumentsController {
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateDocumentDto,
+    @CurrentUser() user: JwtUser,
   ) {
-    return this.service.update(id, dto);
+    return this.service.update(id, dto, user.sub);
   }
 
   @Delete(':id')
@@ -202,6 +221,19 @@ export class DocumentsController {
   @ApiOperation({ summary: 'Trình ký văn bản (chuyển từ draft → submitted)' })
   submit(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
     return this.service.submit(id, user.sub);
+  }
+
+  @Post(':id/recall')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({
+    summary: 'Thu hồi văn bản đang chờ xử lý (chỉ người trình, trước khi người ký xử lý)',
+  })
+  recall(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RecallDocumentDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.recall(id, user.sub, dto);
   }
 
   @Post(':id/publish-directly')
@@ -301,6 +333,37 @@ export class DocumentsController {
       user.branchId ?? 0,
       zonesMap,
     );
+  }
+
+  @Post(':id/notify-upload')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Gửi thông báo/email sau khi upload văn bản' })
+  notifyUploadedDocument(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.notifyUploadedDocument(id, user.sub);
+  }
+
+  @Post(':id/mark-uploaded')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Đánh dấu văn bản upload đã lưu chính thức' })
+  markUploaded(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.markUploadedDocument(id, user.sub);
+  }
+
+  @Delete(':id/attachments/:attachmentId')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({ summary: 'Xóa tệp đính kèm khỏi văn bản upload/nháp' })
+  deleteAttachment(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('attachmentId', ParseIntPipe) attachmentId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.deleteAttachment(id, attachmentId, user.sub);
   }
 
   @Post(':id/ensure-html-pdf')

@@ -95,6 +95,15 @@ export class CreateDocumentDto {
   receiverBravoDepartmentIds?: number[];
 
   @ApiPropertyOptional({
+    description: 'Danh sách ID người nhận cụ thể cho văn bản upload private',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  uploadRecipientUserIds?: number[];
+
+  @ApiPropertyOptional({
     description: 'Giá trị hợp đồng (VNĐ), dùng cho điều kiện bước luồng',
   })
   @IsOptional()

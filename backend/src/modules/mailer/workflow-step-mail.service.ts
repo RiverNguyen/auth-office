@@ -1,7 +1,12 @@
+import { inIns } from '../../utils/prisma-db.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailerService } from './mailer.service';
 import { buildSigningEmail } from './signing-email.template';
+import {
+  isValidInternalEmailRecipient,
+  normalizeRecipientEmail,
+} from '../../utils/email-recipient.util';
 
 const EMAIL_LINE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -46,7 +51,8 @@ export class WorkflowStepMailService {
       if (!t) continue;
 
       if (EMAIL_LINE.test(t)) {
-        out.add(t.toLowerCase());
+        const email = t.toLowerCase();
+        if (!email.endsWith('@bravo.local')) out.add(email);
         continue;
       }
 
@@ -62,9 +68,11 @@ export class WorkflowStepMailService {
           // vẫn chỉ lấy tài khoản đang active.
           const u = await this.prisma.user.findFirst({
             where: { id, status: 'active', deletedAt: null },
-            select: { email: true },
+            select: { email: true, Role: { select: { code: true } } },
           });
-          if (u?.email) out.add(u.email.toLowerCase());
+          if (u && isValidInternalEmailRecipient(u)) {
+            out.add(normalizeRecipientEmail(u.email));
+          }
           else
             this.logger.warn(
               `Không tìm thấy email cho token user:${id} (inactive hoặc không tồn tại)`,
@@ -79,10 +87,10 @@ export class WorkflowStepMailService {
               deletedAt: null,
               Role: { code: 'ROLE_CUSTOMER' },
             },
-            select: { email: true },
+            select: { email: true, Role: { select: { code: true } } },
           });
-          if (u?.email) {
-            out.add(u.email.toLowerCase());
+          if (u && isValidInternalEmailRecipient(u)) {
+            out.add(normalizeRecipientEmail(u.email));
             break;
           }
           const c = await this.prisma.customer.findFirst({
@@ -117,10 +125,12 @@ export class WorkflowStepMailService {
               deletedAt: null,
               branchId,
             },
-            select: { email: true },
+            select: { email: true, Role: { select: { code: true } } },
           });
           for (const u of users) {
-            if (u.email) out.add(u.email.toLowerCase());
+            if (isValidInternalEmailRecipient(u)) {
+              out.add(normalizeRecipientEmail(u.email));
+            }
           }
           break;
         }
@@ -137,16 +147,16 @@ export class WorkflowStepMailService {
   ): Promise<Map<string, string>> {
     const users = await this.prisma.user.findMany({
       where: {
-        email: { in: emails, mode: 'insensitive' },
+        email: inIns(emails),
         deletedAt: null,
         status: 'active',
       },
-      select: { email: true, fullName: true },
+        select: { email: true, fullName: true, Role: { select: { code: true } } },
     });
 
     const names = new Map<string, string>();
     for (const user of users) {
-      if (!user.email) continue;
+      if (!isValidInternalEmailRecipient(user)) continue;
       names.set(
         user.email.toLowerCase(),
         user.fullName?.trim() || 'Anh/Chị',

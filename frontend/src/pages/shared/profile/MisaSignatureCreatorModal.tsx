@@ -27,6 +27,8 @@ const FONTS = [
     { name: 'Caveat', label: 'Caveat (Viết tay thân thiện)' },
 ];
 
+const DEFAULT_SIGNATURE_OFFSET_Y = -50;
+
 /** Normalise cert date fields that MISA API returns with various names */
 function pickCertDate(raw: any, prefer: 'from' | 'to'): string | undefined {
     if (prefer === 'from') {
@@ -93,7 +95,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     const [fontSize, setFontSize] = useState<number>(12);
     const [sigScale, setSigScale] = useState<number>(1.0);
     const [sigOffsetX, setSigOffsetX] = useState<number>(0);
-    const [sigOffsetY, setSigOffsetY] = useState<number>(0);
+    const [sigOffsetY, setSigOffsetY] = useState<number>(DEFAULT_SIGNATURE_OFFSET_Y);
     const [imageName, setImageName] = useState<string>(initialName || 'Chữ ký MISA eSign');
 
     const [saving, setSaving] = useState(false);
@@ -163,6 +165,8 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     useEffect(() => {
         if (!visible) return;
         setImageName(initialName || 'Chữ ký MISA eSign');
+        setSigOffsetX(0);
+        setSigOffsetY(DEFAULT_SIGNATURE_OFFSET_Y);
         const load = async () => {
             setLoadingCerts(true);
             try {
@@ -333,15 +337,19 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             }
         } else if (activeTab === 'type') {
             const off = document.createElement('canvas');
-            off.width = 300; off.height = 120;
+            off.height = 120;
             const offCtx = off.getContext('2d');
             if (offCtx) {
-                offCtx.clearRect(0, 0, 300, 120);
+                offCtx.font = `italic 38px '${selectedFont}', cursive`;
+                const signatureText = typedText || userFullName;
+                const textWidth = Math.ceil(offCtx.measureText(signatureText).width);
+                off.width = Math.max(300, textWidth + 80);
                 offCtx.font = `italic 38px '${selectedFont}', cursive`;
                 offCtx.fillStyle = penColor;
                 offCtx.textAlign = 'center';
                 offCtx.textBaseline = 'middle';
-                offCtx.fillText(typedText || userFullName, 150, 60);
+                offCtx.clearRect(0, 0, off.width, off.height);
+                offCtx.fillText(signatureText, off.width / 2, 60);
                 sigImg = off;
             }
         } else if (activeTab === 'upload' && uploadedImgSrc) {
@@ -535,9 +543,13 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             open={visible}
             onCancel={onCancel}
             width={1100}
-            style={{ top: 16 }}
+            style={{ top: 12 }}
             destroyOnHidden
-            styles={{ body: { overflowY: 'auto', maxHeight: 'calc(90vh - 130px)', paddingRight: 4 } }}
+            styles={{
+                content: { maxHeight: '96vh', display: 'flex', flexDirection: 'column' },
+                body: { overflowY: 'auto', flex: 1, minHeight: 0, paddingRight: 8, paddingBottom: 18 },
+                footer: { marginTop: 0, paddingTop: 12, borderTop: '1px solid #f1f5f9' },
+            }}
             footer={[
                 <Button key="back" onClick={onCancel} size="large">Hủy</Button>,
                 <Button key="submit" type="primary" size="large" loading={saving} onClick={handleSave}>
@@ -749,7 +761,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                         <Col span={12}>
                             <Form.Item label="Vị trí chữ ký Y" style={{ marginBottom: 10 }}>
                                 <Slider
-                                    min={-60}
+                                    min={-100}
                                     max={60}
                                     step={1}
                                     value={sigOffsetY}
@@ -760,17 +772,17 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                         </Col>
                     </Row>
 
-                    {(sigOffsetX !== 0 || sigOffsetY !== 0) && (
+                    {(sigOffsetX !== 0 || sigOffsetY !== DEFAULT_SIGNATURE_OFFSET_Y) && (
                         <Button
                             size="small"
                             type="link"
                             onClick={() => {
                                 setSigOffsetX(0);
-                                setSigOffsetY(0);
+                                setSigOffsetY(DEFAULT_SIGNATURE_OFFSET_Y);
                             }}
                             style={{ padding: 0, marginTop: -4, marginBottom: 8 }}
                         >
-                            Đưa chữ ký về giữa
+                            Đưa chữ ký về vị trí mặc định
                         </Button>
                     )}
 

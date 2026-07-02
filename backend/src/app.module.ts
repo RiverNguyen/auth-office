@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { existsSync } from 'fs';
+import { join } from 'path';
 import { ScheduleModule } from '@nestjs/schedule';
 import { APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller';
@@ -48,7 +50,17 @@ import { DomainsModule } from './modules/domains/domains.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['.env.local', '.env'],
+      envFilePath: (() => {
+        const useMssql =
+          process.env.DB_PROVIDER === 'sqlserver' ||
+          process.env.DB_PROVIDER === 'mssql';
+        const mssqlEnv = join(process.cwd(), '.env.mssql');
+        if (useMssql && existsSync(mssqlEnv)) {
+          // NestJS: file đầu tiên trong mảng có độ ưu tiên cao nhất
+          return ['.env.mssql', '.env.local', '.env'];
+        }
+        return ['.env.local', '.env'];
+      })(),
     }),
     ScheduleModule.forRoot(),
     PrismaModule,

@@ -25,6 +25,7 @@ import {
 } from '../workflows/workflow-step-signing.util';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
+import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
 import {
   resolveRequiredAttachmentIds,
   resolveSignerSequence,
@@ -719,6 +720,9 @@ export class SignaturesService {
 
         return {
           ...doc,
+          processingActionType: isInitialSignStep
+            ? 'initial_sign'
+            : a.WorkflowStep.actionType,
           totalPdfCount,
           requiredPdfCount,
           signedCount,
@@ -3159,10 +3163,10 @@ export class SignaturesService {
     const doc = await this.checkSignPermission(documentId, userId);
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { email: true, fullName: true },
+      select: { email: true, fullName: true, Role: { select: { code: true } } },
     });
 
-    if (!user || !user.email) {
+    if (!user || !isValidInternalEmailRecipient(user)) {
       throw new BadRequestException(
         'Tài khoản của bạn chưa cấu hình địa chỉ email nhận mã OTP.',
       );

@@ -1,3 +1,6 @@
+import { jsonInput } from '../../utils/prisma-json.util';
+import { parseStringArray } from '../../utils/json-array.util';
+import { containsIns } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
   Injectable,
@@ -167,10 +170,10 @@ export class UsersService {
       where.AND = [
         {
           OR: [
-            { fullName: { contains: q, mode: 'insensitive' } },
-            { username: { contains: q, mode: 'insensitive' } },
-            { email: { contains: q, mode: 'insensitive' } },
-            { employeeCode: { contains: q, mode: 'insensitive' } },
+            { fullName: containsIns(q) },
+            { username: containsIns(q) },
+            { email: containsIns(q) },
+            { employeeCode: containsIns(q) },
           ],
         },
       ];
@@ -234,10 +237,7 @@ export class UsersService {
   }
 
   private normalizeStringArray(value: unknown): string[] {
-    if (Array.isArray(value)) {
-      return value.map((item) => String(item).trim()).filter(Boolean);
-    }
-    return [];
+    return parseStringArray(value);
   }
 
   private async resolveBravoDepartmentNames(ids: number[]): Promise<string[]> {
@@ -729,10 +729,10 @@ export class UsersService {
     if (search) {
       const q = search.trim();
       where.OR = [
-        { fullName: { contains: q, mode: 'insensitive' } },
-        { username: { contains: q, mode: 'insensitive' } },
-        { email: { contains: q, mode: 'insensitive' } },
-        { employeeCode: { contains: q, mode: 'insensitive' } },
+        { fullName: containsIns(q) },
+        { username: containsIns(q) },
+        { email: containsIns(q) },
+        { employeeCode: containsIns(q) },
       ];
     }
     if (departmentId) where.departmentId = departmentId;
@@ -885,8 +885,8 @@ export class UsersService {
         email: dto.email,
         passwordHash,
         departmentId: dto.departmentId,
-        bravoDepartmentIds,
-        bravoDepartmentNames,
+        bravoDepartmentIds: jsonInput(bravoDepartmentIds),
+        bravoDepartmentNames: jsonInput(bravoDepartmentNames),
         bravoJobTitleName,
         positionId: dto.positionId,
         roleId,
@@ -993,7 +993,10 @@ export class UsersService {
         departmentId:
           dto.departmentId === null ? null : (dto.departmentId ?? undefined),
         ...(bravoDepartmentIds !== undefined
-          ? { bravoDepartmentIds, bravoDepartmentNames }
+          ? {
+              bravoDepartmentIds: jsonInput(bravoDepartmentIds),
+              bravoDepartmentNames: jsonInput(bravoDepartmentNames),
+            }
           : {}),
         ...(dto.positionId !== undefined
           ? {

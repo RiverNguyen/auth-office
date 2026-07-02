@@ -97,6 +97,7 @@ Thumbs.db
 
 # Project specific
 tmp/
+backups/
 .gemini/
 
 docs/E-Sign-Integration-*.md

@@ -45,8 +45,7 @@ const UserDashboard: React.FC = () => {
     const stats = [
         { icon: <FileTextOutlined />, color: 'blue', value: data?.stats?.created ?? 0, label: 'VB đã tạo' },
         { icon: <ClockCircleOutlined />, color: 'orange', value: data?.stats?.pending ?? 0, label: 'Chờ xử lý' },
-        { icon: <CheckCircleOutlined />, color: 'cyan', value: data?.stats?.signed ?? 0, label: 'Đã ký' },
-        { icon: <CheckCircleOutlined />, color: 'green', value: data?.stats?.published ?? 0, label: 'Đã ban hành' },
+        { icon: <CheckCircleOutlined />, color: 'green', value: data?.stats?.published ?? 0, label: 'Đã ban hành/hoàn tất' },
         { icon: <ClockCircleOutlined />, color: 'red', value: data?.stats?.overdue ?? 0, label: 'Quá hạn' },
     ];
 
@@ -57,9 +56,12 @@ const UserDashboard: React.FC = () => {
         approved: { color: 'geekblue', label: 'Đã duyệt' },
         initial_signing: { color: 'gold', label: 'Đang ký nháy' },
         signing: { color: 'purple', label: 'Đang ký' },
-        signed: { color: 'cyan', label: 'Đã ký' },
-        publishing: { color: 'geekblue', label: 'Đang ban hành' },
+        signed: { color: 'green', label: 'Đã ban hành' },
+        publishing: { color: 'geekblue', label: 'Đang xử lý' },
         published: { color: 'green', label: 'Đã ban hành' },
+        uploaded: { color: 'blue', label: 'Đã tải lên' },
+        undefined: { color: 'default', label: 'Nháp' },
+        null: { color: 'default', label: 'Nháp' },
         rejected: { color: 'red', label: 'Từ chối' },
         cancelled: { color: 'default', label: 'Đã hủy' },
         withdrawn: { color: 'default', label: 'Thu hồi' },
@@ -69,7 +71,11 @@ const UserDashboard: React.FC = () => {
     const columns = [
         { title: 'Số hiệu', dataIndex: 'documentNumber', render: (t: string) => <code style={{ color: 'var(--primary)', fontWeight: 600 }}>{t}</code>, width: 150 },
         { title: 'Tiêu đề', dataIndex: 'title', render: (t: string) => <span className="font-medium">{t}</span> },
-        { title: 'Trạng thái', dataIndex: 'status', render: (s: string) => <Tag color={statusMap[s]?.color}>{statusMap[s]?.label}</Tag>, width: 120 },
+        { title: 'Trạng thái', dataIndex: 'status', render: (s: string) => {
+            const status = String(s || 'draft').toLowerCase();
+            const item = statusMap[status] || statusMap.draft;
+            return <Tag color={item.color}>{item.label}</Tag>;
+        }, width: 160 },
         {
             title: 'Cập nhật',
             dataIndex: 'updatedAt',
@@ -82,16 +88,13 @@ const UserDashboard: React.FC = () => {
     const chartData = [
         { name: 'Nháp', value: data?.stats?.draft ?? 0, color: '#94a3b8' },
         { name: 'Chờ xử lý', value: data?.stats?.pending ?? 0, color: '#3b82f6' },
-        { name: 'Đã duyệt', value: data?.stats?.approved ?? 0, color: '#8b5cf6' },
-        { name: 'Đã ký', value: data?.stats?.signed ?? 0, color: '#06b6d4' },
-        { name: 'Đang ban hành', value: data?.stats?.publishing ?? 0, color: '#6366f1' },
-        { name: 'Đã ban hành', value: data?.stats?.published ?? 0, color: '#10b981' },
+        { name: 'Đã ban hành/hoàn tất', value: data?.stats?.published ?? 0, color: '#10b981' },
         { name: 'Từ chối', value: data?.stats?.rejected ?? 0, color: '#ef4444' },
         { name: 'Quá hạn', value: data?.stats?.overdue ?? 0, color: '#a21caf' },
     ].filter(item => item.value > 0);
 
     const activities = (data?.recentDocuments || []).slice(0, 5).map(doc => ({
-        text: `${doc.documentNumber} → "${statusMap[doc.status]?.label}"`,
+        text: `${doc.documentNumber} → "${(statusMap[String(doc.status || 'draft').toLowerCase()] || statusMap.draft).label}"`,
         time: new Date(doc.updatedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' ' + new Date(doc.updatedAt).toLocaleDateString('vi-VN')
     }));
 
@@ -141,7 +144,10 @@ const UserDashboard: React.FC = () => {
                                                     <div style={{ marginTop: 6, color: 'var(--gray-800)', fontWeight: 600 }}>{d.title}</div>
                                                 </div>
                                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
-                                                    <Tag color={statusMap[d.status]?.color}>{statusMap[d.status]?.label}</Tag>
+                                                    {(() => {
+                                                        const item = statusMap[String(d.status || 'draft').toLowerCase()] || statusMap.draft;
+                                                        return <Tag color={item.color}>{item.label}</Tag>;
+                                                    })()}
                                                     <div style={{ color: 'var(--gray-500)', fontSize: 12 }}>
                                                         {d.updatedAt ? new Date(d.updatedAt).toLocaleDateString('vi-VN') : '-'}
                                                     </div>
@@ -173,7 +179,7 @@ const UserDashboard: React.FC = () => {
                 </Col>
                 <Col xs={24} lg={8} style={{ display: 'flex', flexDirection: 'column' }}>
                     <div className="chart-card" style={{ marginBottom: 16 }}>
-                        <div className="chart-card-title">📊 Phân loại văn bản đã ban hành</div>
+                        <div className="chart-card-title">📊 Phân loại trạng thái văn bản</div>
                         <div style={{ height: isMobile ? 200 : 220, width: '100%' }}>
                             {loading ? (
                                 <div className="flex items-center justify-center h-full"><Spin /></div>

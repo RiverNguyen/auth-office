@@ -1,3 +1,4 @@
+import { containsIns } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
   Injectable,
@@ -121,8 +122,8 @@ export class DocumentTypesService {
     if (keyword) {
       where.AND.push({
         OR: [
-          { name: { contains: keyword, mode: 'insensitive' } },
-          { code: { contains: keyword, mode: 'insensitive' } },
+          { name: containsIns(keyword) },
+          { code: containsIns(keyword) },
         ],
       });
     }

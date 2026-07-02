@@ -2,6 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as nodemailer from 'nodemailer';
 
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 @Injectable()
 export class MailerService {
   private readonly logger = new Logger(MailerService.name);
@@ -100,6 +106,7 @@ export class MailerService {
     subject: string,
     html: string,
     config: NonNullable<ReturnType<MailerService['graphConfig']>>,
+    attachments?: MailAttachment[],
   ) {
     const token = await this.getGraphAccessToken(config);
     const response = await fetch(
@@ -119,6 +126,12 @@ export class MailerService {
             toRecipients: [
               { emailAddress: { address: to } },
             ],
+            attachments: attachments?.map((attachment) => ({
+              '@odata.type': '#microsoft.graph.fileAttachment',
+              name: attachment.filename,
+              contentType: attachment.contentType || 'application/octet-stream',
+              contentBytes: attachment.content.toString('base64'),
+            })),
           },
           saveToSentItems: false,
         }),
@@ -138,11 +151,12 @@ export class MailerService {
     subject: string,
     html: string,
     branchId?: number,
+    attachments?: MailAttachment[],
   ): Promise<{ ok: boolean; error?: string }> {
     try {
       const graph = this.graphConfig();
       if (graph) {
-        await this.sendViaGraph(to, subject, html, graph);
+        await this.sendViaGraph(to, subject, html, graph, attachments);
         this.logger.log(`Graph email sent to ${to}: ${subject}`);
         return { ok: true };
       }
@@ -178,6 +192,7 @@ export class MailerService {
         to,
         subject,
         html,
+        attachments,
       });
 
       this.logger.log(`Email sent to ${to}: ${subject}`);
@@ -196,8 +211,9 @@ export class MailerService {
     subject: string,
     html: string,
     branchId?: number,
+    attachments?: MailAttachment[],
   ): Promise<boolean> {
-    const result = await this.sendMailDetailed(to, subject, html, branchId);
+    const result = await this.sendMailDetailed(to, subject, html, branchId, attachments);
     return result.ok;
   }
 }

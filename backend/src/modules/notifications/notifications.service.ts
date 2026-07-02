@@ -1,3 +1,4 @@
+import { isSqlServer } from '../../utils/prisma-db.util';
 import {
   Injectable,
   Logger,
@@ -12,6 +13,7 @@ import {
   buildSigningEmail,
   SigningEmailParams,
 } from '../mailer/signing-email.template';
+import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -245,11 +247,17 @@ export class NotificationsService implements OnModuleInit {
 
       const users = await this.prisma.user.findMany({
         where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
-        select: { id: true, email: true, fullName: true, branchId: true },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          branchId: true,
+          Role: { select: { code: true } },
+        },
       });
 
       for (const user of users) {
-        if (!user.email) continue;
+        if (!isValidInternalEmailRecipient(user)) continue;
         const effectiveBranchId = branchId || user.branchId;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
           user.id,
@@ -313,7 +321,13 @@ export class NotificationsService implements OnModuleInit {
 
       const users = await this.prisma.user.findMany({
         where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
-        select: { id: true, email: true, fullName: true, branchId: true },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          branchId: true,
+          Role: { select: { code: true } },
+        },
       });
 
       const frontend = process.env.FRONTEND_URL?.replace(/\/$/, '') || '';
@@ -329,7 +343,7 @@ export class NotificationsService implements OnModuleInit {
       `;
 
       for (const user of users) {
-        if (!user.email) continue;
+        if (!isValidInternalEmailRecipient(user)) continue;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
           user.id,
           opts?.branchId ?? user.branchId,
@@ -378,6 +392,7 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async onModuleInit() {
+    if (isSqlServer()) return;
     await this.prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS user_device_tokens (
         id SERIAL PRIMARY KEY,
@@ -476,6 +491,32 @@ export class NotificationsService implements OnModuleInit {
     if (!isExpoToken) {
       return { saved: false, reason: 'invalid_expo_token' };
     }
+    if (isSqlServer()) {
+      await this.prisma.user_device_tokens.upsert({
+        where: {
+          user_id_token: { user_id: userId, token: dto.token },
+        },
+        create: {
+          user_id: userId,
+          branch_id: branchId,
+          token: dto.token,
+          platform: dto.platform ?? null,
+          app_version: dto.appVersion ?? null,
+          device_name: dto.deviceName ?? null,
+          is_active: true,
+        },
+        update: {
+          branch_id: branchId,
+          platform: dto.platform ?? null,
+          app_version: dto.appVersion ?? null,
+          device_name: dto.deviceName ?? null,
+          is_active: true,
+          last_seen_at: new Date(),
+          updated_at: new Date(),
+        },
+      });
+      return { saved: true };
+    }
     await this.prisma.$executeRawUnsafe(
       `
       INSERT INTO user_device_tokens (user_id, branch_id, token, platform, app_version, device_name, is_active, last_seen_at, updated_at)
@@ -501,6 +542,13 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async unregisterDeviceToken(userId: number, token: string) {
+    if (isSqlServer()) {
+      await this.prisma.user_device_tokens.updateMany({
+        where: { user_id: userId, token },
+        data: { is_active: false, updated_at: new Date() },
+      });
+      return { removed: true };
+    }
     await this.prisma.$executeRawUnsafe(
       `UPDATE user_device_tokens SET is_active = FALSE, updated_at = NOW() WHERE user_id = $1 AND token = $2`,
       userId,

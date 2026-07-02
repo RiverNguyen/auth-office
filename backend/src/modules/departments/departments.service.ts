@@ -1,3 +1,5 @@
+import { equalsIns } from '../../utils/prisma-db.util';
+import { parseNumberArray, parseStringArray } from '../../utils/json-array.util';
 import {
   BadRequestException,
   Injectable,
@@ -414,15 +416,11 @@ export class DepartmentsService {
   }
 
   private normalizeBravoDepartmentIds(value: unknown): number[] {
-    if (!Array.isArray(value)) return [];
-    return value
-      .map((item) => Number(item))
-      .filter((id) => Number.isFinite(id) && id > 0);
+    return parseNumberArray(value);
   }
 
   private normalizeBravoDepartmentNames(value: unknown): string[] {
-    if (!Array.isArray(value)) return [];
-    return value.map((item) => String(item).trim()).filter(Boolean);
+    return parseStringArray(value);
   }
 
   private removeVietnameseDiacritics(input: string): string {
@@ -507,7 +505,7 @@ export class DepartmentsService {
       const matchedLocal = await this.prisma.department.findFirst({
         where: {
           status: 'active',
-          name: { equals: name, mode: 'insensitive' },
+          name: equalsIns(name),
         },
         select: { code: true, name: true },
       });

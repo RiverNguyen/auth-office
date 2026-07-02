@@ -1619,7 +1619,8 @@ export default function SignatureDetailPage() {
       const res = await aiService.summarize(docId);
       setDocSummary(res.summary ?? "");
     } catch (err: any) {
-      setDocSummary("Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.");
+      const errorMessage = err?.response?.data?.message || err?.message || "Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.";
+      setDocSummary(errorMessage);
       message.error("Không thể tóm tắt văn bản");
     } finally {
       setIsSummarizing(false);

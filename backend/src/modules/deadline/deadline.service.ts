@@ -1,9 +1,15 @@
+import { containsIns } from '../../utils/prisma-db.util';
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailerService } from '../mailer/mailer.service';
 import { SmsService } from '../mailer/sms.service';
+import {
+  buildDeadlineEmail,
+  DeadlineEmailParams,
+} from '../mailer/deadline-email.template';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
+import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
 
 const USER_SELECT = {
   id: true,
@@ -48,6 +54,16 @@ export class DeadlineService {
     notificationPhone?: string | null;
   }): string | null {
     return user.notificationPhone || user.phone || null;
+  }
+
+  private sendDeadlineEmail(
+    recipient: { email?: string | null; Role?: { code?: string | null } | null },
+    branchId: number,
+    params: DeadlineEmailParams,
+  ) {
+    if (!isValidInternalEmailRecipient(recipient)) return;
+    const { subject, html } = buildDeadlineEmail(params);
+    void this.mailer.sendMail(recipient.email!, subject, html, branchId);
   }
 
   private async createDedupReminderNotification(params: {
@@ -129,10 +145,7 @@ export class DeadlineService {
             { Position: { code: 'POS_TGD' } },
             {
               Position: {
-                name: {
-                  contains: 'Tổng Giám đốc',
-                  mode: 'insensitive',
-                },
+                name: containsIns('Tổng Giám đốc'),
               },
             },
           ],
@@ -187,10 +200,7 @@ export class DeadlineService {
             { Position: { code: 'POS_TGD' } },
             {
               Position: {
-                name: {
-                  contains: 'Tổng Giám đốc',
-                  mode: 'insensitive',
-                },
+                name: containsIns('Tổng Giám đốc'),
               },
             },
           ],
@@ -423,6 +433,10 @@ export class DeadlineService {
       const doc = approval.Document;
       const deadlineStr = approval.deadline!.toLocaleString('vi-VN');
       const stepName = approval.WorkflowStep.stepName;
+      const hoursLeft = Math.max(
+        0,
+        Math.round((approval.deadline!.getTime() - now.getTime()) / (1000 * 60 * 60)),
+      );
 
       // ── In-app notification ───────────────────────────────────────
       await this.createDedupReminderNotification({
@@ -466,24 +480,35 @@ export class DeadlineService {
 
       // ── Email ─────────────────────────────────────────────────────
       if (approval.Approver.email) {
-        void this.mailer.sendMail(
-          approval.Approver.email,
-          `[Sắp hết hạn] Văn bản ${doc.documentNumber} cần ${stepName}`,
-          `<p>Xin chào <strong>${approval.Approver.fullName}</strong>,</p>
-           <p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đang chờ bạn <strong>${stepName}</strong>.</p>
-           <p>Hạn chót: <strong>${deadlineStr}</strong> (còn chưa đến ${this.REMINDER_HOURS} giờ).</p>
-           <p>Vui lòng truy cập hệ thống để xử lý kịp thời.</p>`,
+        this.sendDeadlineEmail(
+          approval.Approver,
           doc.branchId,
+          {
+            variant: 'approaching_approver',
+            recipientName: approval.Approver.fullName,
+            documentId: doc.id,
+            documentNumber: doc.documentNumber,
+            documentTitle: doc.title,
+            stepName,
+            deadline: deadlineStr,
+            hoursLeft,
+          },
         );
       }
       if (doc.Creator?.email && doc.createdBy !== approval.approverId) {
-        void this.mailer.sendMail(
-          doc.Creator.email,
-          `[Thông báo] Văn bản ${doc.documentNumber} sắp hết hạn xử lý`,
-          `<p>Xin chào <strong>${doc.Creator.fullName}</strong>,</p>
-           <p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đang chờ ${approval.Approver.fullName} ${stepName}.</p>
-           <p>Hạn chót: <strong>${deadlineStr}</strong>.</p>`,
+        this.sendDeadlineEmail(
+          doc.Creator,
           doc.branchId,
+          {
+            variant: 'approaching_creator',
+            recipientName: doc.Creator.fullName,
+            documentId: doc.id,
+            documentNumber: doc.documentNumber,
+            documentTitle: doc.title,
+            stepName,
+            deadline: deadlineStr,
+            approverName: approval.Approver.fullName,
+          },
         );
       }
 
@@ -772,13 +797,18 @@ export class DeadlineService {
 
     const email = approval.Approver.email;
     if (email) {
-      void this.mailer.sendMail(
-        email,
-        `[NHẮC NHỞ] Văn bản ${approval.Document.documentNumber} cần xử lý`,
-        `<p>Xin chào <strong>${approval.Approver.fullName}</strong>,</p>
-         <p>Bạn vừa được <strong>${user.fullName}</strong> nhắc nhở xử lý văn bản <strong>"${approval.Document.title}"</strong> (${approval.Document.documentNumber}) ở bước <strong>${approval.WorkflowStep.stepName}</strong>.</p>
-         <p>Vui lòng vào hệ thống để xử lý ngay.</p>`,
+      this.sendDeadlineEmail(
+        approval.Approver,
         approval.Document.branchId,
+        {
+          variant: 'manual_reminder',
+          recipientName: approval.Approver.fullName,
+          documentId: approval.Document.id,
+          documentNumber: approval.Document.documentNumber,
+          documentTitle: approval.Document.title,
+          stepName: approval.WorkflowStep.stepName,
+          remindedByName: user.fullName,
+        },
       );
     }
 
@@ -867,23 +897,38 @@ export class DeadlineService {
         }),
       ]);
 
+      const deadlineStr = approval.deadline?.toLocaleString('vi-VN') ?? '—';
+
       // ── Email ─────────────────────────────────────────────────────
       if (approval.Approver.email) {
-        void this.mailer.sendMail(
-          approval.Approver.email,
-          `[QUÁ HẠN] Văn bản ${doc.documentNumber}`,
-          `<p>Xin chào <strong>${approval.Approver.fullName}</strong>,</p>
-           <p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đã <strong>quá hạn</strong> tại bước ${approval.WorkflowStep.stepName}.</p>
-           <p>Vui lòng truy cập hệ thống và xử lý ngay.</p>`,
+        this.sendDeadlineEmail(
+          approval.Approver,
           doc.branchId,
+          {
+            variant: 'overdue_approver',
+            recipientName: approval.Approver.fullName,
+            documentId: doc.id,
+            documentNumber: doc.documentNumber,
+            documentTitle: doc.title,
+            stepName: approval.WorkflowStep.stepName,
+            deadline: deadlineStr,
+          },
         );
       }
       if (doc.Creator?.email && doc.createdBy !== approval.approverId) {
-        void this.mailer.sendMail(
-          doc.Creator.email,
-          `[QUÁ HẠN] Văn bản ${doc.documentNumber}`,
-          `<p>Văn bản <strong>"${doc.title}"</strong> (${doc.documentNumber}) đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approval.Approver.fullName}).</p>`,
+        this.sendDeadlineEmail(
+          doc.Creator,
           doc.branchId,
+          {
+            variant: 'overdue_creator',
+            recipientName: doc.Creator.fullName,
+            documentId: doc.id,
+            documentNumber: doc.documentNumber,
+            documentTitle: doc.title,
+            stepName: approval.WorkflowStep.stepName,
+            deadline: deadlineStr,
+            approverName: approval.Approver.fullName,
+          },
         );
       }
 

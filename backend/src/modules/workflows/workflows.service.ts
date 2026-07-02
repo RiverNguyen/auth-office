@@ -1,3 +1,5 @@
+import { containsIns, isSqlServer } from '../../utils/prisma-db.util';
+import { jsonInput, parseJsonValue } from '../../utils/prisma-json.util';
 import {
   BadRequestException,
   Injectable,
@@ -48,10 +50,11 @@ export class WorkflowsService {
   ) {}
 
   private normalizeBravoDepartmentIds(value: unknown): number[] {
-    if (!Array.isArray(value)) return [];
+    const source = parseJsonValue<unknown[]>(value, []);
+    if (!Array.isArray(source)) return [];
     return Array.from(
       new Set(
-        value
+        source
           .map((id) => Number(id))
           .filter((id) => Number.isInteger(id) && id > 0),
       ),
@@ -59,8 +62,9 @@ export class WorkflowsService {
   }
 
   private normalizeBravoDepartmentNames(value: unknown): string[] {
-    if (!Array.isArray(value)) return [];
-    return value.map((name) => String(name).trim()).filter(Boolean);
+    const source = parseJsonValue<unknown[]>(value, []);
+    if (!Array.isArray(source)) return [];
+    return source.map((name) => String(name).trim()).filter(Boolean);
   }
 
   private getEffectiveBravoDepartmentIds(workflow: {
@@ -113,6 +117,36 @@ export class WorkflowsService {
   private async findScopedWorkflowIds(
     userBravoIds: number[],
   ): Promise<number[]> {
+    if (isSqlServer()) {
+      const workflows = await this.prisma.workflow.findMany({
+        select: {
+          id: true,
+          bravoDepartmentIds: true,
+          DomainId: true,
+          Domain: { select: { bravoDepartmentIds: true } },
+        },
+      });
+      return workflows
+        .filter((w) => {
+          const wIds = this.normalizeBravoDepartmentIds(w.bravoDepartmentIds);
+          const dIds = w.Domain
+            ? this.normalizeBravoDepartmentIds(w.Domain.bravoDepartmentIds)
+            : [];
+
+          if (userBravoIds.length === 0) {
+            return wIds.length === 0 && (w.DomainId == null || dIds.length === 0);
+          }
+
+          // Luồng không gắn PB → dùng chung (khớp Postgres: jsonb_array_length = 0)
+          if (wIds.length === 0) {
+            return true;
+          }
+
+          return userBravoIds.some((id) => wIds.includes(id));
+        })
+        .map((w) => w.id);
+    }
+
     if (userBravoIds.length === 0) {
       const rows = await this.prisma.$queryRaw<{ id: number }[]>`
         SELECT w.id
@@ -190,8 +224,8 @@ export class WorkflowsService {
     const bravoDepartmentNames =
       await this.resolveBravoDepartmentNames(bravoDepartmentIds);
     return {
-      bravoDepartmentIds,
-      bravoDepartmentNames,
+      bravoDepartmentIds: jsonInput(bravoDepartmentIds),
+      bravoDepartmentNames: jsonInput(bravoDepartmentNames),
       DomainId: null,
     };
   }
@@ -411,8 +445,8 @@ export class WorkflowsService {
     if (search) {
       const searchWhere = {
         OR: [
-          { name: { contains: search, mode: 'insensitive' } },
-          { code: { contains: search, mode: 'insensitive' } },
+          { name: containsIns(search) },
+          { code: containsIns(search) },
         ],
       };
       if (where.OR) {
@@ -536,7 +570,7 @@ export class WorkflowsService {
             deadlineHours: step.deadlineHours,
             allowDelegate: step.allowDelegate ?? false,
             sendBackToStep: step.sendBackToStep,
-            conditions: step.conditions,
+            conditions: jsonInput(step.conditions ?? null),
             ...(step.assignees?.length
               ? {
                   Assignees: {
@@ -645,7 +679,7 @@ export class WorkflowsService {
               deadlineHours: step.deadlineHours,
               allowDelegate: step.allowDelegate ?? false,
               sendBackToStep: step.sendBackToStep,
-              conditions: step.conditions,
+              conditions: jsonInput(step.conditions ?? null),
               ...(step.assignees?.length
                 ? {
                     Assignees: {
@@ -723,8 +757,8 @@ export class WorkflowsService {
         description: DOCUMENT_INSTANCE_DISPLAY_DESCRIPTION,
         documentTypeId: source.documentTypeId,
         DomainId: null,
-        bravoDepartmentIds: source.bravoDepartmentIds ?? [],
-        bravoDepartmentNames: source.bravoDepartmentNames ?? [],
+        bravoDepartmentIds: jsonInput(source.bravoDepartmentIds ?? []),
+        bravoDepartmentNames: jsonInput(source.bravoDepartmentNames ?? []),
         status: 'inactive',
         createdBy: currentUser.sub,
         WorkflowSteps: {
@@ -737,7 +771,7 @@ export class WorkflowsService {
             deadlineHours: step.deadlineHours,
             allowDelegate: step.allowDelegate ?? false,
             sendBackToStep: step.sendBackToStep,
-            conditions: step.conditions,
+            conditions: jsonInput(step.conditions ?? null),
             ...(step.assignees?.length
               ? {
                   Assignees: {

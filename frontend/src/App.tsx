@@ -288,6 +288,14 @@ const App: React.FC = () => {
                 }
               />
               <Route
+                path="/documents/upload"
+                element={
+                  <ProtectedRoute permissions={["DOC_CREATE"]}>
+                    <DocumentCreatePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/documents/:id/edit"
                 element={
                   <ProtectedRoute permissions={["DOC_CREATE"]}>
@@ -352,7 +360,6 @@ const App: React.FC = () => {
                 element={<DocumentDetailPage />}
               />
               <Route path="/archive/reports" element={<ReportPage />} />
-              <Route path="/repository" element={<Navigate to="/dashboard" replace />} />
 
               {/* ─── Contextual detail views (proper breadcrumbs) ─── */}
               <Route

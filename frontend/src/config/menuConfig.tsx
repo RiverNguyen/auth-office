@@ -5,7 +5,6 @@ import {
     CheckCircleOutlined,
     EditOutlined,
     SendOutlined,
-    SearchOutlined,
     RobotOutlined,
     UserOutlined,
     ApartmentOutlined,
@@ -48,24 +47,22 @@ const ADMIN_MENU: MenuItem[] = [
 const DIRECTOR_MENU: MenuItem[] = [
     { key: 'dashboard', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/archive/reports' },
     { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
-    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản của tôi', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
     { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
     { key: 'signing', icon: React.createElement(EditOutlined), label: 'Chờ ký duyệt', path: '/signatures/pending', requiredPermissions: ['DOC_SIGN'] },
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
-    { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
 const MANAGER_MENU: MenuItem[] = [
     { key: 'dashboard', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/dashboard' },
     { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
-    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản của tôi', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
     { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
     { key: 'signing', icon: React.createElement(EditOutlined), label: 'Chờ ký duyệt', path: '/signatures/pending', requiredPermissions: ['DOC_SIGN'] },
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
-    { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
     { key: 'reports', icon: React.createElement(BarChartOutlined), label: 'Báo cáo', path: '/archive/reports', requiredPermissions: ['REPORT_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
@@ -73,22 +70,20 @@ const MANAGER_MENU: MenuItem[] = [
 const SECRETARY_MENU: MenuItem[] = [
     { key: 'dashboard', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/dashboard' },
     { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
-    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản của tôi', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
     { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
     { key: 'reviewing', icon: React.createElement(CheckCircleOutlined), label: 'Chờ xét duyệt', path: '/approvals/reviewing', requiredPermissions: ['DOC_APPROVE'] },
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
-    { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
 const EMPLOYEE_MENU: MenuItem[] = [
     { key: 'dashboard', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/dashboard' },
     { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
-    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản của tôi', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
     { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
     { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
-    { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
@@ -106,12 +101,11 @@ const MASTER_FUNCTIONAL_MENU: MenuItem[] = [
     { key: 'settings', icon: React.createElement(SettingOutlined), label: 'Cài đặt hệ thống', path: '/admin/settings', requiredPermissions: ['PERM_MANAGE'] },
     { key: 'logs', icon: React.createElement(AuditOutlined), label: 'Nhật ký hệ thống', path: '/admin/logs', requiredPermissions: ['SYSTEM_LOG'] },
     
-    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản của tôi', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
+    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
     { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
     { key: 'reviewing', icon: React.createElement(CheckCircleOutlined), label: 'Chờ xét duyệt', path: '/approvals/reviewing', requiredPermissions: ['DOC_APPROVE'] },
     { key: 'signing', icon: React.createElement(EditOutlined), label: 'Chờ ký duyệt', path: '/signatures/pending', requiredPermissions: ['DOC_SIGN'] },
     { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
-    { key: 'archive', icon: React.createElement(SearchOutlined), label: 'Tra cứu văn bản', path: '/archive', requiredPermissions: ['DOC_VIEW'] },
     { key: 'reports', icon: React.createElement(BarChartOutlined), label: 'Báo cáo', path: '/archive/reports', requiredPermissions: ['REPORT_VIEW'] },
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];

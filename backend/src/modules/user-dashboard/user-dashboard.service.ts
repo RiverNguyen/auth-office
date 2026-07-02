@@ -63,25 +63,33 @@ export class UserDashboardService {
       }),
     ]);
 
+    const normalizeStatus = (status?: string | null) => {
+      const value = String(status ?? '').trim().toLowerCase();
+      if (!value || value === 'undefined' || value === 'null') return 'draft';
+      return value;
+    };
+
     // Map counts to specific categories
     const statusCounts: Record<string, number> = {};
     counts.forEach((c) => {
-      statusCounts[c.status] = c._count;
+      const status = normalizeStatus(c.status);
+      statusCounts[status] = (statusCounts[status] || 0) + c._count;
     });
 
     const draft = statusCounts['draft'] || 0;
-    const approved = statusCounts['approved'] || 0;
-    const signed = statusCounts['signed'] || 0;
-    const publishing = statusCounts['publishing'] || 0;
-    const published = statusCounts['published'] || 0;
+    const approved = 0;
+    const signed = 0;
+    const publishing = 0;
+    const published = (statusCounts['published'] || 0) + (statusCounts['signed'] || 0);
     const rejected = statusCounts['rejected'] || 0;
     // Pending includes everything else that is in progress
     const pending =
       (statusCounts['submitted'] || 0) +
       (statusCounts['reviewing'] || 0) +
+      (statusCounts['approved'] || 0) +
       (statusCounts['initial_signing'] || 0) +
       (statusCounts['signing'] || 0) +
-      publishing;
+      (statusCounts['publishing'] || 0);
 
     const overdue = statusCounts['overdue'] || 0;
 
@@ -97,7 +105,10 @@ export class UserDashboardService {
         rejected,
         overdue,
       },
-      recentDocuments: recentDocs,
+      recentDocuments: recentDocs.map((doc) => ({
+        ...doc,
+        status: normalizeStatus(doc.status),
+      })),
       statusDistribution: statusCounts,
     };
   }

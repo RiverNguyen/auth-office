@@ -26,6 +26,11 @@ export interface RepositoryFileListResponse {
   metadata: { page: number; limit: number; total: number; totalPages: number };
 }
 
+export interface RepositoryOnlyOfficeConfig {
+  documentServerUrl: string;
+  config: Record<string, unknown>;
+}
+
 const repositoryFileService = {
   getFiles: (params?: {
     page?: number;
@@ -59,6 +64,11 @@ const repositoryFileService = {
     }
     return blob;
   },
+
+  getOnlyOfficeConfig: (id: number) =>
+    apiClient
+      .get<RepositoryOnlyOfficeConfig>(`/api/v1/repository-files/${id}/onlyoffice-config`)
+      .then((res: any) => res.data?.data ?? res.data),
 
   getStoredFileBlob: async (file: RepositoryFile) => {
     const apiBase =

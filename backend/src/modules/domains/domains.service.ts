@@ -1,3 +1,5 @@
+import { jsonInput } from '../../utils/prisma-json.util';
+import { containsIns } from '../../utils/prisma-db.util';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateDomainDto, UpdateDomainDto } from './dto/domain.dto';
@@ -80,7 +82,9 @@ export class DomainsService {
       data: {
         ...rest,
         branchId,
-        bravoDepartmentIds: this.normalizeBravoDepartmentIds(bravoDepartmentIds),
+        bravoDepartmentIds: jsonInput(
+          this.normalizeBravoDepartmentIds(bravoDepartmentIds),
+        ),
       },
     });
 
@@ -106,8 +110,8 @@ export class DomainsService {
     const where: { branchId: number; OR?: object[] } = { branchId };
     if (search) {
       where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { code: { contains: search, mode: 'insensitive' } },
+        { name: containsIns(search) },
+        { code: containsIns(search) },
       ];
     }
 
@@ -150,13 +154,14 @@ export class DomainsService {
       ...rest,
     };
     if (bravoDepartmentIds !== undefined) {
-      data.bravoDepartmentIds =
-        this.normalizeBravoDepartmentIds(bravoDepartmentIds);
+      data.bravoDepartmentIds = jsonInput(
+        this.normalizeBravoDepartmentIds(bravoDepartmentIds),
+      ) as unknown as number[];
     }
 
     const updated = await this.prisma.domain.update({
       where: { id },
-      data,
+      data: data as any,
     });
 
     const [enriched] = await this.enrichDomainsWithBravoDepartments([updated]);

@@ -75,12 +75,6 @@ export class RepositoryFilesController {
     return this.service.create(dto, file, user.sub, user.branchId ?? 0);
   }
 
-  @Get(':id')
-  @ApiOperation({ summary: 'Xem chi tiết file trong kho văn bản' })
-  findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
-    return this.service.findOne(id, user.sub, user.branchId ?? 0);
-  }
-
   @Get(':id/download')
   @ApiOperation({ summary: 'Tải file trong kho văn bản' })
   download(
@@ -95,6 +89,21 @@ export class RepositoryFilesController {
       });
       return new StreamableFile(stream);
     });
+  }
+
+  @Get(':id/onlyoffice-config')
+  @ApiOperation({ summary: 'Lấy cấu hình ONLYOFFICE xem file kho văn bản' })
+  onlyOfficeConfig(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.getOnlyOfficeConfig(id, user.sub, user.branchId ?? 0);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Xem chi tiết file trong kho văn bản' })
+  findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
+    return this.service.findOne(id, user.sub, user.branchId ?? 0);
   }
 
   @Put(':id')

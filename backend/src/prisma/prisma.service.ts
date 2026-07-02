@@ -2,6 +2,11 @@ import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import { AsyncLocalStorage } from 'async_hooks';
+import { isSqlServer, resolveDatabaseUrl } from '../utils/prisma-db.util';
+import {
+  parseMssqlResult,
+  stringifyMssqlArgs,
+} from '../utils/prisma-json.util';
 
 // AsyncLocalStorage lưu `branchId` xuyên suốt request
 export const contextStorage = new AsyncLocalStorage<{ branchId?: number }>();
@@ -11,20 +16,67 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
-  // Biến chứa client đã được extends
-  public readonly extended: ReturnType<
-    typeof PrismaService.prototype.createExtendedClient
-  >;
-
   constructor(private configService: ConfigService) {
+    const databaseUrl = resolveDatabaseUrl({
+      DATABASE_URL: configService.get<string>('DATABASE_URL'),
+      DATABASE_URL_MSSQL: configService.get<string>('DATABASE_URL_MSSQL'),
+      DB_PROVIDER: configService.get<string>('DB_PROVIDER'),
+    });
+
+    // Giữ process.env đồng bộ cho isSqlServer() và các helper khác
+    process.env.DATABASE_URL = databaseUrl;
+    if (configService.get<string>('DB_PROVIDER')) {
+      process.env.DB_PROVIDER = configService.get<string>('DB_PROVIDER')!;
+    }
+
     super({
       datasources: {
         db: {
-          url: configService.get<string>('DATABASE_URL'),
+          url: databaseUrl,
+        },
+      },
+      transactionOptions: {
+        maxWait: 10000,
+        timeout: 30000,
+      },
+    });
+
+    // Mọi query đi qua extension (JSON stringify/parse cho MSSQL)
+    const extended = this.$extends({
+      query: {
+        $allModels: {
+          async $allOperations({ model, args, query }) {
+            const preparedArgs = stringifyMssqlArgs(
+              model,
+              args as Record<string, unknown>,
+            );
+
+            const runQuery = async () => {
+              const result = await query(preparedArgs);
+              return parseMssqlResult(model, result);
+            };
+
+            const ctx = contextStorage.getStore();
+            const branchId = ctx?.branchId;
+
+            // MSSQL trial: no Postgres RLS session vars
+            if (!branchId || isSqlServer()) {
+              return runQuery();
+            }
+
+            return extended.$transaction(async (tx) => {
+              await tx.$executeRawUnsafe(`
+                SET LOCAL app.current_branch_id = '${branchId}';
+              `);
+              const result = await query(preparedArgs);
+              return parseMssqlResult(model, result);
+            });
+          },
         },
       },
     });
-    this.extended = this.createExtendedClient();
+
+    return extended as unknown as PrismaService;
   }
 
   async onModuleInit() {
@@ -33,35 +85,5 @@ export class PrismaService
 
   async onModuleDestroy() {
     await this.$disconnect();
-  }
-
-  private createExtendedClient() {
-    return this.$extends({
-      query: {
-        $allModels: {
-          async $allOperations({ args, query }) {
-            const ctx = contextStorage.getStore();
-            const branchId = ctx?.branchId;
-
-            // Nếu không có Context branchId, Prisma bỏ qua RLS Bypass (tuỳ thiết lập role admin)
-            if (!branchId) {
-              return query(args);
-            }
-
-            // Bọc query trong một $transaction và tự set current_setting của PostgreSQL
-            // LƯU Ý: Trong Prisma Extension, query(args) mặc định chạy ngữ cảnh gốc.
-            // Để an toàn với transaction, NestJS team thường sử dụng tx.$executeRawUnsafe.
-            return this.$transaction(async (tx: any) => {
-              await tx.$executeRawUnsafe(`
-                SET LOCAL app.current_branch_id = '${branchId}';
-              `);
-
-              // Trong thiết kế Prisma Client Extension, query(args) sẽ tiếp tục chạy sau khi Session biến.
-              return query(args);
-            });
-          },
-        },
-      },
-    });
   }
 }

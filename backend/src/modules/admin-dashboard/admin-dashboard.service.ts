@@ -1,3 +1,4 @@
+import { containsIns } from '../../utils/prisma-db.util';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -218,7 +219,7 @@ export class AdminDashboardService {
     }
 
     if (query.module) {
-      where.module = { contains: query.module, mode: 'insensitive' };
+      where.module = containsIns(query.module);
     }
 
     if (query.severity) {
@@ -227,10 +228,10 @@ export class AdminDashboardService {
 
     if (query.search) {
       where.OR = [
-        { action: { contains: query.search, mode: 'insensitive' } },
-        { description: { contains: query.search, mode: 'insensitive' } },
-        { User: { fullName: { contains: query.search, mode: 'insensitive' } } },
-        { User: { username: { contains: query.search, mode: 'insensitive' } } },
+        { action: containsIns(query.search) },
+        { description: containsIns(query.search) },
+        { User: { fullName: containsIns(query.search) } },
+        { User: { username: containsIns(query.search) } },
       ];
     }
 

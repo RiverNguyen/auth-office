@@ -128,9 +128,6 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                     hometown: user.hometown,
                     joinDate: user.joinDate ? dayjs(user.joinDate) : undefined,
                     notificationPhone: user.notificationPhone,
-                    usbTokenCode: user.usbTokenCode,
-                    caPhone: user.caPhone,
-                    certActivated: user.certActivated ?? false,
                 });
             })
             .catch(() => message.error('Không thể tải thông tin người dùng'))
@@ -159,9 +156,6 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                     hometown: values.hometown as string | undefined,
                     joinDate: values.joinDate ? (values.joinDate as Dayjs).format('YYYY-MM-DD') : undefined,
                     notificationPhone: values.notificationPhone as string | undefined,
-                    usbTokenCode: values.usbTokenCode as string | undefined,
-                    caPhone: values.caPhone as string | undefined,
-                    certActivated: values.certActivated as boolean | undefined,
                 };
                 await userService.updateUser(Number(id), payload);
                 message.success('Cập nhật người dùng thành công');
@@ -182,9 +176,6 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                     hometown: values.hometown as string | undefined,
                     joinDate: values.joinDate ? (values.joinDate as Dayjs).format('YYYY-MM-DD') : undefined,
                     notificationPhone: values.notificationPhone as string | undefined,
-                    usbTokenCode: values.usbTokenCode as string | undefined,
-                    caPhone: values.caPhone as string | undefined,
-                    certActivated: values.certActivated as boolean | undefined,
                 };
                 await userService.createUser(payload);
                 message.success('Tạo người dùng thành công');
@@ -329,7 +320,7 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
 
                     <Col xs={24} lg={10}>
                         <div className="content-card" style={{ padding: isCompact ? 12 : 24, marginBottom: 16 }}>
-                            <h3 style={{ marginBottom: 16 }}>🔐 Tài khoản & chữ ký số</h3>
+                            <h3 style={{ marginBottom: 16 }}>🔐 Tài khoản</h3>
                             <Row gutter={16}>
                                 <Col xs={24} md={12}>
                                     <Form.Item name="username" label="Tên truy cập" rules={[{ required: true, message: 'Nhập tên truy cập' }]}>
@@ -348,25 +339,6 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                                 <Col xs={24} md={12}>
                                     <Form.Item name="isActive" label="Trạng thái" valuePropName="checked">
                                         <Switch checkedChildren="Hoạt động" unCheckedChildren="Đã khóa" />
-                                    </Form.Item>
-                                </Col>
-                            </Row>
-                            <Row gutter={16}>
-                                <Col xs={24} md={12}>
-                                    <Form.Item name="usbTokenCode" label="Mã hiệu USB token">
-                                        <Input placeholder="VD: TOKEN-001" />
-                                    </Form.Item>
-                                </Col>
-                                <Col xs={24} md={12}>
-                                    <Form.Item name="caPhone" label="SĐT ký CA">
-                                        <Input placeholder="0901234567" />
-                                    </Form.Item>
-                                </Col>
-                            </Row>
-                            <Row gutter={16}>
-                                <Col xs={24} md={12}>
-                                    <Form.Item name="certActivated" label="Kích hoạt chứng thư" valuePropName="checked">
-                                        <Switch checkedChildren="Đã kích hoạt" unCheckedChildren="Chưa kích hoạt" />
                                     </Form.Item>
                                 </Col>
                             </Row>

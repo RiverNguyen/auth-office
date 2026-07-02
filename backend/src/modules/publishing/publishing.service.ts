@@ -1,3 +1,5 @@
+import { jsonArrayContains, jsonStringArrayContains } from '../../utils/prisma-db.util';
+import { jsonInput } from '../../utils/prisma-json.util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -10,6 +12,10 @@ import { DepartmentsService } from '../departments/departments.service';
 import { MailerService } from '../mailer/mailer.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { emailLogoUrl, emailPublicBaseUrl } from '../../utils/email-public-url.util';
+import {
+  isValidInternalEmailRecipient,
+  normalizeRecipientEmail,
+} from '../../utils/email-recipient.util';
 import { PublishDocumentDto } from './dto/publish-document.dto';
 import { UpdatePublishInfoDto } from './dto/update-publish-info.dto';
 
@@ -52,18 +58,14 @@ export class PublishingService {
         status: 'active',
         deletedAt: null,
       },
-      select: { email: true },
+      select: { email: true, Role: { select: { code: true } } },
     });
 
     return Array.from(
       new Set(
         users
-          .map((user) =>
-            String(user.email ?? '')
-              .trim()
-              .toLowerCase(),
-          )
-          .filter((email) => email.includes('@')),
+          .filter(isValidInternalEmailRecipient)
+          .map((user) => normalizeRecipientEmail(user.email)),
       ),
     );
   }
@@ -316,7 +318,7 @@ export class PublishingService {
           distributionList: targetDeptIds as any,
           notes: dto.notes,
           emailSent: false,
-          emailRecipients: [],
+          emailRecipients: jsonInput([]),
         },
       }),
       this.prisma.document.update({
@@ -377,7 +379,7 @@ export class PublishingService {
       where: { documentId },
       data: {
         emailSent: emailResult.sent,
-        emailRecipients: emailResult.recipients ?? [],
+        emailRecipients: jsonInput(emailResult.recipients ?? []),
         emailSentAt: emailResult.sent ? new Date() : null,
       },
     });
@@ -434,7 +436,7 @@ export class PublishingService {
           distributionList: targetDeptIds as any,
           notes: 'Tự động ban hành sau khi hoàn tất luồng xử lý',
           emailSent: false,
-          emailRecipients: recipients,
+          emailRecipients: jsonInput(recipients),
           emailSentAt: null,
         },
         update: {
@@ -444,7 +446,7 @@ export class PublishingService {
           distributionScope: scope,
           distributionList: targetDeptIds as any,
           emailSent: false,
-          emailRecipients: recipients,
+          emailRecipients: jsonInput(recipients),
           emailSentAt: null,
         },
       }),
@@ -498,7 +500,7 @@ export class PublishingService {
         where: { documentId },
         data: {
           emailSent: emailResult.sent,
-          emailRecipients: emailResult.recipients ?? recipients,
+          emailRecipients: jsonInput(emailResult.recipients ?? recipients),
           emailSentAt: emailResult.sent ? new Date() : null,
         },
       });
@@ -550,7 +552,7 @@ export class PublishingService {
         userId,
         action: 'update_publish_info',
         description: 'Cập nhật thông tin ban hành văn bản',
-        oldData,
+        oldData: jsonInput(oldData),
         newData: updateData,
       },
     });
@@ -667,11 +669,11 @@ export class PublishingService {
     }
 
     for (const id of Array.from(targetBravoDeptIds)) {
-      recipientConditions.push({ bravoDepartmentIds: { array_contains: id } });
+      recipientConditions.push({ bravoDepartmentIds: jsonArrayContains(id) });
     }
     for (const dept of targetDeptNames) {
       recipientConditions.push({
-        bravoDepartmentNames: { array_contains: dept.name },
+        bravoDepartmentNames: jsonStringArrayContains(dept.name),
       });
     }
 

@@ -1,3 +1,4 @@
+import { createManySkipDuplicates } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
   Injectable,
@@ -140,8 +141,8 @@ export class DepartmentGroupsService {
         const users = await this.validateGroupMembers(tx, branchId, memberIds);
         await tx.departmentGroupMember.createMany({
           data: users.map((u) => ({ groupId: g.id, userId: u.id })),
-          skipDuplicates: true,
-        });
+          ...createManySkipDuplicates(),
+        } as any);
       }
 
       return tx.departmentGroup.findUnique({
@@ -227,8 +228,8 @@ export class DepartmentGroupsService {
           );
           await tx.departmentGroupMember.createMany({
             data: users.map((u) => ({ groupId: id, userId: u.id })),
-            skipDuplicates: true,
-          });
+            ...createManySkipDuplicates(),
+          } as any);
         }
       }
 

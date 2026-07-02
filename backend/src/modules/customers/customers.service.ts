@@ -1,3 +1,4 @@
+import { containsIns } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
   Injectable,
@@ -24,8 +25,8 @@ export class CustomersService {
 
     if (search) {
       where.OR = [
-        { fullName: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
+        { fullName: containsIns(search) },
+        { email: containsIns(search) },
       ];
     }
 

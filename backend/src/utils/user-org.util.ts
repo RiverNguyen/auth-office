@@ -1,10 +1,9 @@
 import { PrismaService } from '../prisma/prisma.service';
+import { equalsIns } from './prisma-db.util';
+import { parseStringArray } from './json-array.util';
 
 function normalizeStringArray(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.map((item) => String(item).trim()).filter(Boolean);
-  }
-  return [];
+  return parseStringArray(value);
 }
 
 function userMatchesDepartmentName(
@@ -38,7 +37,7 @@ export async function resolveUserDepartmentId(
   const dept = await prisma.department.findFirst({
     where: {
       status: 'active',
-      OR: names.map((name) => ({ name })),
+      OR: names.map((name) => ({ name: equalsIns(name) })),
     },
     select: { id: true },
     orderBy: { sortOrder: 'asc' },

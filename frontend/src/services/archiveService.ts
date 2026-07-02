@@ -42,6 +42,19 @@ export interface ReportsResponse {
     rejected: number;
     overdue?: number;
   };
+  incomingSummary?: ReportsResponse['summary'];
+  outgoingSummary?: ReportsResponse['summary'];
+  signedDocuments?: {
+    id: number;
+    documentNumber: string;
+    title: string;
+    status: string;
+    createdAt: string;
+    completedAt?: string | null;
+    signedAt?: string | null;
+    Creator?: { id: number; fullName: string } | null;
+    DocumentType?: { id: number; name: string; code: string } | null;
+  }[];
   managedEmployees?: {
     id: number;
     employeeCode: string;

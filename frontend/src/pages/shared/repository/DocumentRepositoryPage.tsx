@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Button,
   Card,
-  Descriptions,
   Form,
   Input,
   Modal,
@@ -30,7 +29,7 @@ import repositoryFileService, {
 } from "@/services/repositoryFileService";
 import userService, { BackendUser } from "@/services/userService";
 import { useAuthStore } from "@/store/authStore";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 const formatSize = (bytes: number) => {
   if (!bytes) return "0 B";
@@ -45,6 +44,7 @@ const formatSize = (bytes: number) => {
 };
 
 const DocumentRepositoryPage: React.FC = () => {
+  const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const [searchParams, setSearchParams] = useSearchParams();
   const [form] = Form.useForm();
@@ -59,8 +59,6 @@ const DocumentRepositoryPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [detailFile, setDetailFile] = useState<RepositoryFile | null>(null);
   const [editingFile, setEditingFile] = useState<RepositoryFile | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [keyword, setKeyword] = useState(searchParams.get("q") ?? "");
@@ -249,13 +247,7 @@ const DocumentRepositoryPage: React.FC = () => {
   };
 
   const openDetailModal = async (file: RepositoryFile) => {
-    try {
-      const detail = await repositoryFileService.getFile(file.id);
-      setDetailFile(detail);
-      setDetailOpen(true);
-    } catch (error: any) {
-      messageApi.error(error?.response?.data?.message ?? "Không tải được chi tiết file");
-    }
+    navigate(`/repository/${file.id}`);
   };
 
   const columns: ColumnsType<RepositoryFile> = [
@@ -560,71 +552,6 @@ const DocumentRepositoryPage: React.FC = () => {
             </Form.Item>
           )}
         </Form>
-      </Modal>
-
-      <Modal
-        title="Chi tiết file kho văn bản"
-        open={detailOpen}
-        onCancel={() => setDetailOpen(false)}
-        footer={
-          detailFile
-            ? [
-                <Button key="download" type="primary" icon={<DownloadOutlined />} onClick={() => handleDownload(detailFile)}>
-                  Tải về
-                </Button>,
-                <Button key="close" onClick={() => setDetailOpen(false)}>
-                  Đóng
-                </Button>,
-              ]
-            : null
-        }
-      >
-        {detailFile && (
-          <Descriptions column={1} bordered size="small">
-            <Descriptions.Item label="Tên hiển thị">
-              {detailFile.title}
-            </Descriptions.Item>
-            <Descriptions.Item label="Tên file gốc">
-              {detailFile.originalName}
-            </Descriptions.Item>
-            <Descriptions.Item label="Mô tả">
-              {detailFile.description || "—"}
-            </Descriptions.Item>
-            <Descriptions.Item label="Chế độ">
-              {detailFile.visibility === "public" ? (
-                <Tag color="green">Public</Tag>
-              ) : detailFile.visibility === "private" ? (
-                <Tag color="purple">Private</Tag>
-              ) : (
-                "—"
-              )}
-            </Descriptions.Item>
-            <Descriptions.Item label="Người upload">
-              {detailFile.Uploader?.fullName ?? "—"}
-            </Descriptions.Item>
-            <Descriptions.Item label="Dung lượng">
-              {formatSize(detailFile.fileSize)}
-            </Descriptions.Item>
-            <Descriptions.Item label="Ngày upload">
-              {detailFile.createdAt
-                ? dayjs(detailFile.createdAt).format("DD/MM/YYYY HH:mm")
-                : "—"}
-            </Descriptions.Item>
-            {detailFile.visibility === "private" && (
-              <Descriptions.Item label="Người được xem">
-                {detailFile.Viewers?.length ? (
-                  <Space wrap>
-                    {detailFile.Viewers.map((viewer) => (
-                      <Tag key={viewer.User.id}>{viewer.User.fullName}</Tag>
-                    ))}
-                  </Space>
-                ) : (
-                  "Chỉ người upload"
-                )}
-              </Descriptions.Item>
-            )}
-          </Descriptions>
-        )}
       </Modal>
     </div>
   );

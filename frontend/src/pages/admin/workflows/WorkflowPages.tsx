@@ -972,7 +972,7 @@ export const WorkflowCreatePage: React.FC = () => {
     Promise.all([
       documentTypeService.getDocTypes({ limit: 100 }),
       roleService.getRoles(),
-      workflowService.getWorkflows({ limit: 1000 }),
+      workflowService.getWorkflows({ limit: 1000, scoped: false }),
       departmentService.getDepartments(),
       userService.getUsers({ limit: 1000 }),
       positionService.getPositions({ includeInactive: true }).catch(() => []),

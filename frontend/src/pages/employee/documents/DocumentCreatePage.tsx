@@ -38,7 +38,7 @@ import {
   PlusOutlined,
   EditOutlined,
 } from "@ant-design/icons";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
 import WorkflowStepsInlineEditor from "@/components/workflows/WorkflowStepsInlineEditor";
@@ -150,6 +150,8 @@ const normalizeSelectSearchText = (value: unknown): string =>
 
 const DocumentCreatePage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const uploadOnly = location.pathname === "/documents/upload";
   const { user } = useAuthStore();
   const { hasPermission } = usePermissions();
   const canEditWorkflow = hasPermission("WORKFLOW_MANAGE");
@@ -169,6 +171,7 @@ const DocumentCreatePage: React.FC = () => {
   const watchedWorkflowId = Form.useWatch("workflow", form);
   const watchedDocType = Form.useWatch("docType", form);
   const watchedTitle = Form.useWatch("title", form);
+  const watchedUploadAudience = Form.useWatch("uploadAudience", form);
   const [currentStep, setCurrentStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -197,6 +200,35 @@ const DocumentCreatePage: React.FC = () => {
   const [officeDraftKey, setOfficeDraftKey] = useState<string | null>(null);
   const [officeDraftConfig, setOfficeDraftConfig] =
     useState<OnlyOfficeTemplateConfig | null>(null);
+
+  useEffect(() => {
+    if (uploadOnly) {
+      setContentTab("pdf");
+      form.setFieldValue("uploadAudience", "public");
+    }
+  }, [form, uploadOnly]);
+
+  useEffect(() => {
+    if (uploadOnly && watchedUploadAudience === "public") {
+      form.setFieldsValue({
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        receiverDepartmentId: undefined,
+        uploadRecipientUserIds: [],
+      });
+    }
+    if (uploadOnly && watchedUploadAudience === "department") {
+      form.setFieldValue("uploadRecipientUserIds", []);
+    }
+    if (uploadOnly && watchedUploadAudience === "private") {
+      form.setFieldsValue({
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        receiverDepartmentId: undefined,
+      });
+    }
+  }, [form, uploadOnly, watchedUploadAudience]);
+
   const [officeDraftLoading, setOfficeDraftLoading] = useState(false);
   const [showSuccessAnim, setShowSuccessAnim] = useState(false);
   const [successAnimTitle, setSuccessAnimTitle] = useState("");
@@ -1102,7 +1134,7 @@ const DocumentCreatePage: React.FC = () => {
             lineHeight: 1.35,
             maxWidth: 420,
           }}
-        >
+  >
           {lines.join("\n")}
         </div>
       ),
@@ -1113,6 +1145,7 @@ const DocumentCreatePage: React.FC = () => {
   };
 
   const loadOnlyOfficeDraft = React.useCallback(async () => {
+    if (uploadOnly) return;
     if (contentTab !== "template") return;
     setOfficeDraftLoading(true);
     try {
@@ -1163,7 +1196,7 @@ const DocumentCreatePage: React.FC = () => {
     } finally {
       setOfficeDraftLoading(false);
     }
-  }, [contentTab, form, messageApi, watchedDocType]);
+  }, [contentTab, form, messageApi, uploadOnly, watchedDocType]);
 
   const uploadOfficeDraftDocx = React.useCallback(
     async (file: File) => {
@@ -1433,6 +1466,42 @@ const DocumentCreatePage: React.FC = () => {
     void loadOnlyOfficeDraft();
   }, [loadOnlyOfficeDraft]);
 
+  const getApiMessage = (error: any) => {
+    const msg = error?.response?.data?.message ?? error?.message;
+    return Array.isArray(msg) ? msg[0] : String(msg || "Thông tin văn bản không hợp lệ");
+  };
+
+  const validateFirstStep = async () => {
+    await form.validateFields(
+      uploadOnly
+        ? [
+            "title",
+            "docType",
+            "uploadAudience",
+            "receiverBravoDepartmentIds",
+            "uploadRecipientUserIds",
+          ]
+        : ["title", "docType"],
+    );
+    const title = String(form.getFieldValue("title") ?? "").trim();
+    const documentTypeId = Number(form.getFieldValue("docType"));
+    const documentNumber = String(form.getFieldValue("number") ?? "").trim();
+
+    try {
+      await documentService.validateInfo({
+        title,
+        documentTypeId,
+        documentNumber: documentNumber || undefined,
+      });
+    } catch (error: any) {
+      const msg = getApiMessage(error);
+      const fieldName = msg.toLowerCase().includes("số/ký hiệu") ? "number" : "title";
+      form.setFields([{ name: fieldName, errors: [msg] }]);
+      messageApi.error(msg);
+      throw error;
+    }
+  };
+
   const handleSaveDraft = async () => {
     const values = form.getFieldsValue();
     const receiverValidationMsg = getReceiverConflictMessage(
@@ -1590,6 +1659,97 @@ const DocumentCreatePage: React.FC = () => {
       });
     } else {
       await proceedSave();
+    }
+  };
+
+  const handleUploadDocument = async () => {
+    try {
+      await validateFirstStep();
+      const values = form.getFieldsValue();
+      const filesToUpload = fileList
+        .map((f) => f.originFileObj as File)
+        .filter(Boolean);
+
+      if (filesToUpload.length === 0) {
+        messageApi.warning("Vui lòng tải lên ít nhất 1 file văn bản.");
+        return;
+      }
+      if (
+        values.uploadAudience === "department" &&
+        !values.receiverBravoDepartmentIds?.length
+      ) {
+        messageApi.warning("Vui lòng chọn ít nhất 1 phòng ban nhận.");
+        setCurrentStep(0);
+        return;
+      }
+      if (
+        values.uploadAudience === "private" &&
+        !values.uploadRecipientUserIds?.length
+      ) {
+        messageApi.warning("Vui lòng chọn ít nhất 1 người nhận.");
+        setCurrentStep(0);
+        return;
+      }
+
+      setSaving(true);
+      const isDepartmentUpload = values.uploadAudience === "department";
+      const draft = await documentService.createDraft({
+        title: values.title,
+        documentNumber: values.number?.trim() || undefined,
+        documentTypeId: Number(values.docType),
+        content: "",
+        urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
+          | "thuong"
+          | "khan"
+          | "hoa_toc",
+        confidentiality: (SECURITY_MAP[values.security] ?? "cong_khai") as
+          | "cong_khai"
+          | "mat"
+          | "toi_mat",
+        notes: values.note,
+        receiverBravoDepartmentId: isDepartmentUpload && values.receiverBravoDepartmentIds?.[0]
+          ? Number(values.receiverBravoDepartmentIds[0])
+          : undefined,
+        receiverBravoDepartmentIds: isDepartmentUpload && values.receiverBravoDepartmentIds?.length
+          ? values.receiverBravoDepartmentIds.map(Number)
+          : undefined,
+        receiverDepartmentId: isDepartmentUpload && values.receiverDepartmentId
+          ? Number(values.receiverDepartmentId)
+          : undefined,
+        uploadRecipientUserIds:
+          values.uploadAudience === "private" && values.uploadRecipientUserIds?.length
+            ? values.uploadRecipientUserIds.map(Number)
+            : undefined,
+        contractValue: values.contractValue ? Number(values.contractValue) : undefined,
+      });
+      const docId = (draft as any)?.id ?? (draft as any)?.data?.id ?? null;
+      if (!docId) throw new Error("Không lấy được ID văn bản vừa tạo");
+
+      await documentService.uploadAttachments(docId, filesToUpload);
+      await documentService.markUploadedDocument(docId);
+      const notifyResult = await documentService
+        .notifyUploadedDocument(docId)
+        .catch((error: any) => {
+          console.warn("Không gửi được email/thông báo upload văn bản", error);
+          messageApi.warning("Văn bản đã lưu, nhưng gửi email/thông báo chưa thành công.");
+          return null;
+        });
+      if (notifyResult) {
+        messageApi.success(
+          `Đã upload văn bản, thông báo ${notifyResult.notified ?? 0} người, email thành công ${notifyResult.emailed ?? 0} người.`,
+        );
+      } else {
+        messageApi.success("Đã upload và lưu văn bản");
+      }
+      navigate(`/documents/${docId}`);
+    } catch (err: any) {
+      if (!err?.errorFields) {
+        messageApi.error(
+          err?.response?.data?.message ?? err?.message ?? "Upload văn bản thất bại",
+        );
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1937,15 +2097,19 @@ const DocumentCreatePage: React.FC = () => {
       icon: <FileTextOutlined />,
     },
     {
-      title: "Nội dung",
-      description: "Soạn nội dung, đính kèm",
+      title: uploadOnly ? "Upload văn bản" : "Nội dung",
+      description: uploadOnly ? "Tải file văn bản" : "Soạn nội dung, đính kèm",
       icon: <SettingOutlined />,
     },
-    {
-      title: "Luồng ký",
-      description: "Chọn quy trình xử lý",
-      icon: <ApartmentOutlined />,
-    },
+    ...(!uploadOnly
+      ? [
+          {
+            title: "Luồng ký",
+            description: "Chọn quy trình xử lý",
+            icon: <ApartmentOutlined />,
+          },
+        ]
+      : []),
   ];
 
   const ACTION_CFG: Record<
@@ -2829,10 +2993,12 @@ const DocumentCreatePage: React.FC = () => {
           />
           <div>
             <h1 className="page-title" style={{ marginBottom: 2 }}>
-              {"Tạo mới văn bản"}
+              {uploadOnly ? "Upload văn bản" : "Tạo mới văn bản"}
             </h1>
             <p className="page-subtitle" style={{ marginBottom: 0 }}>
-              {"Soạn thảo nội dung và chọn luồng ký để phát hành văn bản"}
+              {uploadOnly
+                ? "Tải file văn bản lên hệ thống, không trình ký"
+                : "Soạn thảo nội dung và chọn luồng ký để phát hành văn bản"}
             </p>
           </div>
         </div>
@@ -2864,7 +3030,7 @@ const DocumentCreatePage: React.FC = () => {
               if (nextStepIndex > currentStep) {
                 try {
                   if (currentStep === 0) {
-                    await form.validateFields(["title", "docType"]);
+                    await validateFirstStep();
                   }
                   if (currentStep === 1 && nextStepIndex >= 2) {
                     if (contentTab === "pdf") {
@@ -3186,11 +3352,95 @@ const DocumentCreatePage: React.FC = () => {
                     margin: "4px 0",
                   }}
                 />
+                {uploadOnly && (
+                  <Form.Item
+                    label="Gửi tới"
+                    name="uploadAudience"
+                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                    rules={[{ required: true, message: "Vui lòng chọn phạm vi nhận" }]}
+                  >
+                    <Radio.Group
+                      optionType="button"
+                      buttonStyle="solid"
+                      onChange={(event) => {
+                        if (event.target.value === "public") {
+                          form.setFieldsValue({
+                            receiverBravoDepartmentId: undefined,
+                            receiverBravoDepartmentIds: [],
+                            receiverDepartmentId: undefined,
+                            uploadRecipientUserIds: [],
+                          });
+                        }
+                      }}
+                    >
+                      <Radio.Button value="public">Tất cả</Radio.Button>
+                      <Radio.Button value="department">Phòng ban</Radio.Button>
+                      <Radio.Button value="private">Người cụ thể</Radio.Button>
+                    </Radio.Group>
+                  </Form.Item>
+                )}
+                {uploadOnly && watchedUploadAudience === "private" && (
+                  <Form.Item
+                    label="Người nhận cụ thể"
+                    name="uploadRecipientUserIds"
+                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                    rules={[
+                      {
+                        required: true,
+                        message: "Vui lòng chọn ít nhất 1 người nhận",
+                      },
+                    ]}
+                    help="Chỉ gửi trực tiếp tới những người được chọn."
+                  >
+                    <Select
+                      mode="multiple"
+                      placeholder="Chọn một hoặc nhiều người nhận"
+                      allowClear
+                      showSearch
+                      maxTagCount="responsive"
+                      optionFilterProp="label"
+                      filterOption={(input, option) =>
+                        normalizeSelectSearchText(option?.label).includes(
+                          normalizeSelectSearchText(input),
+                        )
+                      }
+                    >
+                      {users
+                        .filter((item) => item.status === "active" && item.id !== Number(user?.id))
+                        .map((item) => {
+                          const deptLabel =
+                            item.bravoDepartmentNames?.join(", ") ||
+                            item.Department?.name ||
+                            "Chưa có phòng ban";
+                          const label = `${item.fullName} - ${deptLabel}`;
+                          return (
+                            <Option key={item.id} value={item.id} label={label}>
+                              {label}
+                            </Option>
+                          );
+                        })}
+                    </Select>
+                  </Form.Item>
+                )}
+                {(!uploadOnly || watchedUploadAudience === "department") && (
                 <Form.Item
-                  label="Nơi nhận"
+                  label={uploadOnly ? "Chọn phòng ban nhận" : "Nơi nhận"}
                   name="receiverBravoDepartmentIds"
                   style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                  rules={
+                    uploadOnly && watchedUploadAudience === "department"
+                      ? [
+                          {
+                            required: true,
+                            message: "Vui lòng chọn ít nhất 1 phòng ban nhận",
+                          },
+                        ]
+                      : undefined
+                  }
                   help={(() => {
+                    if (uploadOnly) {
+                      return "Gửi tới toàn bộ người dùng thuộc các phòng ban đã chọn.";
+                    }
                     const receiverId = form.getFieldValue(
                       "receiverDepartmentId",
                     );
@@ -3236,7 +3486,9 @@ const DocumentCreatePage: React.FC = () => {
                 >
                   <Select
                     mode="multiple"
-                    placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
+                    placeholder={
+                      "Chọn một hoặc nhiều phòng ban nhận"
+                    }
                     allowClear
                     showSearch
                     maxTagCount="responsive"
@@ -3267,6 +3519,7 @@ const DocumentCreatePage: React.FC = () => {
                     </Select.OptGroup>
                   </Select>
                 </Form.Item>
+                )}
               </div>
             </div>
 
@@ -3283,7 +3536,10 @@ const DocumentCreatePage: React.FC = () => {
                 destroyOnHidden
                 className="doc-create-no-underline-tabs"
                 activeKey={contentTab}
-                onChange={(k) => setContentTab(k as "pdf" | "template")}
+                tabBarStyle={uploadOnly ? { display: "none" } : undefined}
+                onChange={(k) => {
+                  if (!uploadOnly) setContentTab(k as "pdf" | "template");
+                }}
                 items={[
                   {
                     key: "template",
@@ -3395,7 +3651,7 @@ const DocumentCreatePage: React.FC = () => {
                   },
                   {
                     key: "pdf",
-                    label: "Tải PDF trình ký",
+                    label: uploadOnly ? "Upload văn bản" : "Tải PDF trình ký",
                     children: (
                       <div>
                         <div
@@ -3406,7 +3662,11 @@ const DocumentCreatePage: React.FC = () => {
                           <SectionHeader
                             color="#3b82f6"
                             icon={<PaperClipOutlined />}
-                            title="Tệp đính kèm (Bắt buộc ít nhất 1 file PDF)"
+                            title={
+                              uploadOnly
+                                ? "Upload file văn bản PDF"
+                                : "Tệp đính kèm (Bắt buộc ít nhất 1 file PDF)"
+                            }
                             badge="Tối đa 10"
                             badgeColor="blue"
                             mb={12}
@@ -3454,7 +3714,9 @@ const DocumentCreatePage: React.FC = () => {
                                     zoneCount:
                                       pendingSignatureZones[file.name ?? ""]
                                         ?.length ?? 0,
-                                    onDrawZones: openZoneEditorFromFileList,
+                                    onDrawZones: uploadOnly
+                                      ? undefined
+                                      : openZoneEditorFromFileList,
                                   })
                                 }
                                 beforeUpload={(file, fl) => {
@@ -3486,7 +3748,9 @@ const DocumentCreatePage: React.FC = () => {
                                     message.error(
                                       !allowedExts.includes(".pdf")
                                         ? "Định dạng .pdf không được cấu hình cho phép tải lên trong cài đặt chung của hệ thống"
-                                        : "Chỉ chấp nhận tệp trình ký có định dạng .pdf",
+                                        : uploadOnly
+                                          ? "Chỉ chấp nhận file văn bản định dạng .pdf"
+                                          : "Chỉ chấp nhận tệp trình ký có định dạng .pdf",
                                     );
                                     return Upload.LIST_IGNORE;
                                   }
@@ -3510,14 +3774,17 @@ const DocumentCreatePage: React.FC = () => {
                                   className="ant-upload-text"
                                   style={{ fontSize: 13, fontWeight: 600 }}
                                 >
-                                  Tải lên file PDF trình ký
+                                  {uploadOnly
+                                    ? "Tải lên file PDF văn bản"
+                                    : "Tải lên file PDF trình ký"}
                                 </p>
                                 <p
                                   className="ant-upload-hint"
                                   style={{ fontSize: 11, color: "#94a3b8" }}
                                 >
-                                  Hệ thống yêu cầu ít nhất 1 file .pdf để tiếp
-                                  tục (Tối đa 10 file, Max 1GB/file)
+                                  {uploadOnly
+                                    ? "Hệ thống lưu văn bản ở trạng thái nháp, không trình ký. Tối đa 10 file, Max 1GB/file."
+                                    : "Hệ thống yêu cầu ít nhất 1 file .pdf để tiếp tục (Tối đa 10 file, Max 1GB/file)"}
                                 </p>
                               </Upload.Dragger>
                             </div>
@@ -4252,34 +4519,40 @@ const DocumentCreatePage: React.FC = () => {
             block={isMobile}
             style={{ borderRadius: 6, fontSize: 13 }}
           >
-            Quay lại
+            {currentStep > 0 && STEPS[currentStep - 1]?.title
+              ? `Quay lại: ${STEPS[currentStep - 1].title}`
+              : 'Quay lại'}
           </Button>
         </div>
         <div
           style={{ display: "flex", gap: 8, width: isMobile ? "100%" : "auto" }}
         >
-          <Button
-            size="middle"
-            icon={<SaveOutlined />}
-            loading={saving}
-            onClick={handleSaveDraft}
-            block={isMobile}
-            style={{ borderRadius: 6, fontSize: 13 }}
-          >
-            {"Lưu nháp"}
-          </Button>
-          {currentStep < 2 ? (
+          {!uploadOnly && (
+            <Button
+              size="middle"
+              icon={<SaveOutlined />}
+              loading={saving}
+              onClick={handleSaveDraft}
+              block={isMobile}
+              style={{ borderRadius: 6, fontSize: 13 }}
+            >
+              {"Lưu nháp"}
+            </Button>
+          )}
+          {currentStep < STEPS.length - 1 ? (
             <Button
               type="primary"
               size="middle"
               onClick={async () => {
                 if (currentStep === 0) {
                   try {
-                    await form.validateFields(["title", "docType"]);
+                    await validateFirstStep();
                     setCurrentStep(1);
                     scrollToAnchor(uploadRef.current ?? stepTopRef.current);
-                  } catch (e) {
-                    message.error("Vui lòng điền đủ thông tin bắt buộc");
+                  } catch (e: any) {
+                    if (e?.errorFields) {
+                      message.error("Vui lòng điền đủ thông tin bắt buộc");
+                    }
                   }
                 } else if (currentStep === 1) {
                   if (contentTab === "pdf") {
@@ -4345,6 +4618,24 @@ const DocumentCreatePage: React.FC = () => {
               style={{ borderRadius: 6, padding: "0 24px", fontWeight: 600 }}
             >
               Tiếp theo <RightOutlined />
+            </Button>
+          ) : uploadOnly ? (
+            <Button
+              type="primary"
+              size="middle"
+              icon={<SaveOutlined />}
+              loading={saving}
+              onClick={handleUploadDocument}
+              block={isMobile}
+              style={{
+                background: "var(--primary-gradient)",
+                border: "none",
+                borderRadius: 6,
+                padding: "0 24px",
+                fontWeight: 700,
+              }}
+            >
+              {"Lưu văn bản"}
             </Button>
           ) : (
             <>

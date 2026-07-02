@@ -19,9 +19,12 @@ function statusBadgeClass(status: string) {
     return 'inactive';
 }
 
+import { parseStringArray } from '@/utils/parseJsonArray';
+
 function formatDepartmentDisplay(user: BackendUser): string {
-    if (user.bravoDepartmentNames?.length) {
-        return user.bravoDepartmentNames.join(', ');
+    const deptNames = parseStringArray(user.bravoDepartmentNames);
+    if (deptNames.length) {
+        return deptNames.join(', ');
     }
     return user.Department?.name ?? '—';
 }
@@ -557,12 +560,6 @@ const UserListPage: React.FC = () => {
                         </Descriptions.Item>
                         <Descriptions.Item label="Ngày tạo">
                             {viewing.createdAt ? new Date(viewing.createdAt).toLocaleDateString('vi-VN') : '—'}
-                        </Descriptions.Item>
-
-                        <Descriptions.Item label="USB token">{viewing.usbTokenCode || '—'}</Descriptions.Item>
-                        <Descriptions.Item label="SĐT ký CA">{viewing.caPhone || '—'}</Descriptions.Item>
-                        <Descriptions.Item label="Chứng thư số" span={2}>
-                            {viewing.certActivated ? 'Đã kích hoạt' : 'Chưa kích hoạt'}
                         </Descriptions.Item>
                     </Descriptions>
                 )}

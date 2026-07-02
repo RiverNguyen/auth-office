@@ -1,0 +1,899 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl"]
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL_MSSQL")
+  relationMode = "prisma"
+}
+
+model Branch {
+  id                        Int                        @id @default(autoincrement())
+  name                      String                     @unique @db.NVarChar(200)
+  code                      String                     @unique @db.VarChar(50)
+  region                    String?                    @db.VarChar(50)
+  address                   String?                    @db.NVarChar(500)
+  status          String           @db.VarChar(50)                     @default("active")
+  createdAt                 DateTime                   @default(now()) @map("created_at")
+  updatedAt                 DateTime                   @updatedAt @map("updated_at")
+  AiChatHistories           AiChatHistory[]
+  AISearchIndex             AISearchIndex[]
+  Customers                 Customer[]
+  DepartmentGroups          DepartmentGroup[]
+  Departments               Department[]
+  DigitalSignatureApps      DigitalSignatureApp[]
+  DocApprovals              DocApproval[]
+  DocAttachments            DocAttachment[]
+  DocHistory                DocHistory[]
+  DocPublish                DocPublish[]
+  DocRevisions              DocRevision[]
+  DocSignatures             DocSignature[]
+  DocumentArchives          DocumentArchive[]
+  DocumentRepositoryFiles   DocumentRepositoryFile[]
+  DocumentRepositoryFolders DocumentRepositoryFolder[]
+  DocumentCategories        DocumentCategory[]
+  DocumentTypes             DocumentType[]
+  Documents                 Document[]
+  Domains                   Domain[]
+  Notifications             Notification[]
+  PasswordHistory           PasswordHistory[]
+  Positions                 Position[]
+  Roles                     Role[]
+  SignDelegations           SignDelegation[]
+  SystemLogs                SystemLog[]
+  UserCertificates          UserCertificate[]
+  Users                     User[]
+  Workflows                 Workflow[]
+
+  @@map("branches")
+}
+
+model User {
+  id                       Int                            @id @default(autoincrement())
+  branchId                 Int                            @map("branch_id")
+  employeeCode             String                         @unique @map("employee_code") @db.VarChar(20)
+  fullName                 String                         @map("full_name") @db.NVarChar(100)
+  username                 String                         @unique @db.VarChar(50)
+  passwordHash             String                         @map("password_hash") @db.VarChar(255)
+  email                    String                         @unique @db.VarChar(100)
+  phone                    String?                        @db.VarChar(15)
+  birthDate                DateTime?                      @map("birth_date") @db.Date
+  hometown                 String?                        @db.NVarChar(255)
+  departmentId             Int?                           @map("department_id")
+  bravoDepartmentIds       String? @db.NVarChar(Max)                          @default("[]") @map("bravo_department_ids")
+  bravoDepartmentNames     String? @db.NVarChar(Max)                          @default("[]") @map("bravo_department_names")
+  bravoJobTitleName        String?                        @map("bravo_job_title_name") @db.NVarChar(100)
+  positionId               Int?                           @map("position_id")
+  roleId                   Int                            @map("role_id")
+  joinDate                 DateTime?                      @map("join_date") @db.Date
+  status          String           @db.VarChar(50)                         @default("active")
+  displayName              String?                        @map("display_name") @db.NVarChar(100)
+  notificationPhone        String?                        @map("notification_phone") @db.VarChar(15)
+  usbTokenCode             String?                        @map("usb_token_code") @db.VarChar(50)
+  caPhone                  String?                        @map("ca_phone") @db.VarChar(15)
+  certActivated            Boolean                        @default(false) @map("cert_activated")
+  avatarUrl                String?                        @map("avatar_url") @db.VarChar(500)
+  failedLoginCount         Int                            @default(0) @map("failed_login_count") @db.SmallInt
+  lockedUntil              DateTime?                      @map("locked_until")
+  lastLoginAt              DateTime?                      @map("last_login_at")
+  mustChangePassword       Boolean                        @default(false) @map("must_change_password")
+  createdAt                DateTime                       @default(now()) @map("created_at")
+  updatedAt                DateTime                       @updatedAt @map("updated_at")
+  deletedAt                DateTime?                      @map("deleted_at")
+  signatureImage           String?                        @map("signature_image") @db.VarChar(500)
+  digitalSignatureProvider String?                        @map("ds_provider") @db.VarChar(50)
+  digitalSignatureUsername String?                        @map("ds_username") @db.VarChar(100)
+  digitalSignaturePassword String?                        @map("ds_password") @db.VarChar(255)
+  /// Ảnh chữ ký mẫu đã thêm trong app MISA eSign (JSON array), không dùng chung signatureImage E-Office
+  misaSignatureImages      String? @db.NVarChar(Max)                          @map("misa_signature_images")
+  AiChatHistory            AiChatHistory?
+  DepartmentGroupMembers   DepartmentGroupMember[]
+  DepartmentManaged        Department[]                   @relation("DepartmentManager")
+  DocApprovals             DocApproval[]
+  DelegatedApprovals       DocApproval[]                  @relation("DelegatedToUser")
+  DocAttachments           DocAttachment[]
+  DocHistories             DocHistory[]
+  DocPublishes             DocPublish[]
+  DocRevisions             DocRevision[]
+  DocSignatures            DocSignature[]
+  DocumentTypesCreated     DocumentType[]                 @relation("DocumentTypeCreator")
+  DocumentsCreated         Document[]                     @relation("DocumentCreator")
+  Notifications            Notification[]
+  PasswordHistories        PasswordHistory[]
+  SignDelegatee            SignDelegation[]               @relation("Delegatee")
+  SignDelegator            SignDelegation[]               @relation("Delegator")
+  SystemLogs               SystemLog[]
+  UserCertificates         UserCertificate[]
+  Branch                   Branch                         @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Department               Department?                    @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Position                 Position?                      @relation(fields: [positionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Role                     Role                           @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  WorkflowsCreated         Workflow[]                     @relation("WorkflowCreator")
+  RepositoryFilesUploaded  DocumentRepositoryFile[]       @relation("RepositoryFileUploader")
+  RepositoryFoldersCreated DocumentRepositoryFolder[]     @relation("RepositoryFolderCreator")
+  RepositoryFileViewAccess DocumentRepositoryFileViewer[]
+
+  @@index([branchId, departmentId])
+  @@index([branchId, roleId])
+  @@index([branchId, status])
+  @@map("users")
+}
+
+model AiChatHistory {
+  id              Int      @id @default(autoincrement())
+  branchId        Int?     @map("branch_id")
+  userId          Int      @unique @map("user_id")
+  sessionsPayload String @db.NVarChar(Max)     @default("[]") @map("sessions_payload")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  Branch          Branch?  @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User            User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([branchId])
+  @@map("ai_chat_histories")
+}
+
+model Role {
+  id              Int              @id @default(autoincrement())
+  branchId        Int?             @map("branch_id")
+  name            String           @db.NVarChar(100)
+  code            String           @db.VarChar(20)
+  description     String? @db.NVarChar(Max)
+  status          String           @db.VarChar(50)           @default("active")
+  isSystem        Boolean          @default(false) @map("is_system")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  RolePermissions RolePermission[]
+  Branch          Branch?          @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Users           User[]
+
+  @@unique([branchId, code])
+  @@unique([branchId, name])
+  @@map("roles")
+}
+
+model Permission {
+  id              Int              @id @default(autoincrement())
+  name            String           @db.NVarChar(100)
+  code            String           @unique @db.VarChar(50)
+  module          String           @db.VarChar(50)
+  description     String? @db.NVarChar(Max)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  RolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           Int        @id @default(autoincrement())
+  roleId       Int        @map("role_id")
+  permissionId Int        @map("permission_id")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  Permission   Permission @relation(fields: [permissionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Role         Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Department {
+  id                Int                @id @default(autoincrement())
+  branchId          Int                @map("branch_id")
+  name              String             @db.NVarChar(100)
+  code              String             @db.VarChar(20)
+  parentId          Int?               @map("parent_id")
+  managerId         Int?               @map("manager_id")
+  description       String? @db.NVarChar(Max)
+  status          String           @db.VarChar(50)             @default("active")
+  sortOrder         Int                @default(0) @map("sort_order")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+  type              String             @default("department") @db.VarChar(50)
+  Domains           DepartmentDomain[]
+  Groups            DepartmentGroup[]
+  Branch            Branch             @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Manager           User?              @relation("DepartmentManager", fields: [managerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Parent            Department?        @relation("DepartmentToDepartment", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Children          Department[]       @relation("DepartmentToDepartment")
+  DocumentTypes     DocumentType[]
+  ReceivedDocuments Document[]         @relation("DocumentReceiverDepartment")
+  Users             User[]
+
+  @@unique([branchId, code])
+  @@unique([branchId, name])
+  @@map("departments")
+}
+
+model DepartmentGroup {
+  id           Int                     @id @default(autoincrement())
+  branchId     Int                     @map("branch_id")
+  departmentId Int                     @map("department_id")
+  code         String                  @db.VarChar(30)
+  name         String                  @db.NVarChar(120)
+  tone         String                  @default("mustard") @db.VarChar(20)
+  status          String           @db.VarChar(50)                  @default("active")
+  sortOrder    Int                     @default(0) @map("sort_order")
+  createdAt    DateTime                @default(now()) @map("created_at")
+  updatedAt    DateTime                @updatedAt @map("updated_at")
+  Members      DepartmentGroupMember[]
+  Branch       Branch                  @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Department   Department              @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([branchId, code])
+  @@unique([branchId, name])
+  @@index([branchId, departmentId])
+  @@map("department_groups")
+}
+
+model DepartmentGroupMember {
+  id        Int             @id @default(autoincrement())
+  groupId   Int             @map("group_id")
+  userId    Int             @map("user_id")
+  createdAt DateTime        @default(now()) @map("created_at")
+  Group     DepartmentGroup @relation(fields: [groupId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User      User            @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+  @@map("department_group_members")
+}
+
+model Position {
+  id          Int      @id @default(autoincrement())
+  branchId    Int?     @map("branch_id")
+  name        String   @db.NVarChar(100)
+  code        String   @db.VarChar(20)
+  description String? @db.NVarChar(Max)
+  bravoId     Int?     @map("bravo_id")
+  bravoRowId  String?  @map("bravo_row_id") @db.VarChar(50)
+  sortOrder   Int      @default(0) @map("sort_order")
+  level       Int      @default(1) @db.SmallInt
+  status          String           @db.VarChar(50)   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  quota       Int      @default(1)
+  Branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Users       User[]
+
+  @@unique([branchId, code])
+  @@map("positions")
+}
+
+model PasswordHistory {
+  id           Int      @id @default(autoincrement())
+  branchId     Int      @map("branch_id")
+  userId       Int      @map("user_id")
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  createdAt    DateTime @default(now()) @map("created_at")
+  Branch       Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User         User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@map("password_history")
+}
+
+model DocumentType {
+  id                Int         @id @default(autoincrement())
+  branchId          Int?        @map("branch_id")
+  departmentId      Int?        @map("department_id")
+  createdBy         Int?        @map("created_by")
+  name              String      @db.NVarChar(200)
+  code              String      @db.VarChar(20)
+  description       String? @db.NVarChar(Max)
+  defaultWorkflowId Int?        @map("default_workflow_id")
+  template          String? @db.NVarChar(Max)
+  status          String           @db.VarChar(50)      @default("active")
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+  color             String?     @db.VarChar(50)
+  prefix            String?     @db.VarChar(100)
+  Branch            Branch?     @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Department        Department? @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Creator           User?       @relation("DocumentTypeCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  DefaultWorkflow   Workflow?   @relation("DefaultWorkflow", fields: [defaultWorkflowId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Documents         Document[]
+
+  @@unique([branchId, code])
+  @@index([branchId, departmentId])
+  @@index([createdBy])
+  @@map("document_types")
+}
+
+model Workflow {
+  id                   Int            @id @default(autoincrement())
+  branchId             Int?           @map("branch_id")
+  name                 String         @db.NVarChar(200)
+  code                 String         @db.VarChar(20)
+  description          String? @db.NVarChar(Max)
+  documentTypeId       Int?           @map("document_type_id")
+  status          String           @db.VarChar(50)         @default("active")
+  version              Int            @default(1)
+  createdBy            Int?           @map("created_by")
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+  DomainId             Int?           @map("domain_id")
+  bravoDepartmentIds   String? @db.NVarChar(Max)          @default("[]") @map("bravo_department_ids")
+  bravoDepartmentNames String? @db.NVarChar(Max)          @default("[]") @map("bravo_department_names")
+  DefaultDocumentType  DocumentType[] @relation("DefaultWorkflow")
+  Documents            Document[]
+  WorkflowSteps        WorkflowStep[]
+  Branch               Branch?        @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Creator              User?          @relation("WorkflowCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Domain               Domain?        @relation(fields: [DomainId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([branchId, code])
+  @@map("workflows")
+}
+
+model WorkflowStep {
+  id             Int                    @id @default(autoincrement())
+  workflowId     Int                    @map("workflow_id")
+  stepOrder      Int                    @map("step_order") @db.SmallInt
+  stepName       String                 @map("step_name") @db.NVarChar(200)
+  actionType     String                 @db.VarChar(50)                 @map("action_type")
+  assigneeType   String                 @db.VarChar(50)                 @map("assignee_type")
+  assigneeId     Int?                   @map("assignee_id")
+  deadlineHours  Int?                   @map("deadline_hours")
+  allowDelegate  Boolean                @default(false) @map("allow_delegate")
+  conditions     String? @db.NVarChar(Max)
+  createdAt      DateTime               @default(now()) @map("created_at")
+  sendBackToStep Int?                   @map("send_back_to_step") @db.SmallInt
+  DocApprovals   DocApproval[]
+  Assignees      WorkflowStepAssignee[]
+  Workflow       Workflow               @relation(fields: [workflowId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([workflowId, stepOrder])
+  @@map("workflow_steps")
+}
+
+model WorkflowStepAssignee {
+  id            Int          @id @default(autoincrement())
+  stepId        Int          @map("step_id")
+  signOrder     Int          @map("sign_order") @db.SmallInt
+  assigneeType   String                 @db.VarChar(50)       @map("assignee_type")
+  assigneeId    Int?         @map("assignee_id")
+  deadlineHours Int?         @map("deadline_hours")
+  allowDelegate Boolean      @default(false) @map("allow_delegate")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  WorkflowStep  WorkflowStep @relation(fields: [stepId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([stepId, signOrder])
+  @@map("workflow_step_assignees")
+}
+
+model Customer {
+  id        Int       @id @default(autoincrement())
+  branchId  Int?      @map("branch_id")
+  fullName  String    @map("full_name") @db.NVarChar(200)
+  email     String    @unique @db.VarChar(100)
+  phone     String?   @db.VarChar(20)
+  address   String?   @db.NVarChar(500)
+  status          String           @db.VarChar(50)    @default("active")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  Branch    Branch?   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("customers")
+}
+
+model Document {
+  id                         Int               @id @default(autoincrement())
+  branchId                   Int               @map("branch_id")
+  documentNumber             String            @map("document_number") @db.NVarChar(50)
+  title                      String            @db.NVarChar(500)
+  documentTypeId             Int               @map("document_type_id")
+  workflowId                 Int?              @map("workflow_id")
+  createdBy                  Int               @map("created_by")
+  urgency                    String            @db.VarChar(50)            @default("thuong")
+  confidentiality            String            @db.VarChar(50)            @default("cong_khai")
+  content                    String? @db.NVarChar(Max)
+  contentText                String? @db.NVarChar(Max)           @map("content_text")
+  status          String           @db.VarChar(50)            @default("draft")
+  currentStep                Int?              @map("current_step") @db.SmallInt
+  rejectionReason            String? @db.NVarChar(Max)           @map("rejection_reason")
+  submittedAt                DateTime?         @map("submitted_at")
+  completedAt                DateTime?         @map("completed_at")
+  createdAt                  DateTime          @default(now()) @map("created_at")
+  updatedAt                  DateTime          @updatedAt @map("updated_at")
+  deletedAt                  DateTime?         @map("deleted_at")
+  receiverDepartmentId       Int?              @map("receiver_department_id")
+  receiverBravoDepartmentId  Int?              @map("receiver_bravo_department_id")
+  receiverDepartmentIds      String? @db.NVarChar(Max)             @default("[]") @map("receiver_department_ids")
+  receiverBravoDepartmentIds String? @db.NVarChar(Max)             @default("[]") @map("receiver_bravo_department_ids")
+  contractValue              Float?            @map("contract_value")
+  specificAssignees          String? @db.NVarChar(Max)             @map("specific_assignees")
+  stepInitialSignOverrides   String? @db.NVarChar(Max)             @map("step_initial_sign_overrides")
+  AISearchIndex              AISearchIndex?
+  DocApprovals               DocApproval[]
+  DocAttachments             DocAttachment[]
+  DocHistories               DocHistory[]
+  DocPublish                 DocPublish?
+  DocRevisions               DocRevision[]
+  DocSignatures              DocSignature[]
+  DocumentArchive            DocumentArchive[]
+  Branch                     Branch            @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Creator                    User              @relation("DocumentCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  DocumentType               DocumentType      @relation(fields: [documentTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ReceiverDepartment         Department?       @relation("DocumentReceiverDepartment", fields: [receiverDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Workflow                   Workflow?         @relation(fields: [workflowId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([branchId, documentNumber])
+  @@index([branchId, status])
+  @@index([branchId, createdBy])
+  @@index([branchId, documentTypeId])
+  @@index([branchId, createdAt])
+  @@index([branchId, submittedAt])
+  @@index([branchId, status, createdBy, createdAt])
+  @@map("documents")
+}
+
+model DocAttachment {
+  id             Int            @id @default(autoincrement())
+  branchId       Int            @map("branch_id")
+  documentId     Int            @map("document_id")
+  fileName       String         @map("file_name") @db.VarChar(255)
+  filePath       String         @map("file_path") @db.VarChar(500)
+  fileSize       BigInt         @map("file_size")
+  fileType       String         @map("file_type") @db.VarChar(20)
+  mimeType       String         @map("mime_type") @db.VarChar(100)
+  fileHash       String         @map("file_hash") @db.VarChar(64)
+  uploadedBy     Int            @map("uploaded_by")
+  uploadedAt     DateTime       @default(now()) @map("uploaded_at")
+  deletedAt      DateTime?      @map("deleted_at")
+  signatureZones String? @db.NVarChar(Max)          @map("signature_zones")
+  Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document       Document       @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Uploader       User           @relation(fields: [uploadedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  DocSignatures  DocSignature[]
+
+  @@map("doc_attachments")
+}
+
+model DocumentRepositoryFile {
+  id           Int       @id @default(autoincrement())
+  branchId     Int       @map("branch_id")
+  folderId     Int?      @map("folder_id")
+  title        String    @db.NVarChar(255)
+  description  String? @db.NVarChar(Max)
+  originalName String    @map("original_name") @db.NVarChar(255)
+  fileName     String    @map("file_name") @db.VarChar(255)
+  filePath     String    @map("file_path") @db.VarChar(500)
+  mimeType     String?   @map("mime_type") @db.VarChar(120)
+  fileSize     Int       @map("file_size")
+  visibility   String    @default("public") @db.VarChar(20)
+  uploadedBy   Int       @map("uploaded_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  Branch   Branch                         @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Folder   DocumentRepositoryFolder?      @relation(fields: [folderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Uploader User                           @relation("RepositoryFileUploader", fields: [uploadedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Viewers  DocumentRepositoryFileViewer[]
+
+  @@index([branchId, visibility, createdAt])
+  @@index([branchId, uploadedBy, createdAt])
+  @@index([branchId, folderId, createdAt])
+  @@map("document_repository_files")
+}
+
+model DocumentRepositoryFolder {
+  id          Int       @id @default(autoincrement())
+  branchId    Int       @map("branch_id")
+  name        String    @db.NVarChar(120)
+  description String? @db.NVarChar(Max)
+  createdBy   Int       @map("created_by")
+  sortOrder   Int       @default(0) @map("sort_order")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  Branch  Branch                   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Creator User                     @relation("RepositoryFolderCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Files   DocumentRepositoryFile[]
+
+  @@unique([branchId, name])
+  @@index([branchId, sortOrder])
+  @@map("document_repository_folders")
+}
+
+model DocumentRepositoryFileViewer {
+  id        Int      @id @default(autoincrement())
+  fileId    Int      @map("file_id")
+  userId    Int      @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  File DocumentRepositoryFile @relation(fields: [fileId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User User                   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([fileId, userId])
+  @@index([userId])
+  @@map("document_repository_file_viewers")
+}
+
+model DocApproval {
+  id                      Int           @id @default(autoincrement())
+  branchId                Int           @map("branch_id")
+  documentId              Int           @map("document_id")
+  stepId                  Int           @map("step_id")
+  approverId              Int           @map("approver_id")
+  action                  String        @db.VarChar(50)        @default("pending")
+  comment                 String? @db.NVarChar(Max)
+  status          String           @db.VarChar(50)        @default("waiting")
+  deadline                DateTime?
+  actedAt                 DateTime?     @map("acted_at")
+  createdAt               DateTime      @default(now()) @map("created_at")
+  delegatedFromApprovalId Int?          @map("delegated_from_approval_id")
+  delegatedToUserId       Int?          @map("delegated_to_user_id")
+  Approver                User          @relation(fields: [approverId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Branch                  Branch        @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  DelegatedFromApproval   DocApproval?  @relation("Delegation", fields: [delegatedFromApprovalId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SubsequentApprovals     DocApproval[] @relation("Delegation")
+  DelegatedToUser         User?         @relation("DelegatedToUser", fields: [delegatedToUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document                Document      @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  WorkflowStep            WorkflowStep  @relation(fields: [stepId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([documentId])
+  @@index([approverId])
+  @@index([status])
+  @@index([branchId, approverId, status, createdAt])
+  @@map("doc_approvals")
+}
+
+model DocSignature {
+  id             Int            @id @default(autoincrement())
+  branchId       Int            @map("branch_id")
+  documentId     Int            @map("document_id")
+  signerId       Int            @map("signer_id")
+  signTime       DateTime       @default(now()) @map("sign_time")
+  signMethod     String @db.NVarChar(Max)         @map("sign_method")
+  ipAddress      String         @map("ip_address") @db.VarChar(45)
+  deviceInfo     String?        @map("device_info") @db.VarChar(500)
+  certSerial     String?        @map("cert_serial") @db.VarChar(100)
+  certIssuer     String?        @map("cert_issuer") @db.VarChar(200)
+  certSubject    String?        @map("cert_subject") @db.VarChar(200)
+  signatureHash  String         @map("signature_hash") @db.VarChar(128)
+  signatureData  Bytes?         @map("signature_data")
+  timestampToken String?        @map("timestamp_token") @db.VarChar(500)
+  status          String           @db.VarChar(50)         @default("success")
+  errorMessage   String? @db.NVarChar(Max)        @map("error_message")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  attachmentId   Int?           @map("attachment_id")
+  hPercent       Float?         @map("h_percent")
+  isConfirmed    Boolean        @default(false) @map("is_confirmed")
+  isDraft        Boolean        @default(true) @map("is_draft")
+  page           Int?
+  signatureType  String?        @map("signature_type") @db.VarChar(20)
+  wPercent       Float?         @map("w_percent")
+  xPercent       Float?         @map("x_percent")
+  yPercent       Float?         @map("y_percent")
+  clientSource   String         @default("web") @map("client_source") @db.VarChar(20)
+  Attachment     DocAttachment? @relation(fields: [attachmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document       Document       @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Signer         User           @relation(fields: [signerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([documentId])
+  @@index([signerId])
+  @@index([branchId, documentId, status, signTime])
+  @@map("doc_signatures")
+}
+
+model DocPublish {
+  id                Int       @id @default(autoincrement())
+  branchId          Int       @map("branch_id")
+  documentId        Int       @unique @map("document_id")
+  publishedBy       Int       @map("published_by")
+  publishDate       DateTime  @map("publish_date") @db.Date
+  publishNumber     String?   @map("publish_number") @db.VarChar(50)
+  distributionScope String @db.NVarChar(Max)    @default("all") @map("distribution_scope")
+  distributionList  String? @db.NVarChar(Max)     @map("distribution_list")
+  emailSent         Boolean   @default(false) @map("email_sent")
+  emailRecipients   String? @db.NVarChar(Max)     @map("email_recipients")
+  emailSentAt       DateTime? @map("email_sent_at")
+  notes             String? @db.NVarChar(Max)
+  publishedAt       DateTime  @default(now()) @map("published_at")
+  Branch            Branch    @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document          Document  @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Publisher         User      @relation(fields: [publishedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("doc_publish")
+}
+
+model DocHistory {
+  id          Int      @id @default(autoincrement())
+  branchId    Int      @map("branch_id")
+  documentId  Int      @map("document_id")
+  userId      Int      @map("user_id")
+  action      String   @db.VarChar(50)
+  description String? @db.NVarChar(Max)
+  oldData     String? @db.NVarChar(Max)    @map("old_data")
+  newData     String? @db.NVarChar(Max)    @map("new_data")
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  userAgent   String?  @map("user_agent") @db.VarChar(500)
+  createdAt   DateTime @default(now()) @map("created_at")
+  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document    Document @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User        User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([documentId])
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("doc_history")
+}
+
+model DocRevision {
+  id                Int      @id @default(autoincrement())
+  branchId          Int      @map("branch_id")
+  documentId        Int      @map("document_id")
+  version           Int      @default(1)
+  title             String   @db.NVarChar(500)
+  content           String? @db.NVarChar(Max)
+  changedBy         Int      @map("changed_by")
+  changeDescription String? @db.NVarChar(Max)  @map("change_description")
+  createdAt         DateTime @default(now()) @map("created_at")
+  Branch            Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Changer           User     @relation(fields: [changedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document          Document @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([documentId, version])
+  @@map("doc_revisions")
+}
+
+model SystemLog {
+  id            Int      @id @default(autoincrement())
+  branchId      Int?     @map("branch_id")
+  userId        Int?     @map("user_id")
+  action        String   @db.VarChar(50)
+  module        String   @db.VarChar(50)
+  description   String? @db.NVarChar(Max)
+  ipAddress     String?  @map("ip_address") @db.VarChar(45)
+  userAgent     String?  @map("user_agent") @db.VarChar(500)
+  requestMethod String?  @map("request_method") @db.VarChar(10)
+  requestUrl    String?  @map("request_url") @db.VarChar(500)
+  requestData   String? @db.NVarChar(Max)    @map("request_data")
+  responseCode  Int?     @map("response_code") @db.SmallInt
+  severity      String   @db.VarChar(20)   @default("info")
+  createdAt     DateTime @default(now()) @map("created_at")
+  Branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User          User?    @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([action])
+  @@index([module])
+  @@index([createdAt])
+  @@index([severity])
+  @@index([branchId, module, action, createdAt])
+  @@map("system_logs")
+}
+
+model Notification {
+  id            Int       @id @default(autoincrement())
+  branchId      Int       @map("branch_id")
+  userId        Int       @map("user_id")
+  title         String    @db.NVarChar(200)
+  message       String @db.NVarChar(Max)
+  type          String @db.NVarChar(Max)    @default("info")
+  referenceType String?   @map("reference_type") @db.VarChar(50)
+  referenceId   Int?      @map("reference_id")
+  isRead        Boolean   @default(false) @map("is_read")
+  readAt        DateTime? @map("read_at")
+  isEmailSent   Boolean   @default(false) @map("is_email_sent")
+  isSmsSent     Boolean   @default(false) @map("is_sms_sent")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  Branch        Branch    @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User          User      @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@index([branchId, userId, isRead, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model UserCertificate {
+  id          Int      @id @default(autoincrement())
+  branchId    Int      @map("branch_id")
+  userId      Int      @map("user_id")
+  certSerial  String   @unique @map("cert_serial") @db.VarChar(100)
+  certIssuer  String   @map("cert_issuer") @db.VarChar(200)
+  certSubject String   @map("cert_subject") @db.VarChar(500)
+  validFrom   DateTime @map("valid_from")
+  validTo     DateTime @map("valid_to")
+  certType    String @db.NVarChar(Max)   @map("cert_type")
+  certData    Bytes?   @map("cert_data")
+  status          String           @db.VarChar(50)   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User        User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([status])
+  @@index([validTo])
+  @@map("user_certificates")
+}
+
+model SignDelegation {
+  id          Int      @id @default(autoincrement())
+  branchId    Int      @map("branch_id")
+  delegatorId Int      @map("delegator_id")
+  delegateId  Int      @map("delegate_id")
+  startDate   DateTime @map("start_date") @db.Date
+  endDate     DateTime @map("end_date") @db.Date
+  scope       String? @db.NVarChar(Max)
+  reason      String? @db.NVarChar(Max)
+  status          String           @db.VarChar(50)   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Delegatee   User     @relation("Delegatee", fields: [delegateId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Delegator   User     @relation("Delegator", fields: [delegatorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([delegatorId])
+  @@index([delegateId])
+  @@index([startDate, endDate])
+  @@map("sign_delegations")
+}
+
+model AISearchIndex {
+  id           Int      @id @default(autoincrement())
+  branchId     Int      @map("branch_id")
+  documentId   Int      @unique @map("document_id")
+  contentText  String @db.NVarChar(Max)   @map("content_text")
+  metadata     String? @db.NVarChar(Max)
+  indexedAt    DateTime @default(now()) @map("indexed_at")
+  status          String           @db.VarChar(50)   @default("pending")
+  errorMessage String? @db.NVarChar(Max)  @map("error_message")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  Branch       Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document     Document @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("ai_search_index")
+}
+
+model SystemSetting {
+  id        Int      @id @default(autoincrement())
+  branchId  Int?     @map("branch_id")
+  group     String   @db.VarChar(50)
+  key       String   @db.VarChar(100)
+  value     String? @db.NVarChar(Max)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([branchId, group, key])
+  @@index([branchId, group])
+  @@map("system_settings")
+}
+
+model DocumentCategory {
+  id          Int      @id @default(autoincrement())
+  branchId    Int      @map("branch_id")
+  name        String   @db.NVarChar(200)
+  code        String   @db.VarChar(50)
+  description String? @db.NVarChar(Max)
+  status          String           @db.VarChar(50)   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([branchId, code])
+  @@map("document_categories")
+}
+
+model DocumentArchive {
+  id          Int      @id @default(autoincrement())
+  branchId    Int      @map("branch_id")
+  documentId  Int      @map("document_id")
+  archiveCode String   @map("archive_code") @db.VarChar(100)
+  boxNumber   String?  @map("box_number") @db.VarChar(50)
+  shelfNumber String?  @map("shelf_number") @db.VarChar(50)
+  notes       String? @db.NVarChar(Max)
+  archivedAt  DateTime @default(now()) @map("archived_at")
+  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Document    Document @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("document_archives")
+}
+
+model Domain {
+  id                 Int                @id @default(autoincrement())
+  branchId           Int                @map("branch_id")
+  name               String             @db.NVarChar(100)
+  code               String             @db.VarChar(50)
+  status          String           @db.VarChar(50)             @default("active")
+  bravoDepartmentIds String? @db.NVarChar(Max)              @default("[]") @map("bravo_department_ids")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  Departments        DepartmentDomain[]
+  Branch             Branch             @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Workflows          Workflow[]
+
+  @@unique([branchId, code])
+  @@map("domains")
+}
+
+model DepartmentDomain {
+  id           Int        @id @default(autoincrement())
+  departmentId Int        @map("department_id")
+  domainId     Int        @map("domain_id")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  Department   Department @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Domain       Domain     @relation(fields: [domainId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([departmentId, domainId])
+  @@map("department_domains")
+}
+
+model DigitalSignatureApp {
+  id          Int      @id @default(autoincrement())
+  branchId    Int?     @map("branch_id")
+  name        String   @db.NVarChar(100)
+  code        String   @db.VarChar(50)
+  label       String   @db.VarChar(100)
+  urlTemplate String   @map("url_template") @db.VarChar(500)
+  apiConfig   String? @db.NVarChar(Max)    @map("api_config")
+  isDefault   Boolean  @default(false) @map("is_default")
+  isEnabled   Boolean  @default(true) @map("is_enabled")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  Branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([branchId, code])
+  @@map("digital_signature_apps")
+}
+
+model SigningSession {
+  id                     String    @id @default(uuid()) @db.VarChar(50)
+  branchId               Int       @map("branch_id")
+  documentId             Int       @map("document_id")
+  userId                 Int       @map("user_id")
+  provider               String    @db.VarChar(50)
+  status                 String    @default("pending") @db.VarChar(20)
+  signingUrl             String?   @map("signing_url") @db.VarChar(1000)
+  callbackUrl            String?   @map("callback_url") @db.VarChar(1000)
+  requireFinalizeSession Boolean   @default(false) @map("require_finalize_session")
+  providerTxId           String?   @map("provider_tx_id") @db.VarChar(200)
+  initPayload            String? @db.NVarChar(Max)     @map("init_payload")
+  callbackPayload        String? @db.NVarChar(Max)     @map("callback_payload")
+  consumedAt             DateTime? @map("consumed_at")
+  expiresAt              DateTime  @map("expires_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  @@index([branchId, documentId, userId, status])
+  @@index([provider, status, expiresAt])
+  @@map("signing_sessions")
+}
+
+model PasswordReset {
+  id        Int      @id @default(autoincrement())
+  email     String   @db.VarChar(100)
+  otp       String   @db.VarChar(10)
+  expiresAt DateTime @map("expires_at")
+  isUsed    Boolean  @default(false) @map("is_used")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([email])
+  @@map("password_resets")
+}
+
+model user_device_tokens {
+  id           Int      @id @default(autoincrement())
+  user_id      Int
+  branch_id    Int
+  token        String   @db.VarChar(255)
+  platform     String?  @db.VarChar(20)
+  app_version  String?  @db.VarChar(50)
+  device_name  String?  @db.NVarChar(120)
+  is_active    Boolean  @default(true)
+  last_seen_at DateTime @default(now()) 
+  created_at   DateTime @default(now()) 
+  updated_at   DateTime @default(now()) 
+
+  @@unique([user_id, token])
+}

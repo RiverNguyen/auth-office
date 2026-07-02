@@ -1,0 +1,16 @@
+# SQL Server riêng cho E-Office (thử migrate từ Postgres — KHÔNG thay thế Postgres).
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: eoffice_mssql_local
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Eoffice@Sql2026!}
+    ports:
+      - "${MSSQL_PORT:-1433}:1433"
+    volumes:
+      - eoffice_mssql_data:/var/opt/mssql
+
+volumes:
+  eoffice_mssql_data:

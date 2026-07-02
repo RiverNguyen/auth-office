@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Table, Tag, Button, Space, Modal, message, Badge, Tooltip, Spin, Input, Select, Upload, Card, Pagination } from 'antd';
 import { 
     EyeOutlined, 
-    CheckOutlined, 
     CheckCircleOutlined, 
     ClockCircleOutlined, 
     SearchOutlined,
@@ -40,7 +39,18 @@ interface PendingItem {
     requiredPdfCount?: number;
     signedCount?: number;
     allSigned?: boolean;
+    processingActionType?: string;
 }
+
+const ACTION_LABELS: Record<string, { label: string; color: string; button: string }> = {
+    initial_sign: { label: 'Ký nháy', color: 'gold', button: 'Ký nháy' },
+    sign: { label: 'Ký số', color: 'purple', button: 'Ký số' },
+    approve: { label: 'Ký duyệt', color: 'green', button: 'Ký duyệt' },
+    review: { label: 'Xét duyệt', color: 'blue', button: 'Xét duyệt' },
+};
+
+const getActionInfo = (actionType?: string) =>
+    ACTION_LABELS[actionType || ''] ?? ACTION_LABELS.sign;
 
 const SignaturePendingPage: React.FC = () => {
     const { user } = useAuthStore();
@@ -48,7 +58,6 @@ const SignaturePendingPage: React.FC = () => {
     const [docs, setDocs] = useState<PendingItem[]>([]);
     const [loading, setLoading] = useState(false);
     const [processingId, setProcessingId] = useState<string | null>(null);
-    const [completedId, setCompletedId] = useState<string | null>(null);
     const [rejectModal, setRejectModal] = useState<PendingItem | null>(null);
     const [rejectReason, setRejectReason] = useState('');
 
@@ -105,6 +114,7 @@ const SignaturePendingPage: React.FC = () => {
                 requiredPdfCount: d.requiredPdfCount,
                 signedCount: d.signedCount,
                 allSigned: d.allSigned,
+                processingActionType: d.processingActionType,
             }));
 
             setDocs(sigItems);
@@ -160,29 +170,6 @@ const SignaturePendingPage: React.FC = () => {
         navigate(`/signatures/${doc.documentId}`);
     };
 
-    const handleSignFinalize = async (doc: PendingItem) => {
-        const needCount = doc.requiredPdfCount ?? doc.totalPdfCount ?? 0;
-        if (!doc.allSigned && needCount > 0) {
-            message.warning(`Vui lòng ký đủ ${needCount} file PDF cần ký trước khi xác nhận ký số.`);
-            return;
-        }
-        setProcessingId(doc.key);
-        try {
-            await signatureService.finalize(doc.documentId);
-            message.success(`Ký số thành công ${doc.documentNumber}`);
-            setCompletedId(doc.key);
-            await new Promise((resolve) => setTimeout(resolve, 700));
-            await fetchDocs();
-            window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
-            window.dispatchEvent(new Event('notification-updated'));
-        } catch {
-            message.error('Ký số thất bại');
-        } finally {
-            setProcessingId(null);
-            setCompletedId(null);
-        }
-    };
-
     const handleReject = async () => {
         if (!rejectModal) return;
         if (rejectReason.length < 10) {
@@ -203,10 +190,6 @@ const SignaturePendingPage: React.FC = () => {
         }
     };
 
-    const handleAction = (doc: PendingItem) => {
-        handleSignFinalize(doc);
-    };
-
     const columns = [
         {
             title: 'Văn bản', width: 260,
@@ -221,40 +204,19 @@ const SignaturePendingPage: React.FC = () => {
         { title: 'Người trình', width: 160, render: (_: unknown, r: PendingItem) => <div className="font-medium text-sm">{r.Creator?.fullName}</div> },
         {
             title: 'Loại xử lý', width: 150,
-            render: (_: unknown) => (
-                <Tag color="purple">Ký số</Tag>
-            ),
+            render: (_: unknown, r: PendingItem) => {
+                const actionInfo = getActionInfo(r.processingActionType);
+                return <Tag color={actionInfo.color}>{actionInfo.label}</Tag>;
+            },
         },
         { title: 'Độ khẩn', dataIndex: 'urgency', width: 90, render: (u: string) => <Tag color={URGENCY_MAP[u]?.color ?? 'default'}>{URGENCY_MAP[u]?.label ?? u}</Tag> },
         {
-            title: 'Thao tác', width: 180,
+            title: 'Thao tác', width: 90,
             render: (_: unknown, r: PendingItem) => {
-                const needCount = r.requiredPdfCount ?? r.totalPdfCount ?? 0;
-                const signDisabled = needCount > 0 && !r.allSigned;
-                const tooltipTitle = signDisabled
-                    ? `Cần ký đủ ${needCount} file PDF (đã ký: ${r.signedCount || 0})`
-                    : 'Ký số';
-
                 return (
                     <Space size={4}>
                         <Tooltip title="Xem chi tiết">
                             <Button type="text" size="small" icon={<EyeOutlined />} onClick={() => handleViewDetail(r)} />
-                        </Tooltip>
-                        <Tooltip title={tooltipTitle}>
-                            <Button
-                                type="primary"
-                                size="small"
-                                icon={completedId === r.key ? <CheckCircleOutlined /> : <CheckOutlined />}
-                                loading={processingId === r.key}
-                                disabled={signDisabled || completedId === r.key}
-                                onClick={() => handleAction(r)}
-                                style={{ 
-                                    background: signDisabled ? undefined : '#4f46e5',
-                                    borderColor: signDisabled ? undefined : '#4f46e5',
-                                }}
-                            >
-                                {completedId === r.key ? 'Hoàn thành' : 'Ký số'}
-                            </Button>
                         </Tooltip>
                     </Space>
                 );
@@ -357,11 +319,7 @@ const SignaturePendingPage: React.FC = () => {
                             <>
                                 <div style={{ padding: '0 12px 12px' }}>
                                     {pagedDocsForMobile.map((r) => {
-                                        const needCount = r.requiredPdfCount ?? r.totalPdfCount ?? 0;
-                                        const signDisabled = needCount > 0 && !r.allSigned;
-                                        const tooltipTitle = signDisabled
-                                            ? `Cần ký đủ ${needCount} file PDF (đã ký: ${r.signedCount || 0})`
-                                            : 'Ký số';
+                                        const actionInfo = getActionInfo(r.processingActionType);
                                         const urgencyInfo = URGENCY_MAP[r.urgency] ?? { color: 'default', label: r.urgency };
 
                                         return (
@@ -382,7 +340,7 @@ const SignaturePendingPage: React.FC = () => {
                                                         </div>
                                                     </div>
                                                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
-                                                        <Tag color="purple">Ký số</Tag>
+                                                        <Tag color={actionInfo.color}>{actionInfo.label}</Tag>
                                                         <Tag color={urgencyInfo.color}>{urgencyInfo.label}</Tag>
                                                     </div>
                                                 </div>
@@ -403,22 +361,6 @@ const SignaturePendingPage: React.FC = () => {
                                                     >
                                                         Xem chi tiết
                                                     </Button>
-                                                    <Tooltip title={tooltipTitle}>
-                                                        <Button
-                                                            type="primary"
-                                                            block
-                                                            icon={completedId === r.key ? <CheckCircleOutlined /> : <CheckOutlined />}
-                                                            loading={processingId === r.key}
-                                                            disabled={signDisabled || completedId === r.key}
-                                                            style={{
-                                                                background: signDisabled ? undefined : '#4f46e5',
-                                                                borderColor: signDisabled ? undefined : '#4f46e5',
-                                                            }}
-                                                            onClick={() => handleAction(r)}
-                                                        >
-                                                            {completedId === r.key ? 'Hoàn thành' : 'Ký số'}
-                                                        </Button>
-                                                    </Tooltip>
                                                 </div>
                                             </Card>
                                         );

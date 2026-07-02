@@ -1,5 +1,5 @@
+import { jsonInput } from '../../utils/prisma-json.util';
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BravoEmployeeService } from './bravo-employee.service';
@@ -24,25 +24,6 @@ export class BravoAccountSyncService {
     private prisma: PrismaService,
     private bravoEmployees: BravoEmployeeService,
   ) {}
-
-  @Cron(CronExpression.EVERY_5_MINUTES)
-  async handleScheduledSync() {
-    if (!this.bravoEmployees.isConfigured() || this.running) return;
-
-    this.running = true;
-    try {
-      const result = await this.syncAccounts();
-      if (result.created > 0) {
-        this.logger.log(
-          `Bravo account sync created ${result.created} account(s), skipped ${result.skipped}.`,
-        );
-      }
-    } catch (error) {
-      this.logger.error('Bravo account sync failed', error as Error);
-    } finally {
-      this.running = false;
-    }
-  }
 
   async syncAccounts(branchId?: number): Promise<BravoAccountSyncResult> {
     if (!this.bravoEmployees.isConfigured()) {
@@ -218,8 +199,8 @@ export class BravoAccountSyncService {
           passwordHash,
           roleId: role.id,
           positionId,
-          bravoDepartmentIds,
-          bravoDepartmentNames: orgLabels.bravoDepartmentNames,
+          bravoDepartmentIds: jsonInput(bravoDepartmentIds),
+          bravoDepartmentNames: jsonInput(orgLabels.bravoDepartmentNames),
           bravoJobTitleName: orgLabels.bravoJobTitleName,
           status: 'active',
           birthDate: employee.BirthDate ?? undefined,
@@ -371,9 +352,9 @@ export class BravoAccountSyncService {
       await this.prisma.user.update({
         where: { id: user.id },
         data: {
-          ...(needsDeptUpdate ? { bravoDepartmentIds } : {}),
+          ...(needsDeptUpdate ? { bravoDepartmentIds: jsonInput(bravoDepartmentIds) } : {}),
           ...(needsDeptNamesUpdate
-            ? { bravoDepartmentNames: orgLabels.bravoDepartmentNames }
+            ? { bravoDepartmentNames: jsonInput(orgLabels.bravoDepartmentNames) }
             : {}),
           ...(needsPositionUpdate ? { positionId } : {}),
           ...(needsJobTitleUpdate

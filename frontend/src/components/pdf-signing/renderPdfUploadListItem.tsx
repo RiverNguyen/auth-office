@@ -8,7 +8,7 @@ export function renderPdfUploadListItem(
   file: UploadFile,
   opts: {
     zoneCount?: number;
-    onDrawZones: (file: UploadFile) => void;
+    onDrawZones?: (file: UploadFile) => void;
   },
 ) {
   const isPdf = String(file.name ?? "").toLowerCase().endsWith(".pdf");
@@ -29,19 +29,21 @@ export function renderPdfUploadListItem(
           {opts.zoneCount} vùng
         </Tag>
       ) : null}
-      <Button
-        type="link"
-        size="small"
-        icon={<EditOutlined />}
-        style={{ flexShrink: 0, paddingInline: 4 }}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          opts.onDrawZones(file);
-        }}
-      >
-        Vẽ vùng ký
-      </Button>
+      {opts.onDrawZones ? (
+        <Button
+          type="link"
+          size="small"
+          icon={<EditOutlined />}
+          style={{ flexShrink: 0, paddingInline: 4 }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            opts.onDrawZones?.(file);
+          }}
+        >
+          Vẽ vùng ký
+        </Button>
+      ) : null}
     </div>
   );
 }

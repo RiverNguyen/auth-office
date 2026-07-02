@@ -6,9 +6,10 @@ import { SystemLogModule } from '../system-log/system-log.module';
 import { DepartmentsModule } from '../departments/departments.module';
 import { ApprovalsModule } from '../approvals/approvals.module';
 import { PublishingModule } from '../publishing/publishing.module';
+import { MailerModule } from '../mailer/mailer.module';
 
 @Module({
-  imports: [PrismaModule, SystemLogModule, DepartmentsModule, ApprovalsModule, PublishingModule],
+  imports: [PrismaModule, SystemLogModule, DepartmentsModule, ApprovalsModule, PublishingModule, MailerModule],
   controllers: [DocumentsController],
   providers: [DocumentsService],
   exports: [DocumentsService],

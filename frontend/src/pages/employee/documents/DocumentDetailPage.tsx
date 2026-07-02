@@ -63,6 +63,7 @@ type DocStatus =
   | "signed"
   | "publishing"
   | "published"
+  | "uploaded"
   | "rejected"
   | "cancelled"
   | "withdrawn"
@@ -78,6 +79,7 @@ const STATUS_MAP: Record<string, { color: string; label: string }> = {
   signed: { color: "cyan", label: "Đã ký" },
   publishing: { color: "volcano", label: "Đang ban hành" },
   published: { color: "green", label: "Đã ban hành" },
+  uploaded: { color: "green", label: "Đã upload" },
   rejected: { color: "red", label: "Từ chối" },
   cancelled: { color: "default", label: "Đã hủy" },
   withdrawn: { color: "default", label: "Đã thu hồi" },
@@ -99,6 +101,7 @@ const getActionLabel = (action: string, role?: string) => {
     reject_sign: "Từ chối ký số",
     recall: "Thu hồi",
     update: "Cập nhật",
+    upload_notify: "Gửi thông báo upload",
   };
   return labels[action] || action;
 };
@@ -150,6 +153,7 @@ const DocumentDetailPage: React.FC = () => {
 
   const [recallModal, setRecallModal] = useState(false);
   const [recallReason, setRecallReason] = useState("");
+  const [recalling, setRecalling] = useState(false);
   const [doc, setDoc] = useState<any>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -177,9 +181,8 @@ const DocumentDetailPage: React.FC = () => {
   const [summaryVisible, setSummaryVisible] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [docSummary, setDocSummary] = useState("");
-  const [selectedPreviewAttachmentId, setSelectedPreviewAttachmentId] = useState<
-    number | null
-  >(null);
+  const [selectedPreviewAttachmentId, setSelectedPreviewAttachmentId] =
+    useState<number | null>(null);
   const [bravoDeptNameById, setBravoDeptNameById] = useState<
     Map<number, string>
   >(new Map());
@@ -192,7 +195,9 @@ const DocumentDetailPage: React.FC = () => {
       ? (doc as any).receiverBravoDepartmentIds
       : [];
     const bravoNames = bravoIds
-      .map((id: unknown) => resolveBravoDepartmentName(Number(id), bravoDeptNameById))
+      .map((id: unknown) =>
+        resolveBravoDepartmentName(Number(id), bravoDeptNameById),
+      )
       .filter(Boolean);
     if (bravoNames.length) return bravoNames.join(", ");
 
@@ -236,9 +241,7 @@ const DocumentDetailPage: React.FC = () => {
         setDoc(data);
         setRoles(Array.isArray(roleRes) ? roleRes : []);
         setDepartments(Array.isArray(deptRes) ? deptRes : []);
-        setBravoDeptNameById(
-          buildBravoDepartmentNameMap(bravoRes?.data ?? []),
-        );
+        setBravoDeptNameById(buildBravoDepartmentNameMap(bravoRes?.data ?? []));
         setUsers(userRes.data || []);
         // Set breadcrumb label to document number
         if (data.documentNumber && id) {
@@ -303,7 +306,13 @@ const DocumentDetailPage: React.FC = () => {
   const status: DocStatus = doc?.status;
 
   const getAssigneeLabel = React.useCallback(
-    (aType: string, aId?: number, stepId?: number, order?: number, actionType?: string): string => {
+    (
+      aType: string,
+      aId?: number,
+      stepId?: number,
+      order?: number,
+      actionType?: string,
+    ): string => {
       // Bước Trình ký — hiển thị tên người tạo văn bản
       if (order === 1 && actionType === "submit") {
         return doc?.Creator?.fullName ?? "Người tạo";
@@ -414,8 +423,15 @@ const DocumentDetailPage: React.FC = () => {
   }
 
   const canRecall =
-    ["submitted", "reviewing"].includes(status) &&
-    doc.createdBy === currentUser?.id;
+    [
+      "submitted",
+      "reviewing",
+      "initial_signing",
+      "signing",
+      "publishing",
+      "overdue",
+    ].includes(status) && Number(doc.createdBy) === Number(currentUser?.id);
+  const isDocumentOwner = Number(doc.createdBy) === Number(currentUser?.id);
   const workflowSteps: any[] = doc.Workflow?.WorkflowSteps ?? [];
   const submitterFilterCtx = {
     submitterRoleCode: doc.Creator?.Role?.code,
@@ -432,6 +448,49 @@ const DocumentDetailPage: React.FC = () => {
   const docSignatures: any[] = doc.DocSignatures ?? [];
   const docHistories: any[] = doc.DocHistories ?? [];
   const attachments: any[] = doc.DocAttachments ?? [];
+  const latestUploadNotify = [...docHistories]
+    .filter((item) => item.action === "upload_notify")
+    .sort(
+      (a, b) =>
+        new Date(b.createdAt ?? 0).getTime() -
+        new Date(a.createdAt ?? 0).getTime(),
+    )[0];
+  const uploadNotifyData = latestUploadNotify?.newData ?? null;
+  const uploadAudienceType = uploadNotifyData?.audienceType as
+    | "public"
+    | "department"
+    | "private"
+    | undefined;
+  const uploadNotifyRecipients: Array<{
+    id: number;
+    fullName?: string | null;
+    email?: string | null;
+    emailSent?: boolean;
+  }> = Array.isArray(uploadNotifyData?.recipients)
+    ? uploadNotifyData.recipients
+    : [];
+  const uploadAudienceLabel =
+    uploadAudienceType === "public"
+      ? "Tất cả mọi người"
+      : uploadAudienceType === "private"
+        ? "Người nhận cụ thể"
+        : uploadAudienceType === "department"
+          ? "Phòng ban"
+          : doc.status === "uploaded"
+            ? receiverDepartmentLabel === "—"
+              ? "Tất cả mọi người"
+              : "Phòng ban"
+            : "—";
+  const isUploadedDocument =
+    doc.status === "uploaded" || (!doc.workflowId && !doc.officeDraftKey);
+  const hasCompletedApprovalStep = docApprovals.some(
+    (a: any) =>
+      a.status === "done" &&
+      !["reset", "submit"].includes(String(a.action ?? "")),
+  );
+  const hasConfirmedSignature = docSignatures.some((s: any) => s.isConfirmed);
+  const canRecallDocument =
+    canRecall && !hasCompletedApprovalStep && !hasConfirmedSignature;
   const signingPdfAttachments = attachments.filter((f: any) => {
     const name = String(f.fileName ?? f.name ?? "").toLowerCase();
     const type = String(f.fileType ?? "").toLowerCase();
@@ -545,14 +604,26 @@ const DocumentDetailPage: React.FC = () => {
     }
   };
 
-  const handleRecall = () => {
+  const handleRecall = async () => {
     if (!recallReason.trim()) {
       message.error("Vui lòng nhập lý do thu hồi");
       return;
     }
-    message.success("Thu hồi văn bản thành công");
-    setRecallModal(false);
-    navigate(getBackRoute());
+    setRecalling(true);
+    try {
+      await documentService.recallDoc(Number(id), recallReason.trim());
+      message.success("Thu hồi văn bản thành công");
+      setRecallModal(false);
+      setRecallReason("");
+      const res: any = await documentService.getDocumentById(Number(id));
+      setDoc(res.data ?? res);
+      window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+      window.dispatchEvent(new Event("notification-updated"));
+    } catch (err: any) {
+      message.error(err?.response?.data?.message ?? "Thu hồi văn bản thất bại");
+    } finally {
+      setRecalling(false);
+    }
   };
 
   // Check if current user is the pending approver (chỉ cho phép khi văn bản đang ở bước xử lý hợp lệ)
@@ -749,7 +820,8 @@ const DocumentDetailPage: React.FC = () => {
       const res = await aiService.summarize(Number(id));
       setDocSummary(res.summary);
     } catch (err: any) {
-      setDocSummary("Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.");
+      const errorMessage = err?.response?.data?.message || err?.message || "Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.";
+      setDocSummary(errorMessage);
       message.error("Không thể tóm tắt văn bản");
     } finally {
       setIsSummarizing(false);
@@ -786,6 +858,7 @@ const DocumentDetailPage: React.FC = () => {
         confirm_coords: "Xác nhận tọa độ",
         delegate_confirm: "Xác nhận ký hộ",
         update_publish_info: "Cập nhật thông tin ban hành",
+        upload_notify: "Gửi thông báo upload",
       };
       const colorMap: Record<string, string> = {
         submit: "blue",
@@ -892,7 +965,7 @@ const DocumentDetailPage: React.FC = () => {
           >
             Tóm tắt AI
           </Button>
-          {status === "draft" && (
+          {status === "draft" && isDocumentOwner && (
             <Button
               block={isCompact}
               type="primary"
@@ -954,7 +1027,7 @@ const DocumentDetailPage: React.FC = () => {
               )}
             </>
           )}
-          {canRecall && !isSearchView && (
+          {canRecallDocument && !isSearchView && (
             <Button
               danger
               block={isCompact}
@@ -964,9 +1037,10 @@ const DocumentDetailPage: React.FC = () => {
               {"Thu hồi"}
             </Button>
           )}
-          {(status === "draft" ||
+          {(((status === "draft" || status === "uploaded") &&
+            isDocumentOwner) ||
             (status === "rejected" &&
-              doc.createdBy === currentUser?.id &&
+              isDocumentOwner &&
               doc.currentStep === 0)) && (
             <Button
               block={isCompact}
@@ -1084,7 +1158,13 @@ const DocumentDetailPage: React.FC = () => {
                 waitingApproval?.Approver?.fullName ??
                 doneApproval?.Approver?.fullName ??
                 signature?.Signer?.fullName ??
-                getAssigneeLabel(step.assigneeType, step.assigneeId, step.id, step.stepOrder, step.actionType);
+                getAssigneeLabel(
+                  step.assigneeType,
+                  step.assigneeId,
+                  step.id,
+                  step.stepOrder,
+                  step.actionType,
+                );
               const completedTime =
                 doneApproval?.actedAt ?? signature?.signTime ?? "";
               const approvalComment =
@@ -1430,15 +1510,95 @@ const DocumentDetailPage: React.FC = () => {
                     doc.confidentiality}
                 </span>
               </Descriptions.Item>
-              <Descriptions.Item label={"Luồng duyệt"}>
-                {doc.Workflow?.name ?? ""}
-              </Descriptions.Item>
+              {!isUploadedDocument && (
+                <Descriptions.Item label={"Luồng duyệt"}>
+                  {doc.Workflow?.name ?? ""}
+                </Descriptions.Item>
+              )}
               <Descriptions.Item
                 label={"Nơi nhận / Lưu trữ"}
                 span={isCompact ? 1 : 2}
               >
                 <strong>{receiverDepartmentLabel}</strong>
               </Descriptions.Item>
+              {doc.status === "uploaded" && (
+                <>
+                  <Descriptions.Item label={"Gửi tới"} span={1}>
+                    <Tag
+                      color={
+                        uploadAudienceType === "private" ? "purple" : "blue"
+                      }
+                    >
+                      {uploadAudienceLabel}
+                    </Tag>
+                  </Descriptions.Item>
+                  <Descriptions.Item
+                    label={"Đã thông báo"}
+                    span={isCompact ? 1 : 2}
+                  >
+                    {latestUploadNotify ? (
+                      <span>
+                        {uploadNotifyData?.notified ??
+                          uploadNotifyRecipients.length}{" "}
+                        người
+                        {latestUploadNotify.createdAt
+                          ? ` - ${formatDate(latestUploadNotify.createdAt)}`
+                          : ""}
+                      </span>
+                    ) : (
+                      <Tag color="warning">Chưa có lịch sử gửi thông báo</Tag>
+                    )}
+                  </Descriptions.Item>
+                  <Descriptions.Item
+                    label={"Email đã gửi"}
+                    span={isCompact ? 1 : 3}
+                  >
+                    {latestUploadNotify ? (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        <span>
+                          Thành công {uploadNotifyData?.emailed ?? 0}/
+                          {uploadNotifyData?.notified ??
+                            uploadNotifyRecipients.length}{" "}
+                          người
+                        </span>
+                        {uploadNotifyRecipients.length > 0 && (
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 6,
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            {uploadNotifyRecipients.map((recipient) => (
+                              <Tag
+                                key={recipient.id}
+                                color={
+                                  recipient.emailSent ? "green" : "default"
+                                }
+                              >
+                                {recipient.fullName ||
+                                  recipient.email ||
+                                  `User #${recipient.id}`}
+                                {recipient.emailSent
+                                  ? " - đã gửi mail"
+                                  : " - chỉ thông báo"}
+                              </Tag>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      "—"
+                    )}
+                  </Descriptions.Item>
+                </>
+              )}
               <Descriptions.Item
                 label={"Cập nhật lần cuối"}
                 span={isCompact ? 1 : 2}
@@ -1544,7 +1704,9 @@ const DocumentDetailPage: React.FC = () => {
                       key={i}
                       role="button"
                       tabIndex={0}
-                      onClick={() => setSelectedPreviewAttachmentId(Number(f.id))}
+                      onClick={() =>
+                        setSelectedPreviewAttachmentId(Number(f.id))
+                      }
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           setSelectedPreviewAttachmentId(Number(f.id));
@@ -1652,7 +1814,8 @@ const DocumentDetailPage: React.FC = () => {
                   </div>
                 ) : hasDocxAttachment ? (
                   <i style={{ color: "#94a3b8" }}>
-                    Nội dung văn bản nằm trong file Word. Chưa có PDF trình ký để hiển thị.
+                    Nội dung văn bản nằm trong file Word. Chưa có PDF trình ký
+                    để hiển thị.
                   </i>
                 ) : (
                   <i style={{ color: "#94a3b8" }}>Không có mô tả chi tiết</i>
@@ -1711,10 +1874,14 @@ const DocumentDetailPage: React.FC = () => {
         }
         open={recallModal}
         onOk={handleRecall}
-        onCancel={() => setRecallModal(false)}
+        onCancel={() => {
+          if (recalling) return;
+          setRecallModal(false);
+        }}
         okText={"Đồng ý"}
         cancelText={"Hủy"}
-        okButtonProps={{ danger: true }}
+        okButtonProps={{ danger: true, loading: recalling }}
+        confirmLoading={recalling}
       >
         <div className="mt-4">
           <p className="text-sm text-gray-600 mb-3">

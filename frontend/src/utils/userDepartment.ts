@@ -1,19 +1,21 @@
-import type { BravoDeptTreeNode, Department } from "@/services/departmentService";
+import { parseStringArray } from "@/utils/parseJsonArray";
 import type { BackendUser } from "@/services/userService";
+import type { BravoDeptTreeNode, Department } from "@/services/departmentService";
 
 type DeptNameSource = {
   Department?: { id?: number; name?: string } | null;
   departmentId?: number | null;
   departmentName?: string | null;
-  bravoDepartmentNames?: string[];
+  bravoDepartmentNames?: string[] | string;
 };
 
 export function formatUserDepartmentName(
   user: DeptNameSource | null | undefined,
 ): string {
   if (!user) return "";
-  if (user.bravoDepartmentNames?.length) {
-    return user.bravoDepartmentNames.join(", ");
+  const deptNames = parseStringArray(user.bravoDepartmentNames);
+  if (deptNames.length) {
+    return deptNames.join(", ");
   }
   return user.Department?.name?.trim() || user.departmentName?.trim() || "";
 }
@@ -45,7 +47,7 @@ export function resolveUserLocalDepartment(
   }
 
   const fromBravo = resolveLocalDepartmentByNames(
-    user.bravoDepartmentNames ?? [],
+    parseStringArray(user.bravoDepartmentNames),
     departments,
   );
   if (fromBravo) return fromBravo;
@@ -127,7 +129,7 @@ export function userBelongsToDepartment(
   if (!dept?.name) return false;
   const target = dept.name.trim().toLowerCase();
 
-  const bravoNames = (user.bravoDepartmentNames ?? [])
+  const bravoNames = parseStringArray(user.bravoDepartmentNames)
     .map((n) => n.trim().toLowerCase())
     .filter(Boolean);
   if (bravoNames.includes(target)) return true;

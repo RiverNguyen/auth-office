@@ -117,6 +117,31 @@ const REVERSE_SECURITY_MAP: Record<string, string> = {
   toi_mat: "top_secret",
 };
 
+interface BravoDepartmentOption {
+  value: number;
+  label: string;
+  node: BravoDeptTreeNode;
+}
+
+const flattenBravoDepartmentOptions = (
+  nodes: BravoDeptTreeNode[],
+  depth = 0,
+): BravoDepartmentOption[] => {
+  const out: BravoDepartmentOption[] = [];
+  for (const node of nodes) {
+    const prefix = depth > 0 ? `${"— ".repeat(depth)}` : "";
+    out.push({
+      value: node.id,
+      label: `${prefix}${node.name}${node.code ? ` (${node.code})` : ""}`,
+      node,
+    });
+    if (node.children?.length) {
+      out.push(...flattenBravoDepartmentOptions(node.children, depth + 1));
+    }
+  }
+  return out;
+};
+
 const normalizeSelectSearchText = (value: unknown): string =>
   String(value ?? "")
     .normalize("NFD")
@@ -147,6 +172,7 @@ const DocumentEditPage: React.FC = () => {
   const watchedDocType = Form.useWatch("docType", form);
   const watchedTitle = Form.useWatch("title", form);
   const watchedNumber = Form.useWatch("number", form);
+  const watchedUploadAudience = Form.useWatch("uploadAudience", form);
   const [receiverInlineAlert, setReceiverInlineAlert] = React.useState<
     string | null
   >(null);
@@ -162,12 +188,16 @@ const DocumentEditPage: React.FC = () => {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [bravoDepartmentOptions, setBravoDepartmentOptions] = useState<
+    BravoDepartmentOption[]
+  >([]);
   const [bravoDepartmentTree, setBravoDepartmentTree] = useState<BravoDeptTreeNode[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [users, setUsers] = useState<BackendUser[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
   const [loadingOpts, setLoadingOpts] = useState(false);
   const [fileList, setFileList] = useState<any[]>([]);
+  const [initialAttachmentIds, setInitialAttachmentIds] = useState<number[]>([]);
   const [specificAssignees, setSpecificAssignees] = useState<
     Record<string, number>
   >({});
@@ -180,6 +210,7 @@ const DocumentEditPage: React.FC = () => {
   const [editingStep, setEditingStep] = useState<FlowStep | null>(null);
   const [crmCustomers, setCrmCustomers] = useState<Customer[]>([]);
   const [contentTab, setContentTab] = useState<"pdf" | "template">("template");
+  const [uploadOnlyEdit, setUploadOnlyEdit] = useState(false);
   const [officeDraftKey, setOfficeDraftKey] = useState<string | null>(null);
   const [officeDraftConfig, setOfficeDraftConfig] =
     useState<OnlyOfficeTemplateConfig | null>(null);
@@ -216,6 +247,29 @@ const DocumentEditPage: React.FC = () => {
     const docExts = exts.filter((x: string) => x === ".pdf");
     return docExts.length > 0 ? docExts.join(",") : ".pdf";
   }, [generalSettings]);
+
+  useEffect(() => {
+    if (uploadOnlyEdit && watchedUploadAudience === "public") {
+      form.setFieldsValue({
+        receiverDepartmentId: undefined,
+        receiverDepartmentIds: [],
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        uploadRecipientUserIds: [],
+      });
+    }
+    if (uploadOnlyEdit && watchedUploadAudience === "department") {
+      form.setFieldValue("uploadRecipientUserIds", []);
+    }
+    if (uploadOnlyEdit && watchedUploadAudience === "private") {
+      form.setFieldsValue({
+        receiverDepartmentId: undefined,
+        receiverDepartmentIds: [],
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+      });
+    }
+  }, [form, uploadOnlyEdit, watchedUploadAudience]);
 
   const apiBase =
     (import.meta as ImportMeta & { env: Record<string, string> }).env
@@ -328,6 +382,9 @@ const DocumentEditPage: React.FC = () => {
         setDocTypes(dtList.filter((d: DocumentType) => d.status === "active"));
         setDepartments(depts);
         setBravoDepartmentTree(bravoTreeRes.data ?? []);
+        setBravoDepartmentOptions(
+          flattenBravoDepartmentOptions(bravoTreeRes.data ?? []),
+        );
         setRoles(Array.isArray(roleRes) ? roleRes : []);
         setUsers(userRes.data || []);
         setPositions(Array.isArray(positionRes) ? positionRes : []);
@@ -430,6 +487,25 @@ const DocumentEditPage: React.FC = () => {
       .getDocumentById(Number(id))
       .then((doc: any) => {
         const data = doc.data ?? doc;
+        const attachments = data.DocAttachments ?? [];
+        const isUploadOnly =
+          !data.workflowId && !data.officeDraftKey && attachments.length > 0;
+        setUploadOnlyEdit(isUploadOnly);
+        if (isUploadOnly) {
+          setContentTab("pdf");
+          setOfficeDraftKey(null);
+          setOfficeDraftConfig(null);
+        }
+        const uploadRecipientUserIds = Array.isArray(
+          data.specificAssignees?.__uploadRecipientUserIds,
+        )
+          ? data.specificAssignees.__uploadRecipientUserIds.map(Number)
+          : [];
+        const uploadAudience = uploadRecipientUserIds.length
+          ? "private"
+          : data.receiverBravoDepartmentIds?.length || data.receiverBravoDepartmentId
+            ? "department"
+            : "public";
         form.setFieldsValue({
           title: data.title,
           docType: data.documentTypeId,
@@ -450,6 +526,8 @@ const DocumentEditPage: React.FC = () => {
             : data.receiverBravoDepartmentId
               ? [data.receiverBravoDepartmentId]
               : [],
+          uploadAudience: isUploadOnly ? uploadAudience : undefined,
+          uploadRecipientUserIds: isUploadOnly ? uploadRecipientUserIds : [],
           contractValue:
             data.contractValue != null ? Number(data.contractValue) : undefined,
           content: data.content ?? "",
@@ -463,8 +541,9 @@ const DocumentEditPage: React.FC = () => {
           (data.stepInitialSignOverrides as Record<string, boolean>) ?? {},
         );
         setDocCreatedById(data.createdBy ?? null);
+        setInitialAttachmentIds(attachments.map((a: any) => Number(a.id)));
         setFileList(
-          data.DocAttachments?.map((a: any) => ({
+          attachments.map((a: any) => ({
             uid: a.id.toString(),
             name: a.fileName,
             status: "done",
@@ -481,7 +560,7 @@ const DocumentEditPage: React.FC = () => {
   }, [id, form, messageApi]);
 
   const loadOnlyOfficeDraft = React.useCallback(async () => {
-    if (!id || contentTab !== "template") return;
+    if (!id || uploadOnlyEdit || contentTab !== "template") return;
     setOfficeDraftLoading(true);
     try {
       const res = await documentService.createOfficeDraftFromDocument(
@@ -507,7 +586,7 @@ const DocumentEditPage: React.FC = () => {
     } finally {
       setOfficeDraftLoading(false);
     }
-  }, [contentTab, form, id, messageApi]);
+  }, [contentTab, form, id, messageApi, uploadOnlyEdit]);
 
   useEffect(() => {
     void loadOnlyOfficeDraft();
@@ -1080,7 +1159,7 @@ const DocumentEditPage: React.FC = () => {
     }
 
     const workflowId = form.getFieldValue("workflow");
-    if (!workflowId) {
+    if (!uploadOnlyEdit && !workflowId) {
       if (filteredWorkflows.length === 0) {
         showErrorModal(
           "Không có quy trình nào phù hợp với vai trò và phòng ban của bạn. Vui lòng liên hệ với quản trị viên để được hỗ trợ.",
@@ -1095,22 +1174,53 @@ const DocumentEditPage: React.FC = () => {
       messageApi.warning("Vui lòng nhập tiêu đề văn bản");
       return;
     }
+    if (uploadOnlyEdit) {
+      const hasPdf = fileList.some((f) =>
+        (f.name || f.fileName)?.toLowerCase().endsWith(".pdf"),
+      );
+      if (!hasPdf) {
+        messageApi.warning("Vui lòng giữ lại hoặc tải lên ít nhất 1 file PDF.");
+        return;
+      }
+      if (
+        values.uploadAudience === "department" &&
+        !values.receiverBravoDepartmentIds?.length
+      ) {
+        messageApi.warning("Vui lòng chọn ít nhất 1 phòng ban nhận.");
+        setCurrentStep(0);
+        return;
+      }
+      if (
+        values.uploadAudience === "private" &&
+        !values.uploadRecipientUserIds?.length
+      ) {
+        messageApi.warning("Vui lòng chọn ít nhất 1 người nhận.");
+        setCurrentStep(0);
+        return;
+      }
+    }
 
     const proceedSave = async () => {
       setSaving(true);
       try {
-        const workflowSync = await ensureClonedWorkflowForDocument(
-          values.title,
-        );
-        if (workflowSync.failed) return;
-        const docStepSignPayload = buildStepInitialSignOverridesPayload(
-          workflowSync.stepInitialSignOverrides,
-          workflowSync.workflowSteps,
-        );
+        const workflowSync = uploadOnlyEdit
+          ? null
+          : await ensureClonedWorkflowForDocument(values.title);
+        if (workflowSync?.failed) return;
+        const docStepSignPayload = workflowSync
+          ? buildStepInitialSignOverridesPayload(
+              workflowSync.stepInitialSignOverrides,
+              workflowSync.workflowSteps,
+            )
+          : {};
+        const isUploadDepartment =
+          uploadOnlyEdit && values.uploadAudience === "department";
+        const isUploadPrivate =
+          uploadOnlyEdit && values.uploadAudience === "private";
         await documentService.updateDraft(Number(id), {
           title: values.title,
           documentTypeId: Number(values.docType),
-          workflowId: workflowSync.workflowId,
+          workflowId: workflowSync?.workflowId,
           content: contentTab === "template" ? "" : (values.content ?? ""),
           officeDraftKey:
             contentTab === "template"
@@ -1125,17 +1235,39 @@ const DocumentEditPage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverDepartmentId: values.receiverDepartmentIds?.[0]
-            ? Number(values.receiverDepartmentIds[0])
+          receiverDepartmentId: uploadOnlyEdit
+            ? undefined
+            : values.receiverDepartmentIds?.[0]
+              ? Number(values.receiverDepartmentIds[0])
+              : undefined,
+          receiverDepartmentIds: uploadOnlyEdit
+            ? []
+            : values.receiverDepartmentIds?.length
+              ? values.receiverDepartmentIds.map(Number)
+              : undefined,
+          receiverBravoDepartmentId:
+            isUploadDepartment && values.receiverBravoDepartmentIds?.[0]
+              ? Number(values.receiverBravoDepartmentIds[0])
+              : uploadOnlyEdit
+                ? undefined
+                : undefined,
+          receiverBravoDepartmentIds: uploadOnlyEdit
+            ? isUploadDepartment && values.receiverBravoDepartmentIds?.length
+              ? values.receiverBravoDepartmentIds.map(Number)
+              : []
             : undefined,
-          receiverDepartmentIds: values.receiverDepartmentIds?.length
-            ? values.receiverDepartmentIds.map(Number)
-            : undefined,
+          uploadRecipientUserIds: isUploadPrivate
+            ? values.uploadRecipientUserIds.map(Number)
+            : uploadOnlyEdit
+              ? []
+              : undefined,
           contractValue:
             values.contractValue != null
               ? Number(values.contractValue)
               : undefined,
-          specificAssignees: workflowSync.specificAssignees,
+          specificAssignees: uploadOnlyEdit
+            ? undefined
+            : (workflowSync?.specificAssignees ?? {}),
           stepInitialSignOverrides: docStepSignPayload,
         });
         if (fileList.length > 0) {
@@ -1156,7 +1288,22 @@ const DocumentEditPage: React.FC = () => {
             }
           }
         }
-        messageApi.success("Đã lưu bản nháp");
+        if (uploadOnlyEdit) {
+          const currentAttachmentIds = new Set(
+            fileList
+              .map((f) => Number(f.uid))
+              .filter((uid) => Number.isInteger(uid) && uid > 0),
+          );
+          const removedAttachmentIds = initialAttachmentIds.filter(
+            (attachmentId) => !currentAttachmentIds.has(attachmentId),
+          );
+          for (const attachmentId of removedAttachmentIds) {
+            await documentService.deleteAttachment(Number(id), attachmentId);
+          }
+          await documentService.markUploadedDocument(Number(id));
+          setInitialAttachmentIds(Array.from(currentAttachmentIds));
+        }
+        messageApi.success(uploadOnlyEdit ? "Đã lưu văn bản" : "Đã lưu bản nháp");
         navigate(-1);
       } catch (err: any) {
         messageApi.error(
@@ -1379,7 +1526,10 @@ const DocumentEditPage: React.FC = () => {
       description: "Chọn quy trình xử lý",
       icon: <ApartmentOutlined />,
     },
-  ];
+  ].filter((_, index) => !uploadOnlyEdit || index < 2);
+  const lastStepIndex = STEPS.length - 1;
+  const previousStepTitle = currentStep > 0 ? STEPS[currentStep - 1]?.title : "";
+  const nextStepTitle = currentStep < lastStepIndex ? STEPS[currentStep + 1]?.title : "";
 
   const ACTION_CFG: Record<
     string,
@@ -2266,8 +2416,8 @@ const DocumentEditPage: React.FC = () => {
                     if (currentStep === 0) {
                       await form.validateFields(["title", "docType"]);
                     }
-                    // Rời bước 1 (Nội dung) sang bước 2 (Luồng ký)
-                    if (currentStep === 1 && s >= 2) {
+                    // Rời bước Nội dung sang bước Luồng ký.
+                    if (!uploadOnlyEdit && currentStep === 1 && s >= 2) {
                       if (contentTab === "pdf") {
                         const hasPdf = fileList.some((f) =>
                           (f.name || f.fileName)
@@ -2573,11 +2723,102 @@ const DocumentEditPage: React.FC = () => {
                       margin: "4px 0",
                     }}
                   />
-                  <Form.Item
-                    label="Nơi nhận"
-                    name="receiverDepartmentIds"
-                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
-                    help={(() => {
+                  {uploadOnlyEdit && (
+                    <Form.Item
+                      label="Gửi tới"
+                      name="uploadAudience"
+                      style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                      rules={[{ required: true, message: "Vui lòng chọn phạm vi nhận" }]}
+                    >
+                      <Radio.Group optionType="button" buttonStyle="solid">
+                        <Radio.Button value="public">Tất cả</Radio.Button>
+                        <Radio.Button value="department">Phòng ban</Radio.Button>
+                        <Radio.Button value="private">Người cụ thể</Radio.Button>
+                      </Radio.Group>
+                    </Form.Item>
+                  )}
+
+                  {uploadOnlyEdit && watchedUploadAudience === "private" && (
+                    <Form.Item
+                      label="Người nhận cụ thể"
+                      name="uploadRecipientUserIds"
+                      style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                      rules={[{ required: true, message: "Vui lòng chọn ít nhất 1 người nhận" }]}
+                      help="Chỉ gửi trực tiếp tới những người được chọn."
+                    >
+                      <Select
+                        mode="multiple"
+                        placeholder="Chọn một hoặc nhiều người nhận"
+                        allowClear
+                        showSearch
+                        maxTagCount="responsive"
+                        optionFilterProp="label"
+                        filterOption={(input, option) =>
+                          normalizeSelectSearchText(option?.label).includes(
+                            normalizeSelectSearchText(input),
+                          )
+                        }
+                      >
+                        {users
+                          .filter((item) => item.status === "active" && item.id !== Number(user?.id))
+                          .map((item) => {
+                            const deptLabel =
+                              item.bravoDepartmentNames?.join(", ") ||
+                              item.Department?.name ||
+                              "Chưa có phòng ban";
+                            const label = `${item.fullName} - ${deptLabel}`;
+                            return (
+                              <Option key={item.id} value={item.id} label={label}>
+                                {label}
+                              </Option>
+                            );
+                          })}
+                      </Select>
+                    </Form.Item>
+                  )}
+
+                  {uploadOnlyEdit && watchedUploadAudience === "department" && (
+                    <Form.Item
+                      label="Chọn phòng ban nhận"
+                      name="receiverBravoDepartmentIds"
+                      style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                      rules={[{ required: true, message: "Vui lòng chọn ít nhất 1 phòng ban nhận" }]}
+                      help="Gửi tới toàn bộ người dùng thuộc các phòng ban đã chọn."
+                    >
+                      <Select
+                        mode="multiple"
+                        placeholder="Chọn một hoặc nhiều phòng ban nhận"
+                        allowClear
+                        showSearch
+                        maxTagCount="responsive"
+                        optionFilterProp="label"
+                        filterOption={(input, option) =>
+                          normalizeSelectSearchText(option?.label).includes(
+                            normalizeSelectSearchText(input),
+                          )
+                        }
+                        onChange={(values: number[]) => {
+                          form.setFieldValue("receiverBravoDepartmentId", values?.[0]);
+                          form.validateFields(["receiverBravoDepartmentIds"]);
+                        }}
+                      >
+                        <Select.OptGroup label="Tất cả phòng ban Bravo">
+                          {bravoDepartmentOptions.map((dept) => (
+                            <Option key={dept.value} value={dept.value} label={dept.label}>
+                              {dept.label}
+                            </Option>
+                          ))}
+                        </Select.OptGroup>
+                      </Select>
+                    </Form.Item>
+                  )}
+
+                  {!uploadOnlyEdit && (
+                    <Form.Item
+                      label="Nơi nhận"
+                      name="receiverDepartmentIds"
+                      style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                      help={(() => {
                       const receiverId = form.getFieldValue(
                         "receiverDepartmentId",
                       );
@@ -2622,8 +2863,8 @@ const DocumentEditPage: React.FC = () => {
                           chọn Ban lãnh đạo/Khối).
                         </span>
                       );
-                    })()}
-                  >
+                      })()}
+                    >
                       <Select
                         mode="multiple"
                         placeholder="Chọn phòng ban nhận (để trống = theo phòng ban của bạn)"
@@ -2706,7 +2947,8 @@ const DocumentEditPage: React.FC = () => {
                         );
                       })()}
                     </Select>
-                  </Form.Item>
+                    </Form.Item>
+                  )}
                 </div>
               </div>
 
@@ -2789,7 +3031,9 @@ const DocumentEditPage: React.FC = () => {
                                   0;
                                 return renderPdfUploadListItem(originNode, file, {
                                   zoneCount,
-                                  onDrawZones: openZoneEditorFromFileList,
+                                  onDrawZones: uploadOnlyEdit
+                                    ? undefined
+                                    : openZoneEditorFromFileList,
                                 });
                               }}
                               beforeUpload={(file) => {
@@ -2850,7 +3094,9 @@ const DocumentEditPage: React.FC = () => {
                         </div>
                       ),
                     },
-                    {
+                    uploadOnlyEdit
+                      ? null
+                      : {
                       key: "template",
                       label: (
                         <span style={{ fontSize: 13, fontWeight: 700 }}>
@@ -2912,11 +3158,11 @@ const DocumentEditPage: React.FC = () => {
                         </div>
                       ),
                     },
-                  ]}
+                  ].filter((item): item is NonNullable<typeof item> => item != null)}
                 />
               </div>
 
-              <div
+              {!uploadOnlyEdit && <div
                 style={{
                   display: currentStep === 2 ? "grid" : "none",
                   gridTemplateColumns: isMobile ? "1fr" : "320px 1fr",
@@ -3851,7 +4097,7 @@ const DocumentEditPage: React.FC = () => {
                     </div>
                   )}
                 </div>
-              </div>
+              </div>}
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -3994,7 +4240,7 @@ const DocumentEditPage: React.FC = () => {
               block={isMobile}
               style={{ borderRadius: 6, fontSize: 13 }}
             >
-              Quay lại
+              {previousStepTitle ? `Quay lại: ${previousStepTitle}` : "Quay lại"}
             </Button>
           </div>
           <div
@@ -4004,17 +4250,19 @@ const DocumentEditPage: React.FC = () => {
               width: isMobile ? "100%" : "auto",
             }}
           >
-            <Button
-              size="middle"
-              icon={<SaveOutlined />}
-              loading={saving}
-              onClick={handleSaveDraft}
-              block={isMobile}
-              style={{ borderRadius: 6, fontSize: 13 }}
-            >
-              {"Lưu nháp"}
-            </Button>
-            {currentStep < 2 ? (
+            {!(uploadOnlyEdit && currentStep === lastStepIndex) && (
+              <Button
+                size="middle"
+                icon={<SaveOutlined />}
+                loading={saving}
+                onClick={handleSaveDraft}
+                block={isMobile}
+                style={{ borderRadius: 6, fontSize: 13 }}
+              >
+                {uploadOnlyEdit ? "Lưu văn bản" : "Lưu nháp"}
+              </Button>
+            )}
+            {currentStep < lastStepIndex ? (
               <Button
                 type="primary"
                 size="middle"
@@ -4034,7 +4282,9 @@ const DocumentEditPage: React.FC = () => {
                       );
                       if (!hasPdf) {
                         message.warning(
-                          "Vui lòng tải lên ít nhất 1 file PDF để có thể sang bước chọn luồng ký.",
+                          uploadOnlyEdit
+                            ? "Vui lòng tải lên ít nhất 1 file PDF để lưu văn bản."
+                            : "Vui lòng tải lên ít nhất 1 file PDF để có thể sang bước chọn luồng ký.",
                         );
                         return;
                       }
@@ -4044,25 +4294,25 @@ const DocumentEditPage: React.FC = () => {
                       );
                       return;
                     }
-                    setCurrentStep(2);
+                    setCurrentStep(Math.min(2, lastStepIndex));
                     scrollToAnchor(stepTopRef.current);
                   } else {
-                    setCurrentStep(2);
+                    setCurrentStep(lastStepIndex);
                     scrollToAnchor(stepTopRef.current);
                   }
                 }}
                 block={isMobile}
                 style={{ borderRadius: 6, padding: "0 24px", fontWeight: 600 }}
               >
-                Tiếp theo <RightOutlined />
+                {nextStepTitle ? `Tiếp theo: ${nextStepTitle}` : "Tiếp theo"} <RightOutlined />
               </Button>
             ) : (
               <Button
                 type="primary"
                 size="middle"
-                icon={<SendOutlined />}
-                loading={submitting}
-                onClick={handleSubmit}
+                icon={uploadOnlyEdit ? <SaveOutlined /> : <SendOutlined />}
+                loading={uploadOnlyEdit ? saving : submitting}
+                onClick={uploadOnlyEdit ? handleSaveDraft : handleSubmit}
                 block={isMobile}
                 style={{
                   background: "var(--primary-gradient)",
@@ -4072,7 +4322,7 @@ const DocumentEditPage: React.FC = () => {
                   fontWeight: 700,
                 }}
               >
-                {"Trình ký"}
+                {uploadOnlyEdit ? "Lưu văn bản" : "Trình ký"}
               </Button>
             )}
           </div>

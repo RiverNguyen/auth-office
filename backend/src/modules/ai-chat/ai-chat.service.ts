@@ -1,3 +1,4 @@
+import { containsIns } from '../../utils/prisma-db.util';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -42,6 +43,7 @@ type DocumentSummaryMeta = {
   submittedAt?: Date | null;
   updatedAt?: Date | null;
   receiverDepartment?: string;
+  receiverDepartments?: string[];
   storageScope?: string;
   storageTargets?: string[];
 };
@@ -1081,9 +1083,9 @@ export class AiChatService {
         status: 'published',
         deletedAt: null,
         OR: [
-          { title: { contains: fallbackKeyword, mode: 'insensitive' } },
+          { title: containsIns(fallbackKeyword) },
           {
-            documentNumber: { contains: fallbackKeyword, mode: 'insensitive' },
+            documentNumber: containsIns(fallbackKeyword),
           },
         ],
       },
@@ -1571,6 +1573,23 @@ export class AiChatService {
   }
 
   private buildSummaryMetadataBlock(meta: DocumentSummaryMeta): string {
+    const receiverDepartments = Array.from(
+      new Set(
+        [
+          ...(meta.receiverDepartments ?? []),
+          ...(meta.receiverDepartment ? [meta.receiverDepartment] : []),
+        ]
+          .map((name) => String(name ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const storageTargets = Array.from(
+      new Set(
+        (meta.storageTargets ?? [])
+          .map((name) => String(name ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
     const lines = [
       `- Người gửi: ${meta.senderName || 'không thấy nêu'}`,
       `- Phòng ban gửi: ${meta.senderDepartment || 'không thấy nêu'}`,
@@ -1579,8 +1598,13 @@ export class AiChatService {
       `- Mức độ bảo mật: ${meta.confidentiality || 'không thấy nêu'}`,
       `- Ngày giờ tạo: ${this.formatDateTime(meta.createdAt)}`,
       `- Ngày giờ trình: ${this.formatDateTime(meta.submittedAt)}`,
-      `- Nơi nhận: ${meta.receiverDepartment || 'không thấy nêu'}`,
+      `- Nơi nhận: ${receiverDepartments.length ? receiverDepartments.join(', ') : 'không thấy nêu'}`,
     ];
+    if (meta.storageScope || storageTargets.length > 0) {
+      lines.push(
+        `- Lưu trữ/ban hành: ${meta.storageScope || 'không thấy nêu'}${storageTargets.length ? ` (${storageTargets.join(', ')})` : ''}`,
+      );
+    }
     return lines.join('\n');
   }
 
@@ -4113,10 +4137,16 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
           createdAt: true,
           submittedAt: true,
           updatedAt: true,
+          receiverDepartmentId: true,
+          receiverDepartmentIds: true,
+          receiverBravoDepartmentId: true,
+          receiverBravoDepartmentIds: true,
           DocumentType: { select: { name: true } },
           Creator: {
             select: {
               fullName: true,
+              bravoDepartmentIds: true,
+              bravoDepartmentNames: true,
               Department: { select: { name: true } },
             },
           },
@@ -4147,16 +4177,87 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
       const storageDeptIds = this.extractDistributionDepartmentIds(
         doc.DocPublish?.distributionList,
       );
-      const storageDepts = storageDeptIds.length
-        ? await this.prisma.department.findMany({
-            where: { id: { in: storageDeptIds } },
-            select: { name: true },
-          })
-        : [];
+      const parseNumberArray = (value: unknown) => {
+        if (Array.isArray(value)) {
+          return value.map((item) => Number(item)).filter((id) => Number.isFinite(id) && id > 0);
+        }
+        if (typeof value === 'string') {
+          try {
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed)
+              ? parsed.map((item) => Number(item)).filter((id) => Number.isFinite(id) && id > 0)
+              : [];
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
+      const parseStringArray = (value: unknown) => {
+        if (Array.isArray(value)) {
+          return value.map((item) => String(item ?? '').trim()).filter(Boolean);
+        }
+        if (typeof value === 'string') {
+          try {
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed)
+              ? parsed.map((item) => String(item ?? '').trim()).filter(Boolean)
+              : [];
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
+      const receiverInternalDeptIds = Array.from(
+        new Set([
+          ...(doc.receiverDepartmentId ? [doc.receiverDepartmentId] : []),
+          ...parseNumberArray(doc.receiverDepartmentIds),
+        ]),
+      );
+      const receiverBravoDeptIds = Array.from(
+        new Set([
+          ...(doc.receiverBravoDepartmentId ? [doc.receiverBravoDepartmentId] : []),
+          ...parseNumberArray(doc.receiverBravoDepartmentIds),
+        ]),
+      );
+      const [storageDepts, receiverDepts] = await Promise.all([
+        storageDeptIds.length
+          ? this.prisma.department.findMany({
+              where: { id: { in: storageDeptIds } },
+              select: { name: true },
+            })
+          : [],
+        receiverInternalDeptIds.length
+          ? this.prisma.department.findMany({
+              where: { id: { in: receiverInternalDeptIds } },
+              select: { name: true },
+            })
+          : [],
+      ]);
+
+      const creatorBravoDeptIds = parseNumberArray(doc.Creator?.bravoDepartmentIds);
+      const creatorBravoDeptNames = parseStringArray(doc.Creator?.bravoDepartmentNames);
+      const creatorBravoDeptMap = new Map<number, string>();
+      creatorBravoDeptIds.forEach((deptId, index) => {
+        const name = creatorBravoDeptNames[index];
+        if (name) creatorBravoDeptMap.set(deptId, name);
+      });
+      const receiverBravoDeptNames = receiverBravoDeptIds
+        .map((deptId) => creatorBravoDeptMap.get(deptId))
+        .filter((name): name is string => Boolean(name));
+      const senderDepartment =
+        doc.Creator?.Department?.name || creatorBravoDeptNames[0] || undefined;
+      const receiverDepartmentNames = Array.from(
+        new Set([
+          ...receiverDepts.map((d) => d.name),
+          ...receiverBravoDeptNames,
+        ]),
+      );
 
       const metaBlock = this.buildSummaryMetadataBlock({
         senderName: doc.Creator?.fullName,
-        senderDepartment: doc.Creator?.Department?.name,
+        senderDepartment,
         documentType: doc.DocumentType?.name,
         urgency: this.urgencyLabel(doc.urgency),
         confidentiality: this.confidentialityLabel(doc.confidentiality),
@@ -4164,8 +4265,11 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
         submittedAt: doc.submittedAt,
         updatedAt: doc.updatedAt,
         receiverDepartment: doc.ReceiverDepartment?.name,
+        receiverDepartments: receiverDepartmentNames,
         storageScope: this.storageScopeLabel(doc.DocPublish?.distributionScope),
-        storageTargets: storageDepts.map((d) => d.name),
+        storageTargets: storageDepts.length
+          ? storageDepts.map((d) => d.name)
+          : receiverDepartmentNames,
       });
 
       if (!body) {
@@ -4225,6 +4329,7 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
               },
             ],
             temperature: 0.1,
+            max_tokens: 900,
           });
 
           const rawChart = String(
@@ -4271,6 +4376,8 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
               content: `Văn bản: ${doc.title} (${doc.documentNumber})\n\nNội dung:\n${detailBody}`,
             },
           ],
+          temperature: 0.2,
+          max_tokens: 1400,
         });
 
         const rawSummary =
@@ -4299,6 +4406,8 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
           summary:
             error?.status === 401
               ? 'Lỗi kết nối AI khi tóm tắt: 401 (thiếu/sai OPENROUTER_API_KEY trong runtime container backend).'
+              : error?.status === 402
+                ? 'Lỗi kết nối AI khi tóm tắt: tài khoản OpenRouter không đủ credit cho yêu cầu hiện tại. Hệ thống đã giới hạn lại độ dài phản hồi, vui lòng thử lại sau khi backend được cập nhật.'
               : `Lỗi kết nối AI khi tóm tắt: ${error.message || 'Unknown error'}.`,
         };
       }

@@ -14,6 +14,7 @@ export type DocStatus =
   | "signed"
   | "publishing"
   | "published"
+  | "uploaded"
   | "rejected"
   | "cancelled"
   | "withdrawn"
@@ -64,6 +65,7 @@ export interface CreateDocumentPayload {
   receiverDepartmentIds?: number[];
   receiverBravoDepartmentId?: number;
   receiverBravoDepartmentIds?: number[];
+  uploadRecipientUserIds?: number[];
   contractValue?: number;
   specificAssignees?: any;
   stepInitialSignOverrides?: Record<string, boolean>;
@@ -87,6 +89,9 @@ const documentService = {
   /** Tạo bản nháp văn bản mới */
   createDraft: (payload: CreateDocumentPayload) =>
     apiClient.post("/api/v1/documents", payload).then((r) => r.data),
+
+  validateInfo: (payload: { title?: string; documentTypeId?: number; documentNumber?: string }) =>
+    apiClient.post("/api/v1/documents/validate-info", payload).then((r) => r.data),
 
   createOfficeDraft: (payload: { documentTypeId: number; documentNumber?: string; title?: string }) =>
     apiClient.post("/api/v1/documents/office-draft", payload).then((r) => r.data),
@@ -132,6 +137,12 @@ const documentService = {
   /** Trình ký — chuyển trạng thái từ draft → submitted */
   submitDoc: (id: number) =>
     apiClient.post(`/api/v1/documents/${id}/submit`).then((r) => r.data),
+
+  /** Thu hồi văn bản đang chờ xử lý (chỉ người trình, trước khi có bước được xử lý) */
+  recallDoc: (id: number, reason: string) =>
+    apiClient
+      .post(`/api/v1/documents/${id}/recall`, { reason })
+      .then((r) => r.data),
 
   /** Ban hành trực tiếp — chuyển trạng thái từ draft → published (không qua luồng ký) */
   publishDirectlyDoc: (id: number) =>
@@ -202,6 +213,21 @@ const documentService = {
       )
       .then((r) => r.data);
   },
+
+  notifyUploadedDocument: (documentId: number) =>
+    apiClient
+      .post(`/api/v1/documents/${documentId}/notify-upload`)
+      .then((r) => r.data),
+
+  markUploadedDocument: (documentId: number) =>
+    apiClient
+      .post(`/api/v1/documents/${documentId}/mark-uploaded`)
+      .then((r) => r.data),
+
+  deleteAttachment: (documentId: number, attachmentId: number) =>
+    apiClient
+      .delete(`/api/v1/documents/${documentId}/attachments/${attachmentId}`)
+      .then((r) => r.data),
 
   /** Lưu vùng ký trên file đính kèm PDF */
   ensureHtmlPdfAttachment: (documentId: number, html?: string) =>

@@ -1,11 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 // @ts-ignore
 import * as bcrypt from 'bcrypt';
-import { purgeNonAdminUsers } from '../scripts/purge-non-admin-users';
-
 const prisma = new PrismaClient();
-const shouldResetBravoSyncedData =
-  process.env.SEED_PROD_RESET_BRAVO_DATA === 'true';
 
 async function main() {
   console.log('🌱 Seeding database...');
@@ -729,7 +725,11 @@ async function main() {
     { code: 'DOC_SIGN', name: 'Ký văn bản', module: 'documents' },
     { code: 'DOC_PUBLISH', name: 'Ban hành văn bản', module: 'documents' },
     { code: 'DOC_TYPE_CREATE', name: 'Tạo loại văn bản', module: 'documents' },
-    { code: 'DOC_TYPE_UPDATE', name: 'Chỉnh sửa loại văn bản', module: 'documents' },
+    {
+      code: 'DOC_TYPE_UPDATE',
+      name: 'Chỉnh sửa loại văn bản',
+      module: 'documents',
+    },
     { code: 'DOC_TYPE_DELETE', name: 'Xóa loại văn bản', module: 'documents' },
     {
       code: 'WORKFLOW_MANAGE',
@@ -851,14 +851,7 @@ async function main() {
       },
     });
   }
-  if (shouldResetBravoSyncedData) {
-    const purgeResult = await purgeNonAdminUsers(prisma);
-    console.log(
-      `✅ Bravo-synced users reset by SEED_PROD_RESET_BRAVO_DATA=true (removed ${purgeResult.deletedUsers})`,
-    );
-  } else {
-    console.log('✅ Users: admin upserted; Bravo-synced users preserved');
-  }
+  console.log('✅ Users: admin upserted');
 
   const adminUser = await prisma.user.findFirstOrThrow({
     where: { username: 'admin' },
