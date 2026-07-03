@@ -22,7 +22,7 @@ export interface PendingApproval {
     Creator: { id: number; fullName: string };
     DocumentType: { id: number; name: string; code: string };
   };
-  WorkflowStep: { stepName: string; stepOrder: number };
+  WorkflowStep: { stepName: string; stepOrder: number; actionType?: string };
 }
 
 const reviewService = {

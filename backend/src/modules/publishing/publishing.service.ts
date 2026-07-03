@@ -1,4 +1,5 @@
 import { jsonArrayContains, jsonStringArrayContains } from '../../utils/prisma-db.util';
+import { parseNumberArray } from '../../utils/json-array.util';
 import { jsonInput } from '../../utils/prisma-json.util';
 import {
   BadRequestException,
@@ -140,9 +141,8 @@ export class PublishingService {
                 </tr>
                 <tr>
                   <td style="padding:22px 48px 0">
-                    <h1 style="color:#32325d;font-size:18px;font-weight:500;line-height:28px;margin:0 0 18px">Văn bản <strong style="font-weight:700">${documentNumber}</strong> đã được ban hành.</h1>
-                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0 0 16px">Bạn có một văn bản mới trong phạm vi nhận/xem trên hệ thống Bateco E-Office.</p>
-                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0 0 24px">Vui lòng mở hệ thống để xem nội dung chi tiết, tệp trình ký và thông tin phân phối liên quan.</p>
+                    <h1 style="color:#32325d;font-size:18px;font-weight:500;line-height:28px;margin:0 0 18px">[PHVB] - Văn bản <strong style="font-weight:700">[${documentNumber}]</strong> đã được phát hành.</h1>
+                    <p style="color:#525f7f;font-size:16px;line-height:26px;margin:0 0 24px">Bấm vào đường dẫn dẫn xem chi tiết văn bản.</p>
                   </td>
                 </tr>
                 <tr>
@@ -196,7 +196,7 @@ export class PublishingService {
     for (const to of recipients) {
       const ok = await this.mailer.sendMail(
         to,
-        `Văn bản đã ban hành: ${params.documentNumber || params.title}`,
+        `[PHVB] - Văn bản [${params.documentNumber || params.title}] đã được phát hành`,
         html,
         params.branchId,
       );
@@ -640,24 +640,16 @@ export class PublishingService {
     if (scope !== 'private' && doc.receiverDepartmentId) {
       targetDeptIds.add(doc.receiverDepartmentId);
     }
-    const docReceiverDepartmentIds = Array.isArray(
+    const docReceiverDepartmentIds = parseNumberArray(
       (doc as any).receiverDepartmentIds,
-    )
-      ? ((doc as any).receiverDepartmentIds as unknown[])
-          .map((id) => Number(id))
-          .filter((id) => Number.isFinite(id) && id > 0)
-      : [];
+    );
     if (scope !== 'private') {
       docReceiverDepartmentIds.forEach((id) => targetDeptIds.add(id));
     }
 
-    const docReceiverBravoDepartmentIds = Array.isArray(
+    const docReceiverBravoDepartmentIds = parseNumberArray(
       (doc as any).receiverBravoDepartmentIds,
-    )
-      ? ((doc as any).receiverBravoDepartmentIds as unknown[])
-          .map((id) => Number(id))
-          .filter((id) => Number.isFinite(id) && id > 0)
-      : [];
+    );
     if (scope !== 'private' && (doc as any).receiverBravoDepartmentId) {
       targetBravoDeptIds.add(Number((doc as any).receiverBravoDepartmentId));
     }
@@ -688,6 +680,7 @@ export class PublishingService {
 
     for (const id of Array.from(targetBravoDeptIds)) {
       recipientConditions.push({ bravoDepartmentIds: jsonArrayContains(id) });
+      recipientConditions.push({ bravoDepartmentIds: jsonStringArrayContains(String(id)) });
     }
     for (const dept of targetDeptNames) {
       recipientConditions.push({

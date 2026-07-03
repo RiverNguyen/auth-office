@@ -6,6 +6,7 @@ import type { Notification } from "@/services/notificationService";
 type NotifUser = { id?: string | number; role?: string } | null | undefined;
 
 const SIGN_ACTION_TYPES = new Set(["sign", "initial_sign", "delegate", "delegate_confirm"]);
+const SIGN_STATUSES = new Set(["initial_signing", "signing"]);
 
 function getWaitingActionType(doc: any, userId: number | null): string | null {
   if (!userId || !Array.isArray(doc?.DocApprovals)) return null;
@@ -75,6 +76,8 @@ export async function navigateFromDocumentNotification(
     if (waitingActionType) {
       if (waitingActionType === "publish") {
         navigate(`/publishing/pending/${docId}`);
+      } else if (SIGN_STATUSES.has(docStatus)) {
+        navigate(`/signatures/${docId}`);
       } else if (SIGN_ACTION_TYPES.has(waitingActionType)) {
         navigate(`/signatures/${docId}`);
       } else {

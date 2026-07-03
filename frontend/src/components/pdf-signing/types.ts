@@ -14,6 +14,7 @@ export type SignatureZone = {
     wPercent: number; // 0..1
     hPercent: number; // 0..1
     assigneeName?: string;
+    signatureType?: 'INTERNAL' | 'INITIAL';
 };
 
 export type PdfAttachmentLite = {
@@ -38,4 +39,3 @@ export type SignedStampLite = {
     isDraft?: boolean;
     isCurrentUser?: boolean;
 };
-

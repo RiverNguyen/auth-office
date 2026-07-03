@@ -24,6 +24,7 @@ export interface SignatureZone {
   wPercent: number;
   hPercent: number;
   assigneeName?: string;
+  signatureType?: "INTERNAL" | "INITIAL";
 }
 
 type Props = {
@@ -457,6 +458,7 @@ const PDFZoneEditor: React.FC<Props> = ({
         wPercent: w / canvas.width,
         hPercent: h / canvas.height,
         assigneeName: label,
+        signatureType: drawType === "initial" ? "INITIAL" : "INTERNAL",
       };
 
       setZones([...zones, newZone]);

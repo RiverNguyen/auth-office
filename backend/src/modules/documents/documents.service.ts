@@ -1357,7 +1357,19 @@ export class DocumentsService {
 
     return this.prisma.docAttachment.update({
       where: { id: attachmentId },
-      data: { signatureZones: jsonInput(zones ?? []) },
+      data: { signatureZones: jsonInput(this.normalizeSignatureZones(zones)) },
+    });
+  }
+
+  private normalizeSignatureZones(zones?: any[] | null) {
+    if (!Array.isArray(zones)) return [];
+    return zones.map((zone) => {
+      const assigneeName = String(zone?.assigneeName ?? '');
+      const signatureType =
+        zone?.signatureType === 'INITIAL' || assigneeName.includes('Ký nháy')
+          ? 'INITIAL'
+          : 'INTERNAL';
+      return { ...zone, signatureType };
     });
   }
 
@@ -3385,7 +3397,9 @@ export class DocumentsService {
         fileHash: file.filename, // Using filename as hash for simplicity
         uploadedBy: userId,
         signatureZones: jsonInput(
-          zonesMap?.[fileName] ?? zonesMap?.[file.originalname] ?? undefined,
+          this.normalizeSignatureZones(
+            zonesMap?.[fileName] ?? zonesMap?.[file.originalname] ?? undefined,
+          ),
         ),
       };
     });

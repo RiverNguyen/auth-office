@@ -1390,19 +1390,24 @@ export default function SignatureDetailPage() {
 
   const signerSequence = useMemo(() => {
     if (!currentStepData || !doc?.Workflow?.WorkflowSteps) return undefined;
-    return resolveSignerSequence(
-      doc.Workflow.WorkflowSteps,
-      currentStepData.id,
-    );
-  }, [currentStepData, doc?.Workflow?.WorkflowSteps]);
+    const signRelevantSteps = doc.Workflow.WorkflowSteps.filter((step: any) => {
+      if (step.actionType === "sign" || step.actionType === "initial_sign") {
+        return true;
+      }
+      return resolveDocumentStepInitialSign(step, docStepSignOverrides);
+    });
+    return resolveSignerSequence(signRelevantSteps, currentStepData.id);
+  }, [currentStepData, doc?.Workflow?.WorkflowSteps, docStepSignOverrides]);
 
   const localRequiredAttachmentIds = useMemo(() => {
+    if (isInitialSign) {
+      return attachments
+        .filter((a) => attachmentRequiresInitialSign(a.signatureZones, signerSequence))
+        .map((a) => a.id);
+    }
+
     return attachments
-      .filter((a) =>
-        isInitialSign
-          ? attachmentRequiresInitialSign(a.signatureZones, signerSequence)
-          : attachmentRequiresInternalSign(a.signatureZones, signerSequence),
-      )
+      .filter((a) => attachmentRequiresInternalSign(a.signatureZones, signerSequence))
       .map((a) => a.id);
   }, [attachments, isInitialSign, signerSequence]);
 

@@ -39,6 +39,30 @@ const URGENCY_MAP: Record<string, { color: string; label: string }> = {
 
 const MOBILE_MAX = "(max-width: 768px)";
 
+const getApprovalActionLabel = (
+  doc: PendingApproval,
+  variant: "button" | "tooltip" | "view" | "success" = "button",
+) => {
+  const actionType = doc.WorkflowStep?.actionType || doc.action;
+  const documentNumber = doc.Document.documentNumber;
+
+  if (actionType === "initial_sign") {
+    if (variant === "success") return `Đã ký nháy "${documentNumber}"`;
+    if (variant === "view") return "Xem & ký nháy";
+    return "Ký nháy";
+  }
+
+  if (actionType === "sign") {
+    if (variant === "success") return `Đã ký "${documentNumber}"`;
+    if (variant === "view") return "Xem & ký";
+    return variant === "tooltip" ? "Ký văn bản" : "Ký";
+  }
+
+  if (variant === "success") return `Đã phê duyệt "${documentNumber}"`;
+  if (variant === "view") return "Xem & duyệt";
+  return variant === "tooltip" ? "Phê duyệt" : "Duyệt";
+};
+
 const ApprovalPage: React.FC = () => {
   const { user } = useAuthStore();
   const navigate = useNavigate();
@@ -113,10 +137,7 @@ const ApprovalPage: React.FC = () => {
   const handleApprove = async (doc: PendingApproval) => {
     try {
       await reviewService.approveDoc(doc.documentId);
-      const successMsg =
-        user?.role === "MANAGER"
-          ? `Đã ký duyệt "${doc.Document.documentNumber}"`
-          : `Đã phê duyệt "${doc.Document.documentNumber}"`;
+      const successMsg = getApprovalActionLabel(doc, "success");
       message.success({
         content: successMsg,
         icon: <CheckCircleOutlined style={{ color: "#10b981" }} />,
@@ -212,7 +233,7 @@ const ApprovalPage: React.FC = () => {
               onClick={() => navigate(`/approvals/reviewing/${r.documentId}`)}
             />
           </Tooltip>
-          <Tooltip title={user?.role === "MANAGER" ? "Ký duyệt" : "Phê duyệt"}>
+          <Tooltip title={getApprovalActionLabel(r, "tooltip")}>
             <Button
               type="primary"
               size="small"
@@ -220,7 +241,7 @@ const ApprovalPage: React.FC = () => {
               onClick={() => handleApprove(r)}
               style={{ background: "#10b981", borderColor: "#10b981" }}
             >
-              {user?.role === "MANAGER" ? "Ký duyệt" : "Duyệt"}
+              {getApprovalActionLabel(r)}
             </Button>
           </Tooltip>
         </Space>
@@ -374,8 +395,7 @@ const ApprovalPage: React.FC = () => {
                   <div style={{ padding: "0 12px 12px" }}>
                     {pagedDocsForMobile.map((r) => {
                       const urgencyInfo = URGENCY_MAP[r.Document.urgency];
-                      const viewText =
-                        user?.role === "MANAGER" ? "Xem & ký" : "Xem & duyệt";
+                      const viewText = getApprovalActionLabel(r, "view");
                       return (
                         <Card
                           key={r.id}
@@ -473,7 +493,7 @@ const ApprovalPage: React.FC = () => {
                               }}
                               onClick={() => handleApprove(r)}
                             >
-                              {user?.role === "MANAGER" ? "Ký duyệt" : "Duyệt"}
+                              {getApprovalActionLabel(r)}
                             </Button>
                           </div>
                         </Card>

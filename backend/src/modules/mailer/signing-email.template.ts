@@ -231,20 +231,22 @@ function buildActionRequiredContent(
   const pronoun = polite ? 'anh/chị' : 'bạn';
   const safeStep = escapeHtml(stepName);
   const safeAction = escapeHtml(actionLabel);
+  const submitter = escapeHtml(params.submitterName || 'Người trình ký');
 
   return {
-    subject: `[Cần xử lý] ${params.documentNumber} — ${stepName}`,
-    headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> đang chờ ${escapeHtml(pronoun)}`,
+    subject: `[KÝ DUYỆT] - Văn bản [${params.documentNumber}] cần ký duyệt`,
+    headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> đang chờ ${escapeHtml(pronoun)} ${safeAction}`,
     introHtml: [
       greeting(ctx.recipient),
       paragraph(
-        `Có văn bản mới cần <strong style="color:#0f172a">${safeAction}</strong> trên Bateco E-Office. Vui lòng xem tệp PDF trình ký và hoàn tất thao tác đúng hạn.`,
+        `Có văn bản do <strong style="color:#0f172a">${submitter}</strong> trình ký gửi đến cần <strong style="color:#0f172a">${safeAction}</strong>. Bấm vào đường dẫn để xem và ký duyệt.`,
       ),
     ].join(''),
-    actionLabel: polite ? 'Xử lý ngay' : 'Mở văn bản',
+    actionLabel: 'Xem và ký duyệt',
     infoRows: [
       { label: 'Số/Ký hiệu', value: ctx.docNumber },
       { label: 'Tiêu đề', value: ctx.docTitle },
+      { label: 'Người trình ký', value: submitter },
       { label: 'Bước xử lý', value: safeStep },
       { label: 'Yêu cầu', value: safeAction },
       { label: 'Thời gian', value: ctx.sentAt },

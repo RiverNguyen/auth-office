@@ -683,16 +683,19 @@ export class SignaturesService {
       orderBy: { createdAt: 'asc' },
     });
 
-    // Một số luồng sử dụng module ký số nhưng cấu hình workflow
-    // vẫn lưu `actionType` là `approve/review` (không chỉ riêng `sign`).
-    // Finalize của module ký số cũng cho phép `approve/review`.
-    // Vì vậy khi lên trang "Chờ ký duyệt", cần đưa cả các bước này vào.
-    const SIGN_ACTION_TYPES = ['sign', 'approve', 'review'];
+    // Một số luồng cũ dùng module ký số nhưng workflow step vẫn lưu
+    // `approve/review`. Chỉ đưa các step đó vào màn ký khi document đã thật sự
+    // chuyển sang trạng thái ký; nếu không, văn bản xét duyệt sẽ lọt nhầm sang đây.
+    const SIGN_ACTION_TYPES = ['sign', 'initial_sign'];
+    const SIGN_STATUSES = ['initial_signing', 'signing'];
 
     const docs = approvals
-      .filter((a) =>
-        SIGN_ACTION_TYPES.includes(a.WorkflowStep.actionType as any),
-      )
+      .filter((a) => {
+        const actionType = a.WorkflowStep.actionType as string;
+        if (SIGN_ACTION_TYPES.includes(actionType)) return true;
+        if (!['approve', 'review'].includes(actionType)) return false;
+        return SIGN_STATUSES.includes(a.Document.status);
+      })
       .map((a) => {
         const doc = a.Document;
         const totalPdfCount = doc.DocAttachments.length;

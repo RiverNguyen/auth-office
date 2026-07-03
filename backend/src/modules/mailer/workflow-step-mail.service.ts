@@ -198,9 +198,6 @@ export class WorkflowStepMailService {
     }
 
     const isPublish = params.template === 'publish';
-    const statusText = isPublish
-      ? 'đã được ban hành'
-      : 'đã hoàn thành bước xử lý trong luồng trình ký';
     const recipientNames = await this.resolveRecipientNames(addresses);
     const sent: string[] = [];
 
@@ -212,16 +209,17 @@ export class WorkflowStepMailService {
         documentNumber: params.documentNumber,
         documentTitle: params.title,
         headline: isPublish
-          ? `Văn bản ${params.documentNumber} đã được ban hành`
-          : `Cập nhật luồng trình ký: ${params.documentNumber}`,
+          ? `[PHVB] - Văn bản [${params.documentNumber}] đã được phát hành`
+          : `[KQ trình ký] - Văn bản [${params.documentNumber}] đã được ký nháy/ ký duyệt`,
         introParagraphs: [
-          `Văn bản "${params.title}" (số ${params.documentNumber}) ${statusText}.`,
-          'Bạn có thể mở liên kết bên dưới để xem chi tiết trên hệ thống.',
+          isPublish
+            ? `Văn bản [${params.documentNumber}] đã được phát hành. Bấm vào đường dẫn dẫn xem chi tiết văn bản.`
+            : `Văn bản [${params.documentNumber}] đã được ký nháy/ ký duyệt. Bấm vào đường dẫn để theo dõi tiến độ.`,
         ],
       });
       const ok = await this.mailer.sendMail(
         to,
-        params.subject || subject,
+        subject,
         html,
         params.branchId,
       );

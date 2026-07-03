@@ -82,7 +82,7 @@ export class ApprovalsService {
         approverId,
         status: 'waiting',
         Document: {
-          status: { not: 'overdue' },
+          status: { notIn: ['overdue', 'initial_signing', 'signing', 'publishing'] },
         },
       },
       include: {
@@ -123,7 +123,7 @@ export class ApprovalsService {
       .filter(
         (a) =>
           a.WorkflowStep.stepOrder === a.Document.currentStep &&
-          a.WorkflowStep.actionType !== 'sign',
+          ['review', 'approve'].includes(a.WorkflowStep.actionType),
       )
       .map((a) => {
         const doc = a.Document;
@@ -1077,8 +1077,8 @@ export class ApprovalsService {
       returnApproverId,
       forcedDeadline,
       {
-        title: `[Từ chối] Văn bản #${doc.documentNumber}`,
-        message: `Văn bản "${doc.title}" đã bị từ chối trả lại. Lý do: ${dto.comment || 'Không có lý do cụ thể'}`,
+        title: `[KQ trình ký] - Văn bản [${doc.documentNumber}] bị trả lại`,
+        message: `Văn bản [${doc.documentNumber}] bị trả lại. Bấm vào đường dẫn để trình ký lại văn bản cập nhật.${dto.comment ? ` Lý do: ${dto.comment}` : ''}`,
       },
     );
 
@@ -1089,8 +1089,8 @@ export class ApprovalsService {
     ]);
     if (returnAssigneeId) {
       void this.notifyAssigneeStepArrival(returnAssigneeId, doc, targetStep, {
-        title: `[Từ chối] Văn bản #${doc.documentNumber}`,
-        message: `Văn bản "${doc.title}" đã bị từ chối trả lại. Lý do: ${dto.comment || 'Không có lý do cụ thể'}`,
+        title: `[KQ trình ký] - Văn bản [${doc.documentNumber}] bị trả lại`,
+        message: `Văn bản [${doc.documentNumber}] bị trả lại. Bấm vào đường dẫn để trình ký lại văn bản cập nhật.${dto.comment ? ` Lý do: ${dto.comment}` : ''}`,
       });
     }
     return { message: `Đã gửi lại văn bản về bước "${targetStep.stepName}"` };
@@ -1422,6 +1422,7 @@ export class ApprovalsService {
       documentNumber: string;
       title: string;
       branchId: number;
+      createdBy?: number;
     },
     step: { stepName?: string | null; actionType: string },
     override?: { title?: string; message?: string },
@@ -1461,7 +1462,14 @@ export class ApprovalsService {
       return;
     }
 
-    void this.notificationsService.dispatchSigningEmailForUsers(
+    void (async () => {
+      const submitter = doc.createdBy
+        ? await this.prisma.user.findUnique({
+            where: { id: doc.createdBy },
+            select: { fullName: true },
+          })
+        : null;
+      await this.notificationsService.dispatchSigningEmailForUsers(
       [assigneeId],
       doc.branchId,
       {
@@ -1472,8 +1480,10 @@ export class ApprovalsService {
         stepName: step.stepName ?? actionLabel,
         actionLabel,
         politeTone: needLeaderSign,
+        submitterName: submitter?.fullName || undefined,
       },
-    );
+      );
+    })();
   }
 
   /** Sau trình ký: chỉ gửi email cho người đang đến lượt xử lý bước hiện tại. */

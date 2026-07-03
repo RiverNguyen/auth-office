@@ -114,6 +114,11 @@ const getStepDisplayName = (step: any, role?: string) => {
   return rawName || getActionLabel(step?.actionType, role) || step?.actionType;
 };
 
+const normalizeRoleCode = (code?: string | null) =>
+  String(code ?? "")
+    .replace(/^ROLE_/i, "")
+    .toUpperCase();
+
 const URGENCY_LABEL: Record<string, { text: string; color: string }> = {
   thuong: { text: "Thường", color: "default" },
   khan: { text: "Khẩn", color: "orange" },
@@ -533,6 +538,11 @@ const DocumentDetailPage: React.FC = () => {
 
   const getApprovalsForStep = (stepId: number) =>
     docApprovals.filter((a: any) => a.stepId === stepId);
+
+  const getStepRole = (step: any) => {
+    const role = roles.find((r: any) => Number(r.id) === Number(step?.assigneeId));
+    return normalizeRoleCode(role?.code);
+  };
 
   const publishStep = visibleWorkflowSteps.find(
     (s: any) => s.actionType === "publish",
@@ -1150,7 +1160,7 @@ const DocumentDetailPage: React.FC = () => {
               )}
             </>
           )}
-          {canRecallDocument && !isSearchView && (
+          {canRecallDocument && (
             <Button
               danger
               block={isCompact}
@@ -1262,6 +1272,7 @@ const DocumentDetailPage: React.FC = () => {
             items={visibleWorkflowSteps.map((step: any, idx: number) => {
               const stepStatus = getStepStatus(step, idx);
               const stepApprovals = getApprovalsForStep(step.id);
+              const stepRole = getStepRole(step);
               const doneApproval = stepApprovals.find(
                 (a: any) => a.status === "done",
               );
@@ -1311,7 +1322,7 @@ const DocumentDetailPage: React.FC = () => {
                     className="font-semibold text-sm"
                     style={{ color: "var(--gray-800)" }}
                   >
-                    {getStepDisplayName(step, currentUser?.role)}
+                    {getStepDisplayName(step, stepRole || currentUser?.role)}
                   </span>
                 ),
                 description: (
@@ -1324,7 +1335,7 @@ const DocumentDetailPage: React.FC = () => {
                     }}
                   >
                     <div style={{ color: "var(--gray-600)", fontSize: 11 }}>
-                      {getActionLabel(step.actionType, currentUser?.role) ||
+                      {getActionLabel(step.actionType, stepRole || currentUser?.role) ||
                         step.actionType}
                     </div>
 

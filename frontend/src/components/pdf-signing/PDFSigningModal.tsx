@@ -129,7 +129,11 @@ function pickFirstUnoccupiedZone(
   if (unoccupied.length === 0) return null;
 
   if (preferType === "INITIAL") {
-    return unoccupied.find((z) => z.assigneeName?.includes("Ký nháy")) ?? null;
+    return (
+      unoccupied.find(
+        (z) => z.signatureType === "INITIAL" || z.assigneeName?.includes("Ký nháy"),
+      ) ?? unoccupied[0]
+    );
   }
 
   return (
@@ -756,7 +760,7 @@ function PDFSigningModal({
         }
 
         if (Array.isArray(zonesArray) && zonesArray.length > 0) {
-          let zones = zonesArray.map((zone: any, idx: number) => ({
+          let zones: SignatureZone[] = zonesArray.map((zone: any, idx: number) => ({
             id: zone.id || `zone-${idx}`,
             page: zone.page || 1,
             xPercent: zone.xPercent ?? 0,
@@ -764,12 +768,25 @@ function PDFSigningModal({
             wPercent: zone.wPercent ?? 0.2,
             hPercent: zone.hPercent ?? 0.1,
             assigneeName: zone.assigneeName,
+            signatureType: (
+              zone.signatureType === "INITIAL" ||
+              String(zone.assigneeName ?? "").includes("Ký nháy")
+                ? "INITIAL"
+                : "INTERNAL"
+            ) as "INITIAL" | "INTERNAL",
           }));
 
-          // Sequence-based filtering: only show zones matching current signer's sequence
+          if (initialSignOnly) {
+            zones = zones.filter(
+              (z) => z.signatureType === "INITIAL" || (z.assigneeName || "").includes("Ký nháy"),
+            );
+          }
+
+          // Sequence-based filtering: only show zones matching current signer's sequence.
+          // Apply after type filtering so generic internal zones cannot hide ký nháy zones.
           if (signerSequence !== undefined && signerSequence !== null) {
             const seqStr = String(signerSequence);
-            zones = zones.filter((z) => {
+            const sequenceMatchedZones = zones.filter((z) => {
               const name = z.assigneeName || "";
               const match = name.match(/\d+/);
 
@@ -789,10 +806,9 @@ function PDFSigningModal({
 
               return match[0] === seqStr;
             });
-          }
-
-          if (initialSignOnly) {
-            zones = zones.filter((z) => (z.assigneeName || "").includes("Ký nháy"));
+            if (sequenceMatchedZones.length > 0) {
+              zones = sequenceMatchedZones;
+            }
           }
 
           setAvailableZones(zones);
