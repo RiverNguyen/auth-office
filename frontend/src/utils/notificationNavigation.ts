@@ -5,6 +5,28 @@ import type { Notification } from "@/services/notificationService";
 
 type NotifUser = { id?: string | number; role?: string } | null | undefined;
 
+const SIGN_ACTION_TYPES = new Set(["sign", "initial_sign", "delegate", "delegate_confirm"]);
+
+function getWaitingActionType(doc: any, userId: number | null): string | null {
+  if (!userId || !Array.isArray(doc?.DocApprovals)) return null;
+
+  const approval = doc.DocApprovals.find(
+    (a: { approverId?: number; status?: string }) =>
+      a.approverId === userId && a.status === "waiting",
+  );
+  if (!approval) return null;
+
+  if (approval.action && approval.action !== "pending") {
+    return approval.action;
+  }
+
+  const step = Array.isArray(doc?.Workflow?.WorkflowSteps)
+    ? doc.Workflow.WorkflowSteps.find((s: { id?: number }) => s.id === approval.stepId)
+    : null;
+
+  return step?.actionType ?? null;
+}
+
 /**
  * Điều hướng từ thông báo gắn văn bản — cùng logic với màn Thông báo.
  */
@@ -19,7 +41,6 @@ export async function navigateFromDocumentNotification(
 
   if (item.referenceType !== "document" || !item.referenceId) return;
 
-  const role = currentUser?.role;
   const docId = item.referenceId;
 
   try {
@@ -49,17 +70,12 @@ export async function navigateFromDocumentNotification(
       return;
     }
 
-    const hasWaiting =
-      Array.isArray(doc?.DocApprovals) &&
-      doc.DocApprovals.some(
-        (a: { approverId?: number; status?: string }) =>
-          a.approverId === uId && a.status === "waiting",
-      );
+    const waitingActionType = getWaitingActionType(doc, uId);
 
-    if (hasWaiting) {
-      if (role === "SECRETARY") {
-        navigate(`/approvals/reviewing/${docId}`);
-      } else if (role === "MANAGER" || role === "DIRECTOR") {
+    if (waitingActionType) {
+      if (waitingActionType === "publish") {
+        navigate(`/publishing/pending/${docId}`);
+      } else if (SIGN_ACTION_TYPES.has(waitingActionType)) {
         navigate(`/signatures/${docId}`);
       } else {
         navigate(`/approvals/reviewing/${docId}`);

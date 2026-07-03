@@ -65,6 +65,7 @@ export interface CreateDocumentPayload {
   receiverDepartmentIds?: number[];
   receiverBravoDepartmentId?: number;
   receiverBravoDepartmentIds?: number[];
+  uploadAudience?: "public" | "department" | "private";
   uploadRecipientUserIds?: number[];
   contractValue?: number;
   specificAssignees?: any;

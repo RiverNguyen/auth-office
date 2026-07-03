@@ -2243,6 +2243,7 @@ export class DocumentsService {
       } | null;
       ReceiverDepartment?: { name?: string | null } | null;
       receiverBravoDepartmentId?: number | null;
+      specificAssignees?: unknown;
     },
   >(doc: T) {
     const rawBravoNames = doc.Creator?.bravoDepartmentNames;
@@ -2254,15 +2255,19 @@ export class DocumentsService {
       doc.Creator?.Department?.name?.trim() ||
       undefined;
 
-    let receiverDepartmentName =
-      doc.ReceiverDepartment?.name?.trim() || undefined;
+    const isPublicAudience =
+      (doc.specificAssignees as any)?.__uploadAudience === 'public';
+
+    let receiverDepartmentName = isPublicAudience
+      ? 'Tất cả mọi người'
+      : doc.ReceiverDepartment?.name?.trim() || undefined;
     if (!receiverDepartmentName && doc.receiverBravoDepartmentId) {
       receiverDepartmentName =
         (await this.departments.resolveBravoDepartmentName(
           doc.receiverBravoDepartmentId,
         )) ?? undefined;
     }
-    if (!receiverDepartmentName) {
+    if (!receiverDepartmentName && !isPublicAudience) {
       receiverDepartmentName = creatorDepartmentName;
     }
 
@@ -2319,7 +2324,17 @@ export class DocumentsService {
           dto.receiverDepartmentId ?? receiverDepartmentIds[0];
         let receiverBravoDepartmentId: number | undefined =
           dto.receiverBravoDepartmentId ?? receiverBravoDepartmentIds[0];
-        if (!receiverDepartmentId && !receiverBravoDepartmentId) {
+        const receiverWasExplicitlyProvided =
+          Array.isArray(dto.receiverDepartmentIds) ||
+          Array.isArray(dto.receiverBravoDepartmentIds) ||
+          Array.isArray(dto.uploadRecipientUserIds) ||
+          Boolean(dto.uploadAudience);
+        const shouldUseCreatorDepartmentFallback = !receiverWasExplicitlyProvided;
+        if (
+          shouldUseCreatorDepartmentFallback &&
+          !receiverDepartmentId &&
+          !receiverBravoDepartmentId
+        ) {
           const creator = await this.prisma.user.findUnique({
             where: { id: createdBy },
             select: {
@@ -2350,9 +2365,24 @@ export class DocumentsService {
         const uploadRecipientUserIds = Array.isArray(dto.uploadRecipientUserIds)
           ? Array.from(new Set(dto.uploadRecipientUserIds.map(Number).filter((id) => id > 0)))
           : [];
-        const specificAssignees = uploadRecipientUserIds.length > 0 && !dto.workflowId
-          ? { __uploadRecipientUserIds: uploadRecipientUserIds }
-          : dto.specificAssignees;
+        const baseSpecificAssignees =
+          dto.specificAssignees && typeof dto.specificAssignees === 'object'
+            ? (dto.specificAssignees as Record<string, unknown>)
+            : {};
+        const specificAssignees = dto.uploadAudience
+          ? {
+              ...baseSpecificAssignees,
+              __uploadAudience: dto.uploadAudience,
+              ...(uploadRecipientUserIds.length > 0
+                ? { __uploadRecipientUserIds: uploadRecipientUserIds }
+                : {}),
+            }
+          : uploadRecipientUserIds.length > 0
+            ? {
+                ...baseSpecificAssignees,
+                __uploadRecipientUserIds: uploadRecipientUserIds,
+              }
+            : dto.specificAssignees;
 
         const doc = await this.prisma.document.create({
           data: {
@@ -2479,18 +2509,35 @@ export class DocumentsService {
     if (dto.contractValue !== undefined) {
       documentData.contractValue = dto.contractValue;
     }
-    if (dto.uploadRecipientUserIds !== undefined && !doc.workflowId) {
+    if (dto.uploadAudience !== undefined || dto.uploadRecipientUserIds !== undefined) {
       const uploadRecipientUserIds = Array.from(
         new Set(
-          dto.uploadRecipientUserIds
+          (dto.uploadRecipientUserIds ?? [])
             .map(Number)
             .filter((recipientId) => recipientId > 0),
         ),
       );
+      const baseSpecificAssignees =
+        dto.specificAssignees && typeof dto.specificAssignees === 'object'
+          ? (dto.specificAssignees as Record<string, unknown>)
+          : doc.specificAssignees && typeof doc.specificAssignees === 'object'
+            ? (doc.specificAssignees as Record<string, unknown>)
+            : {};
       documentData.specificAssignees = jsonInput(
-        uploadRecipientUserIds.length > 0
-          ? { __uploadRecipientUserIds: uploadRecipientUserIds }
-          : {},
+        dto.uploadAudience
+          ? {
+              ...baseSpecificAssignees,
+              __uploadAudience: dto.uploadAudience,
+              ...(uploadRecipientUserIds.length > 0
+                ? { __uploadRecipientUserIds: uploadRecipientUserIds }
+                : {}),
+            }
+          : uploadRecipientUserIds.length > 0
+            ? {
+                ...baseSpecificAssignees,
+                __uploadRecipientUserIds: uploadRecipientUserIds,
+              }
+            : baseSpecificAssignees,
       );
     } else if (dto.specificAssignees !== undefined) {
       documentData.specificAssignees = jsonInput(dto.specificAssignees);
@@ -3433,7 +3480,10 @@ export class DocumentsService {
     const selectedRecipientIds = uploadRecipientUserIds.filter(
       (id) => id !== userId,
     );
-    const audienceType = uploadRecipientUserIds.length > 0
+    const storedUploadAudience = (doc.specificAssignees as any)?.__uploadAudience;
+    const audienceType = ['public', 'department', 'private'].includes(storedUploadAudience)
+      ? storedUploadAudience
+      : uploadRecipientUserIds.length > 0
       ? 'private'
       : isPublicUpload
         ? 'public'
@@ -3501,6 +3551,27 @@ export class DocumentsService {
       skipDuplicates: true,
     } as any);
 
+    const notifyHistory = await this.prisma.docHistory.create({
+      data: {
+        branchId: doc.branchId,
+        documentId,
+        userId,
+        action: 'upload_notify',
+        description: `Đã gửi thông báo văn bản upload tới ${recipients.length} người nhận, email thành công 0 người`,
+        newData: jsonInput({
+          audienceType,
+          recipients: recipients.map((recipient) => ({
+            id: recipient.id,
+            fullName: recipient.fullName,
+            email: recipient.email,
+            emailSent: false,
+          })),
+          notified: recipients.length,
+          emailed: 0,
+        }),
+      },
+    });
+
     let emailed = 0;
     const emailSentUserIds: number[] = [];
     const recipientResults: Array<{
@@ -3532,12 +3603,14 @@ export class DocumentsService {
           'Bạn có thể mở liên kết bên dưới để xem chi tiết văn bản.',
         ],
       });
-      const ok = await this.mailer.sendMail(
-        recipient.email!,
-        subject,
-        html,
-        recipient.branchId ?? doc.branchId ?? undefined,
-      );
+      const ok = await this.mailer
+        .sendMail(
+          recipient.email!,
+          subject,
+          html,
+          recipient.branchId ?? doc.branchId ?? undefined,
+        )
+        .catch(() => false);
       if (ok) {
         emailed += 1;
         emailSent = true;
@@ -3562,12 +3635,9 @@ export class DocumentsService {
       });
     }
 
-    await this.prisma.docHistory.create({
+    await this.prisma.docHistory.update({
+      where: { id: notifyHistory.id },
       data: {
-        branchId: doc.branchId,
-        documentId,
-        userId,
-        action: 'upload_notify',
         description: `Đã gửi thông báo văn bản upload tới ${recipients.length} người nhận, email thành công ${emailed} người`,
         newData: jsonInput({
           audienceType,
@@ -3601,6 +3671,15 @@ export class DocumentsService {
     const updated = await this.prisma.document.update({
       where: { id: documentId },
       data: { status: 'uploaded' },
+    });
+    await this.prisma.docHistory.create({
+      data: {
+        branchId: doc.branchId,
+        documentId,
+        userId,
+        action: 'upload',
+        description: 'Upload văn bản lên hệ thống',
+      },
     });
     return { id: updated.id, status: updated.status };
   }

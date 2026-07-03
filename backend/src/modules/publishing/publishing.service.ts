@@ -346,9 +346,8 @@ export class PublishingService {
           actedAt: new Date(),
         },
       }),
-      ...userIds.map((userId) =>
-        this.prisma.notification.create({
-          data: {
+      this.prisma.notification.createMany({
+        data: userIds.map((userId) => ({
             branchId: effectiveBranchId,
             userId,
             title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
@@ -356,9 +355,9 @@ export class PublishingService {
             type: 'publish',
             referenceType: 'document',
             referenceId: documentId,
-          },
-        }),
-      ),
+        })),
+        skipDuplicates: true,
+      } as any),
     ]);
     void this.notificationsService.dispatchPushForUsers(userIds);
     void this.notificationsService.dispatchSmsForUsers(
@@ -466,9 +465,8 @@ export class PublishingService {
           description: 'Tự động ban hành sau khi hoàn tất luồng xử lý',
         },
       }),
-      ...userIds.map((userId) =>
-        this.prisma.notification.create({
-          data: {
+      this.prisma.notification.createMany({
+        data: userIds.map((userId) => ({
             branchId: effectiveBranchId,
             userId,
             title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
@@ -476,9 +474,9 @@ export class PublishingService {
             type: 'publish',
             referenceType: 'document',
             referenceId: documentId,
-          },
-        }),
-      ),
+        })),
+        skipDuplicates: true,
+      } as any),
     ]);
 
     void this.notificationsService.dispatchPushForUsers(userIds);
@@ -583,6 +581,15 @@ export class PublishingService {
     });
     if (!doc) return { userIds: [], scope: 'department', targetDeptIds: [] };
 
+    const storedAudience = (doc.specificAssignees as any)?.__uploadAudience;
+    const selectedRecipientIds = Array.isArray(
+      (doc.specificAssignees as any)?.__uploadRecipientUserIds,
+    )
+      ? (doc.specificAssignees as any).__uploadRecipientUserIds
+          .map((id: unknown) => Number(id))
+          .filter((id: number) => Number.isFinite(id) && id > 0)
+      : [];
+
     // 1. Xác định cấp bậc của NGƯỜI TẠO (Người trình ký)
     const creator = await this.prisma.user.findUnique({
       where: { id: doc.createdBy },
@@ -601,7 +608,11 @@ export class PublishingService {
       creator?.Position?.code === 'POS_TK';
 
     let scope = 'department';
-    if (isCompanyWide) {
+    if (storedAudience === 'private') {
+      scope = 'private';
+    } else if (storedAudience === 'public') {
+      scope = 'branch';
+    } else if (isCompanyWide) {
       scope = 'branch';
     } else if (isBlockWide) {
       scope = 'block';
@@ -622,11 +633,11 @@ export class PublishingService {
       }
     }
 
-    // Luôn bao gồm phòng ban người tạo và phòng ban nhận
-    if (doc.Creator?.departmentId) {
+    // Luôn bao gồm phòng ban người tạo và phòng ban nhận, trừ phạm vi người cụ thể.
+    if (scope !== 'private' && doc.Creator?.departmentId) {
       targetDeptIds.add(doc.Creator.departmentId);
     }
-    if (doc.receiverDepartmentId) {
+    if (scope !== 'private' && doc.receiverDepartmentId) {
       targetDeptIds.add(doc.receiverDepartmentId);
     }
     const docReceiverDepartmentIds = Array.isArray(
@@ -636,7 +647,9 @@ export class PublishingService {
           .map((id) => Number(id))
           .filter((id) => Number.isFinite(id) && id > 0)
       : [];
-    docReceiverDepartmentIds.forEach((id) => targetDeptIds.add(id));
+    if (scope !== 'private') {
+      docReceiverDepartmentIds.forEach((id) => targetDeptIds.add(id));
+    }
 
     const docReceiverBravoDepartmentIds = Array.isArray(
       (doc as any).receiverBravoDepartmentIds,
@@ -645,10 +658,12 @@ export class PublishingService {
           .map((id) => Number(id))
           .filter((id) => Number.isFinite(id) && id > 0)
       : [];
-    if ((doc as any).receiverBravoDepartmentId) {
+    if (scope !== 'private' && (doc as any).receiverBravoDepartmentId) {
       targetBravoDeptIds.add(Number((doc as any).receiverBravoDepartmentId));
     }
-    docReceiverBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
+    if (scope !== 'private') {
+      docReceiverBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
+    }
 
     const targetDeptNames = targetDeptIds.size
       ? await this.prisma.department.findMany({
@@ -658,7 +673,10 @@ export class PublishingService {
       : [];
 
     // 3. Xây dựng điều kiện lọc User
-    const recipientConditions: any[] = [{ id: doc.createdBy }];
+    const recipientConditions: any[] =
+      scope === 'private'
+        ? selectedRecipientIds.map((id) => ({ id }))
+        : [{ id: doc.createdBy }];
 
     if (scope === 'branch') {
       recipientConditions.push({ branchId, status: 'active', deletedAt: null });

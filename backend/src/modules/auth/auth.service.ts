@@ -19,7 +19,6 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { MailerService } from '../mailer/mailer.service';
 import { SmsService } from '../mailer/sms.service';
 import { SystemLogService } from '../system-log/system-log.service';
-import { BravoAccountSyncService } from '../sync/bravo-account-sync.service';
 import { BravoDepartmentService } from '../sync/bravo-department.service';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
@@ -44,7 +43,6 @@ export class AuthService {
     private systemLog: SystemLogService,
     private mailer: MailerService,
     private sms: SmsService,
-    private bravoAccountSync: BravoAccountSyncService,
     private bravoEmployees: BravoEmployeeService,
     private bravoDepartments: BravoDepartmentService,
   ) {}
@@ -385,21 +383,6 @@ export class AuthService {
       },
       include: { Role: true, Department: true, Position: true },
     });
-
-    if (!user) {
-      try {
-        await this.bravoAccountSync.syncAccounts();
-      } catch (error) {
-        console.error('[AuthService] Bravo sync on login skipped:', error);
-      }
-      user = await this.prisma.user.findFirst({
-        where: {
-          username: equalsIns(username),
-          deletedAt: null,
-        },
-        include: { Role: true, Department: true, Position: true },
-      });
-    }
 
     if (!user) {
       throw new BadRequestException('Tài khoản không tồn tại');

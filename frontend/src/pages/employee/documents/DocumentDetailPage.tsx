@@ -191,6 +191,9 @@ const DocumentDetailPage: React.FC = () => {
 
   const receiverDepartmentLabel = useMemo(() => {
     if (!doc) return "—";
+    if ((doc.specificAssignees as any)?.__uploadAudience === "public") {
+      return "Tất cả mọi người";
+    }
     const bravoIds = Array.isArray((doc as any).receiverBravoDepartmentIds)
       ? (doc as any).receiverBravoDepartmentIds
       : [];
@@ -456,7 +459,9 @@ const DocumentDetailPage: React.FC = () => {
         new Date(a.createdAt ?? 0).getTime(),
     )[0];
   const uploadNotifyData = latestUploadNotify?.newData ?? null;
-  const uploadAudienceType = uploadNotifyData?.audienceType as
+  const storedUploadAudience = (doc.specificAssignees as any)?.__uploadAudience;
+  const uploadAudienceType = (uploadNotifyData?.audienceType ??
+    storedUploadAudience) as
     | "public"
     | "department"
     | "private"
@@ -469,6 +474,14 @@ const DocumentDetailPage: React.FC = () => {
   }> = Array.isArray(uploadNotifyData?.recipients)
     ? uploadNotifyData.recipients
     : [];
+  const hasUploadReceiver = Boolean(
+    doc.receiverDepartmentId ||
+      doc.receiverBravoDepartmentId ||
+      (Array.isArray((doc as any).receiverDepartmentIds) &&
+        (doc as any).receiverDepartmentIds.length > 0) ||
+      (Array.isArray((doc as any).receiverBravoDepartmentIds) &&
+        (doc as any).receiverBravoDepartmentIds.length > 0),
+  );
   const uploadAudienceLabel =
     uploadAudienceType === "public"
       ? "Tất cả mọi người"
@@ -477,10 +490,21 @@ const DocumentDetailPage: React.FC = () => {
         : uploadAudienceType === "department"
           ? "Phòng ban"
           : doc.status === "uploaded"
-            ? receiverDepartmentLabel === "—"
-              ? "Tất cả mọi người"
-              : "Phòng ban"
+            ? hasUploadReceiver
+              ? "Phòng ban"
+              : "Tất cả mọi người"
             : "—";
+  const uploadStorageLabel =
+    doc?.status === "uploaded" &&
+    (uploadAudienceType === "public" || !hasUploadReceiver)
+      ? "Tất cả mọi người"
+      : receiverDepartmentLabel;
+  const isPublicAudience = storedUploadAudience === "public";
+  const visibleUploadNotifyRecipients = uploadNotifyRecipients.slice(0, 12);
+  const hiddenUploadNotifyCount = Math.max(
+    uploadNotifyRecipients.length - visibleUploadNotifyRecipients.length,
+    0,
+  );
   const isUploadedDocument =
     doc.status === "uploaded" || (!doc.workflowId && !doc.officeDraftKey);
   const hasCompletedApprovalStep = docApprovals.some(
@@ -850,6 +874,7 @@ const DocumentDetailPage: React.FC = () => {
         sign: "Ký số",
         publish: "Ban hành",
         create: "Tạo văn bản",
+        upload: "Upload văn bản",
         recall: "Thu hồi",
         update: "Cập nhật",
         delegate: "Chuyển ký hộ",
@@ -873,6 +898,7 @@ const DocumentDetailPage: React.FC = () => {
         sign: "purple",
         publish: "green",
         create: "gray",
+        upload: "blue",
         recall: "orange",
         update: "blue",
         delegate: "orange",
@@ -892,6 +918,20 @@ const DocumentDetailPage: React.FC = () => {
       });
     });
 
+    if (
+      doc.status === "uploaded" &&
+      !docHistories.some(
+        (h: any) => String(h.action ?? "").trim().toLowerCase() === "upload",
+      )
+    ) {
+      items.push({
+        time: latestUploadNotify?.createdAt ?? doc.updatedAt ?? doc.createdAt,
+        color: "blue",
+        title: "Upload văn bản",
+        desc: `${doc.Creator?.fullName ?? ""} — Upload văn bản lên hệ thống`,
+      });
+    }
+
     // If no histories, show at least the creation event
     if (items.length === 0) {
       items.push({
@@ -907,6 +947,89 @@ const DocumentDetailPage: React.FC = () => {
 
   const timelineItems = buildTimeline();
   const isSearchView = location.pathname.startsWith("/archive");
+  const renderAiSummary = (summary: string) => {
+    const [metaRaw = "", contentRaw = ""] = String(summary ?? "").split(/\n\s*Nội dung chính:\s*\n/i);
+    const metaText = metaRaw.replace(/^\s*Thông tin văn bản:\s*/i, "").trim();
+    const metaLines = metaText
+      .split("\n")
+      .map((line) => line.replace(/^[-•]\s*/, "").trim())
+      .filter(Boolean);
+    const contentLines = (contentRaw || metaRaw)
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line.replace(/^\d+[.)]\s*/, ""));
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {metaLines.length > 0 && (
+          <div
+            style={{
+              border: "1px solid #dbeafe",
+              background: "linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)",
+              borderRadius: 14,
+              padding: 14,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: "#1e293b", marginBottom: 10 }}>
+              Thông tin văn bản
+            </div>
+            <div style={{ display: "grid", gap: 8 }}>
+              {metaLines.map((line, index) => {
+                const [label, ...rest] = line.split(":");
+                return (
+                  <div key={index} style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 10 }}>
+                    <span style={{ color: "#64748b" }}>{label}</span>
+                    <strong style={{ color: "#0f172a", fontWeight: 600 }}>
+                      {rest.join(":").trim() || "—"}
+                    </strong>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {contentLines.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ fontWeight: 700, color: "#1e293b" }}>Nội dung chính</div>
+            {contentLines.slice(0, 6).map((line, index) => (
+              <div
+                key={index}
+                style={{
+                  display: "flex",
+                  gap: 10,
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  background: "#ffffff",
+                  border: "1px solid #e2e8f0",
+                  boxShadow: "0 1px 2px rgba(15, 23, 42, 0.04)",
+                }}
+              >
+                <span
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 999,
+                    background: "#eef2ff",
+                    color: "#4f46e5",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontWeight: 700,
+                    flexShrink: 0,
+                  }}
+                >
+                  {index + 1}
+                </span>
+                <span style={{ color: "#334155", lineHeight: 1.6 }}>{line}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div>
@@ -1519,7 +1642,7 @@ const DocumentDetailPage: React.FC = () => {
                 label={"Nơi nhận / Lưu trữ"}
                 span={isCompact ? 1 : 2}
               >
-                <strong>{receiverDepartmentLabel}</strong>
+                <strong>{uploadStorageLabel}</strong>
               </Descriptions.Item>
               {doc.status === "uploaded" && (
                 <>
@@ -1546,7 +1669,7 @@ const DocumentDetailPage: React.FC = () => {
                           : ""}
                       </span>
                     ) : (
-                      <Tag color="warning">Chưa có lịch sử gửi thông báo</Tag>
+                      <Tag color="warning">Chưa ghi nhận kết quả thông báo</Tag>
                     )}
                   </Descriptions.Item>
                   <Descriptions.Item
@@ -1575,7 +1698,7 @@ const DocumentDetailPage: React.FC = () => {
                               flexWrap: "wrap",
                             }}
                           >
-                            {uploadNotifyRecipients.map((recipient) => (
+                            {visibleUploadNotifyRecipients.map((recipient) => (
                               <Tag
                                 key={recipient.id}
                                 color={
@@ -1590,6 +1713,11 @@ const DocumentDetailPage: React.FC = () => {
                                   : " - chỉ thông báo"}
                               </Tag>
                             ))}
+                            {hiddenUploadNotifyCount > 0 && (
+                              <Tag color="blue">
+                                +{hiddenUploadNotifyCount} người khác
+                              </Tag>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1662,7 +1790,9 @@ const DocumentDetailPage: React.FC = () => {
                   >
                     {Array.isArray(doc.DocPublish.emailRecipients) &&
                     doc.DocPublish.emailRecipients.length
-                      ? (doc.DocPublish.emailRecipients as string[]).join(", ")
+                      ? isPublicAudience || doc.DocPublish.distributionScope === "branch"
+                        ? "Tất cả mọi người"
+                        : (doc.DocPublish.emailRecipients as string[]).join(", ")
                       : "—"}
                   </Descriptions.Item>
                   {doc.DocPublish.emailSentAt && (
@@ -2126,7 +2256,7 @@ const DocumentDetailPage: React.FC = () => {
         placement="right"
         onClose={() => setSummaryVisible(false)}
         open={summaryVisible}
-        width={isCompact ? "90%" : 400}
+        width={isCompact ? "92%" : 560}
         styles={{
           header: {
             background:
@@ -2145,21 +2275,7 @@ const DocumentDetailPage: React.FC = () => {
             <div>AI đang đọc và tổng hợp nội dung...</div>
           </div>
         ) : (
-          <div
-            style={{
-              fontSize: 14,
-              lineHeight: 1.75,
-              color: "#334155",
-              background: "#ffffff",
-              padding: 16,
-              borderRadius: 12,
-              boxShadow: "inset 0 1px 3px rgba(0,0,0,0.05)",
-              border: "1px solid #dbeafe",
-              whiteSpace: "pre-wrap",
-            }}
-          >
-            {docSummary}
-          </div>
+          renderAiSummary(docSummary)
         )}
       </Drawer>
     </div>

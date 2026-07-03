@@ -19,6 +19,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { usePermissions } from '@/hooks/usePermissions';
 import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
 import { useAuthStore } from '@/store/authStore';
+import { navigateFromDocumentNotification } from '@/utils/notificationNavigation';
 
 const STATUS_MAP: Record<DocStatus, { color: string; label: string; icon: React.ReactNode }> = {
     draft:      { color: 'default',  label: 'Nháp',           icon: <FileTextOutlined /> },
@@ -130,6 +131,13 @@ const DocumentListPage: React.FC = () => {
         setActiveTab(key);
     };
 
+    const openDocument = (docId: number) => {
+        void navigateFromDocumentNotification(navigate, currentUser, {
+            referenceType: 'document',
+            referenceId: docId,
+        } as any);
+    };
+
     const IN_PROGRESS_STATUSES = ['submitted', 'reviewing', 'approved', 'initial_signing', 'signing', 'publishing'];
     const DONE_STATUSES = ['published', 'signed'];
     const CLOSED_STATUSES = ['cancelled', 'withdrawn'];
@@ -232,7 +240,7 @@ const DocumentListPage: React.FC = () => {
                 size="small"
                 icon={<EyeOutlined />}
                 title={'Xem chi tiết'}
-                onClick={() => navigate(`/documents/${r.id}`)}
+                onClick={() => openDocument(r.id)}
             />
             {!isLookupTab && isOwner && (r.status === 'draft' || r.status === 'uploaded') && (
                 <>
@@ -286,7 +294,7 @@ const DocumentListPage: React.FC = () => {
                 <div>
                     <a
                         className="font-semibold text-indigo-600 hover:text-indigo-800"
-                        onClick={() => navigate(`/documents/${record.id}`)}
+                        onClick={() => openDocument(record.id)}
                     >
                         {num}
                     </a>
@@ -314,7 +322,7 @@ const DocumentListPage: React.FC = () => {
                         lineHeight: '1.5',
                         maxHeight: '3em',
                     }}
-                    onClick={() => navigate(`/documents/${record.id}`)}
+                    onClick={() => openDocument(record.id)}
                 >
                     {text}
                 </a>
@@ -622,7 +630,7 @@ const DocumentListPage: React.FC = () => {
                                         <div style={{ marginBottom: 8 }}>
                                             <a
                                                 className="font-semibold text-indigo-600 hover:text-indigo-800"
-                                                onClick={() => navigate(`/documents/${r.id}`)}
+                                                onClick={() => openDocument(r.id)}
                                             >
                                                 {r.documentNumber}
                                             </a>
@@ -633,7 +641,7 @@ const DocumentListPage: React.FC = () => {
                                         <a
                                             className="transition-colors"
                                             style={{ color: 'var(--gray-800)', display: 'block', marginBottom: 8 }}
-                                            onClick={() => navigate(`/documents/${r.id}`)}
+                                            onClick={() => openDocument(r.id)}
                                         >
                                             {r.title}
                                         </a>

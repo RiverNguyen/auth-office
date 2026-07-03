@@ -173,6 +173,7 @@ const DocumentEditPage: React.FC = () => {
   const watchedTitle = Form.useWatch("title", form);
   const watchedNumber = Form.useWatch("number", form);
   const watchedUploadAudience = Form.useWatch("uploadAudience", form);
+  const watchedReceiverAudience = Form.useWatch("receiverAudience", form);
   const [receiverInlineAlert, setReceiverInlineAlert] = React.useState<
     string | null
   >(null);
@@ -270,6 +271,30 @@ const DocumentEditPage: React.FC = () => {
       });
     }
   }, [form, uploadOnlyEdit, watchedUploadAudience]);
+
+  useEffect(() => {
+    if (uploadOnlyEdit) return;
+    if (watchedReceiverAudience === "public") {
+      form.setFieldsValue({
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        receiverDepartmentId: undefined,
+        receiverDepartmentIds: [],
+        uploadRecipientUserIds: [],
+      });
+    }
+    if (watchedReceiverAudience === "department") {
+      form.setFieldValue("uploadRecipientUserIds", []);
+    }
+    if (watchedReceiverAudience === "private") {
+      form.setFieldsValue({
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        receiverDepartmentId: undefined,
+        receiverDepartmentIds: [],
+      });
+    }
+  }, [form, uploadOnlyEdit, watchedReceiverAudience]);
 
   const apiBase =
     (import.meta as ImportMeta & { env: Record<string, string> }).env
@@ -506,6 +531,15 @@ const DocumentEditPage: React.FC = () => {
           : data.receiverBravoDepartmentIds?.length || data.receiverBravoDepartmentId
             ? "department"
             : "public";
+        const receiverAudience =
+          data.specificAssignees?.__uploadAudience === "private" ||
+          uploadRecipientUserIds.length
+            ? "private"
+            : data.specificAssignees?.__uploadAudience === "department" ||
+                data.receiverBravoDepartmentIds?.length ||
+                data.receiverBravoDepartmentId
+              ? "department"
+              : "public";
         form.setFieldsValue({
           title: data.title,
           docType: data.documentTypeId,
@@ -527,7 +561,8 @@ const DocumentEditPage: React.FC = () => {
               ? [data.receiverBravoDepartmentId]
               : [],
           uploadAudience: isUploadOnly ? uploadAudience : undefined,
-          uploadRecipientUserIds: isUploadOnly ? uploadRecipientUserIds : [],
+          receiverAudience: isUploadOnly ? undefined : receiverAudience,
+          uploadRecipientUserIds: uploadRecipientUserIds,
           contractValue:
             data.contractValue != null ? Number(data.contractValue) : undefined,
           content: data.content ?? "",
@@ -1144,6 +1179,32 @@ const DocumentEditPage: React.FC = () => {
     [departments, workflows, roles, creatorDeptResolved],
   );
 
+  const buildReceiverPayload = (values: any) => {
+    const audience = uploadOnlyEdit
+      ? values.uploadAudience
+      : (values.receiverAudience ?? "public");
+    const isDepartment = audience === "department";
+    const isPrivate = audience === "private";
+
+    return {
+      uploadAudience: audience,
+      receiverDepartmentId: undefined,
+      receiverDepartmentIds: [],
+      receiverBravoDepartmentId:
+        isDepartment && values.receiverBravoDepartmentIds?.[0]
+          ? Number(values.receiverBravoDepartmentIds[0])
+          : undefined,
+      receiverBravoDepartmentIds:
+        isDepartment && values.receiverBravoDepartmentIds?.length
+          ? values.receiverBravoDepartmentIds.map(Number)
+          : [],
+      uploadRecipientUserIds:
+        isPrivate && values.uploadRecipientUserIds?.length
+          ? values.uploadRecipientUserIds.map(Number)
+          : [],
+    };
+  };
+
   const handleSaveDraft = async () => {
     const values = form.getFieldsValue();
     const receiverValidationMsg = getReceiverConflictMessage(
@@ -1199,6 +1260,24 @@ const DocumentEditPage: React.FC = () => {
         return;
       }
     }
+    if (!uploadOnlyEdit) {
+      if (
+        values.receiverAudience === "department" &&
+        !values.receiverBravoDepartmentIds?.length
+      ) {
+        messageApi.warning("Vui lòng chọn ít nhất 1 phòng ban nhận.");
+        setCurrentStep(0);
+        return;
+      }
+      if (
+        values.receiverAudience === "private" &&
+        !values.uploadRecipientUserIds?.length
+      ) {
+        messageApi.warning("Vui lòng chọn ít nhất 1 người nhận.");
+        setCurrentStep(0);
+        return;
+      }
+    }
 
     const proceedSave = async () => {
       setSaving(true);
@@ -1213,10 +1292,6 @@ const DocumentEditPage: React.FC = () => {
               workflowSync.workflowSteps,
             )
           : {};
-        const isUploadDepartment =
-          uploadOnlyEdit && values.uploadAudience === "department";
-        const isUploadPrivate =
-          uploadOnlyEdit && values.uploadAudience === "private";
         await documentService.updateDraft(Number(id), {
           title: values.title,
           documentTypeId: Number(values.docType),
@@ -1235,32 +1310,7 @@ const DocumentEditPage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverDepartmentId: uploadOnlyEdit
-            ? undefined
-            : values.receiverDepartmentIds?.[0]
-              ? Number(values.receiverDepartmentIds[0])
-              : undefined,
-          receiverDepartmentIds: uploadOnlyEdit
-            ? []
-            : values.receiverDepartmentIds?.length
-              ? values.receiverDepartmentIds.map(Number)
-              : undefined,
-          receiverBravoDepartmentId:
-            isUploadDepartment && values.receiverBravoDepartmentIds?.[0]
-              ? Number(values.receiverBravoDepartmentIds[0])
-              : uploadOnlyEdit
-                ? undefined
-                : undefined,
-          receiverBravoDepartmentIds: uploadOnlyEdit
-            ? isUploadDepartment && values.receiverBravoDepartmentIds?.length
-              ? values.receiverBravoDepartmentIds.map(Number)
-              : []
-            : undefined,
-          uploadRecipientUserIds: isUploadPrivate
-            ? values.uploadRecipientUserIds.map(Number)
-            : uploadOnlyEdit
-              ? []
-              : undefined,
+          ...buildReceiverPayload(values),
           contractValue:
             values.contractValue != null
               ? Number(values.contractValue)
@@ -2738,7 +2788,23 @@ const DocumentEditPage: React.FC = () => {
                     </Form.Item>
                   )}
 
-                  {uploadOnlyEdit && watchedUploadAudience === "private" && (
+                  {!uploadOnlyEdit && (
+                    <Form.Item
+                      label="Nơi nhận"
+                      name="receiverAudience"
+                      style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                      rules={[{ required: true, message: "Vui lòng chọn phạm vi nhận" }]}
+                    >
+                      <Radio.Group optionType="button" buttonStyle="solid">
+                        <Radio.Button value="public">Tất cả</Radio.Button>
+                        <Radio.Button value="department">Phòng ban</Radio.Button>
+                        <Radio.Button value="private">Người cụ thể</Radio.Button>
+                      </Radio.Group>
+                    </Form.Item>
+                  )}
+
+                  {((uploadOnlyEdit && watchedUploadAudience === "private") ||
+                    (!uploadOnlyEdit && watchedReceiverAudience === "private")) && (
                     <Form.Item
                       label="Người nhận cụ thể"
                       name="uploadRecipientUserIds"
@@ -2777,7 +2843,8 @@ const DocumentEditPage: React.FC = () => {
                     </Form.Item>
                   )}
 
-                  {uploadOnlyEdit && watchedUploadAudience === "department" && (
+                  {((uploadOnlyEdit && watchedUploadAudience === "department") ||
+                    (!uploadOnlyEdit && watchedReceiverAudience === "department")) && (
                     <Form.Item
                       label="Chọn phòng ban nhận"
                       name="receiverBravoDepartmentIds"
@@ -2813,7 +2880,7 @@ const DocumentEditPage: React.FC = () => {
                     </Form.Item>
                   )}
 
-                  {!uploadOnlyEdit && (
+                  {false && !uploadOnlyEdit && (
                     <Form.Item
                       label="Nơi nhận"
                       name="receiverDepartmentIds"
@@ -2825,10 +2892,10 @@ const DocumentEditPage: React.FC = () => {
                       const dept = departments.find((d) => d.id === receiverId);
                       if (
                         !dept ||
-                        !["board", "block"].includes(dept.type ?? "")
+                        !["board", "block"].includes(dept?.type ?? "")
                       )
                         return null;
-                      if (dept.code === "DEPT_HDQT") return null;
+                      if (dept?.code === "DEPT_HDQT") return null;
 
                       const wfId = form.getFieldValue("workflow");
                       const wf = workflows.find((w) => w.id === wfId);
@@ -2837,7 +2904,7 @@ const DocumentEditPage: React.FC = () => {
                       const directorRoleId = roles.find(
                         (r) => r.code === "ROLE_DIRECTOR",
                       )?.id;
-                      const directorOrders = (wf.WorkflowSteps ?? [])
+                      const directorOrders = (wf?.WorkflowSteps ?? [])
                         .filter(
                           (s) =>
                             s.assigneeType === "role" &&
@@ -2848,7 +2915,7 @@ const DocumentEditPage: React.FC = () => {
                       const firstDirectorOrder = Math.min(...directorOrders);
 
                       const deptHeadBeforeDirector = (
-                        wf.WorkflowSteps ?? []
+                        wf?.WorkflowSteps ?? []
                       ).some(
                         (s) =>
                           s.assigneeType === "department_head" &&

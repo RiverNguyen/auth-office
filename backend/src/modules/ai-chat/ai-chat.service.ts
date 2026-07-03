@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DocumentsService } from '../documents/documents.service';
+import { DepartmentsService } from '../departments/departments.service';
 import { ChatMessageDto } from './dto/chat-message.dto';
 import OpenAI from 'openai';
 import { existsSync } from 'fs';
@@ -3392,6 +3393,7 @@ export class AiChatService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly documentsService: DocumentsService,
+    private readonly departmentsService: DepartmentsService,
   ) {
     const apiKey = this.normalizeEnvValue(
       this.configService.get<string>('OPENROUTER_API_KEY'),
@@ -4141,6 +4143,7 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
           receiverDepartmentIds: true,
           receiverBravoDepartmentId: true,
           receiverBravoDepartmentIds: true,
+          specificAssignees: true,
           DocumentType: { select: { name: true } },
           Creator: {
             select: {
@@ -4221,7 +4224,7 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
           ...parseNumberArray(doc.receiverBravoDepartmentIds),
         ]),
       );
-      const [storageDepts, receiverDepts] = await Promise.all([
+      const [storageDepts, receiverDepts, storageBravoDeptNames, receiverBravoDeptNames] = await Promise.all([
         storageDeptIds.length
           ? this.prisma.department.findMany({
               where: { id: { in: storageDeptIds } },
@@ -4234,6 +4237,16 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
               select: { name: true },
             })
           : [],
+        Promise.all(
+          storageDeptIds.map((deptId) =>
+            this.departmentsService.resolveBravoDepartmentName(deptId),
+          ),
+        ),
+        Promise.all(
+          receiverBravoDeptIds.map((deptId) =>
+            this.departmentsService.resolveBravoDepartmentName(deptId),
+          ),
+        ),
       ]);
 
       const creatorBravoDeptIds = parseNumberArray(doc.Creator?.bravoDepartmentIds);
@@ -4243,7 +4256,7 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
         const name = creatorBravoDeptNames[index];
         if (name) creatorBravoDeptMap.set(deptId, name);
       });
-      const receiverBravoDeptNames = receiverBravoDeptIds
+      const fallbackReceiverBravoDeptNames = receiverBravoDeptIds
         .map((deptId) => creatorBravoDeptMap.get(deptId))
         .filter((name): name is string => Boolean(name));
       const senderDepartment =
@@ -4251,9 +4264,47 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
       const receiverDepartmentNames = Array.from(
         new Set([
           ...receiverDepts.map((d) => d.name),
-          ...receiverBravoDeptNames,
+          ...receiverBravoDeptNames.filter((name): name is string => Boolean(name)),
+          ...fallbackReceiverBravoDeptNames,
         ]),
       );
+      const audience = (doc.specificAssignees as any)?.__uploadAudience;
+      const hasExplicitReceiver =
+        receiverDepartmentNames.length > 0 ||
+        Boolean(doc.ReceiverDepartment?.name) ||
+        Boolean(doc.receiverDepartmentId) ||
+        Boolean(doc.receiverBravoDepartmentId) ||
+        parseNumberArray(doc.receiverDepartmentIds).length > 0 ||
+        parseNumberArray(doc.receiverBravoDepartmentIds).length > 0;
+      const summaryReceiverNames =
+        audience === 'public' ||
+        doc.DocPublish?.distributionScope === 'branch' ||
+        !hasExplicitReceiver
+          ? ['Tất cả mọi người']
+          : audience === 'private'
+            ? ['Người nhận cụ thể']
+            : receiverDepartmentNames;
+      const summaryStorageScope =
+        audience === 'public' ||
+        doc.DocPublish?.distributionScope === 'branch' ||
+        !hasExplicitReceiver
+          ? 'Toàn chi nhánh'
+          : audience === 'private'
+            ? 'Theo người nhận cụ thể'
+            : this.storageScopeLabel(doc.DocPublish?.distributionScope);
+      const summaryStorageTargets =
+        audience === 'public' ||
+        doc.DocPublish?.distributionScope === 'branch' ||
+        !hasExplicitReceiver
+          ? ['Tất cả mọi người']
+          : audience === 'private'
+            ? ['Người nhận cụ thể']
+          : storageDepts.length || storageBravoDeptNames.some(Boolean)
+              ? [
+                  ...storageDepts.map((d) => d.name),
+                  ...storageBravoDeptNames.filter((name): name is string => Boolean(name)),
+                ]
+              : receiverDepartmentNames;
 
       const metaBlock = this.buildSummaryMetadataBlock({
         senderName: doc.Creator?.fullName,
@@ -4265,11 +4316,9 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
         submittedAt: doc.submittedAt,
         updatedAt: doc.updatedAt,
         receiverDepartment: doc.ReceiverDepartment?.name,
-        receiverDepartments: receiverDepartmentNames,
-        storageScope: this.storageScopeLabel(doc.DocPublish?.distributionScope),
-        storageTargets: storageDepts.length
-          ? storageDepts.map((d) => d.name)
-          : receiverDepartmentNames,
+        receiverDepartments: summaryReceiverNames,
+        storageScope: summaryStorageScope,
+        storageTargets: summaryStorageTargets,
       });
 
       if (!body) {
@@ -4329,7 +4378,7 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
               },
             ],
             temperature: 0.1,
-            max_tokens: 900,
+            max_tokens: 600,
           });
 
           const rawChart = String(
@@ -4366,10 +4415,10 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
             {
               role: 'system',
               content:
-                'Bạn là chuyên gia hành chính - pháp lý. Hãy tóm tắt CHI TIẾT vừa phải để người dùng nắm đủ thông tin quan trọng của văn bản. ' +
-                'BẮT BUỘC trả về danh sách đánh số dạng "1.", "2.", "3."; không dùng dấu "*" hoặc "-". ' +
-                'Yêu cầu nội dung: từ 7 đến 10 ý, mỗi ý 2 câu ngắn (có thể 3 câu nếu cần làm rõ), ưu tiên thông tin cụ thể (mục đích văn bản, phạm vi áp dụng, chủ thể liên quan, nội dung chính, yêu cầu/điều kiện, mốc thời gian, trách nhiệm thực hiện, nơi nhận/xử lý, lưu ý quan trọng nếu có). ' +
-                'Không bịa thông tin ngoài văn bản; nếu thiếu dữ kiện thì ghi rõ "không thấy nêu".',
+                  'Bạn là chuyên gia hành chính - pháp lý. Hãy tóm tắt NGẮN GỌN, đủ ý chính để người dùng nắm nhanh nội dung văn bản. ' +
+                  'BẮT BUỘC trả về danh sách đánh số dạng "1.", "2.", "3."; không dùng dấu "*" hoặc "-". ' +
+                  'Yêu cầu nội dung: tối đa 5 ý, mỗi ý 1 câu ngắn; ưu tiên mục đích, nội dung chính, yêu cầu/trách nhiệm, mốc thời gian và lưu ý quan trọng nếu có. ' +
+                  'Không bịa thông tin ngoài văn bản; nếu thiếu dữ kiện thì ghi rõ "không thấy nêu".',
             },
             {
               role: 'user',
@@ -4377,7 +4426,7 @@ Bạn cũng có thể gợi ý người dùng các câu hỏi liên quan.`;
             },
           ],
           temperature: 0.2,
-          max_tokens: 1400,
+          max_tokens: 700,
         });
 
         const rawSummary =

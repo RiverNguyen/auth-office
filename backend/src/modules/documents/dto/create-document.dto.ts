@@ -95,6 +95,14 @@ export class CreateDocumentDto {
   receiverBravoDepartmentIds?: number[];
 
   @ApiPropertyOptional({
+    description: 'Phạm vi nhận thông báo cho văn bản upload',
+    enum: ['public', 'department', 'private'],
+  })
+  @IsOptional()
+  @IsEnum(['public', 'department', 'private'])
+  uploadAudience?: 'public' | 'department' | 'private';
+
+  @ApiPropertyOptional({
     description: 'Danh sách ID người nhận cụ thể cho văn bản upload private',
     type: [Number],
   })

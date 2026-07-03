@@ -482,7 +482,7 @@ export class WorkflowsService {
           Domain: true,
           Creator: { select: { id: true, fullName: true, username: true } },
         },
-        orderBy: { name: 'asc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: limit,
       }),

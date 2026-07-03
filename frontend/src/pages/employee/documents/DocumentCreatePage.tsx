@@ -172,6 +172,7 @@ const DocumentCreatePage: React.FC = () => {
   const watchedDocType = Form.useWatch("docType", form);
   const watchedTitle = Form.useWatch("title", form);
   const watchedUploadAudience = Form.useWatch("uploadAudience", form);
+  const watchedReceiverAudience = Form.useWatch("receiverAudience", form);
   const [currentStep, setCurrentStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -205,8 +206,32 @@ const DocumentCreatePage: React.FC = () => {
     if (uploadOnly) {
       setContentTab("pdf");
       form.setFieldValue("uploadAudience", "public");
+    } else {
+      form.setFieldValue("receiverAudience", form.getFieldValue("receiverAudience") ?? "public");
     }
   }, [form, uploadOnly]);
+
+  useEffect(() => {
+    if (uploadOnly) return;
+    if (watchedReceiverAudience === "public") {
+      form.setFieldsValue({
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        receiverDepartmentId: undefined,
+        uploadRecipientUserIds: [],
+      });
+    }
+    if (watchedReceiverAudience === "department") {
+      form.setFieldValue("uploadRecipientUserIds", []);
+    }
+    if (watchedReceiverAudience === "private") {
+      form.setFieldsValue({
+        receiverBravoDepartmentId: undefined,
+        receiverBravoDepartmentIds: [],
+        receiverDepartmentId: undefined,
+      });
+    }
+  }, [form, uploadOnly, watchedReceiverAudience]);
 
   useEffect(() => {
     if (uploadOnly && watchedUploadAudience === "public") {
@@ -1366,15 +1391,7 @@ const DocumentCreatePage: React.FC = () => {
           | "mat"
           | "toi_mat",
         notes: values.note,
-        receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
-          ? Number(values.receiverBravoDepartmentIds[0])
-          : undefined,
-        receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
-          ? values.receiverBravoDepartmentIds.map(Number)
-          : undefined,
-        receiverDepartmentId: values.receiverDepartmentId
-          ? Number(values.receiverDepartmentId)
-          : undefined,
+        ...buildReceiverPayload(values),
         contractValue: values.contractValue
           ? Number(values.contractValue)
           : undefined,
@@ -1471,6 +1488,33 @@ const DocumentCreatePage: React.FC = () => {
     return Array.isArray(msg) ? msg[0] : String(msg || "Thông tin văn bản không hợp lệ");
   };
 
+  const buildReceiverPayload = (values: any): Partial<CreateDocumentPayload> => {
+    const audience = values.receiverAudience ?? "public";
+    const isDepartment = audience === "department";
+    const isPrivate = audience === "private";
+
+    return {
+      uploadAudience: audience,
+      receiverBravoDepartmentId:
+        isDepartment && values.receiverBravoDepartmentIds?.[0]
+          ? Number(values.receiverBravoDepartmentIds[0])
+          : undefined,
+      receiverBravoDepartmentIds:
+        isDepartment && values.receiverBravoDepartmentIds?.length
+          ? values.receiverBravoDepartmentIds.map(Number)
+          : [],
+      receiverDepartmentId:
+        isDepartment && values.receiverDepartmentId
+          ? Number(values.receiverDepartmentId)
+          : undefined,
+      receiverDepartmentIds: [],
+      uploadRecipientUserIds:
+        isPrivate && values.uploadRecipientUserIds?.length
+          ? values.uploadRecipientUserIds.map(Number)
+          : [],
+    };
+  };
+
   const validateFirstStep = async () => {
     await form.validateFields(
       uploadOnly
@@ -1481,7 +1525,7 @@ const DocumentCreatePage: React.FC = () => {
             "receiverBravoDepartmentIds",
             "uploadRecipientUserIds",
           ]
-        : ["title", "docType"],
+        : ["title", "docType", "receiverAudience", "receiverBravoDepartmentIds", "uploadRecipientUserIds"],
     );
     const title = String(form.getFieldValue("title") ?? "").trim();
     const documentTypeId = Number(form.getFieldValue("docType"));
@@ -1583,15 +1627,7 @@ const DocumentCreatePage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
-            ? Number(values.receiverBravoDepartmentIds[0])
-            : undefined,
-          receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
-            ? values.receiverBravoDepartmentIds.map(Number)
-            : undefined,
-          receiverDepartmentId: values.receiverDepartmentId
-            ? Number(values.receiverDepartmentId)
-            : undefined,
+          ...buildReceiverPayload(values),
           contractValue: values.contractValue
             ? Number(values.contractValue)
             : undefined,
@@ -1707,15 +1743,17 @@ const DocumentCreatePage: React.FC = () => {
           | "mat"
           | "toi_mat",
         notes: values.note,
+        uploadAudience: values.uploadAudience,
         receiverBravoDepartmentId: isDepartmentUpload && values.receiverBravoDepartmentIds?.[0]
           ? Number(values.receiverBravoDepartmentIds[0])
           : undefined,
         receiverBravoDepartmentIds: isDepartmentUpload && values.receiverBravoDepartmentIds?.length
           ? values.receiverBravoDepartmentIds.map(Number)
-          : undefined,
+          : [],
         receiverDepartmentId: isDepartmentUpload && values.receiverDepartmentId
           ? Number(values.receiverDepartmentId)
           : undefined,
+        receiverDepartmentIds: [],
         uploadRecipientUserIds:
           values.uploadAudience === "private" && values.uploadRecipientUserIds?.length
             ? values.uploadRecipientUserIds.map(Number)
@@ -1852,15 +1890,7 @@ const DocumentCreatePage: React.FC = () => {
             | "mat"
             | "toi_mat",
           notes: values.note,
-          receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
-            ? Number(values.receiverBravoDepartmentIds[0])
-            : undefined,
-          receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
-            ? values.receiverBravoDepartmentIds.map(Number)
-            : undefined,
-          receiverDepartmentId: values.receiverDepartmentId
-            ? Number(values.receiverDepartmentId)
-            : undefined,
+          ...buildReceiverPayload(values),
           contractValue: values.contractValue
             ? Number(values.contractValue)
             : undefined,
@@ -2022,15 +2052,7 @@ const DocumentCreatePage: React.FC = () => {
           | "mat"
           | "toi_mat",
         notes: values.note,
-        receiverBravoDepartmentId: values.receiverBravoDepartmentIds?.[0]
-          ? Number(values.receiverBravoDepartmentIds[0])
-          : undefined,
-        receiverBravoDepartmentIds: values.receiverBravoDepartmentIds?.length
-          ? values.receiverBravoDepartmentIds.map(Number)
-          : undefined,
-        receiverDepartmentId: values.receiverDepartmentId
-          ? Number(values.receiverDepartmentId)
-          : undefined,
+        ...buildReceiverPayload(values),
         contractValue: values.contractValue
           ? Number(values.contractValue)
           : undefined,
@@ -3379,7 +3401,35 @@ const DocumentCreatePage: React.FC = () => {
                     </Radio.Group>
                   </Form.Item>
                 )}
-                {uploadOnly && watchedUploadAudience === "private" && (
+                {!uploadOnly && (
+                  <Form.Item
+                    label="Nơi nhận"
+                    name="receiverAudience"
+                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                    rules={[{ required: true, message: "Vui lòng chọn phạm vi nhận" }]}
+                  >
+                    <Radio.Group
+                      optionType="button"
+                      buttonStyle="solid"
+                      onChange={(event) => {
+                        if (event.target.value === "public") {
+                          form.setFieldsValue({
+                            receiverBravoDepartmentId: undefined,
+                            receiverBravoDepartmentIds: [],
+                            receiverDepartmentId: undefined,
+                            uploadRecipientUserIds: [],
+                          });
+                        }
+                      }}
+                    >
+                      <Radio.Button value="public">Tất cả</Radio.Button>
+                      <Radio.Button value="department">Phòng ban</Radio.Button>
+                      <Radio.Button value="private">Người cụ thể</Radio.Button>
+                    </Radio.Group>
+                  </Form.Item>
+                )}
+                {((uploadOnly && watchedUploadAudience === "private") ||
+                  (!uploadOnly && watchedReceiverAudience === "private")) && (
                   <Form.Item
                     label="Người nhận cụ thể"
                     name="uploadRecipientUserIds"
@@ -3390,7 +3440,11 @@ const DocumentCreatePage: React.FC = () => {
                         message: "Vui lòng chọn ít nhất 1 người nhận",
                       },
                     ]}
-                    help="Chỉ gửi trực tiếp tới những người được chọn."
+                    help={
+                      uploadOnly
+                        ? "Chỉ gửi trực tiếp tới những người được chọn."
+                        : "Lưu danh sách người nhận cụ thể cho văn bản."
+                    }
                   >
                     <Select
                       mode="multiple"
@@ -3422,13 +3476,15 @@ const DocumentCreatePage: React.FC = () => {
                     </Select>
                   </Form.Item>
                 )}
-                {(!uploadOnly || watchedUploadAudience === "department") && (
+                {((uploadOnly && watchedUploadAudience === "department") ||
+                  (!uploadOnly && watchedReceiverAudience === "department")) && (
                 <Form.Item
                   label={uploadOnly ? "Chọn phòng ban nhận" : "Nơi nhận"}
                   name="receiverBravoDepartmentIds"
                   style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
                   rules={
-                    uploadOnly && watchedUploadAudience === "department"
+                    (uploadOnly && watchedUploadAudience === "department") ||
+                    (!uploadOnly && watchedReceiverAudience === "department")
                       ? [
                           {
                             required: true,
