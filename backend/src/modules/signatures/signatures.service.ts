@@ -240,24 +240,13 @@ export class SignaturesService {
       throw new BadRequestException('Phiên ký số bị lỗi hoặc đã bị hủy');
     }
 
-    if (status !== 'success' && !session.requireFinalizeSession) {
-      const updated = await (this.prisma as any).signingSession.update({
-        where: { id: session.id },
-        data: {
-          status: 'success',
-          callbackPayload: {
-            autoConfirmedByFinalize: true,
-            at: new Date().toISOString(),
-          },
-        },
-      });
-      status = 'success';
-      return updated;
-    }
-
-    if (session.requireFinalizeSession && status !== 'success') {
+    if (status !== 'success') {
+      // Không được tự động "auto confirm" phiên ký chỉ vì provider không yêu cầu finalize.
+      // Phiên chỉ được coi là success khi:
+      // - provider callback cập nhật trạng thái, hoặc
+      // - người dùng chủ động bấm "Tôi đã ký xong" (sessions/:id/complete).
       throw new BadRequestException(
-        'Phiên ký số chưa được xác nhận thành công. Vui lòng hoàn tất ký trên phần mềm CA trước khi xác nhận.',
+        'Phiên ký số chưa được xác nhận thành công. Vui lòng hoàn tất ký trên phần mềm CA và nhấn "Tôi đã ký xong" để xác nhận.',
       );
     }
 
@@ -730,7 +719,9 @@ export class SignaturesService {
           requiredPdfCount,
           signedCount,
           allSigned:
-            requiredPdfCount === 0 || signedCount >= requiredPdfCount,
+            totalPdfCount === 0
+              ? true
+              : requiredPdfCount > 0 && signedCount >= requiredPdfCount,
         };
       });
 
@@ -1283,6 +1274,20 @@ export class SignaturesService {
       isDelegatedToUser,
       delegatedFromApprovalId,
     } = params;
+
+    const totalPdfCount = Array.isArray(params.doc?.DocAttachments)
+      ? params.doc.DocAttachments.length
+      : 0;
+
+    // Nếu văn bản có PDF nhưng không có file nào được xác định là "cần ký" cho bước hiện tại,
+    // thì tuyệt đối không được cho finalize vì sẽ khiến bước ký/ký nháy tự "xong".
+    if (totalPdfCount > 0 && requiredPdfIds.length === 0) {
+      throw new BadRequestException(
+        isInitialSignStep
+          ? 'Chưa có file PDF cần ký nháy cho bước hiện tại. Vui lòng cấu hình/vẽ vùng ký nháy trước khi hoàn tất.'
+          : 'Chưa có file PDF cần ký cho bước hiện tại. Vui lòng cấu hình/vẽ vùng ký trước khi hoàn tất.',
+      );
+    }
 
     if (requiredPdfIds.length === 0) return;
 
@@ -1986,8 +1991,10 @@ export class SignaturesService {
       requiredPdfCount,
       signedByCurrentUser: currentUserRequiredSignedIds.size,
       allSigned:
-        requiredPdfCount === 0 ||
-        satisfiedRequiredAttachmentIds.size >= requiredPdfCount,
+        totalPdfCount === 0
+          ? true
+          : requiredPdfCount > 0 &&
+            satisfiedRequiredAttachmentIds.size >= requiredPdfCount,
       attachments: doc.DocAttachments.map((att) => ({
         id: att.id,
         fileName: att.fileName,

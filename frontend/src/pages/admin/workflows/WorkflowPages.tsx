@@ -857,15 +857,6 @@ const INIT_STEPS: FlowStep[] = [
   {
     id: "2",
     order: 2,
-    name: "Xét duyệt văn bản",
-    action: "review",
-    assigneeType: "role",
-    deadline: 24,
-    allowDelegate: false,
-  },
-  {
-    id: "3",
-    order: 3,
     name: "Ký duyệt văn bản",
     action: "approve",
     assigneeType: "role",
@@ -873,21 +864,12 @@ const INIT_STEPS: FlowStep[] = [
     allowDelegate: false,
   },
   {
-    id: "4",
-    order: 4,
-    name: "Ký số phát hành",
+    id: "3",
+    order: 3,
+    name: "Ký số văn bản",
     action: "sign",
     assigneeType: "role",
     deadline: 24,
-    allowDelegate: false,
-  },
-  {
-    id: "5",
-    order: 5,
-    name: "Ban hành văn bản",
-    action: "publish",
-    assigneeType: "role",
-    deadline: 12,
     allowDelegate: false,
   },
 ];
@@ -1247,7 +1229,15 @@ export const WorkflowCreatePage: React.FC = () => {
       if (isEdit) {
         await workflowService.updateWorkflow(Number(id), payload);
       } else {
-        await workflowService.createWorkflow(payload);
+        const createdRes: any = await workflowService.createWorkflow(payload);
+        const createdId =
+          Number(createdRes?.data?.id ?? createdRes?.id ?? 0) || null;
+        if (createdId) {
+          message.success("Đã tạo quy trình");
+          // Điều hướng sang trang chi tiết để tránh cảm giác "mất" do filter/pagination.
+          navigate(`/admin/workflows/${createdId}`);
+          return;
+        }
       }
       message.success(isEdit ? "Đã cập nhật quy trình" : "Đã tạo quy trình");
       navigate("/admin/workflows");

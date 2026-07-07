@@ -26,10 +26,26 @@ export type SubmitterStepFilterContext = {
 
 /** Bước trùng vai trò với người trình ký (vẫn giữ Ban hành / Trình ký). */
 export function isSubmitterRoleDuplicateStep(
-  step: Pick<WorkflowStepLike, 'actionType' | 'assigneeType' | 'assigneeId'>,
+  step: Pick<
+    WorkflowStepLike,
+    'actionType' | 'assigneeType' | 'assigneeId' | 'conditions'
+  >,
   ctx: SubmitterStepFilterContext,
 ): boolean {
-  if (step.actionType === 'submit' || step.actionType === 'publish') {
+  // Không auto-skip các bước ký (ký số/ký nháy). Người trình vẫn có thể là người ký.
+  if (
+    step.actionType === 'submit' ||
+    step.actionType === 'publish' ||
+    step.actionType === 'sign' ||
+    step.actionType === 'initial_sign'
+  ) {
+    return false;
+  }
+
+  // Một số luồng dùng approve/review nhưng cấu hình "chỉ ký nháy" (initialSignOnly).
+  // Trường hợp này vẫn phải coi là bước ký → không auto-skip.
+  const c = step.conditions as Record<string, unknown> | null | undefined;
+  if (c?.initialSignOnly === true) {
     return false;
   }
   const {
@@ -66,6 +82,17 @@ export function shouldSkipWorkflowStepForSubmitter(
   specificAssignees: Record<string, number> | null | undefined,
   roleCtx: SubmitterStepFilterContext,
 ): boolean {
+  // Không auto-skip các bước ký (ký số/ký nháy). Người trình vẫn có thể là người ký.
+  if (step.actionType === 'sign' || step.actionType === 'initial_sign') {
+    return false;
+  }
+
+  // Một số luồng dùng approve/review nhưng cấu hình "chỉ ký nháy" (initialSignOnly).
+  // Trường hợp này vẫn phải coi là bước ký → không auto-skip.
+  const c = step.conditions as Record<string, unknown> | null | undefined;
+  if (c?.initialSignOnly === true) {
+    return false;
+  }
   if (isSubmitterRoleDuplicateStep(step, roleCtx)) {
     return true;
   }

@@ -37,6 +37,14 @@ wait_for_postgres
 
 # 1. Sync database migrations
 echo "🔄 Synchronizing database migrations..."
+# Prisma P3015: drop migration folders that exist without migration.sql
+for migration_dir in prisma/migrations/*/; do
+  [ -d "$migration_dir" ] || continue
+  if [ ! -f "${migration_dir}migration.sql" ]; then
+    echo "⚠️  Removing incomplete migration folder: ${migration_dir}"
+    rm -rf "$migration_dir"
+  fi
+done
 npx prisma migrate deploy
 
 # 2. Start the application

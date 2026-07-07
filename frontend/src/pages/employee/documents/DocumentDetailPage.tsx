@@ -52,6 +52,7 @@ import {
   resolveBravoDepartmentName,
 } from "@/utils/bravoDepartment";
 import { isSubmitterRoleDuplicateStep } from "@/utils/workflowSubmitterSteps";
+import { resolveDocumentStepInitialSign } from "@/utils/workflowStepSigning";
 
 type DocStatus =
   | "draft"
@@ -672,6 +673,14 @@ const DocumentDetailPage: React.FC = () => {
       ? workflowSteps.find((s: any) => s.id === pendingApproval.stepId)
       : null;
   const currentActionType = currentStepData?.actionType || "approve";
+  const docStepSignOverrides =
+    doc?.stepInitialSignOverrides && typeof doc.stepInitialSignOverrides === "object"
+      ? (doc.stepInitialSignOverrides as Record<string, boolean>)
+      : undefined;
+  const stepWantsInitialSign = resolveDocumentStepInitialSign(
+    currentStepData,
+    docStepSignOverrides,
+  );
 
   const ALLOW_ACTION_STATUSES: DocStatus[] = [
     "reviewing",
@@ -1133,7 +1142,23 @@ const DocumentDetailPage: React.FC = () => {
                     currentActionType === "sign" ? "#4f46e5" : "#10b981",
                 }}
                 disabled={actionCompleted}
-                onClick={() => setApproveModal(true)}
+                onClick={() => {
+                  // Các bước ký/ký nháy được thực hiện trong màn "Ký số" (chèn chữ ký vào PDF),
+                  // không dùng modal phê duyệt.
+                  if (
+                    currentActionType === "sign" ||
+                    currentActionType === "initial_sign" ||
+                    (currentActionType === "approve" && stepWantsInitialSign) ||
+                    status === "signing" ||
+                    status === "initial_signing"
+                  ) {
+                    navigate(`/signatures/${id}`, {
+                      state: { backPath: location.pathname },
+                    });
+                    return;
+                  }
+                  setApproveModal(true);
+                }}
               >
                 {actionCompleted
                   ? "Hoàn thành"

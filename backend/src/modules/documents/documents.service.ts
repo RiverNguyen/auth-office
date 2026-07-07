@@ -3461,6 +3461,38 @@ export class DocumentsService {
 
     await this.markUploadedDocument(documentId, userId);
 
+    const previousNotifyHistories = await this.prisma.docHistory.findMany({
+      where: { documentId, action: 'upload_notify' },
+      orderBy: { createdAt: 'desc' },
+      select: { newData: true },
+    });
+    const isReNotify = previousNotifyHistories.length > 0;
+    const previouslyNotifiedById = new Map<
+      number,
+      {
+        id: number;
+        fullName: string | null;
+        email: string | null;
+        emailSent: boolean;
+      }
+    >();
+    for (const history of previousNotifyHistories) {
+      const storedRecipients = (history.newData as any)?.recipients;
+      if (!Array.isArray(storedRecipients)) continue;
+      for (const recipient of storedRecipients) {
+        const recipientId = Number(recipient?.id);
+        if (!Number.isFinite(recipientId) || recipientId <= 0) continue;
+        if (!previouslyNotifiedById.has(recipientId)) {
+          previouslyNotifiedById.set(recipientId, {
+            id: recipientId,
+            fullName: recipient?.fullName ?? null,
+            email: recipient?.email ?? null,
+            emailSent: Boolean(recipient?.emailSent),
+          });
+        }
+      }
+    }
+
     let localDeptIds = Array.from(
       new Set([
         ...(doc.receiverDepartmentId ? [doc.receiverDepartmentId] : []),
@@ -3473,6 +3505,16 @@ export class DocumentsService {
         ...parseNumberArray(doc.receiverBravoDepartmentIds),
       ]),
     );
+    if (localDeptIds.length > 0) {
+      localDeptIds = await this.departments.expandLocalDepartmentIdsWithDescendants(
+        localDeptIds,
+      );
+    }
+    if (bravoDeptIds.length > 0) {
+      bravoDeptIds = await this.departments.expandBravoDepartmentIdsWithDescendants(
+        bravoDeptIds,
+      );
+    }
 
     const uploadRecipientUserIds = Array.isArray(
       (doc.specificAssignees as any)?.__uploadRecipientUserIds,
@@ -3513,9 +3555,9 @@ export class DocumentsService {
           newData: jsonInput({ audienceType, recipients: [], notified: 0, emailed: 0 }),
         },
       });
-      return { notified: 0, emailed: 0, recipients: [] };
+      return { notified: 0, emailed: 0, newNotified: 0, emailedThisRound: 0, recipients: [] };
     }
-    const recipients = await this.prisma.user.findMany({
+    const allRecipients = await this.prisma.user.findMany({
       where: {
         branchId: doc.branchId ?? undefined,
         deletedAt: null,
@@ -3538,7 +3580,7 @@ export class DocumentsService {
         Role: { select: { code: true } },
       },
     });
-    if (recipients.length === 0) {
+    if (allRecipients.length === 0 && previouslyNotifiedById.size === 0) {
       await this.prisma.docHistory.create({
         data: {
           branchId: doc.branchId,
@@ -3549,11 +3591,29 @@ export class DocumentsService {
           newData: jsonInput({ audienceType, recipients: [], notified: 0, emailed: 0 }),
         },
       });
-      return { notified: 0, emailed: 0, recipients: [] };
+      return { notified: 0, emailed: 0, newNotified: 0, emailedThisRound: 0, recipients: [] };
+    }
+
+    const recipientsToNotify = isReNotify
+      ? allRecipients.filter((recipient) => !previouslyNotifiedById.has(recipient.id))
+      : allRecipients;
+
+    if (isReNotify && recipientsToNotify.length === 0) {
+      const cumulativeRecipients = Array.from(previouslyNotifiedById.values());
+      const cumulativeEmailed = cumulativeRecipients.filter(
+        (recipient) => recipient.emailSent,
+      ).length;
+      return {
+        notified: cumulativeRecipients.length,
+        emailed: cumulativeEmailed,
+        newNotified: 0,
+        emailedThisRound: 0,
+        recipients: cumulativeRecipients,
+      };
     }
 
     await this.prisma.notification.createMany({
-      data: recipients.map((recipient) => ({
+      data: recipientsToNotify.map((recipient) => ({
         branchId: recipient.branchId ?? doc.branchId,
         userId: recipient.id,
         title: `Văn bản mới được upload: ${doc.documentNumber}`,
@@ -3571,33 +3631,30 @@ export class DocumentsService {
         documentId,
         userId,
         action: 'upload_notify',
-        description: `Đã gửi thông báo văn bản upload tới ${recipients.length} người nhận, email thành công 0 người`,
+        description: isReNotify
+          ? `Đã gửi thông báo bổ sung cho ${recipientsToNotify.length} người nhận mới, email thành công 0 người`
+          : `Đã gửi thông báo văn bản upload tới ${recipientsToNotify.length} người nhận, email thành công 0 người`,
         newData: jsonInput({
           audienceType,
-          recipients: recipients.map((recipient) => ({
-            id: recipient.id,
-            fullName: recipient.fullName,
-            email: recipient.email,
-            emailSent: false,
-          })),
-          notified: recipients.length,
+          recipients: [],
+          notified: 0,
           emailed: 0,
         }),
       },
     });
 
-    let emailed = 0;
+    let emailedThisRound = 0;
     const emailSentUserIds: number[] = [];
-    const recipientResults: Array<{
+    const newRecipientResults: Array<{
       id: number;
       fullName: string | null;
       email: string | null;
       emailSent: boolean;
     }> = [];
-    for (const recipient of recipients) {
+    for (const recipient of recipientsToNotify) {
       let emailSent = false;
       if (!isValidInternalEmailRecipient(recipient)) {
-        recipientResults.push({
+        newRecipientResults.push({
           id: recipient.id,
           fullName: recipient.fullName,
           email: recipient.email,
@@ -3605,17 +3662,25 @@ export class DocumentsService {
         });
         continue;
       }
+      const introParagraphs = isReNotify
+        ? [
+            `${doc.Creator?.fullName ?? 'Người dùng'} đã cập nhật danh sách nhận văn bản "${doc.title}".`,
+            'Bạn có thể mở liên kết bên dưới để xem chi tiết văn bản.',
+          ]
+        : [
+            `${doc.Creator?.fullName ?? 'Người dùng'} đã upload văn bản "${doc.title}" lên hệ thống.`,
+            'Bạn có thể mở liên kết bên dưới để xem chi tiết văn bản.',
+          ];
       const { subject, html } = buildSigningEmail({
         variant: 'custom',
         recipientName: recipient.fullName || 'Anh/Chị',
         documentId: doc.id,
         documentNumber: doc.documentNumber,
         documentTitle: doc.title,
-        headline: `Văn bản mới được upload: ${doc.documentNumber}`,
-        introParagraphs: [
-          `${doc.Creator?.fullName ?? 'Người dùng'} đã upload văn bản "${doc.title}" lên hệ thống.`,
-          'Bạn có thể mở liên kết bên dưới để xem chi tiết văn bản.',
-        ],
+        headline: isReNotify
+          ? `Văn bản upload có cập nhật người nhận: ${doc.documentNumber}`
+          : `Văn bản mới được upload: ${doc.documentNumber}`,
+        introParagraphs,
       });
       const ok = await this.mailer
         .sendMail(
@@ -3626,17 +3691,36 @@ export class DocumentsService {
         )
         .catch(() => false);
       if (ok) {
-        emailed += 1;
+        emailedThisRound += 1;
         emailSent = true;
         emailSentUserIds.push(recipient.id);
       }
-      recipientResults.push({
+      newRecipientResults.push({
         id: recipient.id,
         fullName: recipient.fullName,
         email: recipient.email,
         emailSent,
       });
     }
+
+    const cumulativeRecipientMap = new Map(previouslyNotifiedById);
+    for (const recipient of newRecipientResults) {
+      cumulativeRecipientMap.set(recipient.id, recipient);
+    }
+    for (const recipient of allRecipients) {
+      if (!cumulativeRecipientMap.has(recipient.id)) {
+        cumulativeRecipientMap.set(recipient.id, {
+          id: recipient.id,
+          fullName: recipient.fullName,
+          email: recipient.email,
+          emailSent: false,
+        });
+      }
+    }
+    const cumulativeRecipients = Array.from(cumulativeRecipientMap.values());
+    const cumulativeEmailed = cumulativeRecipients.filter(
+      (recipient) => recipient.emailSent,
+    ).length;
 
     if (emailSentUserIds.length > 0) {
       await this.prisma.notification.updateMany({
@@ -3652,17 +3736,27 @@ export class DocumentsService {
     await this.prisma.docHistory.update({
       where: { id: notifyHistory.id },
       data: {
-        description: `Đã gửi thông báo văn bản upload tới ${recipients.length} người nhận, email thành công ${emailed} người`,
+        description: isReNotify
+          ? `Đã gửi thông báo bổ sung cho ${recipientsToNotify.length} người nhận mới, email thành công ${emailedThisRound} người (tổng ${cumulativeRecipients.length} người đã được thông báo)`
+          : `Đã gửi thông báo văn bản upload tới ${recipientsToNotify.length} người nhận, email thành công ${emailedThisRound} người`,
         newData: jsonInput({
           audienceType,
-          recipients: recipientResults,
-          notified: recipients.length,
-          emailed,
+          recipients: cumulativeRecipients,
+          notified: cumulativeRecipients.length,
+          emailed: cumulativeEmailed,
+          newNotified: recipientsToNotify.length,
+          emailedThisRound,
         }),
       },
     });
 
-    return { notified: recipients.length, emailed, recipients: recipientResults };
+    return {
+      notified: cumulativeRecipients.length,
+      emailed: cumulativeEmailed,
+      newNotified: recipientsToNotify.length,
+      emailedThisRound,
+      recipients: cumulativeRecipients,
+    };
   }
 
   async markUploadedDocument(documentId: number, userId: number) {
@@ -3785,6 +3879,20 @@ export class DocumentsService {
       doc.receiverDepartmentId,
       doc.specificAssignees as Record<string, number> | null,
     );
+
+    // Một số luồng dùng step `approve/review` nhưng cấu hình "chỉ ký nháy" (initialSignOnly),
+    // hoặc override trên văn bản khiến step này được hiểu như bước ký (`initial_sign`).
+    // Không được auto-skip các bước ký/ký nháy, kể cả khi người xử lý trùng người trình.
+    const currentSigningKey = resolveSigningStatusKey(
+      currentStep.actionType,
+      currentStep.conditions,
+      getDocumentStepInitialSignOverrides(doc),
+      currentStep.id,
+    );
+    if (currentSigningKey === 'sign' || currentSigningKey === 'initial_sign') {
+      return false;
+    }
+
     if (
       !shouldSkipWorkflowStepForSubmitter(
         currentStep,

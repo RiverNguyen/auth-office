@@ -1351,7 +1351,25 @@ const DocumentEditPage: React.FC = () => {
             await documentService.deleteAttachment(Number(id), attachmentId);
           }
           await documentService.markUploadedDocument(Number(id));
+          const notifyResult = await documentService
+            .notifyUploadedDocument(Number(id))
+            .catch((error: any) => {
+              console.warn("Không gửi được email/thông báo upload văn bản", error);
+              messageApi.warning(
+                "Văn bản đã lưu, nhưng gửi email/thông báo chưa thành công.",
+              );
+              return null;
+            });
           setInitialAttachmentIds(Array.from(currentAttachmentIds));
+          if (notifyResult?.newNotified > 0) {
+            messageApi.success(
+              `Đã lưu văn bản. Gửi thông báo thêm ${notifyResult.newNotified} người nhận mới, email thành công ${notifyResult.emailedThisRound ?? 0} người.`,
+            );
+          } else {
+            messageApi.success("Đã lưu văn bản");
+          }
+          navigate(-1);
+          return;
         }
         messageApi.success(uploadOnlyEdit ? "Đã lưu văn bản" : "Đã lưu bản nháp");
         navigate(-1);
@@ -2850,7 +2868,7 @@ const DocumentEditPage: React.FC = () => {
                       name="receiverBravoDepartmentIds"
                       style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
                       rules={[{ required: true, message: "Vui lòng chọn ít nhất 1 phòng ban nhận" }]}
-                      help="Gửi tới toàn bộ người dùng thuộc các phòng ban đã chọn."
+                      help="Gửi tới người dùng thuộc các phòng ban đã chọn và toàn bộ phòng ban con bên dưới."
                     >
                       <Select
                         mode="multiple"

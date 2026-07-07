@@ -3495,7 +3495,7 @@ const DocumentCreatePage: React.FC = () => {
                   }
                   help={(() => {
                     if (uploadOnly) {
-                      return "Gửi tới toàn bộ người dùng thuộc các phòng ban đã chọn.";
+                      return "Gửi tới người dùng thuộc các phòng ban đã chọn và toàn bộ phòng ban con bên dưới.";
                     }
                     const receiverId = form.getFieldValue(
                       "receiverDepartmentId",

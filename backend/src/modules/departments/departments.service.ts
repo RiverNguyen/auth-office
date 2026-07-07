@@ -534,6 +534,56 @@ export class DepartmentsService {
   }
 
   /**
+   * Mở rộng danh sách phòng ban local: gồm từng ID đã chọn và toàn bộ phòng ban con/cháu.
+   */
+  async expandLocalDepartmentIdsWithDescendants(
+    departmentIds: number[],
+  ): Promise<number[]> {
+    const out = new Set<number>();
+    for (const id of departmentIds) {
+      if (!Number.isFinite(id) || id <= 0) continue;
+      const descendants = await this.getDescendantIds(id);
+      descendants.forEach((descendantId) => out.add(descendantId));
+    }
+    return Array.from(out);
+  }
+
+  /**
+   * Mở rộng danh sách phòng ban Bravo: gồm từng ID đã chọn và toàn bộ phòng ban con/cháu.
+   */
+  async expandBravoDepartmentIdsWithDescendants(
+    departmentIds: number[],
+  ): Promise<number[]> {
+    const uniqueIds = Array.from(
+      new Set(departmentIds.filter((id) => Number.isFinite(id) && id > 0)),
+    );
+    if (uniqueIds.length === 0) return [];
+
+    const rows = await this.bravoDepartments.getActiveDepartments();
+    const childrenByParent = new Map<number, number[]>();
+    for (const row of rows) {
+      const parentId =
+        row.ParentId != null && row.ParentId > 0 ? row.ParentId : null;
+      if (parentId == null) continue;
+      const children = childrenByParent.get(parentId) ?? [];
+      children.push(row.Id);
+      childrenByParent.set(parentId, children);
+    }
+
+    const out = new Set<number>();
+    const stack = [...uniqueIds];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (out.has(id)) continue;
+      out.add(id);
+      for (const childId of childrenByParent.get(id) ?? []) {
+        stack.push(childId);
+      }
+    }
+    return Array.from(out);
+  }
+
+  /**
    * Lấy danh sách ID của phòng ban hiện tại và tất cả các phòng ban con/cháu (đệ quy).
    */
   async getDescendantIds(departmentId: number): Promise<number[]> {

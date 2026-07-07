@@ -87,6 +87,40 @@ const WorkflowCreatePage: React.FC = () => {
                         conditions: s.conditions,
                     }));
                     setSteps(mappedSteps.sort((a, b) => a.stepOrder - b.stepOrder));
+                } else {
+                    // Default 3 steps for a new workflow: submit -> approve -> sign
+                    setSteps([
+                        {
+                            id: 'default-1',
+                            stepOrder: 1,
+                            stepName: 'Trình ký văn bản',
+                            actionType: 'submit',
+                            assigneeType: 'user',
+                            deadlineHours: 0,
+                            allowDelegate: false,
+                            conditions: '',
+                        },
+                        {
+                            id: 'default-2',
+                            stepOrder: 2,
+                            stepName: 'Ký duyệt văn bản',
+                            actionType: 'approve',
+                            assigneeType: 'user',
+                            deadlineHours: 0,
+                            allowDelegate: true,
+                            conditions: '',
+                        },
+                        {
+                            id: 'default-3',
+                            stepOrder: 3,
+                            stepName: 'Ký số văn bản',
+                            actionType: 'sign',
+                            assigneeType: 'user',
+                            deadlineHours: 0,
+                            allowDelegate: true,
+                            conditions: '',
+                        },
+                    ]);
                 }
             } catch (error) {
                 message.error('Không thể tải dữ liệu cấu hình');

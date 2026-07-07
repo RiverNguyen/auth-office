@@ -373,7 +373,9 @@ const SignatureOverlay = memo(function SignatureOverlay({
             style={{
               width: "100%",
               height: "100%",
-              objectFit: "fill",
+              // Giữ đúng tỉ lệ ảnh chữ ký và KHÔNG crop (tránh bị cắt khi khác tỉ lệ khung).
+              objectFit: "contain",
+              objectPosition: "center",
               mixBlendMode: "multiply",
               filter: isInternal
                 ? "drop-shadow(0 2px 4px rgba(20,184,166,0.2))"
