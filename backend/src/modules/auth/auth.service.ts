@@ -17,6 +17,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { MailerService } from '../mailer/mailer.service';
+import { buildSystemEmailSubject } from '../../utils/email-subject.util';
 import { SmsService } from '../mailer/sms.service';
 import { SystemLogService } from '../system-log/system-log.service';
 import { BravoDepartmentService } from '../sync/bravo-department.service';
@@ -296,7 +297,7 @@ export class AuthService {
     // Gửi Email
     await this.mailer.sendMail(
       user.email,
-      '[E-Office] Mã xác thực khôi phục mật khẩu',
+      buildSystemEmailSubject('E-OFFICE', 'Mã xác thực khôi phục mật khẩu'),
       `<h3>Khôi phục mật khẩu</h3><p>${message}</p>`,
       user.branchId,
     );

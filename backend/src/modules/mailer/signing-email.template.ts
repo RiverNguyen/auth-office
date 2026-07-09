@@ -1,4 +1,9 @@
-import { emailLogoUrl, emailPublicBaseUrl } from '../../utils/email-public-url.util';
+import {
+  emailLogoUrl,
+  emailPublicBaseUrl,
+} from '../../utils/email-public-url.util';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
+import { formatDateTimeVi } from '../../utils/datetime-vi.util';
 
 export type SigningEmailVariant =
   | 'action_required'
@@ -16,6 +21,7 @@ export type SigningEmailParams = {
   politeTone?: boolean;
   submitterName?: string;
   headline?: string;
+  subject?: string;
   introParagraphs?: string[];
 };
 
@@ -86,13 +92,7 @@ function frontendBaseUrl() {
 }
 
 function formatNowVi() {
-  return new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date());
+  return formatDateTimeVi();
 }
 
 function buildDocContext(params: SigningEmailParams): DocContext {
@@ -108,7 +108,9 @@ function buildDocContext(params: SigningEmailParams): DocContext {
 }
 
 function greeting(recipient: string) {
-  return paragraph(`Kính gửi <strong style="color:#0f172a">${recipient}</strong>,`);
+  return paragraph(
+    `Kính gửi <strong style="color:#0f172a">${recipient}</strong>,`,
+  );
 }
 
 function logoBlock() {
@@ -141,6 +143,48 @@ function infoCard(rows: Array<{ label: string; value: string }>) {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:separate;border:1px solid #e8edf3;border-radius:10px;background:#f8fafc;overflow:hidden">
       ${body}
     </table>`;
+}
+
+function resolveActionEmailMeta(actionLabel: string) {
+  const normalized = actionLabel.trim().toLowerCase();
+  if (normalized.includes('ký duyệt')) {
+    return {
+      prefix: 'KÝ DUYỆT',
+      subjectMessage: 'cần ký duyệt',
+      actionLabel: 'Xem và ký duyệt',
+      actionPhrase: 'xem và ký duyệt',
+    };
+  }
+  if (normalized.includes('ký nháy')) {
+    return {
+      prefix: 'KÝ NHÁY',
+      subjectMessage: 'cần ký nháy',
+      actionLabel: 'Xem và ký nháy',
+      actionPhrase: 'xem và ký nháy',
+    };
+  }
+  if (normalized.includes('ký số')) {
+    return {
+      prefix: 'KÝ SỐ',
+      subjectMessage: 'cần ký số',
+      actionLabel: 'Xem và ký số',
+      actionPhrase: 'xem và ký số',
+    };
+  }
+  if (normalized.includes('xét duyệt')) {
+    return {
+      prefix: 'XÉT DUYỆT',
+      subjectMessage: 'cần xét duyệt',
+      actionLabel: 'Xem và xét duyệt',
+      actionPhrase: 'xem và xét duyệt',
+    };
+  }
+  return {
+    prefix: 'XỬ LÝ',
+    subjectMessage: 'cần xử lý',
+    actionLabel: 'Xem và xử lý',
+    actionPhrase: 'xem và xử lý',
+  };
 }
 
 function renderLayout(
@@ -232,17 +276,22 @@ function buildActionRequiredContent(
   const safeStep = escapeHtml(stepName);
   const safeAction = escapeHtml(actionLabel);
   const submitter = escapeHtml(params.submitterName || 'Người trình ký');
+  const meta = resolveActionEmailMeta(actionLabel);
 
   return {
-    subject: `[KÝ DUYỆT] - Văn bản [${params.documentNumber}] cần ký duyệt`,
+    subject: buildDocumentEmailSubject(
+      meta.prefix,
+      params.documentNumber,
+      meta.subjectMessage,
+    ),
     headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> đang chờ ${escapeHtml(pronoun)} ${safeAction}`,
     introHtml: [
       greeting(ctx.recipient),
       paragraph(
-        `Có văn bản do <strong style="color:#0f172a">${submitter}</strong> trình ký gửi đến cần <strong style="color:#0f172a">${safeAction}</strong>. Bấm vào đường dẫn để xem và ký duyệt.`,
+        `Có văn bản do <strong style="color:#0f172a">${submitter}</strong> trình ký gửi đến cần <strong style="color:#0f172a">${safeAction}</strong>. Bấm vào đường dẫn để ${meta.actionPhrase}.`,
       ),
     ].join(''),
-    actionLabel: 'Xem và ký duyệt',
+    actionLabel: meta.actionLabel,
     infoRows: [
       { label: 'Số/Ký hiệu', value: ctx.docNumber },
       { label: 'Tiêu đề', value: ctx.docTitle },
@@ -261,7 +310,11 @@ function buildSubmittedInFlowContent(
   const submitter = escapeHtml(params.submitterName || 'Người trình ký');
 
   return {
-    subject: `[Trình ký] ${params.documentNumber} — ${params.documentTitle}`,
+    subject: buildDocumentEmailSubject(
+      'TRÌNH KÝ',
+      params.documentNumber,
+      'vừa được trình ký',
+    ),
     headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> vừa được trình ký`,
     introHtml: [
       greeting(ctx.recipient),
@@ -293,7 +346,13 @@ function buildCustomContent(
   );
 
   return {
-    subject: params.headline || `Thông báo văn bản ${params.documentNumber}`,
+    subject:
+      params.subject ??
+      buildDocumentEmailSubject(
+        'THÔNG BÁO',
+        params.documentNumber,
+        params.headline || 'có thông báo mới',
+      ),
     headlineHtml: headline,
     introHtml: [greeting(ctx.recipient), ...intro].join(''),
     actionLabel: 'Xem văn bản',

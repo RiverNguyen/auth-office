@@ -584,6 +584,37 @@ export class DepartmentsService {
   }
 
   /**
+   * Mở rộng danh sách phòng ban Bravo: gồm từng ID đã chọn và toàn bộ phòng ban cha/ông.
+   */
+  async expandBravoDepartmentIdsWithAncestors(
+    departmentIds: number[],
+  ): Promise<number[]> {
+    const uniqueIds = Array.from(
+      new Set(departmentIds.filter((id) => Number.isFinite(id) && id > 0)),
+    );
+    if (uniqueIds.length === 0) return [];
+
+    const rows = await this.bravoDepartments.getActiveDepartments();
+    const parentById = new Map<number, number | null>();
+    for (const row of rows) {
+      const parentId =
+        row.ParentId != null && row.ParentId > 0 ? row.ParentId : null;
+      parentById.set(row.Id, parentId);
+    }
+
+    const out = new Set<number>();
+    for (const startId of uniqueIds) {
+      let currentId: number | null = startId;
+      while (currentId != null) {
+        if (out.has(currentId)) break;
+        out.add(currentId);
+        currentId = parentById.get(currentId) ?? null;
+      }
+    }
+    return Array.from(out);
+  }
+
+  /**
    * Lấy danh sách ID của phòng ban hiện tại và tất cả các phòng ban con/cháu (đệ quy).
    */
   async getDescendantIds(departmentId: number): Promise<number[]> {

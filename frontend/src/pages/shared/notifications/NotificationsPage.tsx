@@ -5,10 +5,12 @@ import {
     CheckCircleOutlined, CloseCircleOutlined, InfoCircleOutlined, EditOutlined, ClockCircleOutlined
 } from '@ant-design/icons';
 import notificationService, { Notification } from '@/services/notificationService';
+import documentService from '@/services/documentService';
 import { useNavigate } from 'react-router-dom';
 import { navigateFromDocumentNotification } from '@/utils/notificationNavigation';
 import { useAuthStore } from '@/store/authStore';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { resolveDocumentStepInitialSign } from '@/utils/workflowStepSigning';
 
 /** Statuses considered "completed" — document no longer needs signing/approval */
 
@@ -24,6 +26,43 @@ const TYPE_META: Record<string, { icon: React.ReactNode; color: string; tagColor
     overdue: { icon: <ClockCircleOutlined />, color: '#ef4444', tagColor: 'red', label: 'Quá hạn' },
 };
 
+const isSigningNotification = (item: Notification) => {
+    const text = `${item.title} ${item.message}`.toLowerCase();
+    return item.type === 'signature' || text.includes('ký duyệt') || text.includes('ký nháy') || text.includes('ký số');
+};
+
+const getNotificationMeta = (item: Notification, resolvedLabel?: string) => {
+    if (resolvedLabel === 'Ký nháy') {
+        return { ...TYPE_META.signature, label: 'Ký nháy', tagColor: 'gold', color: '#f59e0b' };
+    }
+    if (resolvedLabel === 'Ký duyệt') {
+        return { ...TYPE_META.signature, label: 'Ký duyệt', tagColor: 'green', color: '#10b981' };
+    }
+    if (resolvedLabel === 'Ký số') {
+        return TYPE_META.signature;
+    }
+
+    const text = `${item.title} ${item.message}`.toLowerCase();
+
+    if (item.type === 'overdue' || text.includes('quá hạn')) {
+        return TYPE_META.overdue;
+    }
+
+    if (text.includes('ký duyệt')) {
+        return { ...TYPE_META.signature, label: 'Ký duyệt', tagColor: 'green', color: '#10b981' };
+    }
+
+    if (text.includes('ký nháy')) {
+        return { ...TYPE_META.signature, label: 'Ký nháy', tagColor: 'gold', color: '#f59e0b' };
+    }
+
+    if (isSigningNotification(item)) {
+        return TYPE_META.signature;
+    }
+
+    return TYPE_META[item.type] || TYPE_META.info;
+};
+
 const NotificationsPage: React.FC = () => {
     const isMobile = useMediaQuery('(max-width: 768px)');
     const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
@@ -36,6 +75,7 @@ const NotificationsPage: React.FC = () => {
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
     const [unreadCount, setUnreadCount] = useState(0);
+    const [resolvedActionLabels, setResolvedActionLabels] = useState<Record<number, string>>({});
     const limit = 20;
 
     const fetchNotifications = useCallback(async (p: number) => {
@@ -56,6 +96,63 @@ const NotificationsPage: React.FC = () => {
 
     const unread = notifs.filter(n => !n.isRead);
     const filtered = activeTab === 'unread' ? unread : notifs;
+
+    useEffect(() => {
+        const candidates = filtered.filter((item) =>
+            item.referenceType === 'document' &&
+            item.referenceId &&
+            isSigningNotification(item) &&
+            !resolvedActionLabels[item.id]
+        );
+        if (!candidates.length || !currentUser?.id) return;
+
+        let alive = true;
+        Promise.all(
+            candidates.map(async (item) => {
+                try {
+                    const res = await documentService.getDocumentById(Number(item.referenceId));
+                    const doc = (res as any)?.data ?? res;
+                    const approval = Array.isArray(doc?.DocApprovals)
+                        ? doc.DocApprovals.find(
+                            (a: any) =>
+                                Number(a.approverId) === Number(currentUser.id) &&
+                                a.status === 'waiting',
+                        )
+                        : null;
+                    const step = Array.isArray(doc?.Workflow?.WorkflowSteps)
+                        ? doc.Workflow.WorkflowSteps.find((s: any) => s.id === approval?.stepId)
+                        : null;
+                    if (!step) return null;
+
+                    const overrides =
+                        doc?.stepInitialSignOverrides && typeof doc.stepInitialSignOverrides === 'object'
+                            ? doc.stepInitialSignOverrides
+                            : undefined;
+                    const isInitial = step.actionType === 'initial_sign' || resolveDocumentStepInitialSign(step, overrides);
+                    const label = isInitial
+                        ? 'Ký nháy'
+                        : step.actionType === 'approve'
+                            ? 'Ký duyệt'
+                            : step.actionType === 'sign'
+                                ? 'Ký số'
+                                : undefined;
+                    return label ? [item.id, label] as const : null;
+                } catch {
+                    return null;
+                }
+            }),
+        ).then((entries) => {
+            if (!alive) return;
+            const next = Object.fromEntries(entries.filter(Boolean) as Array<readonly [number, string]>);
+            if (Object.keys(next).length) {
+                setResolvedActionLabels((prev) => ({ ...prev, ...next }));
+            }
+        });
+
+        return () => {
+            alive = false;
+        };
+    }, [filtered, currentUser?.id, resolvedActionLabels]);
 
     const markRead = async (id: number) => {
         try {
@@ -163,15 +260,7 @@ const NotificationsPage: React.FC = () => {
                             dataSource={filtered}
                             pagination={activeTab === 'all' ? { current: page, total, pageSize: limit, onChange: setPage, size: 'small' } : false}
                             renderItem={item => {
-                                let meta = TYPE_META[item.type] || TYPE_META.info;
-
-                                // Special case for overdue notifications
-                                const isOverdue = item.type === 'overdue' ||
-                                    item.title.toLowerCase().includes('quá hạn') ||
-                                    item.message.toLowerCase().includes('quá hạn');
-                                if (isOverdue) {
-                                    meta = TYPE_META.overdue;
-                                }
+                                const meta = getNotificationMeta(item, resolvedActionLabels[item.id]);
 
                                 return (
                                     <List.Item

@@ -87,12 +87,11 @@ const STATUS_MAP: Record<string, { color: string; label: string }> = {
   overdue: { color: "magenta", label: "Quá hạn" },
 };
 
-const getActionLabel = (action: string, role?: string) => {
-  if (action === "approve" && role === "MANAGER") return "Ký duyệt";
+const getActionLabel = (action: string) => {
   const labels: Record<string, string> = {
     submit: "Trình ký",
     review: "Xét duyệt",
-    approve: "Phê duyệt",
+    approve: "Ký duyệt",
     initial_sign: "Ký nháy",
     sign: "Ký số",
     publish: "Ban hành",
@@ -107,18 +106,13 @@ const getActionLabel = (action: string, role?: string) => {
   return labels[action] || action;
 };
 
-const getStepDisplayName = (step: any, role?: string) => {
+const getStepDisplayName = (step: any) => {
   const rawName = String(step?.stepName ?? "").trim();
   if (step?.actionType === "publish" && /ban\s*hành\s*ban/i.test(rawName)) {
     return "Ban hành";
   }
-  return rawName || getActionLabel(step?.actionType, role) || step?.actionType;
+  return rawName || getActionLabel(step?.actionType) || step?.actionType;
 };
-
-const normalizeRoleCode = (code?: string | null) =>
-  String(code ?? "")
-    .replace(/^ROLE_/i, "")
-    .toUpperCase();
 
 const URGENCY_LABEL: Record<string, { text: string; color: string }> = {
   thuong: { text: "Thường", color: "default" },
@@ -467,26 +461,61 @@ const DocumentDetailPage: React.FC = () => {
   const uploadNotifyData = latestUploadNotify?.newData ?? null;
   const storedUploadAudience = (doc.specificAssignees as any)?.__uploadAudience;
   const uploadAudienceType = (uploadNotifyData?.audienceType ??
-    storedUploadAudience) as
-    | "public"
-    | "department"
-    | "private"
-    | undefined;
+    storedUploadAudience) as "public" | "department" | "private" | undefined;
   const uploadNotifyRecipients: Array<{
     id: number;
     fullName?: string | null;
     email?: string | null;
     emailSent?: boolean;
+    emailEligible?: boolean;
   }> = Array.isArray(uploadNotifyData?.recipients)
     ? uploadNotifyData.recipients
     : [];
+  const uploadRecipientUserIds = Array.isArray(
+    (doc.specificAssignees as any)?.__uploadRecipientUserIds,
+  )
+    ? ((doc.specificAssignees as any).__uploadRecipientUserIds as unknown[])
+        .map((value) => Number(value))
+        .filter((value) => Number.isFinite(value) && value > 0)
+    : [];
+  const uploadRecipientLabel = uploadRecipientUserIds.length
+    ? uploadRecipientUserIds
+        .map((userId) => {
+          const matchedUser = users.find((u) => Number(u.id) === userId);
+          const notifiedRecipient = uploadNotifyRecipients.find(
+            (recipient) => Number(recipient.id) === userId,
+          );
+          return (
+            matchedUser?.fullName?.trim() ||
+            notifiedRecipient?.fullName?.trim() ||
+            notifiedRecipient?.email?.trim() ||
+            `User #${userId}`
+          );
+        })
+        .join(", ")
+    : uploadNotifyRecipients.length
+      ? uploadNotifyRecipients
+          .map(
+            (recipient) =>
+              recipient.fullName?.trim() ||
+              recipient.email?.trim() ||
+              `User #${recipient.id}`,
+          )
+          .join(", ")
+      : "";
+  const uploadEmailEligibleTotal =
+    uploadNotifyData?.emailEligible ??
+    (uploadNotifyRecipients.filter((recipient) => recipient.emailEligible === true)
+      .length ||
+      uploadNotifyData?.emailed ||
+      0);
   const hasUploadReceiver = Boolean(
     doc.receiverDepartmentId ||
-      doc.receiverBravoDepartmentId ||
-      (Array.isArray((doc as any).receiverDepartmentIds) &&
-        (doc as any).receiverDepartmentIds.length > 0) ||
-      (Array.isArray((doc as any).receiverBravoDepartmentIds) &&
-        (doc as any).receiverBravoDepartmentIds.length > 0),
+    doc.receiverBravoDepartmentId ||
+    (Array.isArray((doc as any).receiverDepartmentIds) &&
+      (doc as any).receiverDepartmentIds.length > 0) ||
+    (Array.isArray((doc as any).receiverBravoDepartmentIds) &&
+      (doc as any).receiverBravoDepartmentIds.length > 0),
   );
   const uploadAudienceLabel =
     uploadAudienceType === "public"
@@ -501,8 +530,10 @@ const DocumentDetailPage: React.FC = () => {
               : "Tất cả mọi người"
             : "—";
   const uploadStorageLabel =
-    doc?.status === "uploaded" &&
-    (uploadAudienceType === "public" || !hasUploadReceiver)
+    uploadAudienceType === "private"
+      ? uploadRecipientLabel || "Người nhận cụ thể"
+      : doc?.status === "uploaded" &&
+          (uploadAudienceType === "public" || !hasUploadReceiver)
       ? "Tất cả mọi người"
       : receiverDepartmentLabel;
   const isPublicAudience = storedUploadAudience === "public";
@@ -539,11 +570,6 @@ const DocumentDetailPage: React.FC = () => {
 
   const getApprovalsForStep = (stepId: number) =>
     docApprovals.filter((a: any) => a.stepId === stepId);
-
-  const getStepRole = (step: any) => {
-    const role = roles.find((r: any) => Number(r.id) === Number(step?.assigneeId));
-    return normalizeRoleCode(role?.code);
-  };
 
   const publishStep = visibleWorkflowSteps.find(
     (s: any) => s.actionType === "publish",
@@ -616,8 +642,17 @@ const DocumentDetailPage: React.FC = () => {
           return st === "current" || st === "rejected";
         });
 
-  const getSignatureForStep = (_stepId: number) =>
-    docSignatures.length > 0 ? docSignatures[0] : null;
+  const getSignatureForStep = (stepId: number) => {
+    const signerIds = getApprovalsForStep(stepId)
+      .map((approval: any) => Number(approval.approverId))
+      .filter((signerId: number) => Number.isFinite(signerId));
+    if (!signerIds.length) return null;
+    return (
+      docSignatures.find((signature: any) =>
+        signerIds.includes(Number(signature.signerId)),
+      ) ?? null
+    );
+  };
 
   const handleSubmit = async () => {
     setSubmitting(true);
@@ -674,7 +709,8 @@ const DocumentDetailPage: React.FC = () => {
       : null;
   const currentActionType = currentStepData?.actionType || "approve";
   const docStepSignOverrides =
-    doc?.stepInitialSignOverrides && typeof doc.stepInitialSignOverrides === "object"
+    doc?.stepInitialSignOverrides &&
+    typeof doc.stepInitialSignOverrides === "object"
       ? (doc.stepInitialSignOverrides as Record<string, boolean>)
       : undefined;
   const stepWantsInitialSign = resolveDocumentStepInitialSign(
@@ -863,7 +899,10 @@ const DocumentDetailPage: React.FC = () => {
       const res = await aiService.summarize(Number(id));
       setDocSummary(res.summary);
     } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || "Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.";
+      const errorMessage =
+        err?.response?.data?.message ||
+        err?.message ||
+        "Lỗi khi tải bản tóm tắt AI. Vui lòng thử lại sau.";
       setDocSummary(errorMessage);
       message.error("Không thể tóm tắt văn bản");
     } finally {
@@ -882,7 +921,7 @@ const DocumentDetailPage: React.FC = () => {
     docHistories.forEach((h: any) => {
       const actionMap: Record<string, string> = {
         submit: "Trình ký",
-        approve: currentUser?.role === "MANAGER" ? "Ký duyệt" : "Phê duyệt",
+        approve: "Ký duyệt",
         review: "Xét duyệt",
         initial_sign: "Ký nháy",
         initial_signing: "Ký nháy",
@@ -940,7 +979,10 @@ const DocumentDetailPage: React.FC = () => {
     if (
       doc.status === "uploaded" &&
       !docHistories.some(
-        (h: any) => String(h.action ?? "").trim().toLowerCase() === "upload",
+        (h: any) =>
+          String(h.action ?? "")
+            .trim()
+            .toLowerCase() === "upload",
       )
     ) {
       items.push({
@@ -967,7 +1009,9 @@ const DocumentDetailPage: React.FC = () => {
   const timelineItems = buildTimeline();
   const isSearchView = location.pathname.startsWith("/archive");
   const renderAiSummary = (summary: string) => {
-    const [metaRaw = "", contentRaw = ""] = String(summary ?? "").split(/\n\s*Nội dung chính:\s*\n/i);
+    const [metaRaw = "", contentRaw = ""] = String(summary ?? "").split(
+      /\n\s*Nội dung chính:\s*\n/i,
+    );
     const metaText = metaRaw.replace(/^\s*Thông tin văn bản:\s*/i, "").trim();
     const metaLines = metaText
       .split("\n")
@@ -990,14 +1034,23 @@ const DocumentDetailPage: React.FC = () => {
               padding: 14,
             }}
           >
-            <div style={{ fontWeight: 700, color: "#1e293b", marginBottom: 10 }}>
+            <div
+              style={{ fontWeight: 700, color: "#1e293b", marginBottom: 10 }}
+            >
               Thông tin văn bản
             </div>
             <div style={{ display: "grid", gap: 8 }}>
               {metaLines.map((line, index) => {
                 const [label, ...rest] = line.split(":");
                 return (
-                  <div key={index} style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 10 }}>
+                  <div
+                    key={index}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "150px 1fr",
+                      gap: 10,
+                    }}
+                  >
                     <span style={{ color: "#64748b" }}>{label}</span>
                     <strong style={{ color: "#0f172a", fontWeight: 600 }}>
                       {rest.join(":").trim() || "—"}
@@ -1011,7 +1064,9 @@ const DocumentDetailPage: React.FC = () => {
 
         {contentLines.length > 0 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ fontWeight: 700, color: "#1e293b" }}>Nội dung chính</div>
+            <div style={{ fontWeight: 700, color: "#1e293b" }}>
+              Nội dung chính
+            </div>
             {contentLines.slice(0, 6).map((line, index) => (
               <div
                 key={index}
@@ -1041,7 +1096,9 @@ const DocumentDetailPage: React.FC = () => {
                 >
                   {index + 1}
                 </span>
-                <span style={{ color: "#334155", lineHeight: 1.6 }}>{line}</span>
+                <span style={{ color: "#334155", lineHeight: 1.6 }}>
+                  {line}
+                </span>
               </div>
             ))}
           </div>
@@ -1149,6 +1206,9 @@ const DocumentDetailPage: React.FC = () => {
                     currentActionType === "sign" ||
                     currentActionType === "initial_sign" ||
                     (currentActionType === "approve" && stepWantsInitialSign) ||
+                    ((currentActionType === "approve" ||
+                      currentActionType === "review") &&
+                      !stepWantsInitialSign) ||
                     status === "signing" ||
                     status === "initial_signing"
                   ) {
@@ -1162,7 +1222,7 @@ const DocumentDetailPage: React.FC = () => {
               >
                 {actionCompleted
                   ? "Hoàn thành"
-                  : getActionLabel(currentActionType, currentUser?.role)}
+                  : getActionLabel(currentActionType)}
               </Button>
               <Button
                 block={isCompact}
@@ -1297,7 +1357,6 @@ const DocumentDetailPage: React.FC = () => {
             items={visibleWorkflowSteps.map((step: any, idx: number) => {
               const stepStatus = getStepStatus(step, idx);
               const stepApprovals = getApprovalsForStep(step.id);
-              const stepRole = getStepRole(step);
               const doneApproval = stepApprovals.find(
                 (a: any) => a.status === "done",
               );
@@ -1347,7 +1406,7 @@ const DocumentDetailPage: React.FC = () => {
                     className="font-semibold text-sm"
                     style={{ color: "var(--gray-800)" }}
                   >
-                    {getStepDisplayName(step, stepRole || currentUser?.role)}
+                    {getStepDisplayName(step)}
                   </span>
                 ),
                 description: (
@@ -1360,8 +1419,7 @@ const DocumentDetailPage: React.FC = () => {
                     }}
                   >
                     <div style={{ color: "var(--gray-600)", fontSize: 11 }}>
-                      {getActionLabel(step.actionType, stepRole || currentUser?.role) ||
-                        step.actionType}
+                      {getActionLabel(step.actionType) || step.actionType}
                     </div>
 
                     {hasSubAssignees && stepStatus !== "pending" ? (
@@ -1435,10 +1493,8 @@ const DocumentDetailPage: React.FC = () => {
                                     >
                                       (
                                       {(
-                                        getActionLabel(
-                                          step.actionType,
-                                          currentUser?.role,
-                                        ) || step.actionType
+                                        getActionLabel(step.actionType) ||
+                                        step.actionType
                                       ).toLowerCase()}
                                       )
                                     </span>
@@ -1722,9 +1778,7 @@ const DocumentDetailPage: React.FC = () => {
                       >
                         <span>
                           Thành công {uploadNotifyData?.emailed ?? 0}/
-                          {uploadNotifyData?.notified ??
-                            uploadNotifyRecipients.length}{" "}
-                          người
+                          {uploadEmailEligibleTotal} người
                         </span>
                         {uploadNotifyRecipients.length > 0 && (
                           <div
@@ -1744,9 +1798,13 @@ const DocumentDetailPage: React.FC = () => {
                                 {recipient.fullName ||
                                   recipient.email ||
                                   `User #${recipient.id}`}
-                                {recipient.emailSent
-                                  ? " - đã gửi mail"
-                                  : " - chỉ thông báo"}
+                                {recipient.emailEligible === false
+                                  ? " - không gửi email"
+                                  : recipient.emailSent
+                                    ? " - đã gửi mail"
+                                    : recipient.emailEligible === true
+                                      ? " - gửi mail thất bại"
+                                      : " - chỉ thông báo"}
                               </Tag>
                             ))}
                             {hiddenUploadNotifyCount > 0 && (
@@ -1826,9 +1884,12 @@ const DocumentDetailPage: React.FC = () => {
                   >
                     {Array.isArray(doc.DocPublish.emailRecipients) &&
                     doc.DocPublish.emailRecipients.length
-                      ? isPublicAudience || doc.DocPublish.distributionScope === "branch"
+                      ? isPublicAudience ||
+                        doc.DocPublish.distributionScope === "branch"
                         ? "Tất cả mọi người"
-                        : (doc.DocPublish.emailRecipients as string[]).join(", ")
+                        : (doc.DocPublish.emailRecipients as string[]).join(
+                            ", ",
+                          )
                       : "—"}
                   </Descriptions.Item>
                   {doc.DocPublish.emailSentAt && (
@@ -2072,11 +2133,11 @@ const DocumentDetailPage: React.FC = () => {
           >
             {currentActionType === "publish"
               ? "Xác nhận ban hành văn bản"
-              : currentActionType === "sign"
+              : currentActionType === "sign" || currentActionType === "approve"
                 ? "Ký duyệt văn bản"
                 : currentActionType === "review"
                   ? "Xét duyệt văn bản"
-                  : "Phê duyệt văn bản"}
+                  : "Xử lý văn bản"}
           </span>
         }
         open={approveModal}
@@ -2085,7 +2146,7 @@ const DocumentDetailPage: React.FC = () => {
         okText={
           currentActionType === "publish"
             ? "Ban hành"
-            : getActionLabel(currentActionType, currentUser?.role)
+            : getActionLabel(currentActionType)
         }
         cancelText="Hủy"
         confirmLoading={acting}

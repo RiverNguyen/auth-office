@@ -316,7 +316,8 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     };
 
     // ─── Main preview rendering ───
-    const updateCombinedPreview = async () => {
+    const updateCombinedPreview = async (options?: { forSave?: boolean }) => {
+        const includeSigningTime = !options?.forSave && showTime;
         const previewCanvas = previewCanvasRef.current;
         if (!previewCanvas) return;
         const ctx = previewCanvas.getContext('2d');
@@ -410,9 +411,12 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                 ctx.fillText(s, 260, cY);
                 cY += ls;
             }
-            if (showTime) {
+            if (includeSigningTime) {
                 ctx.font = `${fontSize - 1}px 'Inter', sans-serif`;
                 ctx.fillText(`${lang === 'vi' ? 'Thời gian ký:' : 'Signing time:'} ${timeText}`, 260, cY);
+                cY += ls;
+            } else if (showTime) {
+                // Khi lưu mẫu, chừa đúng dòng này để backend điền thời gian ký realtime.
                 cY += ls;
             }
             if (showCert) {
@@ -470,9 +474,12 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                 ctx.fillText(s, 300, cY);
                 cY += ls;
             }
-            if (showTime) {
+            if (includeSigningTime) {
                 ctx.font = `${fontSize - 1}px 'Inter', sans-serif`;
                 ctx.fillText(`${lang === 'vi' ? 'Thời gian ký:' : 'Signing time:'} ${timeText}`, 300, cY);
+                cY += ls;
+            } else if (showTime) {
+                // Khi lưu mẫu, chừa đúng dòng này để backend điền thời gian ký realtime.
                 cY += ls;
             }
             if (showCert) {
@@ -505,15 +512,17 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
 
     // ─── Save handler ───
     const handleSave = async () => {
-        const previewCanvas = previewCanvasRef.current;
-        if (!previewCanvas) return;
         setSaving(true);
         try {
+            await updateCombinedPreview({ forSave: true });
+            const previewCanvas = previewCanvasRef.current;
+            if (!previewCanvas) return;
             const blob = await new Promise<Blob | null>((resolve) => previewCanvas.toBlob(b => resolve(b), 'image/png'));
             if (!blob) throw new Error('Lỗi tạo ảnh chữ ký');
             const finalFile = new File([blob], `${imageName.trim().replace(/\s+/g, '_')}.png`, { type: 'image/png' });
             await onSave(finalFile, imageName.trim(), selectedCertId !== 'default' ? selectedCertId : undefined);
             message.success('Đã lưu và đồng bộ chữ ký số MISA eSign!');
+            void updateCombinedPreview();
         } catch (e: any) {
             message.error(e?.message || 'Có lỗi xảy ra khi lưu chữ ký');
         } finally {
@@ -825,10 +834,17 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                     <Typography.Text strong style={{ display: 'block', marginBottom: 8, fontSize: 12, color: '#475569' }}>
                         Nội dung hiển thị trên chữ ký:
                     </Typography.Text>
+                    <Typography.Paragraph type="secondary" style={{ margin: '0 0 10px', fontSize: 12 }}>
+                        Thời gian ký thực tế được hệ thống tự thêm khi bạn ký văn bản, không lưu cố định trong mẫu.
+                    </Typography.Paragraph>
                     <Row gutter={[8, 8]} style={{ marginBottom: 14 }}>
                         <Col span={12}><Checkbox checked={showLabel} onChange={e => setShowLabel(e.target.checked)}>Nhãn ("Ký bởi:")</Checkbox></Col>
                         <Col span={12}><Checkbox checked={showOwner} onChange={e => setShowOwner(e.target.checked)}>Tên người ký</Checkbox></Col>
-                        <Col span={12}><Checkbox checked={showTime} onChange={e => setShowTime(e.target.checked)}>Thời gian ký</Checkbox></Col>
+                        <Col span={12}>
+                            <Checkbox checked={showTime} onChange={e => setShowTime(e.target.checked)}>
+                                Thời gian ký (xem trước)
+                            </Checkbox>
+                        </Col>
                         <Col span={12}><Checkbox checked={showCert} onChange={e => setShowCert(e.target.checked)}>Thông tin chứng thư</Checkbox></Col>
                     </Row>
 

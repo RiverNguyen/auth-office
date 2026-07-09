@@ -12,12 +12,14 @@ import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { getActivePublishStep } from '../workflows/workflow-publish-step.util';
 import { PublishingService } from '../publishing/publishing.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
 import { ApproveDocumentDto } from './dto/approve-document.dto';
 import { DelegateDocumentDto } from './dto/delegate-document.dto';
 import { RejectDocumentDto } from './dto/reject-document.dto';
 import { SendBackDocumentDto } from './dto/send-back-document.dto';
 import {
   getDocumentStepInitialSignOverrides,
+  resolveDocumentStepInitialSignOnly,
   resolveSigningStatusKey,
 } from '../workflows/workflow-step-signing.util';
 import {
@@ -49,8 +51,8 @@ export const FINAL_STATUS_MAP: Record<string, string> = {
 export const NOTIF_TYPE_MAP: Record<string, string> = {
   submit: 'info',
   review: 'approval',
-  approve: 'approval',
-  initial_sign: 'approval',
+  approve: 'signature',
+  initial_sign: 'signature',
   sign: 'signature',
   publish: 'publish',
 };
@@ -75,6 +77,35 @@ export class ApprovalsService {
     private readonly publishingService: PublishingService,
     private readonly notificationsService: NotificationsService,
   ) {}
+
+  private resolveStepActionLabel(
+    step: {
+      id?: number;
+      stepName?: string | null;
+      actionType: string;
+      conditions?: unknown;
+    },
+    doc?: { stepInitialSignOverrides?: unknown } | null,
+  ) {
+    const isInitialSign = resolveDocumentStepInitialSignOnly(
+      step,
+      getDocumentStepInitialSignOverrides(doc),
+    );
+    if (isInitialSign) return 'ký nháy';
+
+    const actionLabelMap: Record<string, string> = {
+      review: 'xét duyệt',
+      approve: 'ký duyệt',
+      sign: 'ký số',
+      publish: 'ban hành',
+      submit: 'trình ký',
+    };
+    return (
+      actionLabelMap[step.actionType] ??
+      step.stepName?.toLowerCase?.() ??
+      'xử lý'
+    );
+  }
 
   async findPending(approverId: number) {
     const approvals = await this.prisma.docApproval.findMany({
@@ -123,7 +154,7 @@ export class ApprovalsService {
       .filter(
         (a) =>
           a.WorkflowStep.stepOrder === a.Document.currentStep &&
-          ['review', 'approve'].includes(a.WorkflowStep.actionType),
+          a.WorkflowStep.actionType === 'review',
       )
       .map((a) => {
         const doc = a.Document;
@@ -443,15 +474,27 @@ export class ApprovalsService {
             }),
           );
 
+          const currentActionLabel = this.resolveStepActionLabel(
+            currentStep!,
+            doc,
+          );
+          const currentActionTitle =
+            currentActionLabel.charAt(0).toUpperCase() +
+            currentActionLabel.slice(1);
+          const currentNotificationTypeKey =
+            currentActionLabel === 'ký nháy'
+              ? 'initial_sign'
+              : currentStep!.actionType;
+
           if (inAppEnabled) {
             txOps.push(
               this.prisma.notification.create({
                 data: {
                   branchId: doc.branchId,
                   userId: nextAssigneeId,
-                  title: `Văn bản cần ${currentStep!.stepName} (${totalAfterApprove + 1}/${subAssignees.length})`,
-                  message: `Văn bản "${doc.title}" đang chờ bạn ${currentStep!.stepName.toLowerCase()}`,
-                  type: NOTIF_TYPE_MAP[currentStep!.actionType] ?? 'info',
+                  title: `Văn bản cần ${currentActionTitle} (${totalAfterApprove + 1}/${subAssignees.length})`,
+                  message: `Văn bản "${doc.title}" đang chờ bạn ${currentActionLabel}`,
+                  type: NOTIF_TYPE_MAP[currentNotificationTypeKey] ?? 'info',
                   referenceType: 'document',
                   referenceId: documentId,
                 },
@@ -468,8 +511,8 @@ export class ApprovalsService {
           if (smsEnabled) {
             void this.notificationsService.dispatchSmsForUsers(
               [nextAssigneeId],
-              `Văn bản cần ${currentStep!.stepName}`,
-              `Văn bản "${doc.title}" đang chờ bạn xử lý`,
+              `Văn bản cần ${currentActionTitle}`,
+              `Văn bản "${doc.title}" đang chờ bạn ${currentActionLabel}`,
             );
           }
           void this.notifyAssigneeStepArrival(
@@ -1331,15 +1374,7 @@ export class ApprovalsService {
     }
 
     const stepAction = step.actionType as string;
-    const actionLabelMap: Record<string, string> = {
-      review: 'xét duyệt',
-      approve: 'ký duyệt',
-      sign: 'ký số',
-      publish: 'ban hành',
-      submit: 'trình ký',
-    };
-    const actionLabel =
-      actionLabelMap[stepAction] ?? step.stepName?.toLowerCase?.() ?? 'xử lý';
+    const actionLabel = this.resolveStepActionLabel(step, doc);
     const urgencyRaw = String((doc as any)?.urgency ?? '').toLowerCase();
     const urgencyIcon =
       urgencyRaw.includes('hoa_toc') || urgencyRaw.includes('hỏa tốc')
@@ -1361,8 +1396,10 @@ export class ApprovalsService {
     const notifMessage =
       notifOverride?.message ??
       (needLeaderSign
-        ? `Dạ thưa anh/chị, văn bản "${doc.title}" đang chờ anh/chị ký duyệt.`
+        ? `Dạ thưa anh/chị, văn bản "${doc.title}" đang chờ anh/chị ${actionLabel}.`
         : `Văn bản "${doc.title}" đang chờ bạn ${actionLabel}`);
+    const notificationTypeKey =
+      actionLabel === 'ký nháy' ? 'initial_sign' : step.actionType;
 
     const inAppEnabled =
       await this.notificationsService.isStepArrivalInAppEnabled(
@@ -1392,7 +1429,7 @@ export class ApprovalsService {
             userId: assigneeId,
             title: notifTitle,
             message: notifMessage,
-            type: NOTIF_TYPE_MAP[step.actionType] ?? 'info',
+            type: NOTIF_TYPE_MAP[notificationTypeKey] ?? 'info',
             referenceType: 'document',
             referenceId: doc.id,
           },
@@ -1424,21 +1461,15 @@ export class ApprovalsService {
       branchId: number;
       createdBy?: number;
     },
-    step: { stepName?: string | null; actionType: string },
+    step: {
+      id?: number;
+      stepName?: string | null;
+      actionType: string;
+      conditions?: unknown;
+    },
     override?: { title?: string; message?: string },
   ) {
-    const actionLabelMap: Record<string, string> = {
-      review: 'xét duyệt',
-      approve: 'ký duyệt',
-      sign: 'ký số',
-      initial_sign: 'ký nháy',
-      publish: 'ban hành',
-      submit: 'trình ký',
-    };
-    const actionLabel =
-      actionLabelMap[step.actionType] ??
-      step.stepName?.toLowerCase?.() ??
-      'xử lý';
+    const actionLabel = this.resolveStepActionLabel(step, doc as any);
     const needLeaderSign = [
       'sign',
       'approve',
@@ -1455,6 +1486,11 @@ export class ApprovalsService {
           documentId: doc.id,
           documentNumber: doc.documentNumber,
           documentTitle: doc.title,
+          subject: buildDocumentEmailSubject(
+            'THÔNG BÁO',
+            doc.documentNumber,
+            override.title,
+          ),
           headline: override.title,
           introParagraphs: [override.message],
         },

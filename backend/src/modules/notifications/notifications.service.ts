@@ -13,6 +13,10 @@ import {
   buildSigningEmail,
   SigningEmailParams,
 } from '../mailer/signing-email.template';
+import {
+  buildDocumentEmailSubject,
+  buildSystemEmailSubject,
+} from '../../utils/email-subject.util';
 import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
 
 @Injectable()
@@ -307,6 +311,11 @@ export class NotificationsService implements OnModuleInit {
             documentId: opts.documentId,
             documentNumber: doc.documentNumber,
             documentTitle: doc.title,
+            subject: buildDocumentEmailSubject(
+              'THÔNG BÁO',
+              doc.documentNumber,
+              title,
+            ),
             headline: title,
             introParagraphs: [message.replace(/<[^>]+>/g, '')],
           },
@@ -351,7 +360,7 @@ export class NotificationsService implements OnModuleInit {
         if (!emailEnabled) continue;
         await this.mailer.sendMail(
           user.email,
-          title,
+          buildSystemEmailSubject('E-OFFICE', title),
           html.replace('Xin chào,', `Xin chào <strong>${user.fullName}</strong>,`),
           opts?.branchId ?? user.branchId,
         );

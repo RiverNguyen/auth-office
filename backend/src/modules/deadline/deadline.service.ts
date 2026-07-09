@@ -10,6 +10,7 @@ import {
 } from '../mailer/deadline-email.template';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
+import { formatDateTimeVi } from '../../utils/datetime-vi.util';
 
 const USER_SELECT = {
   id: true,
@@ -431,7 +432,7 @@ export class DeadlineService {
 
     for (const approval of approaching) {
       const doc = approval.Document;
-      const deadlineStr = approval.deadline!.toLocaleString('vi-VN');
+      const deadlineStr = formatDateTimeVi(approval.deadline!);
       const stepName = approval.WorkflowStep.stepName;
       const hoursLeft = Math.max(
         0,
@@ -897,7 +898,9 @@ export class DeadlineService {
         }),
       ]);
 
-      const deadlineStr = approval.deadline?.toLocaleString('vi-VN') ?? '—';
+      const deadlineStr = approval.deadline
+        ? formatDateTimeVi(approval.deadline)
+        : '—';
 
       // ── Email ─────────────────────────────────────────────────────
       if (approval.Approver.email) {

@@ -41,6 +41,7 @@ import type {
   SignedStampLite,
   SigningCoords,
   SignatureZone,
+  SignatureZoneType,
 } from "./types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -62,13 +63,13 @@ type Props = {
       y: number;
       w: number;
       h: number;
-      type: "INTERNAL" | "INITIAL";
+      type: SignatureZoneType;
     }[],
   ) => Promise<void>;
   /** @deprecated Dùng onSaveDraft thay thế. Giữ nguyên để tương thích với demo mock. */
   onSign?: (payload: {
     attachmentId: number;
-    coords: SigningCoords & { type: "INTERNAL" | "INITIAL" };
+    coords: SigningCoords & { type: SignatureZoneType };
   }) => Promise<SignedStampLite>;
   initialStamps?: SignedStampLite[];
   draftSignatures?: SignedStampLite[];
@@ -79,9 +80,12 @@ type Props = {
   allowDelegate?: boolean;
   /** Chỉ cho phép đặt chữ ký nháy (ẩn ký nội bộ / CA). */
   initialSignOnly?: boolean;
+  /** Chỉ cho phép đặt chữ ký duyệt (ảnh tay, không CA). */
+  approvalSignOnly?: boolean;
 };
 
 const INTERNAL_BOX_PX = { w: 180, h: 72 };
+const APPROVAL_BOX_PX = { w: 160, h: 64 };
 const INITIAL_BOX_PX = { w: 100, h: 48 };
 const DEFAULT_COORDS = { x: 0.72, y: 0.78 };
 const MOBILE_MAX = "(max-width: 768px)";
@@ -92,8 +96,39 @@ const SIGNATURE_TEMPLATES = [
   { id: "sign_2", name: "Mẫu chữ ký 2", url: "/mock/sign_test_2.png" },
 ] as const;
 
+function sortZonesByVisualOrder<T extends Pick<SignatureZone, "page" | "xPercent" | "yPercent">>(
+  zones: T[],
+) {
+  return [...zones].sort(
+    (a, b) =>
+      a.page - b.page ||
+      a.yPercent - b.yPercent ||
+      a.xPercent - b.xPercent,
+  );
+}
+
 function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n));
+}
+
+function formatSigningTimestampVi(value: Date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Ho_Chi_Minh",
+  }).formatToParts(value);
+
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "00";
+
+  return `${get("day")}/${get("month")}/${get("year")} ${get("hour")}:${get(
+    "minute",
+  )}:${get("second")} +07:00`;
 }
 
 function isSignatureCenterInsideZone(
@@ -113,17 +148,39 @@ function isSignatureCenterInsideZone(
   );
 }
 
+function signatureOccupiesZone(
+  zone: SignatureZone,
+  sig: {
+    page: number;
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    type?: SignatureZoneType;
+  },
+) {
+  if (sig.type && zone.signatureType && sig.type !== zone.signatureType) {
+    return false;
+  }
+  return isSignatureCenterInsideZone(zone, sig);
+}
+
 function pickFirstUnoccupiedZone(
   zones: SignatureZone[],
-  signatures: { page: number; x: number; y: number; w?: number; h?: number }[],
-  preferType?: "INTERNAL" | "INITIAL",
+  signatures: {
+    page: number;
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    type?: SignatureZoneType;
+  }[],
+  preferType?: SignatureZoneType,
 ): SignatureZone | null {
   if (!zones.length) return null;
-  const sorted = [...zones].sort(
-    (a, b) => a.page - b.page || a.xPercent - b.xPercent,
-  );
+  const sorted = sortZonesByVisualOrder(zones);
   const unoccupied = sorted.filter(
-    (z) => !signatures.some((s) => isSignatureCenterInsideZone(z, s)),
+    (z) => !signatures.some((s) => signatureOccupiesZone(z, s)),
   );
 
   if (unoccupied.length === 0) return null;
@@ -131,15 +188,75 @@ function pickFirstUnoccupiedZone(
   if (preferType === "INITIAL") {
     return (
       unoccupied.find(
-        (z) => z.signatureType === "INITIAL" || z.assigneeName?.includes("Ký nháy"),
+        (z) =>
+          z.signatureType === "INITIAL" || z.assigneeName?.includes("Ký nháy"),
+      ) ?? unoccupied[0]
+    );
+  }
+
+  if (preferType === "APPROVAL") {
+    return (
+      unoccupied.find(
+        (z) =>
+          z.signatureType === "APPROVAL" ||
+          z.assigneeName?.includes("Ký duyệt"),
       ) ?? unoccupied[0]
     );
   }
 
   return (
-    unoccupied.find((z) => z.assigneeName?.startsWith("Vùng ký")) ??
-    unoccupied[0]
+    unoccupied.find(
+      (z) =>
+        z.signatureType === "INTERNAL" ||
+        z.assigneeName?.includes("Ký nội bộ") ||
+        z.assigneeName?.startsWith("Vùng ký"),
+    ) ?? unoccupied[0]
   );
+}
+
+function zoneMatchesSignerSequence(
+  zone: SignatureZone,
+  signerSequence?: number | null,
+) {
+  if (signerSequence === undefined || signerSequence === null) return true;
+  if (zone.signerSequence != null) {
+    return Number(zone.signerSequence) === Number(signerSequence);
+  }
+  const match = String(zone.assigneeName ?? "").match(/\d+/);
+  if (match) return match[0] === String(signerSequence);
+  return false;
+}
+
+function assignMissingSignerSequencesByVisualOrder(zones: SignatureZone[]) {
+  (["INITIAL", "APPROVAL"] as SignatureZoneType[]).forEach((type) => {
+    sortZonesByVisualOrder(zones.filter((zone) => zone.signatureType === type)).forEach(
+      (zone, index) => {
+        if (zone.signerSequence == null) {
+          zone.signerSequence = index + 1;
+        }
+      },
+    );
+  });
+  return zones;
+}
+
+function getVisibleSigningZones(
+  zones: SignatureZone[],
+  signatures: {
+    page: number;
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    type?: SignatureZoneType;
+  }[],
+  singleCurrentZone: boolean,
+) {
+  const unoccupied = sortZonesByVisualOrder(zones).filter(
+    (zone) => !signatures.some((sig) => signatureOccupiesZone(zone, sig)),
+  );
+  if (!singleCurrentZone) return unoccupied;
+  return unoccupied.slice(0, 1);
 }
 
 const MemoPdfPage = memo(function MemoPdfPage({
@@ -182,7 +299,7 @@ const SignatureOverlay = memo(function SignatureOverlay({
   boxPos: { x: number; y: number };
   boxSize: { w: number; h: number };
   src: string;
-  type: "INTERNAL" | "INITIAL";
+  type: SignatureZoneType;
   onDrag: (x: number, y: number) => void;
   onStop: (x: number, y: number) => void;
   onResize?: (w: number, h: number, x: number, y: number) => void;
@@ -192,10 +309,44 @@ const SignatureOverlay = memo(function SignatureOverlay({
   onClick?: () => void;
 }) {
   const nodeRef = useRef(null);
-  const baseSize = type === "INTERNAL" ? INTERNAL_BOX_PX : INITIAL_BOX_PX;
+  const [previewNow, setPreviewNow] = useState(() => new Date());
+  const [canvasPreviewSrc, setCanvasPreviewSrc] = useState<string | null>(null);
+  const baseSize =
+    type === "INITIAL"
+      ? INITIAL_BOX_PX
+      : type === "APPROVAL"
+        ? APPROVAL_BOX_PX
+        : INTERNAL_BOX_PX;
   const size = boxSize;
   const scale = baseSize.w ? size.w / baseSize.w : 1;
-  const isInternal = type === "INTERNAL";
+  const typeLabel =
+    type === "INTERNAL"
+      ? "Ký nội bộ"
+      : type === "APPROVAL"
+        ? "Ký duyệt"
+        : "Ký nháy";
+  const typeColor =
+    type === "INTERNAL"
+      ? "#14b8a6"
+      : type === "APPROVAL"
+        ? "#1677ff"
+        : "#6366f1";
+  const borderColor =
+    type === "INTERNAL"
+      ? "rgba(20,184,166,0.85)"
+      : type === "APPROVAL"
+        ? "rgba(22,119,255,0.8)"
+        : "rgba(99,102,241,0.7)";
+  const shadowColor =
+    type === "INTERNAL"
+      ? "rgba(20,184,166,0.22)"
+      : type === "APPROVAL"
+        ? "rgba(22,119,255,0.18)"
+        : "rgba(99,102,241,0.12)";
+  const previewSigningTime =
+    type === "INTERNAL" && !isReadOnly
+      ? formatSigningTimestampVi(previewNow)
+      : null;
   const resizeStateRef = useRef<{
     startX: number;
     startY: number;
@@ -203,6 +354,74 @@ const SignatureOverlay = memo(function SignatureOverlay({
     startH: number;
     handle: "tl" | "tr" | "bl" | "br";
   } | null>(null);
+
+  useEffect(() => {
+    if (type !== "INTERNAL" || isReadOnly) return;
+    const timer = window.setInterval(() => setPreviewNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isReadOnly, type]);
+
+  useEffect(() => {
+    if (!previewSigningTime) {
+      setCanvasPreviewSrc(null);
+      return;
+    }
+
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (cancelled) return;
+      const width = img.naturalWidth || 600;
+      const height = img.naturalHeight || 240;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const textX = width >= 500 ? 260 : Math.round(width * 0.433);
+      const lineTop = height >= 180 ? Math.round(height * 0.28) : Math.round(height * 0.26);
+      const fontSize = width >= 500 ? 11 : Math.max(7, Math.round(width * 0.018));
+      const lineShift = Math.max(fontSize + 9, Math.round(height * 0.085));
+      const splitX = Math.max(0, textX - 8);
+      const rightWidth = Math.max(1, width - splitX);
+      const lowerHeight = Math.max(1, height - lineTop - lineShift);
+
+      ctx.clearRect(0, 0, width, height);
+      // Insert a real row into the flattened MISA image so the timestamp
+      // does not overlap the certificate line in older saved templates.
+      ctx.drawImage(img, 0, 0, splitX, height, 0, 0, splitX, height);
+      ctx.drawImage(img, splitX, 0, rightWidth, lineTop, splitX, 0, rightWidth, lineTop);
+      ctx.drawImage(
+        img,
+        splitX,
+        lineTop,
+        rightWidth,
+        lowerHeight,
+        splitX,
+        lineTop + lineShift,
+        rightWidth,
+        lowerHeight,
+      );
+
+      ctx.save();
+      ctx.font = `${fontSize}px Inter, Arial, sans-serif`;
+      ctx.fillStyle = "#334155";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(`Thời gian ký: ${previewSigningTime}`, textX, lineTop);
+      ctx.restore();
+
+      setCanvasPreviewSrc(canvas.toDataURL("image/png"));
+    };
+    img.onerror = () => setCanvasPreviewSrc(null);
+    img.src = src;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewSigningTime, src]);
 
   const stopResize = useCallback(() => {
     resizeStateRef.current = null;
@@ -234,7 +453,10 @@ const SignatureOverlay = memo(function SignatureOverlay({
     [boxPos.x, boxPos.y, onResize, parentRef],
   );
 
-  const startResize = (handle: "tl" | "tr" | "bl" | "br", e: React.MouseEvent) => {
+  const startResize = (
+    handle: "tl" | "tr" | "bl" | "br",
+    e: React.MouseEvent,
+  ) => {
     if (isReadOnly) return;
     e.preventDefault();
     e.stopPropagation();
@@ -276,17 +498,17 @@ const SignatureOverlay = memo(function SignatureOverlay({
         style={{
           width: size.w,
           height: size.h,
-          borderRadius: isInternal ? 10 * scale : 8 * scale,
+          borderRadius: type === "INTERNAL" ? 10 * scale : 8 * scale,
           cursor: "move",
           zIndex: 5,
           position: "absolute",
           left: 0,
           top: 0,
           overflow: "visible",
-          border: `${2 * scale}px solid ${isInternal ? "rgba(20,184,166,0.85)" : "rgba(99,102,241,0.7)"}`,
-          boxShadow: isInternal
-            ? `0 ${10 * scale}px ${25 * scale}px rgba(20,184,166,0.22)`
-            : `0 ${6 * scale}px ${16 * scale}px rgba(99,102,241,0.12)`,
+          border: `${2 * scale}px solid ${borderColor}`,
+          boxShadow: `0 ${type === "INTERNAL" ? 10 * scale : 6 * scale}px ${
+            type === "INTERNAL" ? 25 * scale : 16 * scale
+          }px ${shadowColor}`,
           background: "transparent",
           transition: "all 0.2s",
           opacity: isReadOnly ? 0.8 : 1,
@@ -304,7 +526,7 @@ const SignatureOverlay = memo(function SignatureOverlay({
             top: -24 * scale,
             left: 0,
             padding: `${2 * scale}px ${8 * scale}px`,
-            background: isInternal ? "#14b8a6" : "#6366f1",
+            background: typeColor,
             color: "white",
             fontSize: 10 * scale,
             fontWeight: 700,
@@ -318,7 +540,7 @@ const SignatureOverlay = memo(function SignatureOverlay({
             gap: 4 * scale,
           }}
         >
-          {isInternal ? "Ký nội bộ" : "Ký nháy"}
+          {typeLabel}
           {isReadOnly && (
             <span style={{ opacity: 0.7, fontSize: 8 * scale }}>• ĐÃ KÝ</span>
           )}
@@ -364,10 +586,11 @@ const SignatureOverlay = memo(function SignatureOverlay({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
+            position: "relative",
           }}
         >
           <img
-            src={src}
+            src={canvasPreviewSrc ?? src}
             alt="Chữ ký"
             draggable={false}
             style={{
@@ -377,19 +600,42 @@ const SignatureOverlay = memo(function SignatureOverlay({
               objectFit: "contain",
               objectPosition: "center",
               mixBlendMode: "multiply",
-              filter: isInternal
-                ? "drop-shadow(0 2px 4px rgba(20,184,166,0.2))"
-                : "none",
+              filter:
+                type === "INITIAL"
+                  ? "none"
+                  : `drop-shadow(0 2px 4px ${shadowColor})`,
             }}
           />
         </div>
         {!isReadOnly &&
-          ([
-            { handle: "tl", left: -7 * scale, top: -7 * scale, cursor: "nwse-resize" },
-            { handle: "tr", right: -7 * scale, top: -7 * scale, cursor: "nesw-resize" },
-            { handle: "bl", left: -7 * scale, bottom: -7 * scale, cursor: "nesw-resize" },
-            { handle: "br", right: -7 * scale, bottom: -7 * scale, cursor: "nwse-resize" },
-          ] as const).map(({ handle, cursor, ...pos }) => (
+          (
+            [
+              {
+                handle: "tl",
+                left: -7 * scale,
+                top: -7 * scale,
+                cursor: "nwse-resize",
+              },
+              {
+                handle: "tr",
+                right: -7 * scale,
+                top: -7 * scale,
+                cursor: "nesw-resize",
+              },
+              {
+                handle: "bl",
+                left: -7 * scale,
+                bottom: -7 * scale,
+                cursor: "nesw-resize",
+              },
+              {
+                handle: "br",
+                right: -7 * scale,
+                bottom: -7 * scale,
+                cursor: "nwse-resize",
+              },
+            ] as const
+          ).map(({ handle, cursor, ...pos }) => (
             <div
               key={handle}
               onMouseDown={(e) => startResize(handle, e)}
@@ -429,6 +675,7 @@ function PDFSigningModal({
   allowDelegate = false,
   signerSequence,
   initialSignOnly = false,
+  approvalSignOnly = false,
 }: Props) {
   const { darkMode } = useUIStore();
   const active = attachment;
@@ -458,8 +705,8 @@ function PDFSigningModal({
   const [selectedSignatureId, setSelectedSignatureId] = useState<string | null>(
     null,
   );
-  const [signatureType, setSignatureType] = useState<"INTERNAL" | "INITIAL">(
-    initialSignOnly ? "INITIAL" : "INTERNAL",
+  const [signatureType, setSignatureType] = useState<SignatureZoneType>(
+    initialSignOnly ? "INITIAL" : approvalSignOnly ? "APPROVAL" : "INTERNAL",
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => isSidebarCompact,
@@ -469,7 +716,8 @@ function PDFSigningModal({
   }, [isSidebarCompact]);
   useEffect(() => {
     if (initialSignOnly) setSignatureType("INITIAL");
-  }, [initialSignOnly, open]);
+    else if (approvalSignOnly) setSignatureType("APPROVAL");
+  }, [initialSignOnly, approvalSignOnly, open]);
 
   const apiBase =
     (import.meta as ImportMeta & { env: Record<string, string> }).env
@@ -527,7 +775,7 @@ function PDFSigningModal({
     (SigningCoords & {
       id: string;
       src: string;
-      type: "INTERNAL" | "INITIAL";
+      type: SignatureZoneType;
     })[]
   >([]);
   const [dirty, setDirty] = useState(false);
@@ -542,7 +790,42 @@ function PDFSigningModal({
   const [submittingReject, setSubmittingReject] = useState(false);
   const [submittingDelegate, setSubmittingDelegate] = useState(false);
   const [availableZones, setAvailableZones] = useState<SignatureZone[]>([]);
-
+  const occupiedSignatures = useMemo(
+    () => [
+      ...stamps.map((stamp) => ({
+        page: stamp.page,
+        x: stamp.x,
+        y: stamp.y,
+        w: stamp.w,
+        h: stamp.h,
+        type: stamp.type,
+      })),
+      ...signatures.map((sig) => ({
+        page: sig.page,
+        x: sig.x,
+        y: sig.y,
+        w: sig.w,
+        h: sig.h,
+        type: sig.type,
+      })),
+    ],
+    [signatures, stamps],
+  );
+  const visibleSigningZones = useMemo(
+    () =>
+      getVisibleSigningZones(
+        availableZones.filter((zone) => zone.signatureType === signatureType),
+        occupiedSignatures,
+        initialSignOnly || approvalSignOnly,
+      ),
+    [
+      approvalSignOnly,
+      availableZones,
+      initialSignOnly,
+      occupiedSignatures,
+      signatureType,
+    ],
+  );
   const pdfObjectUrlRef = useRef<string | null>(null);
   const objectUrlCacheRef = useRef<Map<number, string>>(new Map());
   const pageAspectRatioRef = useRef<number>(1.414); // A4-ish default
@@ -595,7 +878,9 @@ function PDFSigningModal({
     // Load user's own drafts into editable overlay
     const editableDraftSignatures = initialSignOnly
       ? (draftSignatures ?? []).filter((ds) => ds.type === "INITIAL")
-      : (draftSignatures ?? []);
+      : approvalSignOnly
+        ? (draftSignatures ?? []).filter((ds) => ds.type === "APPROVAL")
+        : (draftSignatures ?? []).filter((ds) => ds.type === "INTERNAL");
 
     if (editableDraftSignatures.length > 0 && mySignatureSrc) {
       setSignatures(
@@ -606,18 +891,32 @@ function PDFSigningModal({
           y: ds.y,
           w: ds.w,
           h: ds.h,
-          type: ds.type as "INTERNAL" | "INITIAL",
+          type: ds.type,
           src: mySignatureSrc,
         })),
       );
       setSelectedSignatureId(editableDraftSignatures[0].id);
-      setSignatureType(initialSignOnly ? "INITIAL" : editableDraftSignatures[0].type);
+      setSignatureType(
+        initialSignOnly
+          ? "INITIAL"
+          : approvalSignOnly
+            ? "APPROVAL"
+            : editableDraftSignatures[0].type,
+      );
     } else if (editableDraftSignatures.length === 0) {
       // First time signing or draft was cleared
       setSignatures([]);
       setSelectedSignatureId(null);
     }
-  }, [open, draftSignatures, initialStamps, mySignatureUrl, active?.id, initialSignOnly]); // Added active?.id to ensure refresh on file change
+  }, [
+    open,
+    draftSignatures,
+    initialStamps,
+    mySignatureUrl,
+    active?.id,
+    initialSignOnly,
+    approvalSignOnly,
+  ]); // Added active?.id to ensure refresh on file change
 
   // Monitor signatures state changes
   useEffect(() => {}, [signatures]);
@@ -762,55 +1061,67 @@ function PDFSigningModal({
         }
 
         if (Array.isArray(zonesArray) && zonesArray.length > 0) {
-          let zones: SignatureZone[] = zonesArray.map((zone: any, idx: number) => ({
-            id: zone.id || `zone-${idx}`,
-            page: zone.page || 1,
-            xPercent: zone.xPercent ?? 0,
-            yPercent: zone.yPercent ?? 0,
-            wPercent: zone.wPercent ?? 0.2,
-            hPercent: zone.hPercent ?? 0.1,
-            assigneeName: zone.assigneeName,
-            signatureType: (
-              zone.signatureType === "INITIAL" ||
+          const sequenceByType: Record<SignatureZoneType, number> = {
+            INTERNAL: 0,
+            INITIAL: 0,
+            APPROVAL: 0,
+          };
+          let zones: SignatureZone[] = zonesArray.map(
+            (zone: any, idx: number) => {
+              const signatureType = (zone.signatureType === "INITIAL" ||
               String(zone.assigneeName ?? "").includes("Ký nháy")
                 ? "INITIAL"
-                : "INTERNAL"
-            ) as "INITIAL" | "INTERNAL",
-          }));
+                : zone.signatureType === "APPROVAL" ||
+                    String(zone.assigneeName ?? "").includes("Ký duyệt")
+                  ? "APPROVAL"
+                  : "INTERNAL") as SignatureZoneType;
+              sequenceByType[signatureType] += 1;
+              const nameSequence = String(zone.assigneeName ?? "").match(/\d+/)?.[0];
+              const explicitSequence = Number(zone.signerSequence);
+              const inferredSequence =
+                Number.isFinite(explicitSequence) && explicitSequence > 0
+                  ? explicitSequence
+                  : nameSequence
+                    ? Number(nameSequence)
+                    : undefined;
+              return {
+                id: zone.id || `zone-${idx}`,
+                page: zone.page || 1,
+                xPercent: zone.xPercent ?? 0,
+                yPercent: zone.yPercent ?? 0,
+                wPercent: zone.wPercent ?? 0.2,
+                hPercent: zone.hPercent ?? 0.1,
+                assigneeName: zone.assigneeName,
+                signatureType,
+                signerSequence: inferredSequence,
+              };
+            },
+          );
+          zones = assignMissingSignerSequencesByVisualOrder(zones);
 
           if (initialSignOnly) {
             zones = zones.filter(
-              (z) => z.signatureType === "INITIAL" || (z.assigneeName || "").includes("Ký nháy"),
+              (z) =>
+                z.signatureType === "INITIAL" ||
+                (z.assigneeName || "").includes("Ký nháy"),
+            );
+          } else if (approvalSignOnly) {
+            zones = zones.filter(
+              (z) =>
+                z.signatureType === "APPROVAL" ||
+                (z.assigneeName || "").includes("Ký duyệt"),
             );
           }
 
-          // Sequence-based filtering: only show zones matching current signer's sequence.
-          // Apply after type filtering so generic internal zones cannot hide ký nháy zones.
-          if (signerSequence !== undefined && signerSequence !== null) {
-            const seqStr = String(signerSequence);
+          if (
+            (initialSignOnly || approvalSignOnly) &&
+            signerSequence !== undefined &&
+            signerSequence !== null
+          ) {
             const sequenceMatchedZones = zones.filter((z) => {
-              const name = z.assigneeName || "";
-              const match = name.match(/\d+/);
-
-              // If it's a "Ký nháy" type zone
-              if (name.includes("Ký nháy")) {
-                if (match) {
-                  return match[0] === seqStr;
-                } else {
-                  // "Ký nháy" without number is treated as sequence 1
-                  return seqStr === "1";
-                }
-              }
-
-              // For "Ký nội bộ" or others without numbers, keep them available for now
-              // as they might be for the final signer or any signer depending on config.
-              if (!match) return true;
-
-              return match[0] === seqStr;
+              return zoneMatchesSignerSequence(z, signerSequence);
             });
-            if (sequenceMatchedZones.length > 0) {
-              zones = sequenceMatchedZones;
-            }
+            zones = sequenceMatchedZones;
           }
 
           setAvailableZones(zones);
@@ -841,7 +1152,15 @@ function PDFSigningModal({
     } else {
       setAvailableZones([]);
     }
-  }, [open, attachment, initialStamps, active?.signatureZones, initialSignOnly]);
+  }, [
+    open,
+    attachment,
+    initialStamps,
+    active?.signatureZones,
+    initialSignOnly,
+    approvalSignOnly,
+    signerSequence,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -963,8 +1282,10 @@ function PDFSigningModal({
     });
   };
 
-  const getBoxSize = (type: "INTERNAL" | "INITIAL") => {
-    return type === "INTERNAL" ? INTERNAL_BOX_PX : INITIAL_BOX_PX;
+  const getBoxSize = (type: SignatureZoneType) => {
+    if (type === "INITIAL") return INITIAL_BOX_PX;
+    if (type === "APPROVAL") return APPROVAL_BOX_PX;
+    return INTERNAL_BOX_PX;
   };
 
   const getRenderedPageBox = (pageNo: number) => {
@@ -974,9 +1295,15 @@ function PDFSigningModal({
     ) as HTMLCanvasElement | null;
     const canvasRect = canvas?.getBoundingClientRect();
     const pageRect = pageEl?.getBoundingClientRect();
-    const width = canvasRect?.width || canvas?.clientWidth || pageEl?.clientWidth || 860;
-    const height = canvasRect?.height || canvas?.clientHeight || pageEl?.clientHeight || 1216;
-    const offsetX = canvasRect && pageRect ? canvasRect.left - pageRect.left : 0;
+    const width =
+      canvasRect?.width || canvas?.clientWidth || pageEl?.clientWidth || 860;
+    const height =
+      canvasRect?.height ||
+      canvas?.clientHeight ||
+      pageEl?.clientHeight ||
+      1216;
+    const offsetX =
+      canvasRect && pageRect ? canvasRect.left - pageRect.left : 0;
     const offsetY = canvasRect && pageRect ? canvasRect.top - pageRect.top : 0;
     return { width, height, offsetX, offsetY };
   };
@@ -1004,7 +1331,12 @@ function PDFSigningModal({
   ) => {
     const pageEl = pageRefs.current[pageNo];
     if (!pageEl) return;
-    const { width: w, height: h, offsetX, offsetY } = getRenderedPageBox(pageNo);
+    const {
+      width: w,
+      height: h,
+      offsetX,
+      offsetY,
+    } = getRenderedPageBox(pageNo);
     if (!w || !h) return;
 
     const sig = signatures.find((s) => s.id === id);
@@ -1073,11 +1405,16 @@ function PDFSigningModal({
     w?: number;
     h?: number;
     page: number;
-    type: "INTERNAL" | "INITIAL";
+    type: SignatureZoneType;
   }) => {
     const pageEl = pageRefs.current[sig.page];
     if (!pageEl) return { x: 0, y: 0, w: 0, h: 0 };
-    const { width: w, height: h, offsetX, offsetY } = getRenderedPageBox(sig.page);
+    const {
+      width: w,
+      height: h,
+      offsetX,
+      offsetY,
+    } = getRenderedPageBox(sig.page);
 
     // If page is not yet rendered correctly, hide the signature off-screen
     if (w < 50 || h < 50) return { x: -3000, y: -3000, w: 0, h: 0 };
@@ -1175,37 +1512,40 @@ function PDFSigningModal({
   const estimatedPageHeight = (width: number) =>
     Math.floor(width * pageAspectRatioRef.current);
 
-  const handlePageRenderSuccess = useCallback((pageNo: number, pageWidth: number) => {
-    window.setTimeout(() => {
-      const host = pageRefs.current[pageNo];
-      if (!host) return;
-      const canvas = host?.querySelector(
-        ".react-pdf__Page__canvas",
-      ) as HTMLCanvasElement | null;
-      if (!canvas) return;
+  const handlePageRenderSuccess = useCallback(
+    (pageNo: number, pageWidth: number) => {
+      window.setTimeout(() => {
+        const host = pageRefs.current[pageNo];
+        if (!host) return;
+        const canvas = host?.querySelector(
+          ".react-pdf__Page__canvas",
+        ) as HTMLCanvasElement | null;
+        if (!canvas) return;
 
-      const rect = canvas.getBoundingClientRect();
-      const hostRect = host.getBoundingClientRect();
-      const width = rect.width || canvas.clientWidth || pageWidth;
-      const height = rect.height || canvas.clientHeight;
-      if (!width || !height) return;
+        const rect = canvas.getBoundingClientRect();
+        const hostRect = host.getBoundingClientRect();
+        const width = rect.width || canvas.clientWidth || pageWidth;
+        const height = rect.height || canvas.clientHeight;
+        if (!width || !height) return;
 
-      const nextHeight = Math.floor(height);
-      const snapshot = [
-        Math.floor(width),
-        nextHeight,
-        Math.round(rect.left - hostRect.left),
-        Math.round(rect.top - hostRect.top),
-      ].join(":");
-      const prevSnapshot = pageBoxSnapshotRef.current.get(pageNo);
-      pageAspectRatioRef.current = height / width;
-      pageHeightMapRef.current.set(pageNo, nextHeight);
-      if (prevSnapshot !== snapshot) {
-        pageBoxSnapshotRef.current.set(pageNo, snapshot);
-        setRenderKey((k) => k + 1);
-      }
-    }, 0);
-  }, []);
+        const nextHeight = Math.floor(height);
+        const snapshot = [
+          Math.floor(width),
+          nextHeight,
+          Math.round(rect.left - hostRect.left),
+          Math.round(rect.top - hostRect.top),
+        ].join(":");
+        const prevSnapshot = pageBoxSnapshotRef.current.get(pageNo);
+        pageAspectRatioRef.current = height / width;
+        pageHeightMapRef.current.set(pageNo, nextHeight);
+        if (prevSnapshot !== snapshot) {
+          pageBoxSnapshotRef.current.set(pageNo, snapshot);
+          setRenderKey((k) => k + 1);
+        }
+      }, 0);
+    },
+    [],
+  );
 
   function goToPage(targetPage: number) {
     const nextPage = clamp(targetPage, 1, numPages);
@@ -1238,26 +1578,30 @@ function PDFSigningModal({
       return;
     }
     const aid = active?.id;
-    if (aid == null || numPages < 1 || availableZones.length === 0) return;
+    if (aid == null || numPages < 1 || visibleSigningZones.length === 0) return;
     const draftLen = draftSignatures?.length ?? 0;
     if (draftLen > 0) return;
     if (zonePageJumpForAttachmentRef.current === aid) return;
     zonePageJumpForAttachmentRef.current = aid;
-    const p = Math.min(...availableZones.map((z) => z.page));
+    const p = Math.min(...visibleSigningZones.map((z) => z.page));
     if (p < 1 || p > numPages) return;
     const t = window.setTimeout(() => goToPage(p), 120);
     return () => window.clearTimeout(t);
-  }, [open, active?.id, numPages, availableZones, draftSignatures]);
+  }, [open, active?.id, numPages, visibleSigningZones, draftSignatures]);
 
   const placeSignatureOnCurrentPage = (src: string) => {
     setSignatures((prev) => {
       const targetZone = pickFirstUnoccupiedZone(
-        availableZones,
-        prev,
+        visibleSigningZones,
+        occupiedSignatures,
         signatureType,
       );
       if (initialSignOnly && !targetZone) {
         message.warning("File này không có vùng ký nháy cần ký.");
+        return prev;
+      }
+      if (approvalSignOnly && !targetZone) {
+        message.warning("File này không có vùng ký duyệt cần ký.");
         return prev;
       }
       const pageNo = targetZone?.page ?? currentPageRef.current;
@@ -1725,13 +2069,16 @@ function PDFSigningModal({
                                       pageNumber={pageNo}
                                       width={pageWidth}
                                       onRenderSuccess={() =>
-                                        handlePageRenderSuccess(pageNo, pageWidth)
+                                        handlePageRenderSuccess(
+                                          pageNo,
+                                          pageWidth,
+                                        )
                                       }
                                     />
                                   </div>
 
                                   {/* Signature Zone Visualization */}
-                                  {availableZones
+                                  {visibleSigningZones
                                     .filter((zone) => zone.page === pageNo)
                                     .map((zone) => {
                                       const zoneBox = getZoneBox(zone);
@@ -2126,7 +2473,7 @@ function PDFSigningModal({
                       children: (
                         <>
                           <div style={{ display: "grid", gap: 12 }}>
-                            {!initialSignOnly ? (
+                            {!initialSignOnly && !approvalSignOnly ? (
                               <div style={{ marginBottom: 4 }}>
                                 <div
                                   style={{
@@ -2185,6 +2532,10 @@ function PDFSigningModal({
                                   }}
                                 />
                               </div>
+                            ) : approvalSignOnly ? (
+                              <Tag color="blue" style={{ marginBottom: 8 }}>
+                                Chế độ ký duyệt
+                              </Tag>
                             ) : (
                               <Tag color="gold" style={{ marginBottom: 8 }}>
                                 Chế độ ký nháy
@@ -2546,99 +2897,98 @@ function PDFSigningModal({
                             }
                           `}</style>
 
-                          {!isSidebarCompact &&
-                            signatures.length > 0 && (
-                              <div style={{ marginTop: 16 }}>
-                                <Typography.Text
-                                  strong
-                                  style={{
-                                    fontSize: 13,
-                                    display: "block",
-                                    marginBottom: 10,
-                                    color: darkMode ? "#cbd5e1" : "#475569",
-                                  }}
-                                >
-                                  Tọa độ hiện tại
-                                </Typography.Text>
-                                <div
-                                  style={{
-                                    background: darkMode
-                                      ? "rgba(30,41,59,0.8)"
-                                      : "rgba(255,255,255,0.8)",
-                                    padding: "12px 16px",
-                                    borderRadius: 10,
-                                    border: darkMode
-                                      ? "1px solid #334155"
-                                      : "1px solid #f1f5f9",
-                                    display: "flex",
-                                    gap: 24,
-                                  }}
-                                >
-                                  {(() => {
-                                    const selected =
-                                      signatures.find(
-                                        (s) => s.id === selectedSignatureId,
-                                      ) || signatures[0];
-                                    return (
-                                      <>
-                                        <div style={{ flex: 1 }}>
-                                          <Typography.Text
-                                            type="secondary"
-                                            style={{
-                                              fontSize: 12,
-                                              display: "block",
-                                              marginBottom: 2,
-                                            }}
-                                          >
-                                            Trang {selected.page} · Trục X
-                                          </Typography.Text>
-                                          <Typography.Text
-                                            style={{
-                                              fontSize: 14,
-                                              fontWeight: 800,
-                                              color: darkMode
-                                                ? "#e2e8f0"
-                                                : "#111827",
-                                            }}
-                                          >
-                                            {(selected.x * 100).toFixed(1)}%
-                                          </Typography.Text>
-                                        </div>
-                                        <div
+                          {!isSidebarCompact && signatures.length > 0 && (
+                            <div style={{ marginTop: 16 }}>
+                              <Typography.Text
+                                strong
+                                style={{
+                                  fontSize: 13,
+                                  display: "block",
+                                  marginBottom: 10,
+                                  color: darkMode ? "#cbd5e1" : "#475569",
+                                }}
+                              >
+                                Tọa độ hiện tại
+                              </Typography.Text>
+                              <div
+                                style={{
+                                  background: darkMode
+                                    ? "rgba(30,41,59,0.8)"
+                                    : "rgba(255,255,255,0.8)",
+                                  padding: "12px 16px",
+                                  borderRadius: 10,
+                                  border: darkMode
+                                    ? "1px solid #334155"
+                                    : "1px solid #f1f5f9",
+                                  display: "flex",
+                                  gap: 24,
+                                }}
+                              >
+                                {(() => {
+                                  const selected =
+                                    signatures.find(
+                                      (s) => s.id === selectedSignatureId,
+                                    ) || signatures[0];
+                                  return (
+                                    <>
+                                      <div style={{ flex: 1 }}>
+                                        <Typography.Text
+                                          type="secondary"
                                           style={{
-                                            flex: 1,
-                                            borderLeft: "1px solid #f1f5f9",
-                                            paddingLeft: 24,
+                                            fontSize: 12,
+                                            display: "block",
+                                            marginBottom: 2,
                                           }}
                                         >
-                                          <Typography.Text
-                                            type="secondary"
-                                            style={{
-                                              fontSize: 12,
-                                              display: "block",
-                                              marginBottom: 2,
-                                            }}
-                                          >
-                                            Trục Y
-                                          </Typography.Text>
-                                          <Typography.Text
-                                            style={{
-                                              fontSize: 14,
-                                              fontWeight: 800,
-                                              color: darkMode
-                                                ? "#e2e8f0"
-                                                : "#111827",
-                                            }}
-                                          >
-                                            {(selected.y * 100).toFixed(1)}%
-                                          </Typography.Text>
-                                        </div>
-                                      </>
-                                    );
-                                  })()}
-                                </div>
+                                          Trang {selected.page} · Trục X
+                                        </Typography.Text>
+                                        <Typography.Text
+                                          style={{
+                                            fontSize: 14,
+                                            fontWeight: 800,
+                                            color: darkMode
+                                              ? "#e2e8f0"
+                                              : "#111827",
+                                          }}
+                                        >
+                                          {(selected.x * 100).toFixed(1)}%
+                                        </Typography.Text>
+                                      </div>
+                                      <div
+                                        style={{
+                                          flex: 1,
+                                          borderLeft: "1px solid #f1f5f9",
+                                          paddingLeft: 24,
+                                        }}
+                                      >
+                                        <Typography.Text
+                                          type="secondary"
+                                          style={{
+                                            fontSize: 12,
+                                            display: "block",
+                                            marginBottom: 2,
+                                          }}
+                                        >
+                                          Trục Y
+                                        </Typography.Text>
+                                        <Typography.Text
+                                          style={{
+                                            fontSize: 14,
+                                            fontWeight: 800,
+                                            color: darkMode
+                                              ? "#e2e8f0"
+                                              : "#111827",
+                                          }}
+                                        >
+                                          {(selected.y * 100).toFixed(1)}%
+                                        </Typography.Text>
+                                      </div>
+                                    </>
+                                  );
+                                })()}
                               </div>
-                            )}
+                            </div>
+                          )}
 
                           {/* Removed Digital Signature and Template buttons as requested */}
                         </>

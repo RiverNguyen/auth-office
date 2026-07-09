@@ -13,6 +13,8 @@ import { DepartmentsService } from '../departments/departments.service';
 import { MailerService } from '../mailer/mailer.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { emailLogoUrl, emailPublicBaseUrl } from '../../utils/email-public-url.util';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
+import { formatDateVi } from '../../utils/datetime-vi.util';
 import {
   isValidInternalEmailRecipient,
   normalizeRecipientEmail,
@@ -113,11 +115,7 @@ export class PublishingService {
       params.documentNumber || 'Chưa có số',
     );
     const title = this.escapeHtml(params.title);
-    const publishDate = new Intl.DateTimeFormat('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    }).format(new Date());
+    const publishDate = formatDateVi(new Date());
     const viewUrl = `${frontend}/archive/incoming/${params.documentId}`;
     const logoHeader = this.buildEmailLogoHeader();
     const actionButton = frontend
@@ -192,11 +190,16 @@ export class PublishingService {
       </div>
     `;
 
+    const publishEmailSubject = buildDocumentEmailSubject(
+      'PHVB',
+      params.documentNumber || params.title,
+      'đã được phát hành',
+    );
     const sent: string[] = [];
     for (const to of recipients) {
       const ok = await this.mailer.sendMail(
         to,
-        `[PHVB] - Văn bản [${params.documentNumber || params.title}] đã được phát hành`,
+        publishEmailSubject,
         html,
         params.branchId,
       );
@@ -655,6 +658,33 @@ export class PublishingService {
     }
     if (scope !== 'private') {
       docReceiverBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
+    }
+
+    if (scope !== 'private' && targetBravoDeptIds.size > 0) {
+      const expandedBravoDepartmentIds =
+        await this.departments.expandBravoDepartmentIdsWithDescendants(
+          Array.from(targetBravoDeptIds),
+        );
+      targetBravoDeptIds.clear();
+      expandedBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
+    }
+
+    const receiverLocalDepartmentIds = Array.from(
+      new Set(
+        [
+          ...(scope !== 'private' && doc.receiverDepartmentId
+            ? [doc.receiverDepartmentId]
+            : []),
+          ...(scope !== 'private' ? docReceiverDepartmentIds : []),
+        ].filter((id): id is number => Number.isFinite(id) && id > 0),
+      ),
+    );
+    if (receiverLocalDepartmentIds.length > 0) {
+      const expandedLocalDepartmentIds =
+        await this.departments.expandLocalDepartmentIdsWithDescendants(
+          receiverLocalDepartmentIds,
+        );
+      expandedLocalDepartmentIds.forEach((id) => targetDeptIds.add(id));
     }
 
     const targetDeptNames = targetDeptIds.size

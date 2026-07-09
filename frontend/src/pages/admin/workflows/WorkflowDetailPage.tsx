@@ -26,6 +26,7 @@ import userService, { BackendUser } from "@/services/userService";
 import positionService, { Position } from "@/services/positionService";
 import { formatPositionLabel } from "@/components/workflows/workflowStepEditorShared";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { useAuthStore } from "@/store/authStore";
 
 type LocalWorkflow = WF & { docTypeName?: string; usedCount?: number };
 
@@ -120,6 +121,7 @@ const WorkflowDetailPage: React.FC = () => {
   const location = useLocation();
   const fromState = (location.state as Partial<LocalWorkflow> | null) || null;
   const navigate = useNavigate();
+  const authUser = useAuthStore((state) => state.user);
   const [workflow, setWorkflow] = useState<LocalWorkflow | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -173,6 +175,10 @@ const WorkflowDetailPage: React.FC = () => {
   }, [id, fromState]);
 
   const steps: WorkflowStep[] = workflow?.WorkflowSteps ?? [];
+  const canManageWorkflow =
+    workflow?.Creator?.id != null &&
+    authUser?.id != null &&
+    Number(workflow.Creator.id) === Number(authUser.id);
 
   const getAssigneeLabel = React.useCallback(
     (aType: string, aId?: number): string => {
@@ -260,7 +266,7 @@ const WorkflowDetailPage: React.FC = () => {
           </Button>
           <span className="page-title">Chi tiết luồng trình ký</span>
         </div>
-        {workflow && (
+        {workflow && canManageWorkflow && (
           <Button
             size="small"
             type="primary"

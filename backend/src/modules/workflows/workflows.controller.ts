@@ -16,7 +16,6 @@ import { CreateWorkflowDto } from './dto/create-workflow.dto';
 import { CloneWorkflowForDocumentDto } from './dto/clone-workflow-for-document.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
-import { Roles } from '../../core/decorators/roles.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
@@ -92,11 +91,14 @@ export class WorkflowsController {
   }
 
   @Delete(':id')
-  @Roles('ROLE_ADMIN')
+  @RequirePermissions('WORKFLOW_MANAGE')
   @ApiOperation({
-    summary: 'Xóa luồng trình ký (chỉ khi chưa có văn bản nào dùng)',
+    summary: 'Xóa luồng trình ký (chỉ người tạo, khi chưa có văn bản nào dùng)',
   })
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.workflowsService.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.workflowsService.remove(id, user);
   }
 }

@@ -1,7 +1,4 @@
-import {
-  containsIns,
-  jsonArrayContains,
-} from '../../utils/prisma-db.util';
+import { containsIns, jsonArrayContains } from '../../utils/prisma-db.util';
 import { jsonInput } from '../../utils/prisma-json.util';
 import {
   Injectable,
@@ -52,6 +49,7 @@ import { PublishingService } from '../publishing/publishing.service';
 import { MailerService } from '../mailer/mailer.service';
 import { buildSigningEmail } from '../mailer/signing-email.template';
 import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
 import { parseNumberArray } from '../../utils/json-array.util';
 
 const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
@@ -157,7 +155,9 @@ export class DocumentsService {
   }
 
   private documentServerUrl() {
-    return (process.env.ONLYOFFICE_DOCUMENT_SERVER_URL || 'http://localhost:8080').replace(/\/+$/, '');
+    return (
+      process.env.ONLYOFFICE_DOCUMENT_SERVER_URL || 'http://localhost:8080'
+    ).replace(/\/+$/, '');
   }
 
   private commandServiceUrl() {
@@ -234,9 +234,14 @@ export class DocumentsService {
       .replace(/&amp;/g, '&');
   }
 
-  private replaceParagraphText(xml: string, shouldReplace: (text: string) => string | null) {
+  private replaceParagraphText(
+    xml: string,
+    shouldReplace: (text: string) => string | null,
+  ) {
     return xml.replace(/<w:p[\s\S]*?<\/w:p>/g, (paragraph) => {
-      const textMatches = [...paragraph.matchAll(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g)];
+      const textMatches = [
+        ...paragraph.matchAll(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g),
+      ];
       if (textMatches.length === 0) return paragraph;
 
       const fullText = textMatches
@@ -246,17 +251,23 @@ export class DocumentsService {
       if (nextText === null || nextText === fullText) return paragraph;
 
       let replacedFirstText = false;
-      return paragraph.replace(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g, (_match, attrs) => {
-        if (!replacedFirstText) {
-          replacedFirstText = true;
-          return `<w:t${attrs}>${this.escapeDocxText(nextText)}</w:t>`;
-        }
-        return `<w:t${attrs}></w:t>`;
-      });
+      return paragraph.replace(
+        /<w:t([^>]*)>([\s\S]*?)<\/w:t>/g,
+        (_match, attrs) => {
+          if (!replacedFirstText) {
+            replacedFirstText = true;
+            return `<w:t${attrs}>${this.escapeDocxText(nextText)}</w:t>`;
+          }
+          return `<w:t${attrs}></w:t>`;
+        },
+      );
     });
   }
 
-  private async fillDocumentNumberInDocx(filePath: string, documentNumber?: string | null) {
+  private async fillDocumentNumberInDocx(
+    filePath: string,
+    documentNumber?: string | null,
+  ) {
     const value = String(documentNumber ?? '').trim();
     if (!value) return;
 
@@ -282,7 +293,10 @@ export class DocumentsService {
         if (!new RegExp(numberPlaceholder).test(text)) return null;
         if (/số\s*:/i.test(text)) {
           return text.replace(
-            new RegExp(String.raw`(số\s*:\s*)${numberPlaceholder}(\s*\/\s*[^\s,)]+)?`, 'i'),
+            new RegExp(
+              String.raw`(số\s*:\s*)${numberPlaceholder}(\s*\/\s*[^\s,)]+)?`,
+              'i',
+            ),
             (_match, prefix, suffix = '') => {
               if (suffix && value.includes('/')) return `${prefix}${value}`;
               return `${prefix}${value}${suffix}`;
@@ -290,11 +304,19 @@ export class DocumentsService {
           );
         }
 
-        if (new RegExp(String.raw`\bsố\s*${numberPlaceholder}`, 'i').test(text)) {
-          return text.replace(new RegExp(String.raw`(\bsố\s*)${numberPlaceholder}(\s*\/\s*[^\s,)]+)?`, 'i'), (_match, prefix, suffix = '') => {
-            if (suffix && value.includes('/')) return `${prefix}${value}`;
-            return `${prefix}${value}${suffix}`;
-          });
+        if (
+          new RegExp(String.raw`\bsố\s*${numberPlaceholder}`, 'i').test(text)
+        ) {
+          return text.replace(
+            new RegExp(
+              String.raw`(\bsố\s*)${numberPlaceholder}(\s*\/\s*[^\s,)]+)?`,
+              'i',
+            ),
+            (_match, prefix, suffix = '') => {
+              if (suffix && value.includes('/')) return `${prefix}${value}`;
+              return `${prefix}${value}${suffix}`;
+            },
+          );
         }
 
         return null;
@@ -378,7 +400,10 @@ export class DocumentsService {
       height: '100%',
       document: {
         fileType: 'docx',
-        key: `${params.key}-${params.fileStatMtimeMs}`.replace(/[^0-9a-zA-Z-]/g, '-'),
+        key: `${params.key}-${params.fileStatMtimeMs}`.replace(
+          /[^0-9a-zA-Z-]/g,
+          '-',
+        ),
         title: params.title,
         url: `${baseUrl}/uploads/office-drafts/${params.key}.docx`,
       },
@@ -415,10 +440,13 @@ export class DocumentsService {
       `document-type-${params.documentTypeId}.docx`,
     );
     if (!existsSync(templatePath)) {
-      throw new NotFoundException('Loại văn bản này chưa có biểu mẫu DOCX ONLYOFFICE');
+      throw new NotFoundException(
+        'Loại văn bản này chưa có biểu mẫu DOCX ONLYOFFICE',
+      );
     }
 
-    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    if (!existsSync(OFFICE_DRAFT_DIR))
+      mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
     const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
     const draftPath = this.officeDraftPath(key);
     await copyFile(templatePath, draftPath);
@@ -455,7 +483,8 @@ export class DocumentsService {
     title?: string;
     user: { sub: number; username?: string };
   }) {
-    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    if (!existsSync(OFFICE_DRAFT_DIR))
+      mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
     const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
     const draftPath = this.officeDraftPath(key);
     await this.writeBlankDocx(draftPath);
@@ -497,7 +526,8 @@ export class DocumentsService {
       throw new BadRequestException('Vui lòng tải lên file DOCX');
     }
 
-    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    if (!existsSync(OFFICE_DRAFT_DIR))
+      mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
     const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
     const draftPath = this.officeDraftPath(key);
     await copyFile(params.filePath, draftPath);
@@ -512,7 +542,8 @@ export class DocumentsService {
       }),
     );
     const fileStat = await stat(draftPath);
-    const sourceTitle = params.title?.trim() || params.originalName || 'Van-ban-nhap.docx';
+    const sourceTitle =
+      params.title?.trim() || params.originalName || 'Van-ban-nhap.docx';
     const title = `${basename(sourceTitle, '.docx')}.docx`;
     const config = this.buildOfficeDraftConfig({
       key,
@@ -543,7 +574,8 @@ export class DocumentsService {
         },
       },
     });
-    if (!doc) throw new NotFoundException(`Document #${params.documentId} not found`);
+    if (!doc)
+      throw new NotFoundException(`Document #${params.documentId} not found`);
 
     const latestDocx = doc.DocAttachments?.[0];
     const sourcePath = latestDocx?.filePath
@@ -551,10 +583,13 @@ export class DocumentsService {
       : join(OFFICE_TEMPLATE_DIR, `document-type-${doc.documentTypeId}.docx`);
 
     if (!existsSync(sourcePath)) {
-      throw new NotFoundException('Văn bản này chưa có file DOCX hoặc biểu mẫu DOCX ONLYOFFICE');
+      throw new NotFoundException(
+        'Văn bản này chưa có file DOCX hoặc biểu mẫu DOCX ONLYOFFICE',
+      );
     }
 
-    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    if (!existsSync(OFFICE_DRAFT_DIR))
+      mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
     const key = `doc-draft-${params.user.sub}-${Date.now()}-${randomBytes(6).toString('hex')}`;
     const draftPath = this.officeDraftPath(key);
     await copyFile(sourcePath, draftPath);
@@ -602,8 +637,12 @@ export class DocumentsService {
     if (!body?.url) return { error: 1 };
     const response = await fetch(body.url);
     if (!response.ok) return { error: 1 };
-    if (!existsSync(OFFICE_DRAFT_DIR)) mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
-    await writeFile(this.officeDraftPath(key), Buffer.from(await response.arrayBuffer()));
+    if (!existsSync(OFFICE_DRAFT_DIR))
+      mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
+    await writeFile(
+      this.officeDraftPath(key),
+      Buffer.from(await response.arrayBuffer()),
+    );
     return { error: 0 };
   }
 
@@ -612,7 +651,9 @@ export class DocumentsService {
     documentKey?: string;
     waitMs?: number;
   }) {
-    const key = this.assertOfficeDraftKey(String(params.officeDraftKey ?? '').trim());
+    const key = this.assertOfficeDraftKey(
+      String(params.officeDraftKey ?? '').trim(),
+    );
     const draftPath = this.officeDraftPath(key);
     if (!existsSync(draftPath)) {
       throw new NotFoundException('Không tìm thấy file DOCX nháp ONLYOFFICE');
@@ -620,22 +661,37 @@ export class DocumentsService {
 
     const before = await stat(draftPath);
     const documentKey = String(params.documentKey ?? '').trim();
-    const commandKey = documentKey || `${key}-${before.mtimeMs}`.replace(/[^0-9a-zA-Z-]/g, '-');
+    const commandKey =
+      documentKey || `${key}-${before.mtimeMs}`.replace(/[^0-9a-zA-Z-]/g, '-');
     const payload = withOnlyOfficeToken({ c: 'forcesave', key: commandKey });
-    const response = await fetch(`${this.commandServiceUrl()}/coauthoring/CommandService.ashx`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...onlyOfficeAuthHeaders(payload) },
-      body: JSON.stringify(payload),
-    });
+    const response = await fetch(
+      `${this.commandServiceUrl()}/coauthoring/CommandService.ashx`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...onlyOfficeAuthHeaders(payload),
+        },
+        body: JSON.stringify(payload),
+      },
+    );
 
     if (!response.ok) {
-      return { success: false, error: response.status, message: 'Không gửi được yêu cầu lưu tới ONLYOFFICE' };
+      return {
+        success: false,
+        error: response.status,
+        message: 'Không gửi được yêu cầu lưu tới ONLYOFFICE',
+      };
     }
 
     const result = await response.json().catch(() => ({}));
     const error = Number(result?.error ?? 0);
     if (error !== 0) {
-      return { success: false, error, message: 'ONLYOFFICE chưa lưu được file hiện tại' };
+      return {
+        success: false,
+        error,
+        message: 'ONLYOFFICE chưa lưu được file hiện tại',
+      };
     }
 
     const deadline = Date.now() + (params.waitMs ?? 8000);
@@ -647,7 +703,11 @@ export class DocumentsService {
       }
     }
 
-    return { success: true, saved: false, message: 'Đã yêu cầu ONLYOFFICE lưu, nhưng chưa nhận callback mới' };
+    return {
+      success: true,
+      saved: false,
+      message: 'Đã yêu cầu ONLYOFFICE lưu, nhưng chưa nhận callback mới',
+    };
   }
 
   private async attachOfficeDraftToDocument(params: {
@@ -678,7 +738,8 @@ export class DocumentsService {
         filePath: `/uploads/documents/${storageFileName}`,
         fileSize: BigInt(fileStat.size),
         fileType: 'docx',
-        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        mimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         fileHash: randomBytes(16).toString('hex').slice(0, 64),
         uploadedBy: params.userId,
       },
@@ -710,7 +771,9 @@ export class DocumentsService {
     if (existing) {
       const canReuseNumber =
         !!existing.deletedAt ||
-        ['overdue', 'cancelled', 'withdrawn', 'rejected'].includes(existing.status);
+        ['overdue', 'cancelled', 'withdrawn', 'rejected'].includes(
+          existing.status,
+        );
       if (canReuseNumber) {
         if (options?.releaseReusable) {
           await this.prisma.document.update({
@@ -733,11 +796,17 @@ export class DocumentsService {
 
   private releasedDocumentNumber(documentNumber: string, documentId: number) {
     const suffix = `~OLD${documentId}`;
-    return `${documentNumber}`.slice(0, Math.max(1, 50 - suffix.length)) + suffix;
+    return (
+      `${documentNumber}`.slice(0, Math.max(1, 50 - suffix.length)) + suffix
+    );
   }
 
   async validateCreateInfo(
-    dto: { title?: string | null; documentTypeId?: number | null; documentNumber?: string | null },
+    dto: {
+      title?: string | null;
+      documentTypeId?: number | null;
+      documentNumber?: string | null;
+    },
     branchId: number,
   ) {
     const title = String(dto.title ?? '').trim();
@@ -745,7 +814,9 @@ export class DocumentsService {
       throw new BadRequestException('Vui lòng nhập tiêu đề văn bản');
     }
     if (title.length > 500) {
-      throw new BadRequestException('Tiêu đề văn bản không được vượt quá 500 ký tự');
+      throw new BadRequestException(
+        'Tiêu đề văn bản không được vượt quá 500 ký tự',
+      );
     }
 
     const documentTypeId = Number(dto.documentTypeId);
@@ -757,7 +828,9 @@ export class DocumentsService {
       select: { id: true },
     });
     if (!docType) {
-      throw new BadRequestException('Loại văn bản không tồn tại hoặc đã bị xóa');
+      throw new BadRequestException(
+        'Loại văn bản không tồn tại hoặc đã bị xóa',
+      );
     }
 
     const documentNumber = String(dto.documentNumber ?? '').trim();
@@ -1255,10 +1328,14 @@ export class DocumentsService {
     documentKey?: string;
   }) {
     const { documentId, userId, branchId } = params;
-    const key = this.assertOfficeDraftKey(String(params.officeDraftKey ?? '').trim());
+    const key = this.assertOfficeDraftKey(
+      String(params.officeDraftKey ?? '').trim(),
+    );
     const docxPath = this.officeDraftPath(key);
     if (!existsSync(docxPath)) {
-      throw new NotFoundException('Không tìm thấy file DOCX nháp ONLYOFFICE để chuyển PDF');
+      throw new NotFoundException(
+        'Không tìm thấy file DOCX nháp ONLYOFFICE để chuyển PDF',
+      );
     }
 
     await this.forceSaveOfficeDraft({
@@ -1267,7 +1344,9 @@ export class DocumentsService {
       waitMs: 10000,
     });
 
-    const doc = await this.prisma.document.findUnique({ where: { id: documentId } });
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+    });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
 
     const docxBuffer = await readFile(docxPath);
@@ -1308,7 +1387,9 @@ export class DocumentsService {
       .filter(Boolean)
       .join(' - ');
     const displayFileName = `${displayBaseName || `VB-${documentId}`}.pdf`;
-    const storageFileName = `office-draft-${documentId}-${Date.now()}-${randomBytes(6)
+    const storageFileName = `office-draft-${documentId}-${Date.now()}-${randomBytes(
+      6,
+    )
       .toString('hex')
       .slice(0, 12)}.pdf`;
     const absPath = join(uploadDir, storageFileName);
@@ -1363,14 +1444,41 @@ export class DocumentsService {
 
   private normalizeSignatureZones(zones?: any[] | null) {
     if (!Array.isArray(zones)) return [];
-    return zones.map((zone) => {
+    const normalized = zones.map((zone) => {
       const assigneeName = String(zone?.assigneeName ?? '');
       const signatureType =
         zone?.signatureType === 'INITIAL' || assigneeName.includes('Ký nháy')
           ? 'INITIAL'
-          : 'INTERNAL';
-      return { ...zone, signatureType };
+          : zone?.signatureType === 'APPROVAL' ||
+              assigneeName.includes('Ký duyệt')
+            ? 'APPROVAL'
+            : 'INTERNAL';
+      const explicitSequence = Number(zone?.signerSequence);
+      const nameSequence = assigneeName.match(/\d+/)?.[0];
+      const signerSequence =
+        Number.isFinite(explicitSequence) && explicitSequence > 0
+          ? explicitSequence
+          : nameSequence
+            ? Number(nameSequence)
+            : undefined;
+      return { ...zone, signatureType, signerSequence };
     });
+
+    (['INITIAL', 'APPROVAL'] as const).forEach((type) => {
+      normalized
+        .filter((zone) => zone.signatureType === type)
+        .sort(
+          (a, b) =>
+            Number(a?.page ?? 1) - Number(b?.page ?? 1) ||
+            Number(a?.yPercent ?? 0) - Number(b?.yPercent ?? 0) ||
+            Number(a?.xPercent ?? 0) - Number(b?.xPercent ?? 0),
+        )
+        .forEach((zone, index) => {
+          if (zone.signerSequence == null) zone.signerSequence = index + 1;
+        });
+    });
+
+    return normalized;
   }
 
   private toAbsPath(filePath: string): string {
@@ -1419,6 +1527,54 @@ export class DocumentsService {
       where: { id: documentId },
       data: { contentText: limited },
     });
+  }
+
+  private isPublicUploadedAudience(doc: {
+    specificAssignees?: unknown;
+    receiverDepartmentId?: number | null;
+    receiverBravoDepartmentId?: number | null;
+    receiverDepartmentIds?: unknown;
+    receiverBravoDepartmentIds?: unknown;
+  }): boolean {
+    const storedAudience = (doc.specificAssignees as any)?.__uploadAudience;
+    if (storedAudience === 'public') return true;
+    if (storedAudience === 'department' || storedAudience === 'private') {
+      return false;
+    }
+    const localDeptIds = [
+      ...(doc.receiverDepartmentId ? [doc.receiverDepartmentId] : []),
+      ...parseNumberArray(doc.receiverDepartmentIds),
+    ];
+    const bravoDeptIds = [
+      ...(doc.receiverBravoDepartmentId ? [doc.receiverBravoDepartmentId] : []),
+      ...parseNumberArray(doc.receiverBravoDepartmentIds),
+    ];
+    return localDeptIds.length === 0 && bravoDeptIds.length === 0;
+  }
+
+  private async findBranchPublicUploadedDocumentIds(
+    branchId?: number | null,
+  ): Promise<number[]> {
+    if (branchId == null || branchId <= 0) return [];
+    const docs = await this.prisma.document.findMany({
+      where: {
+        branchId,
+        deletedAt: null,
+        status: 'uploaded',
+        workflowId: null,
+      },
+      select: {
+        id: true,
+        specificAssignees: true,
+        receiverDepartmentId: true,
+        receiverBravoDepartmentId: true,
+        receiverDepartmentIds: true,
+        receiverBravoDepartmentIds: true,
+      },
+    });
+    return docs
+      .filter((doc) => this.isPublicUploadedAudience(doc))
+      .map((doc) => doc.id);
   }
 
   async findAll(
@@ -1473,14 +1629,15 @@ export class DocumentsService {
         : [];
 
       if (filterType === 'my_documents') {
-        const receivedUploadNotifications = await this.prisma.notification.findMany({
-          where: {
-            userId,
-            referenceType: 'document',
-            referenceId: { not: null },
-          },
-          select: { referenceId: true },
-        });
+        const receivedUploadNotifications =
+          await this.prisma.notification.findMany({
+            where: {
+              userId,
+              referenceType: 'document',
+              referenceId: { not: null },
+            },
+            select: { referenceId: true },
+          });
         const notifiedDocIds = Array.from(
           new Set(
             receivedUploadNotifications
@@ -1499,9 +1656,16 @@ export class DocumentsService {
               select: { id: true },
             })
           : [];
+        const publicUploadedDocIds =
+          await this.findBranchPublicUploadedDocumentIds(branchId);
         const accessOr: any[] = [{ createdBy: userId }];
         if (receivedUploadedDocs.length > 0) {
-          accessOr.push({ id: { in: receivedUploadedDocs.map((doc) => doc.id) } });
+          accessOr.push({
+            id: { in: receivedUploadedDocs.map((doc) => doc.id) },
+          });
+        }
+        if (publicUploadedDocIds.length > 0) {
+          accessOr.push({ id: { in: publicUploadedDocIds } });
         }
         const existingOr = where.OR;
         delete where.OR;
@@ -1649,16 +1813,26 @@ export class DocumentsService {
               { receiverDepartmentId: id },
               { receiverDepartmentIds: jsonArrayContains(id) },
             ]);
-            const bravoReceiverMatches = myBravoDeptIds.flatMap((id) => [
-              { receiverBravoDepartmentId: id },
-              { receiverBravoDepartmentIds: jsonArrayContains(id) },
-            ]);
+            const myBravoMatchIds = new Set<number>(myBravoDeptIds);
+            if (myBravoDeptIds.length > 0) {
+              const ancestorBravoIds =
+                await this.departments.expandBravoDepartmentIdsWithAncestors(
+                  myBravoDeptIds,
+                );
+              ancestorBravoIds.forEach((id) => myBravoMatchIds.add(id));
+            }
+            const bravoReceiverMatches = Array.from(myBravoMatchIds).flatMap(
+              (id) => [
+                { receiverBravoDepartmentId: id },
+                { receiverBravoDepartmentIds: jsonArrayContains(id) },
+              ],
+            );
             const receiverMatches = [
               ...localReceiverMatches,
               ...bravoReceiverMatches,
             ];
 
-            if (targetDeptIdsArr.length > 0 || myBravoDeptIds.length > 0) {
+            if (targetDeptIdsArr.length > 0 || myBravoMatchIds.size > 0) {
               publishedToUser = await this.prisma.docPublish.findMany({
                 where: {
                   branchId: branchId ?? undefined,
@@ -1716,12 +1890,16 @@ export class DocumentsService {
             });
           }
 
+          const publicUploadedDocIds =
+            await this.findBranchPublicUploadedDocumentIds(branchId);
+
           // EXCLUDE documents where the user was a participant (creator, signer, or publisher)
           // because those should only appear in their "Outgoing" tab once published.
           const docIdList = [
             ...pendingApprovals.map((a) => a.documentId),
             ...publishedToUser.map((p) => p.documentId),
             ...overdueProcessed.map((o) => o.documentId),
+            ...publicUploadedDocIds,
           ];
 
           const myProcessedApprovals = await this.prisma.docApproval.findMany({
@@ -2303,7 +2481,13 @@ export class DocumentsService {
 
   private normalizeReceiverIds(value: unknown): number[] {
     if (!Array.isArray(value)) return [];
-    return [...new Set(value.map((raw) => Number(raw)).filter((id) => Number.isFinite(id) && id > 0))];
+    return [
+      ...new Set(
+        value
+          .map((raw) => Number(raw))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      ),
+    ];
   }
 
   async create(dto: CreateDocumentDto, createdBy: number, branchId: number) {
@@ -2311,9 +2495,14 @@ export class DocumentsService {
     const autoGenerate = !manualNumber;
 
     if (manualNumber) {
-      await this.assertDocumentNumberAvailable(branchId, manualNumber, undefined, {
-        releaseReusable: true,
-      });
+      await this.assertDocumentNumberAvailable(
+        branchId,
+        manualNumber,
+        undefined,
+        {
+          releaseReusable: true,
+        },
+      );
     }
 
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -2341,7 +2530,8 @@ export class DocumentsService {
           Array.isArray(dto.receiverBravoDepartmentIds) ||
           Array.isArray(dto.uploadRecipientUserIds) ||
           Boolean(dto.uploadAudience);
-        const shouldUseCreatorDepartmentFallback = !receiverWasExplicitlyProvided;
+        const shouldUseCreatorDepartmentFallback =
+          !receiverWasExplicitlyProvided;
         if (
           shouldUseCreatorDepartmentFallback &&
           !receiverDepartmentId &&
@@ -2368,14 +2558,19 @@ export class DocumentsService {
           : receiverDepartmentId
             ? [receiverDepartmentId]
             : [];
-        const finalReceiverBravoDepartmentIds = receiverBravoDepartmentIds.length
-          ? receiverBravoDepartmentIds
-          : receiverBravoDepartmentId
-            ? [receiverBravoDepartmentId]
-            : [];
+        const finalReceiverBravoDepartmentIds =
+          receiverBravoDepartmentIds.length
+            ? receiverBravoDepartmentIds
+            : receiverBravoDepartmentId
+              ? [receiverBravoDepartmentId]
+              : [];
 
         const uploadRecipientUserIds = Array.isArray(dto.uploadRecipientUserIds)
-          ? Array.from(new Set(dto.uploadRecipientUserIds.map(Number).filter((id) => id > 0)))
+          ? Array.from(
+              new Set(
+                dto.uploadRecipientUserIds.map(Number).filter((id) => id > 0),
+              ),
+            )
           : [];
         const baseSpecificAssignees =
           dto.specificAssignees && typeof dto.specificAssignees === 'object'
@@ -2408,7 +2603,9 @@ export class DocumentsService {
             receiverDepartmentId,
             receiverBravoDepartmentId,
             receiverDepartmentIds: jsonInput(finalReceiverDepartmentIds),
-            receiverBravoDepartmentIds: jsonInput(finalReceiverBravoDepartmentIds),
+            receiverBravoDepartmentIds: jsonInput(
+              finalReceiverBravoDepartmentIds,
+            ),
             contractValue: dto.contractValue,
             specificAssignees: jsonInput(specificAssignees),
             stepInitialSignOverrides: jsonInput(dto.stepInitialSignOverrides),
@@ -2515,13 +2712,19 @@ export class DocumentsService {
       const receiverBravoDepartmentIds = this.normalizeReceiverIds(
         dto.receiverBravoDepartmentIds,
       );
-      documentData.receiverBravoDepartmentIds = jsonInput(receiverBravoDepartmentIds);
-      documentData.receiverBravoDepartmentId = receiverBravoDepartmentIds[0] ?? null;
+      documentData.receiverBravoDepartmentIds = jsonInput(
+        receiverBravoDepartmentIds,
+      );
+      documentData.receiverBravoDepartmentId =
+        receiverBravoDepartmentIds[0] ?? null;
     }
     if (dto.contractValue !== undefined) {
       documentData.contractValue = dto.contractValue;
     }
-    if (dto.uploadAudience !== undefined || dto.uploadRecipientUserIds !== undefined) {
+    if (
+      dto.uploadAudience !== undefined ||
+      dto.uploadRecipientUserIds !== undefined
+    ) {
       const uploadRecipientUserIds = Array.from(
         new Set(
           (dto.uploadRecipientUserIds ?? [])
@@ -2602,7 +2805,9 @@ export class DocumentsService {
   async remove(id: number) {
     const doc = await this.findOne(id);
     if (!['draft', 'uploaded'].includes(doc.status)) {
-      throw new BadRequestException('Chỉ được xóa văn bản ở trạng thái Nháp hoặc Upload');
+      throw new BadRequestException(
+        'Chỉ được xóa văn bản ở trạng thái Nháp hoặc Upload',
+      );
     }
     const removed = await this.prisma.document.update({
       where: { id },
@@ -2849,19 +3054,38 @@ export class DocumentsService {
 
     const notifTypeMap: Record<string, string> = {
       review: 'approval',
-      approve: 'approval',
-      initial_sign: 'approval',
+      approve: 'signature',
+      initial_sign: 'signature',
       sign: 'signature',
       publish: 'publish',
     };
+    const notificationActionKey = resolveSigningStatusKey(
+      nextStep.actionType,
+      nextStep.conditions,
+      getDocumentStepInitialSignOverrides(doc),
+      nextStep.id,
+    );
+    const notificationActionLabelMap: Record<string, string> = {
+      review: 'xét duyệt',
+      approve: 'ký duyệt',
+      initial_sign: 'ký nháy',
+      sign: 'ký số',
+      publish: 'ban hành',
+    };
+    const notificationActionLabel =
+      notificationActionLabelMap[notificationActionKey] ??
+      (nextStep.stepName ?? nextStep.actionType).toLowerCase();
+    const notificationActionTitle =
+      notificationActionLabel.charAt(0).toUpperCase() +
+      notificationActionLabel.slice(1);
     txOps.push(
       this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
           userId: assigneeId,
-          title: `Văn bản cần ${nextStep.stepName}${subLabel}`,
-          message: `Văn bản "${doc.title}" đang chờ bạn ${(nextStep.stepName ?? nextStep.actionType).toLowerCase()}`,
-          type: notifTypeMap[nextStep.actionType] ?? 'info',
+          title: `Văn bản cần ${notificationActionTitle}${subLabel}`,
+          message: `Văn bản "${doc.title}" đang chờ bạn ${notificationActionLabel}`,
+          type: notifTypeMap[notificationActionKey] ?? 'info',
           referenceType: 'document',
           referenceId: id,
         },
@@ -2924,7 +3148,9 @@ export class DocumentsService {
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
 
     if (doc.createdBy !== userId) {
-      throw new ForbiddenException('Chỉ người trình mới có thể thu hồi văn bản');
+      throw new ForbiddenException(
+        'Chỉ người trình mới có thể thu hồi văn bản',
+      );
     }
 
     const recallableStatuses = [
@@ -3047,17 +3273,27 @@ export class DocumentsService {
           deletedAt: null,
           email: { not: '' },
         },
-        select: { email: true, fullName: true, Role: { select: { code: true } } },
+        select: {
+          email: true,
+          fullName: true,
+          Role: { select: { code: true } },
+        },
       });
 
       for (const recipient of recipients) {
         if (!isValidInternalEmailRecipient(recipient)) continue;
+        const recallSubject = buildDocumentEmailSubject(
+          'THU HỒI',
+          doc.documentNumber,
+          'đã được thu hồi',
+        );
         const { subject, html } = buildSigningEmail({
           variant: 'custom',
           recipientName: recipient.fullName || 'Anh/Chị',
           documentId: id,
           documentNumber: doc.documentNumber,
           documentTitle: doc.title,
+          subject: recallSubject,
           headline: `Văn bản ${doc.documentNumber} đã được thu hồi`,
           introParagraphs: [
             `${submitter?.fullName ?? 'Người trình'} đã thu hồi văn bản "${doc.title}".`,
@@ -3069,7 +3305,7 @@ export class DocumentsService {
         void this.mailer
           .sendMail(
             recipient.email,
-            `[Thu hồi] ${doc.documentNumber} — ${doc.title}` || subject,
+            subject,
             html,
             doc.branchId,
           )
@@ -3098,14 +3334,16 @@ export class DocumentsService {
     return { message: 'Thu hồi văn bản thành công' };
   }
 
-  async publishDirectly(
-    id: number,
-    userId: number,
-    branchId: number,
-  ) {
+  async publishDirectly(id: number, userId: number, branchId: number) {
     const doc = await this.prisma.document.findUnique({
       where: { id },
-      select: { id: true, status: true, branchId: true, title: true, documentNumber: true },
+      select: {
+        id: true,
+        status: true,
+        branchId: true,
+        title: true,
+        documentNumber: true,
+      },
     });
 
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
@@ -3431,6 +3669,53 @@ export class DocumentsService {
     return { message: 'Tải tệp đính kèm thành công', count: files.length };
   }
 
+  private normalizeUploadNotifyRecipient(
+    recipient: {
+      id: number;
+      fullName?: string | null;
+      email?: string | null;
+      emailSent?: boolean;
+      emailEligible?: boolean;
+      Role?: { code?: string | null } | null;
+    },
+    roleByUserId?: Map<number, { code?: string | null }>,
+  ) {
+    const role =
+      recipient.Role ??
+      (roleByUserId ? (roleByUserId.get(recipient.id) ?? null) : null);
+    const emailEligible =
+      recipient.emailEligible ??
+      isValidInternalEmailRecipient({
+        email: recipient.email,
+        Role: role,
+      });
+    return {
+      id: recipient.id,
+      fullName: recipient.fullName ?? null,
+      email: recipient.email ?? null,
+      emailSent: Boolean(recipient.emailSent),
+      emailEligible,
+    };
+  }
+
+  private countEmailEligibleUploadRecipients(
+    recipients: Array<{
+      id: number;
+      fullName?: string | null;
+      email?: string | null;
+      emailSent?: boolean;
+      emailEligible?: boolean;
+      Role?: { code?: string | null } | null;
+    }>,
+    roleByUserId?: Map<number, { code?: string | null }>,
+  ): number {
+    return recipients.filter(
+      (recipient) =>
+        this.normalizeUploadNotifyRecipient(recipient, roleByUserId)
+          .emailEligible,
+    ).length;
+  }
+
   async notifyUploadedDocument(documentId: number, userId: number) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -3456,7 +3741,9 @@ export class DocumentsService {
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
     if (doc.createdBy !== userId) {
-      throw new ForbiddenException('Bạn không có quyền gửi thông báo cho văn bản này');
+      throw new ForbiddenException(
+        'Bạn không có quyền gửi thông báo cho văn bản này',
+      );
     }
 
     await this.markUploadedDocument(documentId, userId);
@@ -3474,6 +3761,7 @@ export class DocumentsService {
         fullName: string | null;
         email: string | null;
         emailSent: boolean;
+        emailEligible?: boolean;
       }
     >();
     for (const history of previousNotifyHistories) {
@@ -3488,6 +3776,10 @@ export class DocumentsService {
             fullName: recipient?.fullName ?? null,
             email: recipient?.email ?? null,
             emailSent: Boolean(recipient?.emailSent),
+            emailEligible:
+              typeof recipient?.emailEligible === 'boolean'
+                ? recipient.emailEligible
+                : undefined,
           });
         }
       }
@@ -3501,19 +3793,23 @@ export class DocumentsService {
     );
     let bravoDeptIds = Array.from(
       new Set([
-        ...(doc.receiverBravoDepartmentId ? [doc.receiverBravoDepartmentId] : []),
+        ...(doc.receiverBravoDepartmentId
+          ? [doc.receiverBravoDepartmentId]
+          : []),
         ...parseNumberArray(doc.receiverBravoDepartmentIds),
       ]),
     );
     if (localDeptIds.length > 0) {
-      localDeptIds = await this.departments.expandLocalDepartmentIdsWithDescendants(
-        localDeptIds,
-      );
+      localDeptIds =
+        await this.departments.expandLocalDepartmentIdsWithDescendants(
+          localDeptIds,
+        );
     }
     if (bravoDeptIds.length > 0) {
-      bravoDeptIds = await this.departments.expandBravoDepartmentIdsWithDescendants(
-        bravoDeptIds,
-      );
+      bravoDeptIds =
+        await this.departments.expandBravoDepartmentIdsWithDescendants(
+          bravoDeptIds,
+        );
     }
 
     const uploadRecipientUserIds = Array.isArray(
@@ -3524,7 +3820,8 @@ export class DocumentsService {
           .filter((id: number) => Number.isFinite(id) && id > 0)
       : [];
 
-    const isPublicUpload = localDeptIds.length === 0 && bravoDeptIds.length === 0;
+    const isPublicUpload =
+      localDeptIds.length === 0 && bravoDeptIds.length === 0;
 
     const orWhere: any[] = [];
     if (localDeptIds.length > 0) {
@@ -3536,26 +3833,44 @@ export class DocumentsService {
     const selectedRecipientIds = uploadRecipientUserIds.filter(
       (id) => id !== userId,
     );
-    const storedUploadAudience = (doc.specificAssignees as any)?.__uploadAudience;
-    const audienceType = ['public', 'department', 'private'].includes(storedUploadAudience)
+    const storedUploadAudience = (doc.specificAssignees as any)
+      ?.__uploadAudience;
+    const audienceType = ['public', 'department', 'private'].includes(
+      storedUploadAudience,
+    )
       ? storedUploadAudience
       : uploadRecipientUserIds.length > 0
-      ? 'private'
-      : isPublicUpload
-        ? 'public'
-        : 'department';
-    if (uploadRecipientUserIds.length > 0 && selectedRecipientIds.length === 0) {
+        ? 'private'
+        : isPublicUpload
+          ? 'public'
+          : 'department';
+    if (
+      uploadRecipientUserIds.length > 0 &&
+      selectedRecipientIds.length === 0
+    ) {
       await this.prisma.docHistory.create({
         data: {
           branchId: doc.branchId,
           documentId,
           userId,
           action: 'upload_notify',
-          description: 'Không có người nhận hợp lệ để gửi thông báo văn bản upload',
-          newData: jsonInput({ audienceType, recipients: [], notified: 0, emailed: 0 }),
+          description:
+            'Không có người nhận hợp lệ để gửi thông báo văn bản upload',
+          newData: jsonInput({
+            audienceType,
+            recipients: [],
+            notified: 0,
+            emailed: 0,
+          }),
         },
       });
-      return { notified: 0, emailed: 0, newNotified: 0, emailedThisRound: 0, recipients: [] };
+      return {
+        notified: 0,
+        emailed: 0,
+        newNotified: 0,
+        emailedThisRound: 0,
+        recipients: [],
+      };
     }
     const allRecipients = await this.prisma.user.findMany({
       where: {
@@ -3580,6 +3895,9 @@ export class DocumentsService {
         Role: { select: { code: true } },
       },
     });
+    const roleByUserId = new Map(
+      allRecipients.map((recipient) => [recipient.id, recipient.Role ?? null]),
+    );
     if (allRecipients.length === 0 && previouslyNotifiedById.size === 0) {
       await this.prisma.docHistory.create({
         data: {
@@ -3587,25 +3905,46 @@ export class DocumentsService {
           documentId,
           userId,
           action: 'upload_notify',
-          description: 'Không có người nhận phù hợp để gửi thông báo văn bản upload',
-          newData: jsonInput({ audienceType, recipients: [], notified: 0, emailed: 0 }),
+          description:
+            'Không có người nhận phù hợp để gửi thông báo văn bản upload',
+          newData: jsonInput({
+            audienceType,
+            recipients: [],
+            notified: 0,
+            emailed: 0,
+          }),
         },
       });
-      return { notified: 0, emailed: 0, newNotified: 0, emailedThisRound: 0, recipients: [] };
+      return {
+        notified: 0,
+        emailed: 0,
+        newNotified: 0,
+        emailedThisRound: 0,
+        recipients: [],
+      };
     }
 
     const recipientsToNotify = isReNotify
-      ? allRecipients.filter((recipient) => !previouslyNotifiedById.has(recipient.id))
+      ? allRecipients.filter(
+          (recipient) => !previouslyNotifiedById.has(recipient.id),
+        )
       : allRecipients;
 
     if (isReNotify && recipientsToNotify.length === 0) {
-      const cumulativeRecipients = Array.from(previouslyNotifiedById.values());
+      const cumulativeRecipients = Array.from(
+        previouslyNotifiedById.values(),
+      ).map((recipient) =>
+        this.normalizeUploadNotifyRecipient(recipient, roleByUserId),
+      );
       const cumulativeEmailed = cumulativeRecipients.filter(
         (recipient) => recipient.emailSent,
       ).length;
+      const emailEligible =
+        this.countEmailEligibleUploadRecipients(cumulativeRecipients);
       return {
         notified: cumulativeRecipients.length,
         emailed: cumulativeEmailed,
+        emailEligible,
         newNotified: 0,
         emailedThisRound: 0,
         recipients: cumulativeRecipients,
@@ -3616,7 +3955,11 @@ export class DocumentsService {
       data: recipientsToNotify.map((recipient) => ({
         branchId: recipient.branchId ?? doc.branchId,
         userId: recipient.id,
-        title: `Văn bản mới được upload: ${doc.documentNumber}`,
+        title: buildDocumentEmailSubject(
+          'TẢI LÊN',
+          doc.documentNumber,
+          isReNotify ? 'có cập nhật người nhận' : 'mới được upload',
+        ),
         message: `${doc.Creator?.fullName ?? 'Người dùng'} đã upload văn bản "${doc.title}".`,
         type: 'info',
         referenceType: 'document',
@@ -3650,16 +3993,19 @@ export class DocumentsService {
       fullName: string | null;
       email: string | null;
       emailSent: boolean;
+      emailEligible: boolean;
     }> = [];
     for (const recipient of recipientsToNotify) {
+      const emailEligible = isValidInternalEmailRecipient(recipient);
       let emailSent = false;
-      if (!isValidInternalEmailRecipient(recipient)) {
-        newRecipientResults.push({
-          id: recipient.id,
-          fullName: recipient.fullName,
-          email: recipient.email,
-          emailSent: false,
-        });
+      if (!emailEligible) {
+        newRecipientResults.push(
+          this.normalizeUploadNotifyRecipient({
+            ...recipient,
+            emailSent: false,
+            emailEligible: false,
+          }),
+        );
         continue;
       }
       const introParagraphs = isReNotify
@@ -3671,15 +4017,19 @@ export class DocumentsService {
             `${doc.Creator?.fullName ?? 'Người dùng'} đã upload văn bản "${doc.title}" lên hệ thống.`,
             'Bạn có thể mở liên kết bên dưới để xem chi tiết văn bản.',
           ];
+      const uploadSubject = buildDocumentEmailSubject(
+        'TẢI LÊN',
+        doc.documentNumber,
+        isReNotify ? 'có cập nhật người nhận' : 'mới được upload',
+      );
       const { subject, html } = buildSigningEmail({
         variant: 'custom',
         recipientName: recipient.fullName || 'Anh/Chị',
         documentId: doc.id,
         documentNumber: doc.documentNumber,
         documentTitle: doc.title,
-        headline: isReNotify
-          ? `Văn bản upload có cập nhật người nhận: ${doc.documentNumber}`
-          : `Văn bản mới được upload: ${doc.documentNumber}`,
+        subject: uploadSubject,
+        headline: uploadSubject,
         introParagraphs,
       });
       const ok = await this.mailer
@@ -3695,32 +4045,48 @@ export class DocumentsService {
         emailSent = true;
         emailSentUserIds.push(recipient.id);
       }
-      newRecipientResults.push({
-        id: recipient.id,
-        fullName: recipient.fullName,
-        email: recipient.email,
-        emailSent,
-      });
+      newRecipientResults.push(
+        this.normalizeUploadNotifyRecipient({
+          ...recipient,
+          emailSent,
+          emailEligible: true,
+        }),
+      );
     }
 
-    const cumulativeRecipientMap = new Map(previouslyNotifiedById);
+    const cumulativeRecipientMap = new Map<
+      number,
+      {
+        id: number;
+        fullName: string | null;
+        email: string | null;
+        emailSent: boolean;
+        emailEligible: boolean;
+      }
+    >();
+    for (const recipient of Array.from(previouslyNotifiedById.values())) {
+      cumulativeRecipientMap.set(
+        recipient.id,
+        this.normalizeUploadNotifyRecipient(recipient, roleByUserId),
+      );
+    }
     for (const recipient of newRecipientResults) {
       cumulativeRecipientMap.set(recipient.id, recipient);
     }
     for (const recipient of allRecipients) {
       if (!cumulativeRecipientMap.has(recipient.id)) {
-        cumulativeRecipientMap.set(recipient.id, {
-          id: recipient.id,
-          fullName: recipient.fullName,
-          email: recipient.email,
-          emailSent: false,
-        });
+        cumulativeRecipientMap.set(
+          recipient.id,
+          this.normalizeUploadNotifyRecipient(recipient),
+        );
       }
     }
     const cumulativeRecipients = Array.from(cumulativeRecipientMap.values());
     const cumulativeEmailed = cumulativeRecipients.filter(
       (recipient) => recipient.emailSent,
     ).length;
+    const emailEligible =
+      this.countEmailEligibleUploadRecipients(cumulativeRecipients);
 
     if (emailSentUserIds.length > 0) {
       await this.prisma.notification.updateMany({
@@ -3737,13 +4103,14 @@ export class DocumentsService {
       where: { id: notifyHistory.id },
       data: {
         description: isReNotify
-          ? `Đã gửi thông báo bổ sung cho ${recipientsToNotify.length} người nhận mới, email thành công ${emailedThisRound} người (tổng ${cumulativeRecipients.length} người đã được thông báo)`
-          : `Đã gửi thông báo văn bản upload tới ${recipientsToNotify.length} người nhận, email thành công ${emailedThisRound} người`,
+          ? `Đã gửi thông báo bổ sung cho ${recipientsToNotify.length} người nhận mới, email thành công ${emailedThisRound}/${this.countEmailEligibleUploadRecipients(recipientsToNotify)} người (tổng ${cumulativeRecipients.length} người đã được thông báo)`
+          : `Đã gửi thông báo văn bản upload tới ${recipientsToNotify.length} người nhận, email thành công ${emailedThisRound}/${this.countEmailEligibleUploadRecipients(recipientsToNotify)} người`,
         newData: jsonInput({
           audienceType,
           recipients: cumulativeRecipients,
           notified: cumulativeRecipients.length,
           emailed: cumulativeEmailed,
+          emailEligible,
           newNotified: recipientsToNotify.length,
           emailedThisRound,
         }),
@@ -3753,8 +4120,11 @@ export class DocumentsService {
     return {
       notified: cumulativeRecipients.length,
       emailed: cumulativeEmailed,
+      emailEligible,
       newNotified: recipientsToNotify.length,
       emailedThisRound,
+      emailEligibleThisRound:
+        this.countEmailEligibleUploadRecipients(recipientsToNotify),
       recipients: cumulativeRecipients,
     };
   }
@@ -3766,13 +4136,19 @@ export class DocumentsService {
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
     if (doc.createdBy !== userId) {
-      throw new ForbiddenException('Chỉ người tạo văn bản mới được cập nhật trạng thái upload');
+      throw new ForbiddenException(
+        'Chỉ người tạo văn bản mới được cập nhật trạng thái upload',
+      );
     }
     if (doc.workflowId || doc.DocAttachments.length === 0) {
-      throw new BadRequestException('Chỉ đánh dấu upload cho văn bản không có luồng ký và đã có file');
+      throw new BadRequestException(
+        'Chỉ đánh dấu upload cho văn bản không có luồng ký và đã có file',
+      );
     }
     if (!['draft', 'uploaded'].includes(doc.status)) {
-      throw new BadRequestException('Chỉ cập nhật trạng thái upload cho văn bản upload hoặc nháp');
+      throw new BadRequestException(
+        'Chỉ cập nhật trạng thái upload cho văn bản upload hoặc nháp',
+      );
     }
     if (doc.status === 'uploaded') return { id: doc.id, status: doc.status };
 
@@ -3792,24 +4168,36 @@ export class DocumentsService {
     return { id: updated.id, status: updated.status };
   }
 
-  async deleteAttachment(documentId: number, attachmentId: number, userId: number) {
+  async deleteAttachment(
+    documentId: number,
+    attachmentId: number,
+    userId: number,
+  ) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: { DocAttachments: { where: { deletedAt: null } } },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
     if (doc.createdBy !== userId) {
-      throw new ForbiddenException('Chỉ người tạo văn bản mới được xóa file đính kèm');
+      throw new ForbiddenException(
+        'Chỉ người tạo văn bản mới được xóa file đính kèm',
+      );
     }
     if (!['draft', 'rejected', 'uploaded'].includes(doc.status)) {
-      throw new BadRequestException('Chỉ được xóa file ở trạng thái Nháp, Upload hoặc Bị từ chối');
+      throw new BadRequestException(
+        'Chỉ được xóa file ở trạng thái Nháp, Upload hoặc Bị từ chối',
+      );
     }
-    const attachment = doc.DocAttachments.find((item) => item.id === attachmentId);
+    const attachment = doc.DocAttachments.find(
+      (item) => item.id === attachmentId,
+    );
     if (!attachment) {
       throw new NotFoundException(`Attachment #${attachmentId} not found`);
     }
     if (doc.status === 'uploaded' && doc.DocAttachments.length <= 1) {
-      throw new BadRequestException('Văn bản upload phải còn ít nhất 1 file PDF');
+      throw new BadRequestException(
+        'Văn bản upload phải còn ít nhất 1 file PDF',
+      );
     }
 
     await this.prisma.docAttachment.update({

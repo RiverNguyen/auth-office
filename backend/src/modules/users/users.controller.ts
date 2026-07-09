@@ -216,6 +216,7 @@ export class UsersController {
   async uploadSignature(
     @UploadedFile() file: any,
     @CurrentUser() user: JwtUser,
+    @Query('type') type?: string,
   ) {
     if (!file) throw new BadRequestException('Vui lòng chọn file ảnh chữ ký');
 
@@ -251,7 +252,8 @@ export class UsersController {
     writeFileSync(absOutPath, buffer);
 
     const filePath = `/uploads/signatures/${outFilename}`;
-    return this.usersService.uploadSignature(user.sub, filePath);
+    const signatureType = type === 'initial' ? 'initial' : 'main';
+    return this.usersService.uploadSignature(user.sub, filePath, signatureType);
   }
 
   @Get('me/signature')

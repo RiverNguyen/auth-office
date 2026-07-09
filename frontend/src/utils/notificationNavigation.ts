@@ -4,9 +4,24 @@ import documentService from "@/services/documentService";
 import type { Notification } from "@/services/notificationService";
 
 type NotifUser = { id?: string | number; role?: string } | null | undefined;
+type DocumentNotification = Pick<Notification, "referenceType" | "referenceId"> &
+  Partial<Pick<Notification, "title" | "message" | "type">>;
 
-const SIGN_ACTION_TYPES = new Set(["sign", "initial_sign", "delegate", "delegate_confirm"]);
+const SIGN_ACTION_TYPES = new Set(["sign", "initial_sign", "approve", "delegate", "delegate_confirm"]);
 const SIGN_STATUSES = new Set(["initial_signing", "signing"]);
+
+function isSigningNotification(item: DocumentNotification): boolean {
+  const text = `${item.title ?? ""} ${item.message ?? ""}`.toLowerCase();
+  return (
+    item.type === "signature" ||
+    text.includes("ký duyệt") ||
+    text.includes("ky duyet") ||
+    text.includes("ký nháy") ||
+    text.includes("ky nhay") ||
+    text.includes("ký số") ||
+    text.includes("ky so")
+  );
+}
 
 function getWaitingActionType(doc: any, userId: number | null): string | null {
   if (!userId || !Array.isArray(doc?.DocApprovals)) return null;
@@ -34,7 +49,7 @@ function getWaitingActionType(doc: any, userId: number | null): string | null {
 export async function navigateFromDocumentNotification(
   navigate: NavigateFunction,
   currentUser: NotifUser,
-  item: Pick<Notification, "referenceType" | "referenceId">,
+  item: DocumentNotification,
 ): Promise<void> {
   if (item.referenceType === "repository_file") {
     return;
@@ -43,6 +58,11 @@ export async function navigateFromDocumentNotification(
   if (item.referenceType !== "document" || !item.referenceId) return;
 
   const docId = item.referenceId;
+
+  if (isSigningNotification(item)) {
+    navigate(`/signatures/${docId}`);
+    return;
+  }
 
   try {
     const res = await documentService.getDocumentById(docId);

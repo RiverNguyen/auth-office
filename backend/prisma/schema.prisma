@@ -82,6 +82,8 @@ model User {
   updatedAt                DateTime                       @updatedAt @map("updated_at")
   deletedAt                DateTime?                      @map("deleted_at")
   signatureImage           String?                        @map("signature_image") @db.VarChar(500)
+  initialSignatureImage    String?                        @map("initial_signature_image") @db.VarChar(500)
+  approvalSignatureImage   String?                        @map("approval_signature_image") @db.VarChar(500)
   digitalSignatureProvider String?                        @map("ds_provider") @db.VarChar(50)
   digitalSignatureUsername String?                        @map("ds_username") @db.VarChar(100)
   digitalSignaturePassword String?                        @map("ds_password") @db.VarChar(255)

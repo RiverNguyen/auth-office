@@ -41,6 +41,7 @@ import positionService, { Position } from "../../../services/positionService";
 import userService, { BackendUser } from "../../../services/userService";
 import customerService, { Customer } from "../../../services/customerService";
 import { flattenBravoDepartmentSelectOptions } from "@/utils/bravoDepartment";
+import { useAuthStore } from "@/store/authStore";
 import {
   isWorkflowStepInitialSignOnly,
   normalizeWorkflowStepAction,
@@ -64,6 +65,7 @@ interface Workflow {
   status: WorkflowStatus;
   createdAt: string;
   usedCount: number;
+  createdBy?: number;
   createdByName?: string;
   description?: string;
   isDocumentInstance?: boolean;
@@ -105,6 +107,7 @@ export const WorkflowListPage: React.FC = () => {
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
   const isCompact = isMobile || isTablet;
   const navigate = useNavigate();
+  const authUser = useAuthStore((state) => state.user);
   const [searchParams, setSearchParams] = useSearchParams();
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [total, setTotal] = useState(0);
@@ -183,6 +186,7 @@ export const WorkflowListPage: React.FC = () => {
           steps: w.WorkflowSteps?.length ?? 0,
           status: (w.status as WorkflowStatus) || "active",
           createdAt: new Date(w.createdAt).toLocaleDateString("vi-VN"),
+          createdBy: w.Creator?.id,
           createdByName: creatorName,
           usedCount: w._count?.Documents ?? 0,
           description: w.description,
@@ -250,6 +254,16 @@ export const WorkflowListPage: React.FC = () => {
   };
   const handleView = (r: Workflow) =>
     navigate(`/admin/workflows/${r.id}`, { state: r });
+
+  const canManageWorkflow = (workflow: Pick<Workflow, "createdBy">) => {
+    const currentUserId = authUser?.id ? Number(authUser.id) : NaN;
+    const ownerId = workflow.createdBy ? Number(workflow.createdBy) : NaN;
+    return (
+      Number.isFinite(currentUserId) &&
+      Number.isFinite(ownerId) &&
+      currentUserId === ownerId
+    );
+  };
 
   const handleDelete = (r: Workflow) => {
     workflowService
@@ -420,13 +434,15 @@ export const WorkflowListPage: React.FC = () => {
             title="Xem chi tiết"
             onClick={() => handleView(r)}
           />
-          <Button
-            type="text"
-            icon={<EditOutlined />}
-            size="small"
-            title="Chỉnh sửa"
-            onClick={() => navigate(`/admin/workflows/${r.id}/edit`)}
-          />
+          {canManageWorkflow(r) && (
+            <Button
+              type="text"
+              icon={<EditOutlined />}
+              size="small"
+              title="Chỉnh sửa"
+              onClick={() => navigate(`/admin/workflows/${r.id}/edit`)}
+            />
+          )}
           <Button
             type="text"
             icon={<CopyOutlined />}
@@ -434,39 +450,41 @@ export const WorkflowListPage: React.FC = () => {
             title="Sao chép"
             onClick={() => handleCopy(r)}
           />
-          <Popconfirm
-            title="Xóa quy trình"
-            description={
-              r.usedCount > 0
-                ? `Quy trình đã được dùng ${r.usedCount} lần. Vẫn tiếp tục xóa?`
-                : "Bạn chắc chắn muốn xóa quy trình này?"
-            }
-            icon={<ExclamationCircleOutlined style={{ color: "red" }} />}
-            okText="Xóa"
-            cancelText="Hủy"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(r)}
-            disabled={r.status !== "draft" && r.status !== "inactive"}
-            overlayStyle={
-              isCompact ? { maxWidth: "calc(100vw - 24px)" } : undefined
-            }
-          >
-            <Tooltip
-              title={
-                r.status === "active"
-                  ? "Chỉ có thể xóa quy trình Nháp hoặc Ngừng hoạt động"
-                  : "Xóa"
+          {canManageWorkflow(r) && (
+            <Popconfirm
+              title="Xóa quy trình"
+              description={
+                r.usedCount > 0
+                  ? `Quy trình đã được dùng ${r.usedCount} lần. Vẫn tiếp tục xóa?`
+                  : "Bạn chắc chắn muốn xóa quy trình này?"
+              }
+              icon={<ExclamationCircleOutlined style={{ color: "red" }} />}
+              okText="Xóa"
+              cancelText="Hủy"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(r)}
+              disabled={r.status !== "draft" && r.status !== "inactive"}
+              overlayStyle={
+                isCompact ? { maxWidth: "calc(100vw - 24px)" } : undefined
               }
             >
-              <Button
-                type="text"
-                icon={<DeleteOutlined />}
-                size="small"
-                danger
-                disabled={r.status !== "draft" && r.status !== "inactive"}
-              />
-            </Tooltip>
-          </Popconfirm>
+              <Tooltip
+                title={
+                  r.status === "active"
+                    ? "Chỉ có thể xóa quy trình Nháp hoặc Ngừng hoạt động"
+                    : "Xóa"
+                }
+              >
+                <Button
+                  type="text"
+                  icon={<DeleteOutlined />}
+                  size="small"
+                  danger
+                  disabled={r.status !== "draft" && r.status !== "inactive"}
+                />
+              </Tooltip>
+            </Popconfirm>
+          )}
         </Space>
       ),
     },
@@ -689,15 +707,17 @@ export const WorkflowListPage: React.FC = () => {
                           >
                             Xem
                           </Button>
-                          <Button
-                            type="text"
-                            icon={<EditOutlined />}
-                            onClick={() =>
-                              navigate(`/admin/workflows/${r.id}/edit`)
-                            }
-                          >
-                            Sửa
-                          </Button>
+                          {canManageWorkflow(r) && (
+                            <Button
+                              type="text"
+                              icon={<EditOutlined />}
+                              onClick={() =>
+                                navigate(`/admin/workflows/${r.id}/edit`)
+                              }
+                            >
+                              Sửa
+                            </Button>
+                          )}
                           <Button
                             type="text"
                             icon={<CopyOutlined />}
@@ -705,38 +725,41 @@ export const WorkflowListPage: React.FC = () => {
                           >
                             Sao chép
                           </Button>
-                          <Popconfirm
-                            title="Xóa quy trình"
-                            description={
-                              r.usedCount > 0
-                                ? `Quy trình đã được dùng ${r.usedCount} lần. Vẫn tiếp tục xóa?`
-                                : "Bạn chắc chắn muốn xóa quy trình này?"
-                            }
-                            icon={
-                              <ExclamationCircleOutlined
-                                style={{ color: "red" }}
-                              />
-                            }
-                            okText="Xóa"
-                            cancelText="Hủy"
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => handleDelete(r)}
-                            disabled={
-                              r.status !== "draft" && r.status !== "inactive"
-                            }
-                            overlayStyle={{ maxWidth: "calc(100vw - 24px)" }}
-                          >
-                            <Button
-                              type="text"
-                              danger
-                              icon={<DeleteOutlined />}
+                          {canManageWorkflow(r) && (
+                            <Popconfirm
+                              title="Xóa quy trình"
+                              description={
+                                r.usedCount > 0
+                                  ? `Quy trình đã được dùng ${r.usedCount} lần. Vẫn tiếp tục xóa?`
+                                  : "Bạn chắc chắn muốn xóa quy trình này?"
+                              }
+                              icon={
+                                <ExclamationCircleOutlined
+                                  style={{ color: "red" }}
+                                />
+                              }
+                              okText="Xóa"
+                              cancelText="Hủy"
+                              okButtonProps={{ danger: true }}
+                              onConfirm={() => handleDelete(r)}
                               disabled={
                                 r.status !== "draft" && r.status !== "inactive"
                               }
+                              overlayStyle={{ maxWidth: "calc(100vw - 24px)" }}
                             >
-                              Xóa
-                            </Button>
-                          </Popconfirm>
+                              <Button
+                                type="text"
+                                danger
+                                icon={<DeleteOutlined />}
+                                disabled={
+                                  r.status !== "draft" &&
+                                  r.status !== "inactive"
+                                }
+                              >
+                                Xóa
+                              </Button>
+                            </Popconfirm>
+                          )}
                         </div>
                       </div>
                     </Card>
@@ -878,6 +901,7 @@ export const WorkflowCreatePage: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
   const isEdit = !!id;
+  const authUser = useAuthStore((state) => state.user);
   const [form] = Form.useForm();
   const [steps, setSteps] = useState<FlowStep[]>(INIT_STEPS);
   const [stepModal, setStepModal] = useState(false);
@@ -897,6 +921,17 @@ export const WorkflowCreatePage: React.FC = () => {
     import("../../../services/workflowService").Workflow[]
   >([]);
   const [loadedWfId, setLoadedWfId] = useState<number | null>(null);
+  const [canManageCurrentWorkflow, setCanManageCurrentWorkflow] = useState(!isEdit);
+
+  const creatorBravoDepartmentIds = useMemo(() => {
+    const currentUserId = authUser?.id ? Number(authUser.id) : NaN;
+    if (!Number.isFinite(currentUserId)) return [];
+    const backendUser = users.find((item) => item.id === currentUserId);
+    return (backendUser?.bravoDepartmentIds ?? [])
+      .map((deptId) => Number(deptId))
+      .filter((deptId) => Number.isFinite(deptId) && deptId > 0);
+  }, [authUser?.id, users]);
+
   const isMobile = useMediaQuery("(max-width: 1024px)");
 
   const isInvalidDepartmentHeadTarget = React.useCallback(
@@ -999,12 +1034,32 @@ export const WorkflowCreatePage: React.FC = () => {
       });
   }, []);
 
+  useEffect(() => {
+    if (isEdit || creatorBravoDepartmentIds.length === 0) return;
+    const current = form.getFieldValue("bravoDepartmentIds");
+    if (!Array.isArray(current) || current.length === 0) {
+      form.setFieldsValue({ bravoDepartmentIds: creatorBravoDepartmentIds });
+    }
+  }, [creatorBravoDepartmentIds, form, isEdit]);
+
   // Load workflow when editing by ID
   useEffect(() => {
     if (!isEdit || !id) return;
     workflowService
       .getWorkflowById(Number(id))
       .then((wf) => {
+        const currentUserId = authUser?.id ? Number(authUser.id) : NaN;
+        const ownerId = wf.Creator?.id ? Number(wf.Creator.id) : NaN;
+        const canManage =
+          Number.isFinite(currentUserId) &&
+          Number.isFinite(ownerId) &&
+          currentUserId === ownerId;
+        setCanManageCurrentWorkflow(canManage);
+        if (!canManage) {
+          message.error("Chỉ người tạo luồng trình ký mới được phép chỉnh sửa");
+          navigate("/admin/workflows", { replace: true });
+          return;
+        }
         form.setFieldsValue({
           name: wf.name,
           code: wf.code,
@@ -1020,7 +1075,7 @@ export const WorkflowCreatePage: React.FC = () => {
       .catch(() => {
         message.error("Không thể tải dữ liệu quy trình");
       });
-  }, [isEdit, id, form, mapWfStepsToFlowSteps]);
+  }, [isEdit, id, form, mapWfStepsToFlowSteps, authUser?.id, navigate]);
 
   const handleDocTypeChange = (docTypeId: number | undefined) => {
     form.setFieldsValue({ documentTypeId: docTypeId });
@@ -1065,6 +1120,10 @@ export const WorkflowCreatePage: React.FC = () => {
   };
 
   const saveWorkflow = async () => {
+    if (isEdit && !canManageCurrentWorkflow) {
+      message.error("Chỉ người tạo luồng trình ký mới được phép chỉnh sửa");
+      return;
+    }
     try {
       const values = await form.validateFields();
       if (steps.length === 0) {
@@ -1181,14 +1240,22 @@ export const WorkflowCreatePage: React.FC = () => {
       }
 
       const validActions = ["submit", "review", "approve", "sign", "publish"];
+      const selectedBravoDepartmentIds = Array.isArray(values.bravoDepartmentIds)
+        ? values.bravoDepartmentIds
+            .map((deptId: number) => Number(deptId))
+            .filter((deptId: number) => Number.isFinite(deptId) && deptId > 0)
+        : [];
       const payload = {
         name: values.name,
         code: String(values.code).toUpperCase(),
         description: values.description,
         documentTypeId: values.documentTypeId,
-        bravoDepartmentIds: Array.isArray(values.bravoDepartmentIds)
-          ? values.bravoDepartmentIds.map((id: number) => Number(id))
-          : [],
+        bravoDepartmentIds:
+          selectedBravoDepartmentIds.length > 0
+            ? selectedBravoDepartmentIds
+            : !isEdit
+              ? creatorBravoDepartmentIds
+              : [],
         status: values.status,
         steps: steps.map((s, i) => {
           const action = normalizeWorkflowStepAction(s.action);
@@ -1440,7 +1507,7 @@ export const WorkflowCreatePage: React.FC = () => {
                   name="bravoDepartmentIds"
                   initialValue={[]}
                   style={{ marginBottom: 5 }}
-                  extra="Để trống = luồng dùng cho tất cả phòng ban"
+                  extra="Mặc định áp dụng phòng ban của người tạo. Để trống sẽ tự gán phòng ban người tạo. Chọn phòng ban cha sẽ áp dụng cho cả phòng ban con."
                 >
                   <Select
                     mode="multiple"

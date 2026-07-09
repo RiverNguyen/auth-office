@@ -26,6 +26,9 @@ export class UserDashboardService {
         },
         recentDocuments: [],
         statusDistribution: {},
+        monthlyDocuments: [],
+        statusChart: [],
+        urgencyChart: [],
       };
     }
 
@@ -64,7 +67,9 @@ export class UserDashboardService {
     ]);
 
     const normalizeStatus = (status?: string | null) => {
-      const value = String(status ?? '').trim().toLowerCase();
+      const value = String(status ?? '')
+        .trim()
+        .toLowerCase();
       if (!value || value === 'undefined' || value === 'null') return 'draft';
       return value;
     };
@@ -80,7 +85,8 @@ export class UserDashboardService {
     const approved = 0;
     const signed = 0;
     const publishing = 0;
-    const published = (statusCounts['published'] || 0) + (statusCounts['signed'] || 0);
+    const published =
+      (statusCounts['published'] || 0) + (statusCounts['signed'] || 0);
     const rejected = statusCounts['rejected'] || 0;
     // Pending includes everything else that is in progress
     const pending =
@@ -92,6 +98,77 @@ export class UserDashboardService {
       (statusCounts['publishing'] || 0);
 
     const overdue = statusCounts['overdue'] || 0;
+
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 5);
+    sixMonthsAgo.setDate(1);
+    sixMonthsAgo.setHours(0, 0, 0, 0);
+
+    const trendDocuments = await this.prisma.document.findMany({
+      where: {
+        branchId: currentUser.branchId,
+        createdBy: currentUser.id,
+        deletedAt: null,
+        createdAt: { gte: sixMonthsAgo },
+      },
+      select: {
+        createdAt: true,
+        status: true,
+        urgency: true,
+      },
+    });
+
+    const monthMap: Record<string, { total: number; published: number }> = {};
+    for (let i = 5; i >= 0; i--) {
+      const date = new Date();
+      date.setMonth(date.getMonth() - i);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      monthMap[key] = { total: 0, published: 0 };
+    }
+
+    const urgencyCounts: Record<string, number> = {
+      thuong: 0,
+      khan: 0,
+      hoa_toc: 0,
+    };
+
+    for (const doc of trendDocuments) {
+      const createdAt = new Date(doc.createdAt);
+      const key = `${createdAt.getFullYear()}-${String(createdAt.getMonth() + 1).padStart(2, '0')}`;
+      if (!(key in monthMap)) continue;
+      monthMap[key].total += 1;
+      const status = normalizeStatus(doc.status);
+      if (status === 'published' || status === 'signed') {
+        monthMap[key].published += 1;
+      }
+
+      const urgency = String(doc.urgency ?? 'thuong').toLowerCase();
+      if (urgency in urgencyCounts) {
+        urgencyCounts[urgency] += 1;
+      } else {
+        urgencyCounts.thuong += 1;
+      }
+    }
+
+    const monthlyDocuments = Object.entries(monthMap).map(([month, value]) => ({
+      month,
+      total: value.total,
+      published: value.published,
+    }));
+
+    const statusChart = [
+      { key: 'draft', label: 'Nháp', value: draft, color: '#94a3b8' },
+      { key: 'pending', label: 'Chờ xử lý', value: pending, color: '#3b82f6' },
+      { key: 'published', label: 'Hoàn tất', value: published, color: '#10b981' },
+      { key: 'rejected', label: 'Từ chối', value: rejected, color: '#ef4444' },
+      { key: 'overdue', label: 'Quá hạn', value: overdue, color: '#a21caf' },
+    ].filter((item) => item.value > 0);
+
+    const urgencyChart = [
+      { key: 'thuong', label: 'Thường', value: urgencyCounts.thuong, color: '#3b82f6' },
+      { key: 'khan', label: 'Khẩn', value: urgencyCounts.khan, color: '#f59e0b' },
+      { key: 'hoa_toc', label: 'Hỏa tốc', value: urgencyCounts.hoa_toc, color: '#ef4444' },
+    ].filter((item) => item.value > 0);
 
     return {
       stats: {
@@ -110,6 +187,9 @@ export class UserDashboardService {
         status: normalizeStatus(doc.status),
       })),
       statusDistribution: statusCounts,
+      monthlyDocuments,
+      statusChart,
+      urgencyChart,
     };
   }
 }

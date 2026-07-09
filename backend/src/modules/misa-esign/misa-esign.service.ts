@@ -6,6 +6,7 @@ import { UsersService } from '../users/users.service';
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { PDFDocument } from 'pdf-lib';
+import { appendSigningTimeToSignaturePng } from '../../utils/signature-signing-time.util';
 
 /** 1x1 PNG trong suốt — dùng làm LogoImage tối thiểu khi chưa cấu hình logo MISA */
 const TRANSPARENT_PNG_BASE64 =
@@ -520,16 +521,23 @@ export class MisaEsignService {
     const cleaned = (overrideBase64 || '')
       .replace(/^data:image\/[a-z+]+;base64,/i, '')
       .trim();
-    if (cleaned) return cleaned;
+    let rawBase64 = cleaned;
+    if (!rawBase64) {
+      const misaImages =
+        await this.usersService.listMisaSignatureImages(signerId);
+      rawBase64 = misaImages.data?.[0]?.imageBase64 || '';
+    }
+    if (!rawBase64) {
+      throw new BadRequestException(
+        'Chưa có ảnh chữ ký MISA. Vào Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign, hoặc chọn ảnh khi ký.',
+      );
+    }
 
-    const misaImages =
-      await this.usersService.listMisaSignatureImages(signerId);
-    const firstMisa = misaImages.data?.[0]?.imageBase64;
-    if (firstMisa) return firstMisa;
-
-    throw new BadRequestException(
-      'Chưa có ảnh chữ ký MISA. Vào Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign, hoặc chọn ảnh khi ký.',
+    const withTime = await appendSigningTimeToSignaturePng(
+      Buffer.from(rawBase64, 'base64'),
+      new Date(),
     );
+    return withTime.toString('base64');
   }
 
   private resolveLogoImageBase64(apiConfig: Record<string, unknown>) {
@@ -1143,11 +1151,13 @@ export class MisaEsignService {
     if (images.length === 0) {
       const user = await this.prisma.user.findUnique({
         where: { id: signerId, deletedAt: null },
-        select: { signatureImage: true },
+        select: { signatureImage: true, approvalSignatureImage: true },
       });
-      if (user?.signatureImage) {
+      const fallbackSignatureImage =
+        user?.approvalSignatureImage || user?.signatureImage;
+      if (fallbackSignatureImage) {
         const imageBase64 = this.usersService.readSignatureFileBase64(
-          user.signatureImage,
+          fallbackSignatureImage,
         );
         if (imageBase64) {
           images.push({

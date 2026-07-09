@@ -11,7 +11,9 @@ import {
   SelectOutlined,
   HighlightOutlined,
   CheckOutlined,
+  AuditOutlined,
 } from "@ant-design/icons";
+import type { SignatureZoneType } from "./types";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -24,7 +26,8 @@ export interface SignatureZone {
   wPercent: number;
   hPercent: number;
   assigneeName?: string;
-  signatureType?: "INTERNAL" | "INITIAL";
+  signatureType?: SignatureZoneType;
+  signerSequence?: number;
 }
 
 type Props = {
@@ -73,9 +76,12 @@ const PDFZoneEditor: React.FC<Props> = ({
   const [zones, setZones] = useState<SignatureZone[]>(initialZones);
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [drawType, setDrawType] = useState<"signature" | "initial">("initial");
+  const [drawType, setDrawType] = useState<
+    "signature" | "approval" | "initial"
+  >("initial");
   const [pdfLoadError, setPdfLoadError] = useState<string | null>(null);
-  const [zoneInteraction, setZoneInteraction] = useState<ZoneInteraction | null>(null);
+  const [zoneInteraction, setZoneInteraction] =
+    useState<ZoneInteraction | null>(null);
 
   useEffect(() => {
     if (initialSignOnly) setDrawType("initial");
@@ -162,12 +168,17 @@ const PDFZoneEditor: React.FC<Props> = ({
 
     if (mode === "select") {
       const selectedZone = selectedZoneId
-        ? zones.find((zone) => zone.id === selectedZoneId && zone.page === pageNumber)
+        ? zones.find(
+            (zone) => zone.id === selectedZoneId && zone.page === pageNumber,
+          )
         : undefined;
       const handle = selectedZone
         ? hitResizeHandle(selectedZone, canvas, x, y)
         : null;
-      const hit = selectedZone && handle ? selectedZone : hitZone(pageNumber, canvas, x, y);
+      const hit =
+        selectedZone && handle
+          ? selectedZone
+          : hitZone(pageNumber, canvas, x, y);
 
       setSelectedZoneId(hit?.id ?? null);
       if (hit) {
@@ -202,55 +213,61 @@ const PDFZoneEditor: React.FC<Props> = ({
   };
 
   // Redraw canvas with zones
-  const redrawCanvas = useCallback((pageNumber: number) => {
-    const canvas = canvasRefs.current[pageNumber];
-    if (!canvas) return;
+  const redrawCanvas = useCallback(
+    (pageNumber: number) => {
+      const canvas = canvasRefs.current[pageNumber];
+      if (!canvas) return;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
 
-    // Clear canvas
-    ctx.fillStyle = "rgba(255, 255, 255, 0)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Clear canvas
+      ctx.fillStyle = "rgba(255, 255, 255, 0)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    zones
-      .filter((zone) => zone.page === pageNumber)
-      .forEach((zone) => {
+      zones
+        .filter((zone) => zone.page === pageNumber)
+        .forEach((zone) => {
+          const isSelected = zone.id === selectedZoneId;
+          const x = zone.xPercent * canvas.width;
+          const y = zone.yPercent * canvas.height;
+          const w = zone.wPercent * canvas.width;
+          const h = zone.hPercent * canvas.height;
 
-      const x = zone.xPercent * canvas.width;
-      const y = zone.yPercent * canvas.height;
-      const w = zone.wPercent * canvas.width;
-      const h = zone.hPercent * canvas.height;
+          const label = zone.assigneeName || "Vùng ký";
+          const zoneColor =
+            zone.signatureType === "INITIAL" || label.includes("Ký nháy")
+              ? "#52c41a"
+              : zone.signatureType === "APPROVAL" || label.includes("Ký duyệt")
+                ? "#1677ff"
+                : "#7c3aed";
+          ctx.strokeStyle = isSelected ? "#ff7a45" : zoneColor;
+          ctx.lineWidth = isSelected ? 3 : 2;
+          ctx.strokeRect(x, y, w, h);
 
-      // Draw rectangle
-      const isSelected = zone.id === selectedZoneId;
-      ctx.strokeStyle = isSelected ? "#ff7a45" : "#52c41a";
-      ctx.lineWidth = isSelected ? 3 : 2;
-      ctx.strokeRect(x, y, w, h);
+          ctx.fillStyle = isSelected ? "#ff7a45" : zoneColor;
+          ctx.font = "bold 12px sans-serif";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(label, x + 5, y + 5);
 
-      // Draw label
-      ctx.fillStyle = isSelected ? "#ff7a45" : "#52c41a";
-      ctx.font = "bold 12px sans-serif";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      const label = zone.assigneeName || "Vùng ký";
-      ctx.fillText(label, x + 5, y + 5);
-
-      // Draw selection handles if selected
-      if (isSelected) {
-        const handles = [
-          { x: x - 5, y: y - 5 }, // top-left
-          { x: x + w + 5, y: y - 5 }, // top-right
-          { x: x - 5, y: y + h + 5 }, // bottom-left
-          { x: x + w + 5, y: y + h + 5 }, // bottom-right
-        ];
-        ctx.fillStyle = "#ff7a45";
-        handles.forEach((handle) => {
-          ctx.fillRect(handle.x - 3, handle.y - 3, 6, 6);
+          // Draw selection handles if selected
+          if (isSelected) {
+            const handles = [
+              { x: x - 5, y: y - 5 }, // top-left
+              { x: x + w + 5, y: y - 5 }, // top-right
+              { x: x - 5, y: y + h + 5 }, // bottom-left
+              { x: x + w + 5, y: y + h + 5 }, // bottom-right
+            ];
+            ctx.fillStyle = "#ff7a45";
+            handles.forEach((handle) => {
+              ctx.fillRect(handle.x - 3, handle.y - 3, 6, 6);
+            });
+          }
         });
-      }
-      });
-  }, [selectedZoneId, zones]);
+    },
+    [selectedZoneId, zones],
+  );
 
   const redrawAllCanvases = useCallback(() => {
     for (let page = 1; page <= numPages; page += 1) {
@@ -264,28 +281,31 @@ const PDFZoneEditor: React.FC<Props> = ({
   }, [redrawAllCanvases]);
 
   // Handle canvas resize
-  const resizeCanvas = useCallback((pageNumber: number) => {
-    const pageRef = pageRefs.current[pageNumber];
-    const overlayCanvas = canvasRefs.current[pageNumber];
-    if (!pageRef || !overlayCanvas) return;
+  const resizeCanvas = useCallback(
+    (pageNumber: number) => {
+      const pageRef = pageRefs.current[pageNumber];
+      const overlayCanvas = canvasRefs.current[pageNumber];
+      if (!pageRef || !overlayCanvas) return;
 
-    const pageElement = pageRef.querySelector(
-      ".react-pdf__Page__canvas",
-    ) as HTMLCanvasElement | null;
-    if (!pageElement) return;
+      const pageElement = pageRef.querySelector(
+        ".react-pdf__Page__canvas",
+      ) as HTMLCanvasElement | null;
+      if (!pageElement) return;
 
-    const rect = pageElement.getBoundingClientRect();
+      const rect = pageElement.getBoundingClientRect();
 
-    overlayCanvas.width = rect.width;
-    overlayCanvas.height = rect.height;
-    overlayCanvas.style.position = "absolute";
-    overlayCanvas.style.left = "0px";
-    overlayCanvas.style.top = "0px";
-    overlayCanvas.style.width = `${rect.width}px`;
-    overlayCanvas.style.height = `${rect.height}px`;
+      overlayCanvas.width = rect.width;
+      overlayCanvas.height = rect.height;
+      overlayCanvas.style.position = "absolute";
+      overlayCanvas.style.left = "0px";
+      overlayCanvas.style.top = "0px";
+      overlayCanvas.style.width = `${rect.width}px`;
+      overlayCanvas.style.height = `${rect.height}px`;
 
-    redrawCanvas(pageNumber);
-  }, [redrawCanvas]);
+      redrawCanvas(pageNumber);
+    },
+    [redrawCanvas],
+  );
 
   const resizeAllCanvases = useCallback(() => {
     for (let page = 1; page <= numPages; page += 1) {
@@ -353,8 +373,14 @@ const PDFZoneEditor: React.FC<Props> = ({
       let nextH = original.h;
 
       if (zoneInteraction.type === "move") {
-        nextX = Math.min(Math.max(0, original.x + dx), canvas.width - original.w);
-        nextY = Math.min(Math.max(0, original.y + dy), canvas.height - original.h);
+        nextX = Math.min(
+          Math.max(0, original.x + dx),
+          canvas.width - original.w,
+        );
+        nextY = Math.min(
+          Math.max(0, original.y + dy),
+          canvas.height - original.h,
+        );
       } else {
         const handle = zoneInteraction.handle;
         if (handle?.includes("l")) {
@@ -445,10 +471,31 @@ const PDFZoneEditor: React.FC<Props> = ({
       const allInitials = zones.filter((z) =>
         z.assigneeName?.includes("Ký nháy"),
       );
+      const allApprovals = zones.filter((z) =>
+        z.assigneeName?.includes("Ký duyệt"),
+      );
       const initCount = allInitials.length;
+      const approvalCount = allApprovals.length;
+      const signerSequence =
+        drawType === "initial"
+          ? initCount + 1
+          : drawType === "approval"
+            ? approvalCount + 1
+            : undefined;
 
       const label =
-        drawType === "initial" ? `Ký nháy ${initCount + 1}` : `Ký nội bộ`;
+        drawType === "initial"
+          ? `Ký nháy ${signerSequence}`
+          : drawType === "approval"
+            ? `Ký duyệt ${signerSequence}`
+            : "Ký nội bộ";
+
+      const signatureType: SignatureZoneType =
+        drawType === "initial"
+          ? "INITIAL"
+          : drawType === "approval"
+            ? "APPROVAL"
+            : "INTERNAL";
 
       const newZone: SignatureZone = {
         id: generateZoneId(),
@@ -458,7 +505,8 @@ const PDFZoneEditor: React.FC<Props> = ({
         wPercent: w / canvas.width,
         hPercent: h / canvas.height,
         assigneeName: label,
-        signatureType: drawType === "initial" ? "INITIAL" : "INTERNAL",
+        signatureType,
+        signerSequence,
       };
 
       setZones([...zones, newZone]);
@@ -577,12 +625,17 @@ const PDFZoneEditor: React.FC<Props> = ({
               value={drawType}
               onChange={(value) => setDrawType(value as any)}
               options={[
+                { label: "Ký nháy", value: "initial", icon: <CheckOutlined /> },
+                {
+                  label: "Ký duyệt",
+                  value: "approval",
+                  icon: <AuditOutlined />,
+                },
                 {
                   label: "Ký nội bộ",
                   value: "signature",
                   icon: <HighlightOutlined />,
                 },
-                { label: "Ký nháy", value: "initial", icon: <CheckOutlined /> },
               ]}
             />
           </div>

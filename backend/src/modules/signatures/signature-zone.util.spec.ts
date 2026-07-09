@@ -1,6 +1,7 @@
 import {
   attachmentRequiresInternalSign,
   attachmentRequiresInitialSign,
+  attachmentRequiresApprovalSign,
   getInternalSignRequiredAttachmentIds,
   getInitialSignRequiredAttachmentIds,
   parseAttachmentSignatureZones,
@@ -89,6 +90,15 @@ describe('signature-zone.util', () => {
       id: 9,
       signatureZones: [{ assigneeName: 'Ký nháy 1', page: 1 }],
     };
+    expect(attachmentRequiresInternalSign(attachment, 1)).toBe(false);
+  });
+
+  it('requires approval sign for approval zones', () => {
+    const attachment = {
+      id: 10,
+      signatureZones: [{ assigneeName: 'Ký duyệt 1', page: 1 }],
+    };
+    expect(attachmentRequiresApprovalSign(attachment, 1)).toBe(true);
     expect(attachmentRequiresInternalSign(attachment, 1)).toBe(false);
   });
 });

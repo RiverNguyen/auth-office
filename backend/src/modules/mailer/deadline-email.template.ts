@@ -1,4 +1,6 @@
 import { emailLogoUrl, emailPublicBaseUrl } from '../../utils/email-public-url.util';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
+import { formatDateTimeVi } from '../../utils/datetime-vi.util';
 
 export type DeadlineEmailVariant =
   | 'approaching_approver'
@@ -100,13 +102,7 @@ function escapeHtml(value: string | null | undefined) {
 }
 
 function formatNowVi() {
-  return new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date());
+  return formatDateTimeVi();
 }
 
 function buildDocContext(params: DeadlineEmailParams): DocContext {
@@ -246,7 +242,11 @@ function buildApproachingApproverContent(
       : '—';
 
   return {
-    subject: `[Sắp hết hạn] ${params.documentNumber} — ${params.stepName || 'Xử lý'}`,
+    subject: buildDocumentEmailSubject(
+      'SẮP HẾT HẠN',
+      params.documentNumber,
+      `sắp hết hạn tại bước ${params.stepName || 'xử lý'}`,
+    ),
     headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> sắp hết hạn`,
     introHtml: [
       greeting(ctx.recipient),
@@ -275,7 +275,11 @@ function buildApproachingCreatorContent(
   const deadline = escapeHtml(params.deadline || '—');
 
   return {
-    subject: `[Thông báo] ${params.documentNumber} sắp hết hạn xử lý`,
+    subject: buildDocumentEmailSubject(
+      'THÔNG BÁO',
+      params.documentNumber,
+      'sắp hết hạn xử lý',
+    ),
     headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> sắp đến hạn`,
     introHtml: [
       greeting(ctx.recipient),
@@ -304,7 +308,11 @@ function buildManualReminderContent(
   const remindedBy = escapeHtml(params.remindedByName || 'Cấp trên');
 
   return {
-    subject: `[Nhắc nhở] ${params.documentNumber} cần xử lý`,
+    subject: buildDocumentEmailSubject(
+      'NHẮC NHỞ',
+      params.documentNumber,
+      'cần xử lý',
+    ),
     headlineHtml: `<span style="color:${ctx.theme.accent}">${remindedBy}</span> nhắc anh/chị xử lý văn bản`,
     introHtml: [
       greeting(ctx.recipient),
@@ -332,7 +340,11 @@ function buildOverdueApproverContent(
   const deadline = escapeHtml(params.deadline || '—');
 
   return {
-    subject: `[Quá hạn] ${params.documentNumber} — cần xử lý ngay`,
+    subject: buildDocumentEmailSubject(
+      'QUÁ HẠN',
+      params.documentNumber,
+      'cần xử lý ngay',
+    ),
     headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> đã quá hạn`,
     introHtml: [
       greeting(ctx.recipient),
@@ -361,7 +373,11 @@ function buildOverdueCreatorContent(
   const deadline = escapeHtml(params.deadline || '—');
 
   return {
-    subject: `[Quá hạn] ${params.documentNumber} — thông báo`,
+    subject: buildDocumentEmailSubject(
+      'QUÁ HẠN',
+      params.documentNumber,
+      'đã quá hạn xử lý',
+    ),
     headlineHtml: `Văn bản <span style="color:${ctx.theme.accent}">${ctx.docNumber}</span> đã quá hạn xử lý`,
     introHtml: [
       greeting(ctx.recipient),

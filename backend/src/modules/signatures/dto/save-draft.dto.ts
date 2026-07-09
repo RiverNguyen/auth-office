@@ -45,7 +45,7 @@ class SignatureItemDto {
   @Max(1)
   hPercent: number;
 
-  @ApiProperty({ description: 'Loại chữ ký: INTERNAL hoặc INITIAL' })
+  @ApiProperty({ description: 'Loại chữ ký: INTERNAL, INITIAL hoặc APPROVAL' })
   @IsString()
   signatureType: string;
 

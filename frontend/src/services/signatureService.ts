@@ -87,7 +87,7 @@ export interface SaveDraftItem {
   yPercent: number;
   wPercent: number;
   hPercent: number;
-  signatureType: 'INTERNAL' | 'INITIAL';
+  signatureType: 'INTERNAL' | 'INITIAL' | 'APPROVAL';
 }
 
 /** Response trả về từ get user's signature */
@@ -172,12 +172,17 @@ const signatureService = {
    * Tải lên ảnh chữ ký cá nhân (PNG trong suốt).
    * Dùng multipart/form-data.
    */
-  uploadSignature: (file: File): Promise<any> => {
+  uploadSignature: (file: File, type?: 'main' | 'initial'): Promise<any> => {
     const form = new FormData();
     form.append('file', file);
     return apiClient.post('/api/v1/users/me/signature', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
-    }).then(r => ({ signatureUrl: r.data.data.signatureImage }));
+      params: type === 'initial' ? { type: 'initial' } : undefined,
+    }).then(r => ({
+      signatureUrl: r.data.data.signatureImage || r.data.data.approvalSignatureImage,
+      approvalSignatureUrl: r.data.data.approvalSignatureImage,
+      initialSignatureUrl: r.data.data.initialSignatureImage,
+    }));
   },
 
   /**
@@ -185,7 +190,11 @@ const signatureService = {
    * Trả về { signatureUrl: string | null }.
    */
   getMySignature: (): Promise<any> =>
-    apiClient.get('/api/v1/users/me/signature').then(r => ({ signatureUrl: r.data.data.signatureImage })),
+    apiClient.get('/api/v1/users/me/signature').then(r => ({
+      signatureUrl: r.data.data.signatureImage,
+      approvalSignatureUrl: r.data.data.approvalSignatureImage,
+      initialSignatureUrl: r.data.data.initialSignatureImage,
+    })),
 
   /**
    * Tải toàn bộ văn bản đã ký dạng ZIP (Yêu cầu JWT auth)

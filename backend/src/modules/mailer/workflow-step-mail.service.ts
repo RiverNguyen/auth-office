@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailerService } from './mailer.service';
 import { buildSigningEmail } from './signing-email.template';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
 import {
   isValidInternalEmailRecipient,
   normalizeRecipientEmail,
@@ -202,19 +203,31 @@ export class WorkflowStepMailService {
     const sent: string[] = [];
 
     for (const to of addresses) {
-      const { subject, html } = buildSigningEmail({
+      const subject = isPublish
+        ? buildDocumentEmailSubject(
+            'PHVB',
+            params.documentNumber,
+            'đã được phát hành',
+          )
+        : buildDocumentEmailSubject(
+            'KQ TRÌNH KÝ',
+            params.documentNumber,
+            'đã được ký nháy/ký duyệt',
+          );
+      const { html } = buildSigningEmail({
         variant: 'custom',
         recipientName: recipientNames.get(to) ?? 'Anh/Chị',
         documentId: params.documentId,
         documentNumber: params.documentNumber,
         documentTitle: params.title,
+        subject,
         headline: isPublish
-          ? `[PHVB] - Văn bản [${params.documentNumber}] đã được phát hành`
-          : `[KQ trình ký] - Văn bản [${params.documentNumber}] đã được ký nháy/ ký duyệt`,
+          ? `Văn bản ${params.documentNumber} đã được phát hành`
+          : `Văn bản ${params.documentNumber} đã được ký nháy/ký duyệt`,
         introParagraphs: [
           isPublish
-            ? `Văn bản [${params.documentNumber}] đã được phát hành. Bấm vào đường dẫn dẫn xem chi tiết văn bản.`
-            : `Văn bản [${params.documentNumber}] đã được ký nháy/ ký duyệt. Bấm vào đường dẫn để theo dõi tiến độ.`,
+            ? `Văn bản [${params.documentNumber}] đã được phát hành. Bấm vào đường dẫn để xem chi tiết văn bản.`
+            : `Văn bản [${params.documentNumber}] đã được ký nháy/ký duyệt. Bấm vào đường dẫn để theo dõi tiến độ.`,
         ],
       });
       const ok = await this.mailer.sendMail(

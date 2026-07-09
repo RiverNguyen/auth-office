@@ -1428,7 +1428,11 @@ export class UsersService {
    * Upload or replace the user's personal signature image.
    * Stores the file path in the `signature_image` column of the `users` table.
    */
-  async uploadSignature(userId: number, filePath: string) {
+  async uploadSignature(
+    userId: number,
+    filePath: string,
+    type: 'main' | 'initial' = 'main',
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId, deletedAt: null },
     });
@@ -1436,26 +1440,26 @@ export class UsersService {
 
     await this.prisma.user.update({
       where: { id: userId },
-      data: { signatureImage: filePath },
+      data:
+        type === 'initial'
+          ? { signatureImage: filePath }
+          : { approvalSignatureImage: filePath },
     });
 
     return {
       message: 'Tải ảnh chữ ký thành công',
-      data: { signatureImage: filePath },
+      data:
+        type === 'initial'
+          ? { signatureImage: filePath }
+          : { approvalSignatureImage: filePath, signatureImage: filePath },
     };
   }
 
   /**
    * Get the current user's signature image URL.
    */
-  async getMySignature(userId: number) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
-      select: { signatureImage: true },
-    });
-    if (!user) throw new NotFoundException('Người dùng không tồn tại');
-
-    const rawPath = String(user.signatureImage || '').trim();
+  private resolveSignatureImagePath(raw?: string | null): string | null {
+    const rawPath = String(raw || '').trim();
     let signatureImage: string | null = rawPath || null;
 
     if (
@@ -1479,9 +1483,33 @@ export class UsersService {
       }
     }
 
+    return signatureImage;
+  }
+
+  async getMySignature(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId, deletedAt: null },
+      select: {
+        signatureImage: true,
+        initialSignatureImage: true,
+        approvalSignatureImage: true,
+      },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+    const signatureImage = this.resolveSignatureImagePath(
+      user.signatureImage || user.initialSignatureImage,
+    );
+    const approvalSignatureImage = this.resolveSignatureImagePath(
+      user.approvalSignatureImage,
+    );
+
     return {
       message: 'Lấy ảnh chữ ký thành công',
-      data: { signatureImage },
+      data: {
+        signatureImage,
+        approvalSignatureImage,
+        initialSignatureImage: signatureImage,
+      },
     };
   }
 

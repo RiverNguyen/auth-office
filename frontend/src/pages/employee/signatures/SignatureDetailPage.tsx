@@ -18,6 +18,7 @@ import {
   Select,
   Drawer,
   Tabs,
+  Upload,
 } from "antd";
 import {
   FileProtectOutlined,
@@ -28,6 +29,7 @@ import {
   DownloadOutlined,
   FileZipOutlined,
   RobotOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import { useNavigate, useParams } from "react-router-dom";
 import dayjs from "dayjs";
@@ -43,6 +45,7 @@ import userService, { type BackendUser } from "@/services/userService";
 import type {
   PdfAttachmentLite,
   SignedStampLite,
+  SignatureZoneType,
 } from "@/components/pdf-signing/types";
 import { useAuthStore } from "@/store/authStore";
 import { useUIStore } from "@/store/uiStore";
@@ -59,8 +62,10 @@ import { resolveDocumentStepInitialSign } from "@/utils/workflowStepSigning";
 import {
   attachmentRequiresInitialSign,
   attachmentRequiresInternalSign,
+  attachmentRequiresApprovalSign,
   resolveSignerSequence,
 } from "@/utils/signatureZoneRequirements";
+import { ApprovalSignatureCreatorModal } from "@/pages/shared/profile/ApprovalSignatureCreatorModal";
 
 const URGENCY: Record<string, { color: string; label: string }> = {
   thuong: { color: "default", label: "Thường" },
@@ -83,6 +88,8 @@ const TRANSLATED_STATUS_MAP: Record<string, string> = {
   overdue: "Quá hạn",
 };
 
+type CompletedSigningMode = "initial" | "approval" | "digital" | null;
+
 export default function SignatureDetailPage() {
   const { id } = useParams();
   const docId = Number(id);
@@ -103,9 +110,8 @@ export default function SignatureDetailPage() {
     useState<PdfAttachmentLite | null>(null);
   const [finalizing, setFinalizing] = useState(false);
   const [finalizedDone, setFinalizedDone] = useState(false);
-  const [completedSigningMode, setCompletedSigningMode] = useState<
-    "initial" | "digital" | null
-  >(null);
+  const [completedSigningMode, setCompletedSigningMode] =
+    useState<CompletedSigningMode>(null);
   const [signatureError, setSignatureError] = useState(false);
   const [users, setUsers] = useState<BackendUser[]>([]);
   const [providers, setProviders] = useState<SigningProviderItem[]>([]);
@@ -195,9 +201,14 @@ export default function SignatureDetailPage() {
   const [personalSignatureUrl, setPersonalSignatureUrl] = useState<
     string | null
   >(null);
+  const [initialSignatureUrl, setInitialSignatureUrl] = useState<string | null>(
+    null,
+  );
   const [myMisaImages, setMyMisaImages] = useState<any[]>([]);
   const [loadingMyMisaImages, setLoadingMyMisaImages] = useState(false);
   const [activeSigTab, setActiveSigTab] = useState("ca");
+  const [uploadingSignatureImage, setUploadingSignatureImage] = useState(false);
+  const [approvalCreatorOpen, setApprovalCreatorOpen] = useState(false);
 
   const normalizeSessionStatus = (
     status?: string | null,
@@ -212,6 +223,33 @@ export default function SignatureDetailPage() {
     const res = await signatureService.getCoords(docId);
     setCoordsData(res.data);
   }, [docId]);
+
+  const handleUploadSignatureImage = async (file: File) => {
+    setUploadingSignatureImage(true);
+    try {
+      const type = isApprovalSign ? "main" : "initial";
+      const res = await signatureService.uploadSignature(file, type);
+      const nextUrl = isApprovalSign
+        ? res.approvalSignatureUrl || res.signatureUrl
+        : res.initialSignatureUrl || res.signatureUrl;
+
+      if (isApprovalSign) {
+        setPersonalSignatureUrl(nextUrl || null);
+      } else {
+        setInitialSignatureUrl(nextUrl || null);
+      }
+      setMySignatureUrl(nextUrl || null);
+      message.success(`Đã tải ảnh ${imageSignLabel.toLowerCase()} thành công`);
+    } catch (err: any) {
+      showErrorNotification(
+        err?.response?.data?.message ??
+          `Không thể tải ảnh ${imageSignLabel.toLowerCase()}`,
+      );
+    } finally {
+      setUploadingSignatureImage(false);
+    }
+    return false;
+  };
 
   useEffect(() => {
     let alive = true;
@@ -237,11 +275,8 @@ export default function SignatureDetailPage() {
       .getMySignature()
       .then((res) => {
         setSignatureError(false);
-        if (res.signatureUrl) {
-          setPersonalSignatureUrl(res.signatureUrl);
-        } else {
-          setPersonalSignatureUrl(null);
-        }
+        setPersonalSignatureUrl(res.approvalSignatureUrl || null);
+        setInitialSignatureUrl(res.signatureUrl || res.initialSignatureUrl || null);
       })
       .catch(() => {
         setSignatureError(true);
@@ -477,11 +512,11 @@ export default function SignatureDetailPage() {
 
     const actionMap: Record<string, string> = {
       submit: "Trình ký",
-      approve: "Phê duyệt",
+      approve: "Ký duyệt",
       review: "Xét duyệt",
       reject: "Từ chối",
       reject_review: "Từ chối xét duyệt",
-      reject_approve: "Từ chối phê duyệt",
+      reject_approve: "Từ chối ký duyệt",
       reject_sign: "Từ chối ký số",
       initial_sign: "Ký nháy",
       sign: "Ký số",
@@ -516,6 +551,34 @@ export default function SignatureDetailPage() {
       delegate_confirm: "green",
       overdue: "red",
     };
+    const resolveDisplayAction = (history: any) => {
+      const signatures = Array.isArray(history?.newData?.signatures)
+        ? history.newData.signatures
+        : [];
+      if (
+        history?.action === "sign" &&
+        signatures.some((s: any) => s?.signatureType === "APPROVAL")
+      ) {
+        return "approve";
+      }
+      if (
+        history?.action === "sign" &&
+        signatures.some((s: any) => s?.signatureType === "INITIAL")
+      ) {
+        return "initial_sign";
+      }
+      return history?.action;
+    };
+    const resolveDisplayDescription = (history: any, displayAction: string) => {
+      const desc = history?.description ?? "";
+      if (displayAction === "approve") {
+        return desc.replaceAll("Ký số", "Ký duyệt").replaceAll("ký số", "ký duyệt");
+      }
+      if (displayAction === "initial_sign") {
+        return desc.replaceAll("Ký số", "Ký nháy").replaceAll("ký số", "ký nháy");
+      }
+      return desc;
+    };
 
     if (sorted.length === 0) {
       return [
@@ -528,12 +591,18 @@ export default function SignatureDetailPage() {
       ];
     }
 
-    return sorted.map((h) => ({
-      time: h.createdAt,
-      color: colorMap[h.action] ?? "gray",
-      title: actionMap[h.action] ?? h.action,
-      desc: `${h.User?.fullName ?? ""} — ${h.description ?? ""}`,
-    }));
+    return sorted.map((h) => {
+      const displayAction = resolveDisplayAction(h);
+      return {
+        time: h.createdAt,
+        color: colorMap[displayAction] ?? "gray",
+        title: actionMap[displayAction] ?? displayAction,
+        desc: `${h.User?.fullName ?? ""} — ${resolveDisplayDescription(
+          h,
+          displayAction,
+        )}`,
+      };
+    });
   }, [doc]);
 
   // ─── Build initialStamps: only other users' stamps (read-only overlay) ───
@@ -603,7 +672,12 @@ export default function SignatureDetailPage() {
   const allSignatures = useMemo(() => {
     const histSigs: any[] = [];
     (doc?.DocHistories ?? []).forEach((h: any) => {
-      if ((h.action === "sign" || h.action === "confirm_coords") && h.newData) {
+      if (
+        ["sign", "approve", "initial_sign", "confirm_coords"].includes(
+          h.action,
+        ) &&
+        h.newData
+      ) {
         if (h.newData.signatures) {
           // Finalize event
           h.newData.signatures.forEach((s: any) => {
@@ -640,10 +714,11 @@ export default function SignatureDetailPage() {
 
     // Current active signatures
     const activeSigs = (coordsData?.signatures ?? [])
-      .filter((s) => s.isConfirmed || s.isDraft)
+      .filter((s) => s.isConfirmed || s.isDraft || s.signedAt)
       .map((s) => ({
         ...s,
         isHistorical: false,
+        isConfirmed: s.isConfirmed || Boolean(s.signedAt),
         signedAt: s.signedAt || (s as any).signTime,
       }));
 
@@ -686,7 +761,7 @@ export default function SignatureDetailPage() {
         y: number;
         w: number;
         h: number;
-        type: "INTERNAL" | "INITIAL";
+        type: SignatureZoneType;
       }[],
     ) => {
       try {
@@ -715,7 +790,7 @@ export default function SignatureDetailPage() {
 
   // ─── finalize ───
   const handleFinalize = async () => {
-    if (isInitialSign || activeSigTab === "image") {
+    if (isInitialSign || isApprovalSign || activeSigTab === "image") {
       await handleFinalizeInternal();
       return;
     }
@@ -744,15 +819,22 @@ export default function SignatureDetailPage() {
           : await signatureService.finalize(docId);
       const signingMode = (res as { signingMode?: string })?.signingMode;
       const wasInitial = isInitialSign || signingMode === "initial";
+      const wasApproval = isApprovalSign || signingMode === "approval";
       message.success(
         res?.message ??
-          (wasInitial ? "Ký nháy thành công." : "Đã thực hiện xác nhận ký."),
+          (wasInitial
+            ? "Ký nháy thành công."
+            : wasApproval
+              ? "Ký duyệt thành công."
+              : "Đã thực hiện xác nhận ký."),
       );
       setActiveFileToSign(null);
       // Refresh document status
       const updatedDocRes = await documentService.getDocumentById(docId);
       setDoc(updatedDocRes.data);
-      setCompletedSigningMode(wasInitial ? "initial" : "digital");
+      setCompletedSigningMode(
+        wasInitial ? "initial" : wasApproval ? "approval" : "digital",
+      );
       setFinalizedDone(true);
       setMisaData(null);
       resetMisaCertPicker();
@@ -760,7 +842,8 @@ export default function SignatureDetailPage() {
       window.dispatchEvent(new Event("notification-updated"));
     } catch (err: any) {
       const text =
-        err?.response?.data?.message ?? "Ký số thất bại, vui lòng thử lại.";
+        err?.response?.data?.message ??
+        `${signingModeLabel} thất bại, vui lòng thử lại.`;
       showErrorNotification(text);
     } finally {
       setFinalizing(false);
@@ -883,7 +966,7 @@ export default function SignatureDetailPage() {
         } catch {}
         setMisaCertPickerVisible(false);
         message.success(
-          'Đã chọn chứng thư số và ảnh chữ ký. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.',
+        `Đã chọn chứng thư số và ảnh ${signaturePlacementLabel}. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.`,
         );
       }
     }
@@ -948,7 +1031,7 @@ export default function SignatureDetailPage() {
     } catch {}
     setMisaCertPickerVisible(false);
     message.success(
-      'Đã chọn chứng thư số và ảnh chữ ký. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.',
+      `Đã chọn chứng thư số và ảnh ${signaturePlacementLabel}. Vui lòng nhấn "Chỉnh sửa" để đặt chữ ký lên tài liệu.`,
     );
   };
 
@@ -1074,7 +1157,7 @@ export default function SignatureDetailPage() {
 
       const accessToken = pickMisaSigningToken(loginData);
       if (!accessToken) {
-        message.error("Không lấy được access token ký số từ MISA.");
+      message.error(`Không lấy được access token ${signingModeLabelLower} từ MISA.`);
         return;
       }
 
@@ -1194,13 +1277,16 @@ export default function SignatureDetailPage() {
         Number(docId),
         internalOtpCode,
       );
-      message.success(res.message || "Ký số và đóng dấu văn bản thành công!");
+      message.success(
+        res.message || `${signingModeLabel} và đóng dấu văn bản thành công!`,
+      );
       setTimeout(() => {
         nav("/signatures/pending");
       }, 1500);
     } catch (err: any) {
       const text =
-        err?.response?.data?.message ?? "Xác thực OTP ký số thất bại.";
+        err?.response?.data?.message ??
+        `Xác thực OTP ${signingModeLabelLower} thất bại.`;
       showErrorNotification(text);
     } finally {
       setInternalOtpLoading(false);
@@ -1209,7 +1295,7 @@ export default function SignatureDetailPage() {
 
   const handleStartProviderSigning = async () => {
     if (!selectedProvider) {
-      message.warning("Vui lòng chọn nhà cung cấp ký số");
+      message.warning(`Vui lòng chọn nhà cung cấp ${signingModeLabelLower}`);
       return;
     }
 
@@ -1240,14 +1326,15 @@ export default function SignatureDetailPage() {
         );
         window.open(data.signingUrl, "_blank");
         message.info(
-          'Đã mở trang ký số. Sau khi ký xong, vui lòng nhấn "Tôi đã ký xong" để hoàn tất.',
+          `Đã mở trang ${signingModeLabelLower}. Sau khi hoàn tất, vui lòng nhấn "Tôi đã ký xong" để hoàn tất.`,
         );
       } else {
-        message.error("Không nhận được URL ký số từ nhà cung cấp.");
+        message.error(`Không nhận được URL ${signingModeLabelLower} từ nhà cung cấp.`);
       }
     } catch (err: any) {
       const text =
-        err?.response?.data?.message ?? "Khởi tạo phiên ký số thất bại.";
+        err?.response?.data?.message ??
+        `Khởi tạo phiên ${signingModeLabelLower} thất bại.`;
       showErrorNotification(text);
     } finally {
       setStartingProviderSigning(false);
@@ -1277,7 +1364,8 @@ export default function SignatureDetailPage() {
       await handleFinalize();
     } catch (err: any) {
       const text =
-        err?.response?.data?.message ?? "Xác nhận phiên ký số thất bại.";
+        err?.response?.data?.message ??
+        `Xác nhận phiên ${signingModeLabelLower} thất bại.`;
       showErrorNotification(text);
     } finally {
       setConfirmingProviderSession(false);
@@ -1362,54 +1450,157 @@ export default function SignatureDetailPage() {
   const docStepSignOverrides = (doc as any)?.stepInitialSignOverrides as
     | Record<string, boolean>
     | undefined;
+  const userDoneApproval = useMemo(() => {
+    if (!userId || !Array.isArray(doc?.DocApprovals)) return null;
+    const done = doc.DocApprovals.filter(
+      (a: any) => a.approverId === userId && a.status === "done",
+    );
+    return done.sort((a: any, b: any) => {
+      const aTime = new Date(a.actedAt ?? a.updatedAt ?? a.createdAt ?? 0).getTime();
+      const bTime = new Date(b.actedAt ?? b.updatedAt ?? b.createdAt ?? 0).getTime();
+      return bTime - aTime;
+    })[0] ?? null;
+  }, [doc?.DocApprovals, userId]);
+  const completedStepData = useMemo(() => {
+    if (!userDoneApproval?.stepId || !Array.isArray(doc?.Workflow?.WorkflowSteps)) {
+      return null;
+    }
+    return (
+      doc.Workflow.WorkflowSteps.find(
+        (s: any) => s.id === userDoneApproval.stepId,
+      ) ?? null
+    );
+  }, [doc?.Workflow?.WorkflowSteps, userDoneApproval?.stepId]);
+  const userCompletedSigningMode = useMemo<CompletedSigningMode>(() => {
+    if (!completedStepData) return null;
+    if (resolveDocumentStepInitialSign(completedStepData, docStepSignOverrides)) {
+      return "initial";
+    }
+    const actionType = completedStepData.actionType;
+    if (["approve", "review"].includes(actionType)) return "approval";
+    if (actionType === "sign") return "digital";
+    return null;
+  }, [completedStepData, docStepSignOverrides]);
 
   /** Chỉ ký nháy khi bước đang chờ thực sự cấu hình ký nháy — không suy từ vùng PDF cũ. */
   const isInitialSign = useMemo(() => {
+    if (!pendingApproval || !currentStepData) return false;
     if (currentActionType === "initial_sign") return true;
+    if (resolveDocumentStepInitialSign(currentStepData, docStepSignOverrides)) {
+      return true;
+    }
     if (doc?.status === "initial_signing") return true;
+    return false;
+  }, [
+    currentActionType,
+    currentStepData,
+    doc?.status,
+    docStepSignOverrides,
+    pendingApproval,
+  ]);
 
-    if (!currentStepData) {
-      return doc?.status === "initial_signing";
-    }
+  const isApprovalSign = useMemo(() => {
+    if (!pendingApproval) return false;
+    if (isInitialSign) return false;
+    if (!currentStepData) return false;
+    return ["approve", "review"].includes(currentStepData.actionType ?? "");
+  }, [currentStepData, isInitialSign, pendingApproval]);
 
-    const stepWantsInitial = resolveDocumentStepInitialSign(
-      currentStepData,
-      docStepSignOverrides,
-    );
-
-    // Bước ký số / ký duyệt CA: không bật「Ký nháy」trên luồng → luôn giao diện ký số
-    if (
-      ["sign", "approve", "review"].includes(currentStepData.actionType ?? "") &&
-      !stepWantsInitial
-    ) {
-      return false;
-    }
-
-    return stepWantsInitial;
-  }, [currentStepData, docStepSignOverrides, currentActionType, doc?.status]);
+  const signingContextMode: CompletedSigningMode = isInitialSign
+    ? "initial"
+    : isApprovalSign
+      ? "approval"
+      : userCompletedSigningMode ?? "digital";
+  const signingContextStep = currentStepData ?? completedStepData;
 
   const signerSequence = useMemo(() => {
-    if (!currentStepData || !doc?.Workflow?.WorkflowSteps) return undefined;
-    const signRelevantSteps = doc.Workflow.WorkflowSteps.filter((step: any) => {
-      if (step.actionType === "sign" || step.actionType === "initial_sign") {
-        return true;
-      }
-      return resolveDocumentStepInitialSign(step, docStepSignOverrides);
-    });
-    return resolveSignerSequence(signRelevantSteps, currentStepData.id);
-  }, [currentStepData, doc?.Workflow?.WorkflowSteps, docStepSignOverrides]);
+    if (!signingContextStep || !doc?.Workflow?.WorkflowSteps) return undefined;
+    const steps = doc.Workflow.WorkflowSteps as any[];
+    let relevant = steps;
+    if (signingContextMode === "initial") {
+      relevant = steps.filter(
+        (step) =>
+          step.actionType === "initial_sign" ||
+          resolveDocumentStepInitialSign(step, docStepSignOverrides),
+      );
+    } else if (signingContextMode === "approval") {
+      relevant = steps.filter(
+        (step) =>
+          ["approve", "review"].includes(step.actionType) &&
+          !resolveDocumentStepInitialSign(step, docStepSignOverrides),
+      );
+    } else {
+      relevant = steps.filter((step) => step.actionType === "sign");
+    }
+    return resolveSignerSequence(relevant, signingContextStep.id);
+  }, [
+    doc?.Workflow?.WorkflowSteps,
+    docStepSignOverrides,
+    signingContextMode,
+    signingContextStep,
+  ]);
 
   const localRequiredAttachmentIds = useMemo(() => {
-    if (isInitialSign) {
+    if (signingContextMode === "initial") {
       return attachments
-        .filter((a) => attachmentRequiresInitialSign(a.signatureZones, signerSequence))
+        .filter((a) =>
+          attachmentRequiresInitialSign(a.signatureZones, signerSequence),
+        )
+        .map((a) => a.id);
+    }
+    if (signingContextMode === "approval") {
+      return attachments
+        .filter((a) =>
+          attachmentRequiresApprovalSign(a.signatureZones, signerSequence),
+        )
         .map((a) => a.id);
     }
 
     return attachments
-      .filter((a) => attachmentRequiresInternalSign(a.signatureZones, signerSequence))
+      .filter((a) =>
+        attachmentRequiresInternalSign(a.signatureZones, signerSequence),
+      )
       .map((a) => a.id);
-  }, [attachments, isInitialSign, signerSequence]);
+  }, [attachments, signingContextMode, signerSequence]);
+
+  const imageSignLabel = isApprovalSign ? "Ký duyệt" : "Ký nháy";
+  const imageSignatureUrl = isApprovalSign
+    ? personalSignatureUrl
+    : initialSignatureUrl;
+  const imageSignatureMissingText = isApprovalSign
+    ? "Bạn chưa tải ảnh ký duyệt. Vui lòng cập nhật tại Hồ sơ cá nhân."
+    : "Bạn chưa tải ảnh ký nháy. Vui lòng cập nhật tại Hồ sơ cá nhân.";
+  const imageSignatureDescription = isApprovalSign
+    ? "Sử dụng ảnh ký duyệt cho vùng Ký duyệt trên PDF."
+    : "Sử dụng ảnh ký nháy cho vùng Ký nháy trên PDF.";
+  const signingModeLabel = isInitialSign
+    ? "Ký nháy"
+    : isApprovalSign
+      ? "Ký duyệt"
+      : "Ký số";
+  const signingModeLabelLower = signingModeLabel.toLowerCase();
+  const signaturePlacementLabel = signingContextMode === "initial"
+    ? "chữ ký nháy"
+    : signingContextMode === "approval"
+      ? "chữ ký duyệt"
+      : "chữ ký số";
+  const caTabLabel = isApprovalSign
+    ? "Ký duyệt bằng chứng thư số"
+    : "Chữ ký số & Chứng thư số";
+  const signingProviderLabel = isApprovalSign
+    ? "Phương thức ký duyệt thực tế"
+    : "Phương thức ký số thực tế";
+  const signingProviderPlaceholder = isApprovalSign
+    ? "Chọn nhà cung cấp ký duyệt"
+    : "Chọn nhà cung cấp ký số";
+  const fetchSignatureButtonLabel =
+    selectedProvider === "MISA_ESIGN"
+      ? isApprovalSign
+        ? "Lấy chữ ký duyệt"
+        : "Lấy chữ ký số"
+      : isApprovalSign
+        ? "Mở phần mềm ký duyệt"
+        : "Mở phần mềm ký số";
 
   const requiredAttachmentIds = useMemo(() => {
     if (localRequiredAttachmentIds.length > 0) {
@@ -1421,6 +1612,12 @@ export default function SignatureDetailPage() {
   }, [localRequiredAttachmentIds, coordsData?.attachments]);
 
   const requiredPdfCount = requiredAttachmentIds.length;
+  const requiredSignatureType =
+    signingContextMode === "initial"
+      ? "INITIAL"
+      : signingContextMode === "approval"
+        ? "APPROVAL"
+        : "INTERNAL";
 
   const requiredSignedCount = useMemo(() => {
     if (!requiredAttachmentIds.length) {
@@ -1432,46 +1629,39 @@ export default function SignatureDetailPage() {
         (s) =>
           Number(s?.attachmentId) === attachmentId &&
           Boolean(s?.isCurrentUser) &&
-          (Boolean(s?.isDraft) || Boolean(s?.isConfirmed)),
+          s?.signatureType === requiredSignatureType &&
+          (Boolean(s?.isDraft) || Boolean(s?.isConfirmed) || Boolean(s?.signedAt)),
       ),
     ).length;
-  }, [coordsData, requiredAttachmentIds]);
+  }, [coordsData, requiredAttachmentIds, requiredSignatureType]);
 
   const allSigned =
     requiredPdfCount === 0 || requiredSignedCount >= requiredPdfCount;
 
-  const userCompletedInitialStep = useMemo(() => {
-    if (!userId || !doc?.DocApprovals || !doc?.Workflow?.WorkflowSteps)
-      return false;
-    const doneApproval = doc.DocApprovals.find(
-      (a: any) => a.approverId === userId && a.status === "done",
-    );
-    if (!doneApproval?.stepId) return false;
-    const step = doc.Workflow.WorkflowSteps.find(
-      (s: any) => s.id === doneApproval.stepId,
-    );
-    return resolveDocumentStepInitialSign(step, docStepSignOverrides);
-  }, [
-    doc?.DocApprovals,
-    doc?.Workflow?.WorkflowSteps,
-    docStepSignOverrides,
-    userId,
-  ]);
-
   const showSigningWorkspace = Boolean(pendingApproval) && !finalizedDone;
-  const showInitialSignDonePanel =
+  const effectiveCompletedSigningMode =
+    completedSigningMode ?? userCompletedSigningMode;
+  const completedModeLabel =
+    effectiveCompletedSigningMode === "initial"
+      ? "ký nháy"
+      : effectiveCompletedSigningMode === "approval"
+        ? "ký duyệt"
+        : "ký số";
+  const showCompletedSignDonePanel =
     !showSigningWorkspace &&
-    (completedSigningMode === "initial" || userCompletedInitialStep);
+    Boolean(effectiveCompletedSigningMode);
   const completionTagLabel =
-    completedSigningMode === "initial" || userCompletedInitialStep
+    effectiveCompletedSigningMode === "initial"
       ? "Đã ký nháy"
-      : "Đã ký số";
+      : effectiveCompletedSigningMode === "approval"
+        ? "Đã ký duyệt"
+        : "Đã ký số";
 
   useEffect(() => {
     if (doc) {
-      setActiveSigTab(isInitialSign ? "image" : "ca");
+      setActiveSigTab(isInitialSign || isApprovalSign ? "image" : "ca");
     }
-  }, [doc, isInitialSign]);
+  }, [doc, isInitialSign, isApprovalSign]);
 
   useEffect(() => {
     setCompletedSigningMode(null);
@@ -1646,16 +1836,20 @@ export default function SignatureDetailPage() {
       >
         <div>
           <h1 className="page-title">
-            {showInitialSignDonePanel || isInitialSign
-              ? "Chi tiết ký nháy"
-              : "Chi tiết ký số"}
+            {showCompletedSignDonePanel
+              ? `Chi tiết ${completedModeLabel}`
+              : isInitialSign
+                ? "Chi tiết ký nháy"
+                : `Chi tiết ${signingModeLabelLower}`}
           </h1>
           <p className="page-subtitle">
-            {showInitialSignDonePanel
-              ? "Bạn đã hoàn thành ký nháy cho bước này"
+            {showCompletedSignDonePanel
+              ? `Bạn đã hoàn thành ${completedModeLabel} cho bước này`
               : isInitialSign
                 ? "Xem & đặt chữ ký nháy trên PDF"
-                : "Xem & đặt chữ ký — dữ liệu thật từ hệ thống"}
+                : isApprovalSign
+                  ? "Xem & đặt chữ ký duyệt trên PDF"
+                  : "Xem & đặt chữ ký số — dữ liệu thật từ hệ thống"}
           </p>
         </div>
         <Space
@@ -1713,7 +1907,7 @@ export default function SignatureDetailPage() {
               </Button>
             </Tooltip>
           )}
-          {(isFinalized || finalizedDone) && (
+          {(isFinalized || finalizedDone || showCompletedSignDonePanel) && (
             <Dropdown
               trigger={["click"]}
               menu={{
@@ -1848,7 +2042,7 @@ export default function SignatureDetailPage() {
                 gap: 16,
               }}
             >
-              {showInitialSignDonePanel ? (
+              {showCompletedSignDonePanel ? (
                 <Card
                   variant="outlined"
                   style={{ borderRadius: 14 }}
@@ -1857,8 +2051,8 @@ export default function SignatureDetailPage() {
                   <Alert
                     type="success"
                     showIcon
-                    message="Đã hoàn thành ký nháy"
-                    description="Văn bản đã chuyển sang bước tiếp theo trong luồng. Bạn không cần thao tác ký số trên màn hình này — có thể quay lại danh sách chờ ký."
+                    message={`Đã hoàn thành ${completedModeLabel}`}
+                    description="Văn bản đã chuyển sang bước tiếp theo trong luồng. Bạn có thể quay lại danh sách chờ ký."
                   />
                 </Card>
               ) : showSigningWorkspace ? (
@@ -1868,19 +2062,21 @@ export default function SignatureDetailPage() {
                   styles={{ body: { padding: 16 } }}
                 >
                   <Tabs
-                    activeKey={isInitialSign ? "image" : activeSigTab}
+                    activeKey={
+                      isInitialSign || isApprovalSign ? "image" : activeSigTab
+                    }
                     onChange={(key) => {
-                      if (isInitialSign) return;
+                      if (isInitialSign || isApprovalSign) return;
                       setActiveSigTab(key);
                     }}
                     items={[
-                      ...(isInitialSign
+                      ...(isInitialSign || isApprovalSign
                         ? []
                         : [
                             {
                               key: "ca",
                               label: userSignatureConfig?.provider
-                                ? "Chữ ký số Chứng thư số"
+                                ? caTabLabel
                                 : "Chữ ký cá nhân",
                               children: (
                                 <div
@@ -1908,20 +2104,21 @@ export default function SignatureDetailPage() {
                                       strong
                                       style={{ display: "block" }}
                                     >
-                                      Phương thức ký số thực tế
+                                      {signingProviderLabel}
                                     </Typography.Text>
                                     <Typography.Text
                                       type="secondary"
                                       style={{ fontSize: 12 }}
                                     >
-                                      Chọn nhà cung cấp và thực hiện ký trên ứng
-                                      dụng di động hoặc trình duyệt.
+                                      Chọn nhà cung cấp và thực hiện{" "}
+                                      {signingModeLabelLower} trên ứng dụng di
+                                      động hoặc trình duyệt.
                                     </Typography.Text>
 
                                     <Select
                                       value={selectedProvider || undefined}
                                       onChange={setSelectedProvider}
-                                      placeholder="Chọn nhà cung cấp ký số"
+                                      placeholder={signingProviderPlaceholder}
                                       style={{ width: "100%" }}
                                       options={providers.map((p) => ({
                                         value: p.code,
@@ -1939,9 +2136,7 @@ export default function SignatureDetailPage() {
                                           borderColor: "#0ea5e9",
                                         }}
                                       >
-                                        {selectedProvider === "MISA_ESIGN"
-                                          ? "Lấy chữ ký số"
-                                          : "Mở phần mềm ký số"}
+                                        {fetchSignatureButtonLabel}
                                       </Button>
                                     </Space>
 
@@ -2068,7 +2263,7 @@ export default function SignatureDetailPage() {
                                           >
                                             <Spin
                                               size="small"
-                                              tip="Đang tải ảnh chữ ký số..."
+                                              tip={`Đang tải ảnh ${signingModeLabelLower}...`}
                                             />
                                           </div>
                                         ) : myMisaImages.length === 1 ? (
@@ -2105,8 +2300,9 @@ export default function SignatureDetailPage() {
                                                 strong
                                                 style={{ fontSize: 13 }}
                                               >
-                                                Chữ ký số & Chứng thư số duy
-                                                nhất
+                                                {isApprovalSign
+                                                  ? "Chữ ký duyệt & Chứng thư số duy nhất"
+                                                  : "Chữ ký số & Chứng thư số duy nhất"}
                                               </Typography.Text>
                                             </div>
                                             <div
@@ -2187,8 +2383,9 @@ export default function SignatureDetailPage() {
                                                     strong
                                                     style={{ fontSize: 13 }}
                                                   >
-                                                    Chứng thư số & Chữ ký đã
-                                                    chọn
+                                                    {isApprovalSign
+                                                      ? "Chứng thư số & Chữ ký duyệt đã chọn"
+                                                      : "Chứng thư số & Chữ ký đã chọn"}
                                                   </Typography.Text>
                                                 </div>
                                                 <Button
@@ -2336,8 +2533,10 @@ export default function SignatureDetailPage() {
                                                     textAlign: "center",
                                                   }}
                                                 >
-                                                  Chưa chọn chứng thư số & ảnh
-                                                  chữ ký
+                                                  Chưa chọn chứng thư số & ảnh{" "}
+                                                  {isApprovalSign
+                                                    ? "chữ ký duyệt"
+                                                    : "chữ ký"}
                                                 </Typography.Text>
                                               </div>
                                               <div
@@ -2355,7 +2554,11 @@ export default function SignatureDetailPage() {
                                               >
                                                 ⚠️ Tài khoản của bạn có nhiều
                                                 chứng thư số. Vui lòng bấm vào{" "}
-                                                <strong>"Lấy chữ ký số"</strong>{" "}
+                                                <strong>
+                                                  "{isApprovalSign
+                                                    ? "Lấy chữ ký duyệt"
+                                                    : "Lấy chữ ký số"}"
+                                                </strong>{" "}
                                                 để chọn chứng thư & ảnh chữ ký
                                                 muốn sử dụng.
                                               </div>
@@ -2387,8 +2590,11 @@ export default function SignatureDetailPage() {
                                               type="secondary"
                                               style={{ fontSize: 12 }}
                                             >
-                                              Tài khoản chưa có ảnh chữ ký MISA
-                                              eSign.
+                                              Tài khoản chưa có ảnh{" "}
+                                              {isApprovalSign
+                                                ? "chữ ký duyệt MISA eSign"
+                                                : "chữ ký MISA eSign"}
+                                              .
                                             </Typography.Text>
                                             <Typography.Text
                                               type="secondary"
@@ -2412,7 +2618,7 @@ export default function SignatureDetailPage() {
                           ]),
                       {
                         key: "image",
-                        label: "Ký nháy",
+                        label: imageSignLabel,
                         children: (
                           <div
                             style={{
@@ -2426,16 +2632,15 @@ export default function SignatureDetailPage() {
                               strong
                               style={{ display: "block" }}
                             >
-                              Ký nháy
+                              {imageSignLabel}
                             </Typography.Text>
                             <Typography.Text
                               type="secondary"
                               style={{ fontSize: 12 }}
                             >
-                              Sử dụng hình ảnh chữ ký cá nhân và chỉ sử dụng cho
-                              việc ký nháy.
+                              {imageSignatureDescription}
                             </Typography.Text>
-                            {personalSignatureUrl ? (
+                            {imageSignatureUrl ? (
                               <div
                                 style={{
                                   height: 120,
@@ -2451,8 +2656,8 @@ export default function SignatureDetailPage() {
                                 }}
                               >
                                 <img
-                                  src={personalSignatureUrl}
-                                  alt="Mock Signature preview"
+                                  src={imageSignatureUrl}
+                                  alt={`${imageSignLabel} preview`}
                                   style={{
                                     maxWidth: "100%",
                                     maxHeight: "100%",
@@ -2461,13 +2666,54 @@ export default function SignatureDetailPage() {
                                 />
                               </div>
                             ) : (
-                              <Typography.Text
-                                type="danger"
-                                style={{ fontSize: 12 }}
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 8,
+                                }}
                               >
-                                Bạn chưa tải ảnh chữ ký cá nhân. Vui lòng cập
-                                nhật tại Hồ sơ cá nhân.
-                              </Typography.Text>
+                                <Typography.Text
+                                  type="danger"
+                                  style={{ fontSize: 12 }}
+                                >
+                                  {imageSignatureMissingText}
+                                </Typography.Text>
+                              </div>
+                            )}
+                            {isApprovalSign ? (
+                              <Button
+                                icon={<UploadOutlined />}
+                                loading={uploadingSignatureImage}
+                                type={imageSignatureUrl ? "default" : "primary"}
+                                onClick={() => setApprovalCreatorOpen(true)}
+                                style={{ width: "fit-content" }}
+                              >
+                                {imageSignatureUrl
+                                  ? "Tạo/đổi ảnh ký duyệt"
+                                  : "Tạo ảnh ký duyệt"}
+                              </Button>
+                            ) : (
+                              <Upload
+                                accept=".jpg,.jpeg,.png,.webp"
+                                showUploadList={false}
+                                beforeUpload={(file) =>
+                                  handleUploadSignatureImage(file as File)
+                                }
+                              >
+                                <Button
+                                  icon={<UploadOutlined />}
+                                  loading={uploadingSignatureImage}
+                                  type={
+                                    imageSignatureUrl ? "default" : "primary"
+                                  }
+                                  style={{ width: "fit-content" }}
+                                >
+                                  {imageSignatureUrl
+                                    ? `Đổi ảnh ${imageSignLabel.toLowerCase()}`
+                                    : `Tải ảnh ${imageSignLabel.toLowerCase()}`}
+                                </Button>
+                              </Upload>
                             )}
                           </div>
                         ),
@@ -2489,8 +2735,8 @@ export default function SignatureDetailPage() {
                   >
                     <span>
                       {requiredPdfCount > 0
-                        ? `File PDF đính kèm (${requiredSignedCount}/${requiredPdfCount} đã đặt chữ ký${isInitialSign ? " nháy" : ""})`
-                        : `File PDF đính kèm (${totalPdfCount} file — không có file cần ký${isInitialSign ? " nháy" : ""})`}
+                        ? `File PDF đính kèm (${requiredSignedCount}/${requiredPdfCount} đã đặt ${signaturePlacementLabel})`
+                        : `File PDF đính kèm (${totalPdfCount} file — không có file cần ${signaturePlacementLabel})`}
                     </span>
                   </div>
                 }
@@ -2500,12 +2746,18 @@ export default function SignatureDetailPage() {
               >
                 <div className="space-y-2">
                   {(coordsData?.attachments ?? []).map((a) => {
-                    const isConfirmed = a.isConfirmed;
                     const requiresSigning = requiredAttachmentIds.includes(a.id);
                     const mySig = coordsData?.signatures?.find(
-                      (s) => s.attachmentId === a.id && s.isCurrentUser,
+                      (s) =>
+                        s.attachmentId === a.id &&
+                        s.isCurrentUser &&
+                        s.signatureType === requiredSignatureType,
                     );
                     const hasDraft = !!mySig;
+                    const isSigned = Boolean(
+                      mySig &&
+                        (mySig.isDraft || mySig.isConfirmed || mySig.signedAt),
+                    );
 
                     return (
                       <div
@@ -2523,9 +2775,15 @@ export default function SignatureDetailPage() {
                             gap: 10,
                             padding: "10px 12px",
                             borderRadius: 12,
-                            border: `1px solid ${hasDraft ? "rgba(79,70,229,0.30)" : darkMode ? "rgba(51,65,85,1)" : "rgba(226,232,240,0.9)"}`,
-                            background: hasDraft
-                              ? "rgba(79,70,229,0.08)"
+                            border: `1px solid ${
+                              isSigned
+                                ? "rgba(16,185,129,0.35)"
+                                : darkMode
+                                  ? "rgba(51,65,85,1)"
+                                  : "rgba(226,232,240,0.9)"
+                            }`,
+                            background: isSigned
+                              ? "rgba(16,185,129,0.08)"
                               : darkMode
                                 ? "rgba(30,41,59,0.5)"
                                 : "rgba(248,250,252,0.8)",
@@ -2539,15 +2797,19 @@ export default function SignatureDetailPage() {
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
-                              background: hasDraft
+                              background: isSigned
                                 ? "#fff"
                                 : "rgba(79,70,229,0.10)",
-                              border: "1px solid rgba(79,70,229,0.18)",
+                              border: `1px solid ${
+                                isSigned
+                                  ? "rgba(16,185,129,0.28)"
+                                  : "rgba(79,70,229,0.18)"
+                              }`,
                             }}
                           >
                             <FileProtectOutlined
                               style={{
-                                color: hasDraft ? "#4f46e5" : "#4f46e5",
+                                color: isSigned ? "#10b981" : "#4f46e5",
                               }}
                             />
                           </div>
@@ -2555,7 +2817,7 @@ export default function SignatureDetailPage() {
                             <div
                               className="text-sm font-semibold truncate"
                               style={{
-                                color: hasDraft
+                                color: isSigned
                                   ? "#0f172a"
                                   : darkMode
                                     ? "#f8fafc"
@@ -2567,8 +2829,8 @@ export default function SignatureDetailPage() {
                             <div
                               className="text-xs"
                               style={{
-                                color: hasDraft
-                                  ? "#4f46e5"
+                                color: isSigned
+                                  ? "#059669"
                                   : darkMode
                                     ? "#94a3b8"
                                     : "#64748b",
@@ -2577,10 +2839,24 @@ export default function SignatureDetailPage() {
                               {requiresSigning ? "PDF — cần ký" : "PDF — chỉ tham khảo"}
                             </div>
                           </div>
-                          {isConfirmed && (
-                            <CheckCircleFilled
-                              style={{ color: "#fff", fontSize: 18 }}
-                            />
+                          {isSigned && (
+                            <span
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: "50%",
+                                background: "#10b981",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                boxShadow: "0 4px 10px rgba(16,185,129,0.25)",
+                                flex: "0 0 auto",
+                              }}
+                            >
+                              <CheckCircleFilled
+                                style={{ color: "#fff", fontSize: 14 }}
+                              />
+                            </span>
                           )}
                           {showSigningWorkspace && requiresSigning && (
                             <Space>
@@ -2608,11 +2884,16 @@ export default function SignatureDetailPage() {
                                     });
                                     return;
                                   }
-                                  if (!mySignatureUrl) {
+                                  const signatureUrlForCurrentMode =
+                                    isInitialSign ||
+                                    isApprovalSign ||
+                                    activeSigTab === "image"
+                                      ? imageSignatureUrl
+                                      : mySignatureUrl;
+                                  if (!signatureUrlForCurrentMode) {
                                     Modal.warning({
-                                      title: "Cần cập nhật chữ ký cá nhân",
-                                      content:
-                                        'Bạn chưa tải ảnh chữ ký cá nhân lên hệ thống. Vui lòng vào mục "Hồ sơ cá nhân" để tải ảnh chữ ký (PNG/JPG) trước khi thực hiện ký duyệt.',
+                                      title: `Cần cập nhật ${signaturePlacementLabel}`,
+                                      content: `Bạn chưa tải ${signaturePlacementLabel} lên hệ thống. Vui lòng vào mục "Hồ sơ cá nhân" để tải ảnh chữ ký (PNG/JPG) trước khi thực hiện ${signingModeLabelLower}.`,
                                       okText: "Đã hiểu",
                                     });
                                     return;
@@ -2633,7 +2914,7 @@ export default function SignatureDetailPage() {
                             </Space>
                           )}
                         </div>
-                        {!isConfirmed &&
+                        {!isSigned &&
                           doc?.status === "rejected" &&
                           doc?.rejectionReason && (
                             <div
@@ -2734,7 +3015,9 @@ export default function SignatureDetailPage() {
                               ? "Cần chỉnh sửa"
                               : s.signatureType === "INITIAL"
                                 ? "Ký nháy"
-                                : "Ký nội bộ"}
+                                : s.signatureType === "APPROVAL"
+                                  ? "Ký duyệt"
+                                  : "Ký nội bộ"}
                         </Tag>
                       </div>
                     ))}
@@ -2810,6 +3093,20 @@ export default function SignatureDetailPage() {
         )}
       </Drawer>
 
+      <ApprovalSignatureCreatorModal
+        visible={approvalCreatorOpen}
+        onCancel={() => setApprovalCreatorOpen(false)}
+        userFullName={signerName}
+        initialDisplayName={signerName
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(-1)[0]}
+        onSave={async (file) => {
+          await handleUploadSignatureImage(file);
+        }}
+      />
+
       <PDFSigningModal
         open={!!activeFileToSign}
         onClose={() => {
@@ -2818,7 +3115,11 @@ export default function SignatureDetailPage() {
         attachment={activeFileToSign}
         signerName={signerName}
         signerSequence={signerSequence}
-        mySignatureUrl={mySignatureUrl}
+        mySignatureUrl={
+          activeSigTab === "image"
+            ? imageSignatureUrl
+            : mySignatureUrl
+        }
         initialStamps={initialStamps}
         draftSignatures={activeDraftSignatures}
         onSaveDraft={handleSaveDraft}
@@ -2831,7 +3132,8 @@ export default function SignatureDetailPage() {
         }))}
         allowReject={allowReject}
         allowDelegate={allowDelegate}
-        initialSignOnly={isInitialSign}
+        initialSignOnly={isInitialSign || (!isApprovalSign && activeSigTab === "image")}
+        approvalSignOnly={isApprovalSign}
       />
 
       <Modal
@@ -2889,7 +3191,7 @@ export default function SignatureDetailPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <Typography.Text type="secondary">
             Mã OTP đã được gửi về số điện thoại đăng ký của bạn. Vui lòng nhập
-            mã để tiếp tục ký số.
+            mã để tiếp tục {signingModeLabelLower}.
           </Typography.Text>
           <Input
             placeholder="Nhập mã OTP 6 chữ số"
@@ -3004,7 +3306,7 @@ export default function SignatureDetailPage() {
                 disabled={!selectedMisaSignatureId}
                 onClick={handleMisaSelectConfirm}
               >
-                Xác nhận ký số
+                Xác nhận {signingModeLabelLower}
               </Button>
             </Space>
           ) : null

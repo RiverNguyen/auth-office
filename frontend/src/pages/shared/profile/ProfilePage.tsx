@@ -52,6 +52,7 @@ import {
   getAllowedSignatureExtensions,
 } from "@/utils/allowedFileExtensions";
 import { MisaSignatureCreatorModal } from "./MisaSignatureCreatorModal";
+import { ApprovalSignatureCreatorModal } from "./ApprovalSignatureCreatorModal";
 
 import { parseStringArray } from "@/utils/parseJsonArray";
 
@@ -425,6 +426,10 @@ const ProfilePage: React.FC = () => {
   const [profile, setProfile] = useState<any>(null);
 
   const [mySignatureUrl, setMySignatureUrl] = useState<string | null>(null);
+  const [initialSignatureUrl, setInitialSignatureUrl] = useState<string | null>(
+    null,
+  );
+  const [approvalCreatorOpen, setApprovalCreatorOpen] = useState(false);
   const [generalSettings, setGeneralSettings] = useState<any>(null);
   const allowedAvatarExts = useMemo(
     () => getAllowedAvatarExtensions(generalSettings?.allowedExts),
@@ -440,6 +445,8 @@ const ProfilePage: React.FC = () => {
     [allowedSignatureExts],
   );
   const [uploadingSignature, setUploadingSignature] = useState(false);
+  const [uploadingInitialSignature, setUploadingInitialSignature] =
+    useState(false);
   const { theme, setTheme, density, setDensity } = useUIStore();
   const [localTheme, setLocalTheme] = useState<"light" | "dark" | "auto">(
     theme || "light",
@@ -541,6 +548,11 @@ const ProfilePage: React.FC = () => {
     try {
       const r = await signatureService.getMySignature();
       if (r.signatureUrl) setMySignatureUrl(r.signatureUrl);
+      if (r.approvalSignatureUrl) {
+        setInitialSignatureUrl(r.approvalSignatureUrl);
+      } else {
+        setInitialSignatureUrl(null);
+      }
     } catch {
       // No signature setup yet
     }
@@ -577,7 +589,10 @@ const ProfilePage: React.FC = () => {
     if (density) setLocalDensity(density);
   }, [density]);
 
-  const handleUploadSignature = async (file: File) => {
+  const handleUploadSignature = async (
+    file: File,
+    type: "main" | "initial" = "main",
+  ) => {
     const ext =
       "." +
       String(file.name ?? "")
@@ -594,7 +609,8 @@ const ProfilePage: React.FC = () => {
     console.log(
       `[Profile] Uploading signature: name=${file.name}, size=${(file.size / 1024).toFixed(2)}KB, type=${file.type}`,
     );
-    setUploadingSignature(true);
+    if (type === "initial") setUploadingInitialSignature(true);
+    else setUploadingSignature(true);
     try {
       // Xử lý lọc nền trắng tại client trước khi upload
       const processedBlob = await processSignatureBackground(file);
@@ -604,17 +620,25 @@ const ProfilePage: React.FC = () => {
         { type: "image/png" },
       );
 
-      const result = await signatureService.uploadSignature(processedFile);
+      const result = await signatureService.uploadSignature(processedFile, type);
       // eslint-disable-next-line no-console
       console.log(`[Profile] Upload success! New URL: ${result.signatureUrl}`);
-      setMySignatureUrl(result.signatureUrl);
-      message.success("Đã xử lý xóa nền & tải ảnh chữ ký thành công!");
+      if (type === "initial") {
+        setMySignatureUrl(result.signatureUrl);
+        message.success("Đã xử lý xóa nền & tải ảnh ký nháy thành công!");
+      } else {
+        setInitialSignatureUrl(
+          result.approvalSignatureUrl || result.signatureUrl,
+        );
+        message.success("Đã xử lý xóa nền & tải ảnh ký duyệt thành công!");
+      }
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error("[Profile] Upload error:", err);
       message.error("Lỗi tải ảnh chữ ký");
     } finally {
-      setUploadingSignature(false);
+      if (type === "initial") setUploadingInitialSignature(false);
+      else setUploadingSignature(false);
     }
     return false;
   };
@@ -660,6 +684,13 @@ const ProfilePage: React.FC = () => {
       mySignatureUrl.startsWith("data:")
       ? mySignatureUrl
       : `${uploadBase}${mySignatureUrl}`
+    : undefined;
+  const initialSignatureSrc = initialSignatureUrl
+    ? initialSignatureUrl.startsWith("http") ||
+      initialSignatureUrl.startsWith("blob:") ||
+      initialSignatureUrl.startsWith("data:")
+      ? initialSignatureUrl
+      : `${uploadBase}${initialSignatureUrl}`
     : undefined;
 
   const tabs = [
@@ -1008,28 +1039,155 @@ const ProfilePage: React.FC = () => {
                   <SectionHead
                     color="purple"
                     icon={<CameraOutlined />}
-                    title="Chữ ký cá nhân"
-                    sub={`Ảnh chữ ký (${allowedSignatureLabel || "—"}, tối đa 1GB). Hỗ trợ PNG/JPG/JPEG/WebP — tự tách nền khi đóng dấu PDF.`}
+                    title="Ảnh chữ ký xử lý văn bản"
+                    sub={`Tách riêng ảnh ký nháy và ảnh ký duyệt (${allowedSignatureLabel || "—"}, tối đa 1GB). Hệ thống tự tách nền khi đóng dấu PDF.`}
                   />
 
-                  <div style={{ marginTop: 16 }}>
-                    {mySignatureUrl ? (
+                  <div
+                    style={{
+                      marginTop: 18,
+                      display: "grid",
+                      gap: 18,
+                      maxWidth: 720,
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: 18,
+                        borderRadius: 16,
+                        border: "1px solid #e2e8f0",
+                        background:
+                          "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)",
+                      }}
+                    >
                       <div
                         style={{
-                          marginBottom: 16,
-                          background: "#fff",
-                          backgroundImage:
-                            "radial-gradient(#e5e7eb 0.5px, transparent 0.5px), radial-gradient(#e5e7eb 0.5px, #fff 0.5px)",
-                          backgroundSize: "20px 20px",
-                          backgroundPosition: "0 0, 10px 10px",
-                          padding: "20px",
-                          borderRadius: 12,
-                          border: "1px solid #e2e8f0",
-                          display: "inline-block",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 16,
+                          marginBottom: 14,
                         }}
                       >
-                        <div style={{ position: "relative" }}>
-                          {/* Text background simulation */}
+                        <div>
+                          <Typography.Title level={5} style={{ margin: 0 }}>
+                            Ảnh ký nháy
+                          </Typography.Title>
+                          <Typography.Text type="secondary">
+                            Dùng riêng cho vùng ký nháy trên PDF.
+                          </Typography.Text>
+                        </div>
+                        <Upload
+                          accept={allowedSignatureExts.join(",")}
+                          showUploadList={false}
+                          beforeUpload={(file) =>
+                            handleUploadSignature(file, "initial")
+                          }
+                        >
+                          <Button
+                            icon={<CameraOutlined />}
+                            loading={uploadingInitialSignature}
+                          >
+                            {mySignatureUrl
+                              ? "Đổi ảnh ký nháy"
+                              : "Thêm ảnh ký nháy"}
+                          </Button>
+                        </Upload>
+                      </div>
+
+                      {mySignatureUrl ? (
+                        <div
+                          style={{
+                            background: "#fff",
+                            backgroundImage:
+                              "radial-gradient(#e5e7eb 0.5px, transparent 0.5px), radial-gradient(#e5e7eb 0.5px, #fff 0.5px)",
+                            backgroundSize: "20px 20px",
+                            backgroundPosition: "0 0, 10px 10px",
+                            padding: 18,
+                            borderRadius: 12,
+                            border: "1px solid #e2e8f0",
+                            width: 280,
+                            minHeight: 120,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <img
+                            src={mySignatureSrc}
+                            alt="Ảnh ký nháy"
+                            style={{
+                              maxHeight: 86,
+                              maxWidth: 220,
+                              mixBlendMode: "multiply",
+                              display: "block",
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <Typography.Paragraph
+                          type="secondary"
+                          style={{ marginBottom: 0 }}
+                        >
+                          Chưa thiết lập ảnh ký nháy. Khi ký nháy, hệ thống sẽ
+                          dùng tạm ảnh ký duyệt nếu có.
+                        </Typography.Paragraph>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        padding: 18,
+                        borderRadius: 16,
+                        border: "1px solid #e2e8f0",
+                        background:
+                          "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 16,
+                          marginBottom: 14,
+                        }}
+                      >
+                        <div>
+                          <Typography.Title level={5} style={{ margin: 0 }}>
+                            Ảnh ký duyệt
+                          </Typography.Title>
+                          <Typography.Text type="secondary">
+                            Dùng cho vùng ký duyệt trên PDF.
+                          </Typography.Text>
+                        </div>
+                        <Button
+                          icon={<CameraOutlined />}
+                          loading={uploadingSignature}
+                          onClick={() => setApprovalCreatorOpen(true)}
+                        >
+                          {initialSignatureUrl
+                            ? "Tạo/đổi ảnh ký duyệt"
+                            : "Tạo ảnh ký duyệt"}
+                        </Button>
+                      </div>
+
+                      {initialSignatureUrl ? (
+                        <div
+                          style={{
+                            background: "#fff",
+                            backgroundImage:
+                              "radial-gradient(#e5e7eb 0.5px, transparent 0.5px), radial-gradient(#e5e7eb 0.5px, #fff 0.5px)",
+                            backgroundSize: "20px 20px",
+                            backgroundPosition: "0 0, 10px 10px",
+                            padding: 18,
+                            borderRadius: 12,
+                            border: "1px solid #e2e8f0",
+                            width: 280,
+                            minHeight: 140,
+                          }}
+                        >
+                          <div style={{ position: "relative" }}>
                           <div
                             style={{
                               position: "absolute",
@@ -1055,8 +1213,8 @@ const ProfilePage: React.FC = () => {
                               .join("\n")}
                           </div>
                           <img
-                            src={mySignatureSrc}
-                            alt="Chữ ký"
+                            src={initialSignatureSrc}
+                            alt="Ảnh ký duyệt"
                             style={{
                               maxHeight: 120,
                               position: "relative",
@@ -1066,37 +1224,31 @@ const ProfilePage: React.FC = () => {
                             }}
                           />
                         </div>
-                        <div
-                          style={{
-                            marginTop: 8,
-                            fontSize: 11,
-                            color: "#64748b",
-                            fontWeight: 500,
-                          }}
-                        >
-                          ✨ Chế độ xem trước (Đã áp dụng khử nền)
-                        </div>
                       </div>
                     ) : (
-                      <p className="text-gray-500 mb-4">
-                        Bạn chưa thiết lập chữ ký cá nhân.
-                      </p>
-                    )}
-
-                    <Upload
-                      accept={allowedSignatureExts.join(",")}
-                      showUploadList={false}
-                      beforeUpload={handleUploadSignature}
-                    >
-                      <Button
-                        icon={<CameraOutlined />}
-                        loading={uploadingSignature}
+                      <Typography.Paragraph
+                        type="secondary"
+                        style={{ marginBottom: 0 }}
                       >
-                        {mySignatureUrl ? "Đổi chữ ký số" : "Thêm chữ ký số"}
-                      </Button>
-                    </Upload>
+                        Chưa thiết lập ảnh ký duyệt.
+                      </Typography.Paragraph>
+                    )}
+                    </div>
                   </div>
                 </div>
+                <ApprovalSignatureCreatorModal
+                  visible={approvalCreatorOpen}
+                  onCancel={() => setApprovalCreatorOpen(false)}
+                  userFullName={fullName === "—" ? "" : fullName}
+                  initialDisplayName={
+                    fullName === "—"
+                      ? undefined
+                      : fullName.trim().split(/\s+/).filter(Boolean).slice(-1)[0]
+                  }
+                  onSave={async (file) => {
+                    await handleUploadSignature(file, "main");
+                  }}
+                />
               </div>
             )}
 

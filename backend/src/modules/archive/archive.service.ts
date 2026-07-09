@@ -9,6 +9,7 @@ import { MailerService } from '../mailer/mailer.service';
 import ExcelJS from 'exceljs';
 import { parseStringArray } from '../../utils/json-array.util';
 import { isValidInternalEmailRecipient, normalizeRecipientEmail } from '../../utils/email-recipient.util';
+import { buildSystemEmailSubject } from '../../utils/email-subject.util';
 
 @Injectable()
 export class ArchiveService {
@@ -483,7 +484,7 @@ export class ArchiveService {
       );
       const ok = await this.mailerService.sendMail(
         normalizeRecipientEmail(user.email),
-        `Thống kê văn bản tháng ${monthLabel}`,
+        buildSystemEmailSubject('BÁO CÁO', `Thống kê văn bản tháng ${monthLabel}`),
         html,
         user.branchId,
         [attachment],

@@ -1,7 +1,22 @@
+export type SignatureZoneType = 'INTERNAL' | 'INITIAL' | 'APPROVAL';
+
 export type SignatureZoneLite = {
   assigneeName?: string;
-  signatureType?: 'INTERNAL' | 'INITIAL';
+  signatureType?: SignatureZoneType;
+  signerSequence?: number;
+  page?: number;
+  xPercent?: number;
+  yPercent?: number;
 };
+
+function sortZonesByVisualOrder<T extends SignatureZoneLite>(zones: T[]) {
+  return [...zones].sort(
+    (a, b) =>
+      (a.page ?? 1) - (b.page ?? 1) ||
+      (a.yPercent ?? 0) - (b.yPercent ?? 0) ||
+      (a.xPercent ?? 0) - (b.xPercent ?? 0),
+  );
+}
 
 function extractZonesArray(raw: unknown): unknown[] {
   if (raw == null || raw === '') return [];
@@ -22,17 +37,62 @@ function extractZonesArray(raw: unknown): unknown[] {
   return [];
 }
 
+function resolveZoneSignatureType(zone: {
+  signatureType?: string;
+  assigneeName?: string;
+}): SignatureZoneType {
+  const assigneeName =
+    typeof zone?.assigneeName === 'string' ? zone.assigneeName : '';
+  if (
+    zone?.signatureType === 'INITIAL' ||
+    assigneeName.includes('Ký nháy')
+  ) {
+    return 'INITIAL';
+  }
+  if (
+    zone?.signatureType === 'APPROVAL' ||
+    assigneeName.includes('Ký duyệt')
+  ) {
+    return 'APPROVAL';
+  }
+  return 'INTERNAL';
+}
+
 export function parseAttachmentSignatureZones(raw: unknown): SignatureZoneLite[] {
-  return extractZonesArray(raw).map((zone: any) => {
+  const zones = extractZonesArray(raw).map((zone: any) => {
     const assigneeName =
       typeof zone?.assigneeName === 'string' ? zone.assigneeName : undefined;
-    const signatureType =
-      zone?.signatureType === 'INITIAL' ||
-      String(assigneeName ?? '').includes('Ký nháy')
-        ? 'INITIAL'
-        : 'INTERNAL';
-    return { assigneeName, signatureType };
+    const signatureType = resolveZoneSignatureType({
+      signatureType: zone?.signatureType,
+      assigneeName,
+    });
+    const nameSequence = assigneeName?.match(/\d+/)?.[0];
+    const explicitSequence = Number(zone?.signerSequence);
+    const signerSequence =
+      Number.isFinite(explicitSequence) && explicitSequence > 0
+        ? explicitSequence
+        : nameSequence
+          ? Number(nameSequence)
+          : undefined;
+    return {
+      assigneeName,
+      signatureType,
+      signerSequence,
+      page: Number(zone?.page) > 0 ? Number(zone.page) : 1,
+      xPercent: Number(zone?.xPercent ?? 0),
+      yPercent: Number(zone?.yPercent ?? 0),
+    };
   });
+
+  (['INITIAL', 'APPROVAL'] as SignatureZoneType[]).forEach((type) => {
+    sortZonesByVisualOrder(zones.filter((zone) => zone.signatureType === type)).forEach(
+      (zone, index) => {
+        if (zone.signerSequence == null) zone.signerSequence = index + 1;
+      },
+    );
+  });
+
+  return zones;
 }
 
 export function isInitialSignatureZone(zone: SignatureZoneLite): boolean {
@@ -40,11 +100,16 @@ export function isInitialSignatureZone(zone: SignatureZoneLite): boolean {
   return String(zone.assigneeName ?? '').includes('Ký nháy');
 }
 
+export function isApprovalSignatureZone(zone: SignatureZoneLite): boolean {
+  if (zone.signatureType === 'APPROVAL') return true;
+  return String(zone.assigneeName ?? '').includes('Ký duyệt');
+}
+
 export function isInternalSignatureZone(zone: SignatureZoneLite): boolean {
+  if (isInitialSignatureZone(zone) || isApprovalSignatureZone(zone)) {
+    return false;
+  }
   if (zone.signatureType === 'INTERNAL') return true;
-  if (isInitialSignatureZone(zone)) return false;
-  const name = String(zone.assigneeName ?? '');
-  if (name.includes('Ký nháy')) return false;
   return true;
 }
 
@@ -53,9 +118,12 @@ export function zoneMatchesSignerSequence(
   signerSequence?: number | null,
 ): boolean {
   if (signerSequence === undefined || signerSequence === null) return true;
+  if (zone.signerSequence != null) {
+    return Number(zone.signerSequence) === Number(signerSequence);
+  }
   const name = zone.assigneeName || '';
   const match = name.match(/\d+/);
-  if (name.includes('Ký nháy')) {
+  if (name.includes('Ký nháy') || name.includes('Ký duyệt')) {
     if (match) return match[0] === String(signerSequence);
     return signerSequence === 1;
   }
@@ -63,14 +131,15 @@ export function zoneMatchesSignerSequence(
   return match[0] === String(signerSequence);
 }
 
-/** Giống mobile/web: lọc theo thứ tự người ký, fallback về toàn bộ vùng nếu lọc hết. */
+/** Lọc theo thứ tự người ký. Ký nháy/ký duyệt phải khớp đúng sequence. */
 export function filterZonesForSignerSequence(
   zones: SignatureZoneLite[],
   signerSequence?: number | null,
-  kind?: 'initial' | 'internal',
+  kind?: 'initial' | 'internal' | 'approval',
 ): SignatureZoneLite[] {
   let pool = zones;
   if (kind === 'initial') pool = zones.filter(isInitialSignatureZone);
+  else if (kind === 'approval') pool = zones.filter(isApprovalSignatureZone);
   else if (kind === 'internal') pool = zones.filter(isInternalSignatureZone);
 
   if (
@@ -84,6 +153,7 @@ export function filterZonesForSignerSequence(
   const filtered = pool.filter((z) =>
     zoneMatchesSignerSequence(z, signerSequence),
   );
+  if (kind === 'initial' || kind === 'approval') return filtered;
   return filtered.length > 0 ? filtered : pool;
 }
 
@@ -94,6 +164,16 @@ export function attachmentRequiresInitialSign(
   const zones = parseAttachmentSignatureZones(attachment.signatureZones);
   return (
     filterZonesForSignerSequence(zones, signerSequence, 'initial').length > 0
+  );
+}
+
+export function attachmentRequiresApprovalSign(
+  attachment: { signatureZones?: unknown },
+  signerSequence?: number | null,
+): boolean {
+  const zones = parseAttachmentSignatureZones(attachment.signatureZones);
+  return (
+    filterZonesForSignerSequence(zones, signerSequence, 'approval').length > 0
   );
 }
 
@@ -113,6 +193,16 @@ export function getInitialSignRequiredAttachmentIds(
 ): number[] {
   return attachments
     .filter((a) => attachmentRequiresInitialSign(a, signerSequence))
+    .map((a) => a.id)
+    .filter((id) => typeof id === 'number');
+}
+
+export function getApprovalSignRequiredAttachmentIds(
+  attachments: Array<{ id: number; signatureZones?: unknown }>,
+  signerSequence?: number | null,
+): number[] {
+  return attachments
+    .filter((a) => attachmentRequiresApprovalSign(a, signerSequence))
     .map((a) => a.id)
     .filter((id) => typeof id === 'number');
 }
@@ -143,11 +233,15 @@ export function resolveSignerSequence(
 
 export function resolveRequiredAttachmentIds(params: {
   attachments: Array<{ id: number; signatureZones?: unknown }>;
-  isInitialSignStep: boolean;
+  signKind: 'initial' | 'internal' | 'approval';
   signerSequence?: number | null;
 }): number[] {
-  const { attachments, isInitialSignStep, signerSequence } = params;
-  return isInitialSignStep
-    ? getInitialSignRequiredAttachmentIds(attachments, signerSequence)
-    : getInternalSignRequiredAttachmentIds(attachments, signerSequence);
+  const { attachments, signKind, signerSequence } = params;
+  if (signKind === 'initial') {
+    return getInitialSignRequiredAttachmentIds(attachments, signerSequence);
+  }
+  if (signKind === 'approval') {
+    return getApprovalSignRequiredAttachmentIds(attachments, signerSequence);
+  }
+  return getInternalSignRequiredAttachmentIds(attachments, signerSequence);
 }

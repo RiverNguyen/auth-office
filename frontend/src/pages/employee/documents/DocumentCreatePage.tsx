@@ -78,6 +78,7 @@ import {
   resolveUserLocalDepartment,
   userBelongsToDepartment,
 } from "@/utils/userDepartment";
+import { isBravoDepartmentWithinWorkflowScope } from "@/utils/bravoDepartment";
 import { isSubmitterDuplicateWorkflowStep } from "@/utils/workflowSubmitterSteps";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import PDFZoneEditor, {
@@ -207,7 +208,10 @@ const DocumentCreatePage: React.FC = () => {
       setContentTab("pdf");
       form.setFieldValue("uploadAudience", "public");
     } else {
-      form.setFieldValue("receiverAudience", form.getFieldValue("receiverAudience") ?? "public");
+      form.setFieldValue(
+        "receiverAudience",
+        form.getFieldValue("receiverAudience") ?? "public",
+      );
     }
   }, [form, uploadOnly]);
 
@@ -812,9 +816,18 @@ const DocumentCreatePage: React.FC = () => {
       // Luồng không gán phòng ban = áp dụng cho tất cả.
       if (wfBravoDeptIds.length === 0) return true;
 
-      return wfBravoDeptIds.some((id) => Number(id) === selectedBravoDeptId);
+      return isBravoDepartmentWithinWorkflowScope(
+        wfBravoDeptIds,
+        [selectedBravoDeptId],
+        bravoDepartmentTree,
+      );
     });
-  }, [workflows, watchedDocType, watchedReceiverBravoDepartmentId]);
+  }, [
+    workflows,
+    watchedDocType,
+    watchedReceiverBravoDepartmentId,
+    bravoDepartmentTree,
+  ]);
 
   /** Phòng ban người soạn: local id, tên Bravo, hoặc JWT. */
   const currentBackendUser = useMemo(() => {
@@ -1159,7 +1172,7 @@ const DocumentCreatePage: React.FC = () => {
             lineHeight: 1.35,
             maxWidth: 420,
           }}
-  >
+        >
           {lines.join("\n")}
         </div>
       ),
@@ -1485,10 +1498,14 @@ const DocumentCreatePage: React.FC = () => {
 
   const getApiMessage = (error: any) => {
     const msg = error?.response?.data?.message ?? error?.message;
-    return Array.isArray(msg) ? msg[0] : String(msg || "Thông tin văn bản không hợp lệ");
+    return Array.isArray(msg)
+      ? msg[0]
+      : String(msg || "Thông tin văn bản không hợp lệ");
   };
 
-  const buildReceiverPayload = (values: any): Partial<CreateDocumentPayload> => {
+  const buildReceiverPayload = (
+    values: any,
+  ): Partial<CreateDocumentPayload> => {
     const audience = values.receiverAudience ?? "public";
     const isDepartment = audience === "department";
     const isPrivate = audience === "private";
@@ -1525,7 +1542,13 @@ const DocumentCreatePage: React.FC = () => {
             "receiverBravoDepartmentIds",
             "uploadRecipientUserIds",
           ]
-        : ["title", "docType", "receiverAudience", "receiverBravoDepartmentIds", "uploadRecipientUserIds"],
+        : [
+            "title",
+            "docType",
+            "receiverAudience",
+            "receiverBravoDepartmentIds",
+            "uploadRecipientUserIds",
+          ],
     );
     const title = String(form.getFieldValue("title") ?? "").trim();
     const documentTypeId = Number(form.getFieldValue("docType"));
@@ -1539,7 +1562,9 @@ const DocumentCreatePage: React.FC = () => {
       });
     } catch (error: any) {
       const msg = getApiMessage(error);
-      const fieldName = msg.toLowerCase().includes("số/ký hiệu") ? "number" : "title";
+      const fieldName = msg.toLowerCase().includes("số/ký hiệu")
+        ? "number"
+        : "title";
       form.setFields([{ name: fieldName, errors: [msg] }]);
       messageApi.error(msg);
       throw error;
@@ -1744,21 +1769,27 @@ const DocumentCreatePage: React.FC = () => {
           | "toi_mat",
         notes: values.note,
         uploadAudience: values.uploadAudience,
-        receiverBravoDepartmentId: isDepartmentUpload && values.receiverBravoDepartmentIds?.[0]
-          ? Number(values.receiverBravoDepartmentIds[0])
-          : undefined,
-        receiverBravoDepartmentIds: isDepartmentUpload && values.receiverBravoDepartmentIds?.length
-          ? values.receiverBravoDepartmentIds.map(Number)
-          : [],
-        receiverDepartmentId: isDepartmentUpload && values.receiverDepartmentId
-          ? Number(values.receiverDepartmentId)
-          : undefined,
+        receiverBravoDepartmentId:
+          isDepartmentUpload && values.receiverBravoDepartmentIds?.[0]
+            ? Number(values.receiverBravoDepartmentIds[0])
+            : undefined,
+        receiverBravoDepartmentIds:
+          isDepartmentUpload && values.receiverBravoDepartmentIds?.length
+            ? values.receiverBravoDepartmentIds.map(Number)
+            : [],
+        receiverDepartmentId:
+          isDepartmentUpload && values.receiverDepartmentId
+            ? Number(values.receiverDepartmentId)
+            : undefined,
         receiverDepartmentIds: [],
         uploadRecipientUserIds:
-          values.uploadAudience === "private" && values.uploadRecipientUserIds?.length
+          values.uploadAudience === "private" &&
+          values.uploadRecipientUserIds?.length
             ? values.uploadRecipientUserIds.map(Number)
             : undefined,
-        contractValue: values.contractValue ? Number(values.contractValue) : undefined,
+        contractValue: values.contractValue
+          ? Number(values.contractValue)
+          : undefined,
       });
       const docId = (draft as any)?.id ?? (draft as any)?.data?.id ?? null;
       if (!docId) throw new Error("Không lấy được ID văn bản vừa tạo");
@@ -1769,12 +1800,14 @@ const DocumentCreatePage: React.FC = () => {
         .notifyUploadedDocument(docId)
         .catch((error: any) => {
           console.warn("Không gửi được email/thông báo upload văn bản", error);
-          messageApi.warning("Văn bản đã lưu, nhưng gửi email/thông báo chưa thành công.");
+          messageApi.warning(
+            "Văn bản đã lưu, nhưng gửi email/thông báo chưa thành công.",
+          );
           return null;
         });
       if (notifyResult) {
         messageApi.success(
-          `Đã upload văn bản, thông báo ${notifyResult.notified ?? 0} người, email thành công ${notifyResult.emailed ?? 0} người.`,
+          `Đã upload văn bản, thông báo ${notifyResult.notified ?? 0} người, email thành công ${notifyResult.emailed ?? 0}/${notifyResult.emailEligible ?? notifyResult.emailed ?? 0} người.`,
         );
       } else {
         messageApi.success("Đã upload và lưu văn bản");
@@ -1783,7 +1816,9 @@ const DocumentCreatePage: React.FC = () => {
     } catch (err: any) {
       if (!err?.errorFields) {
         messageApi.error(
-          err?.response?.data?.message ?? err?.message ?? "Upload văn bản thất bại",
+          err?.response?.data?.message ??
+            err?.message ??
+            "Upload văn bản thất bại",
         );
       }
     } finally {
@@ -3379,7 +3414,9 @@ const DocumentCreatePage: React.FC = () => {
                     label="Gửi tới"
                     name="uploadAudience"
                     style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
-                    rules={[{ required: true, message: "Vui lòng chọn phạm vi nhận" }]}
+                    rules={[
+                      { required: true, message: "Vui lòng chọn phạm vi nhận" },
+                    ]}
                   >
                     <Radio.Group
                       optionType="button"
@@ -3406,7 +3443,9 @@ const DocumentCreatePage: React.FC = () => {
                     label="Nơi nhận"
                     name="receiverAudience"
                     style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
-                    rules={[{ required: true, message: "Vui lòng chọn phạm vi nhận" }]}
+                    rules={[
+                      { required: true, message: "Vui lòng chọn phạm vi nhận" },
+                    ]}
                   >
                     <Radio.Group
                       optionType="button"
@@ -3460,7 +3499,11 @@ const DocumentCreatePage: React.FC = () => {
                       }
                     >
                       {users
-                        .filter((item) => item.status === "active" && item.id !== Number(user?.id))
+                        .filter(
+                          (item) =>
+                            item.status === "active" &&
+                            item.id !== Number(user?.id),
+                        )
                         .map((item) => {
                           const deptLabel =
                             item.bravoDepartmentNames?.join(", ") ||
@@ -3477,104 +3520,103 @@ const DocumentCreatePage: React.FC = () => {
                   </Form.Item>
                 )}
                 {((uploadOnly && watchedUploadAudience === "department") ||
-                  (!uploadOnly && watchedReceiverAudience === "department")) && (
-                <Form.Item
-                  label={uploadOnly ? "Chọn phòng ban nhận" : "Nơi nhận"}
-                  name="receiverBravoDepartmentIds"
-                  style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
-                  rules={
-                    (uploadOnly && watchedUploadAudience === "department") ||
-                    (!uploadOnly && watchedReceiverAudience === "department")
-                      ? [
-                          {
-                            required: true,
-                            message: "Vui lòng chọn ít nhất 1 phòng ban nhận",
-                          },
-                        ]
-                      : undefined
-                  }
-                  help={(() => {
-                    if (uploadOnly) {
-                      return "Gửi tới người dùng thuộc các phòng ban đã chọn và toàn bộ phòng ban con bên dưới.";
+                  (!uploadOnly &&
+                    watchedReceiverAudience === "department")) && (
+                  <Form.Item
+                    label={uploadOnly ? "Chọn phòng ban nhận" : "Nơi nhận"}
+                    name="receiverBravoDepartmentIds"
+                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                    rules={
+                      (uploadOnly && watchedUploadAudience === "department") ||
+                      (!uploadOnly && watchedReceiverAudience === "department")
+                        ? [
+                            {
+                              required: true,
+                              message: "Vui lòng chọn ít nhất 1 phòng ban nhận",
+                            },
+                          ]
+                        : undefined
                     }
-                    const receiverId = form.getFieldValue(
-                      "receiverDepartmentId",
-                    );
-                    const dept = departments.find((d) => d.id === receiverId);
-                    if (dept?.type === "board" || dept?.type === "block") {
-                      if (dept.code === "DEPT_HDQT") return null;
-                      const wfId = form.getFieldValue("workflow");
-                      const wf = workflows.find((w) => w.id === wfId);
-                      if (!wf) return null;
-
-                      const directorRoleId = roles.find(
-                        (r) => r.code === "ROLE_DIRECTOR",
-                      )?.id;
-                      const directorOrders = (wf.WorkflowSteps ?? [])
-                        .filter(
-                          (s) =>
-                            s.assigneeType === "role" &&
-                            s.assigneeId === directorRoleId,
-                        )
-                        .map((s) => s.stepOrder);
-                      if (directorOrders.length === 0) return null;
-                      const firstDirectorOrder = Math.min(...directorOrders);
-
-                      const deptHeadBeforeDirector = (
-                        wf.WorkflowSteps ?? []
-                      ).some(
-                        (s) =>
-                          s.assigneeType === "department_head" &&
-                          s.stepOrder < firstDirectorOrder,
-                      );
-                      if (deptHeadBeforeDirector) {
-                        return (
-                          <span style={{ color: "#f59e0b", fontSize: 11 }}>
-                            ⚠️ Quy trình cần Trưởng phòng trước khi tới bước
-                            Lãnh đạo phê duyệt. Vui lòng chọn “Nơi nhận” phù hợp
-                            (không chọn Ban lãnh đạo/Khối).
-                          </span>
-                        );
+                    help={(() => {
+                      if (uploadOnly) {
+                        return "Gửi tới người dùng thuộc các phòng ban đã chọn và toàn bộ phòng ban con bên dưới.";
                       }
-                    }
-                    return null;
-                  })()}
-                >
-                  <Select
-                    mode="multiple"
-                    placeholder={
-                      "Chọn một hoặc nhiều phòng ban nhận"
-                    }
-                    allowClear
-                    showSearch
-                    maxTagCount="responsive"
-                    optionFilterProp="label"
-                    filterOption={(input, option) =>
-                      normalizeSelectSearchText(option?.label).includes(
-                        normalizeSelectSearchText(input),
-                      )
-                    }
-                    onChange={(values: number[]) => {
-                      form.setFieldValue(
-                        "receiverBravoDepartmentId",
-                        values?.[0],
+                      const receiverId = form.getFieldValue(
+                        "receiverDepartmentId",
                       );
-                      form.validateFields(["receiverBravoDepartmentIds"]);
-                    }}
+                      const dept = departments.find((d) => d.id === receiverId);
+                      if (dept?.type === "board" || dept?.type === "block") {
+                        if (dept.code === "DEPT_HDQT") return null;
+                        const wfId = form.getFieldValue("workflow");
+                        const wf = workflows.find((w) => w.id === wfId);
+                        if (!wf) return null;
+
+                        const directorRoleId = roles.find(
+                          (r) => r.code === "ROLE_DIRECTOR",
+                        )?.id;
+                        const directorOrders = (wf.WorkflowSteps ?? [])
+                          .filter(
+                            (s) =>
+                              s.assigneeType === "role" &&
+                              s.assigneeId === directorRoleId,
+                          )
+                          .map((s) => s.stepOrder);
+                        if (directorOrders.length === 0) return null;
+                        const firstDirectorOrder = Math.min(...directorOrders);
+
+                        const deptHeadBeforeDirector = (
+                          wf.WorkflowSteps ?? []
+                        ).some(
+                          (s) =>
+                            s.assigneeType === "department_head" &&
+                            s.stepOrder < firstDirectorOrder,
+                        );
+                        if (deptHeadBeforeDirector) {
+                          return (
+                            <span style={{ color: "#f59e0b", fontSize: 11 }}>
+                              ⚠️ Quy trình cần Trưởng phòng trước khi tới bước
+                              Lãnh đạo phê duyệt. Vui lòng chọn “Nơi nhận” phù
+                              hợp (không chọn Ban lãnh đạo/Khối).
+                            </span>
+                          );
+                        }
+                      }
+                      return "Khi ban hành, gửi tới người dùng thuộc các phòng ban đã chọn và toàn bộ phòng ban con bên dưới.";
+                    })()}
                   >
-                    <Select.OptGroup label="Tất cả phòng ban Bravo">
-                      {bravoDepartmentOptions.map((dept) => (
-                        <Option
-                          key={dept.value}
-                          value={dept.value}
-                          label={dept.label}
-                        >
-                          {dept.label}
-                        </Option>
-                      ))}
-                    </Select.OptGroup>
-                  </Select>
-                </Form.Item>
+                    <Select
+                      mode="multiple"
+                      placeholder={"Chọn một hoặc nhiều phòng ban nhận"}
+                      allowClear
+                      showSearch
+                      maxTagCount="responsive"
+                      optionFilterProp="label"
+                      filterOption={(input, option) =>
+                        normalizeSelectSearchText(option?.label).includes(
+                          normalizeSelectSearchText(input),
+                        )
+                      }
+                      onChange={(values: number[]) => {
+                        form.setFieldValue(
+                          "receiverBravoDepartmentId",
+                          values?.[0],
+                        );
+                        form.validateFields(["receiverBravoDepartmentIds"]);
+                      }}
+                    >
+                      <Select.OptGroup label="Tất cả phòng ban Bravo">
+                        {bravoDepartmentOptions.map((dept) => (
+                          <Option
+                            key={dept.value}
+                            value={dept.value}
+                            label={dept.label}
+                          >
+                            {dept.label}
+                          </Option>
+                        ))}
+                      </Select.OptGroup>
+                    </Select>
+                  </Form.Item>
                 )}
               </div>
             </div>
@@ -4577,7 +4619,7 @@ const DocumentCreatePage: React.FC = () => {
           >
             {currentStep > 0 && STEPS[currentStep - 1]?.title
               ? `Quay lại: ${STEPS[currentStep - 1].title}`
-              : 'Quay lại'}
+              : "Quay lại"}
           </Button>
         </div>
         <div

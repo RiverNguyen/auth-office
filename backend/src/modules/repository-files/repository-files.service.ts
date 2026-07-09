@@ -17,6 +17,7 @@ import { decodeUploadedFileName } from '../../utils/upload-filename.util';
 import { MailerService } from '../mailer/mailer.service';
 import { withOnlyOfficeToken } from '../../utils/onlyoffice-jwt.util';
 import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
+import { buildSystemEmailSubject } from '../../utils/email-subject.util';
 
 @Injectable()
 export class RepositoryFilesService {
@@ -401,7 +402,10 @@ export class RepositoryFilesService {
       });
       const ok = await this.mailer.sendMail(
         user.email,
-        `[Kho văn bản] ${file.title}`,
+        buildSystemEmailSubject(
+          'KHO VĂN BẢN',
+          `Tài liệu "${file.title}" mới được tải lên`,
+        ),
         html,
         user.branchId ?? branchId,
       );

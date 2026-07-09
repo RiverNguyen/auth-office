@@ -26,6 +26,8 @@ import {
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
 import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
+import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
+import { appendSigningTimeToSignaturePng } from '../../utils/signature-signing-time.util';
 import {
   resolveRequiredAttachmentIds,
   resolveSignerSequence,
@@ -672,30 +674,30 @@ export class SignaturesService {
       orderBy: { createdAt: 'asc' },
     });
 
-    // Một số luồng cũ dùng module ký số nhưng workflow step vẫn lưu
-    // `approve/review`. Chỉ đưa các step đó vào màn ký khi document đã thật sự
-    // chuyển sang trạng thái ký; nếu không, văn bản xét duyệt sẽ lọt nhầm sang đây.
-    const SIGN_ACTION_TYPES = ['sign', 'initial_sign'];
+    // `approve` là ký duyệt, nên đi qua màn ký; `review` mới là xét duyệt thuần.
+    const SIGN_ACTION_TYPES = ['sign', 'initial_sign', 'approve'];
     const SIGN_STATUSES = ['initial_signing', 'signing'];
 
     const docs = approvals
       .filter((a) => {
         const actionType = a.WorkflowStep.actionType as string;
         if (SIGN_ACTION_TYPES.includes(actionType)) return true;
-        if (!['approve', 'review'].includes(actionType)) return false;
+        if (actionType !== 'review') return false;
         return SIGN_STATUSES.includes(a.Document.status);
       })
       .map((a) => {
         const doc = a.Document;
         const totalPdfCount = doc.DocAttachments.length;
-        const isInitialSignStep = this.isInitialSignStep(a.WorkflowStep, doc);
-        const signerSequence = resolveSignerSequence(
-          doc.Workflow?.WorkflowSteps,
-          a.WorkflowStep?.id,
+        const signKind = this.resolveSignKind(a.WorkflowStep, doc);
+        const isInitialSignStep = signKind === 'initial';
+        const signerSequence = this.resolveSignerSequenceForKind(
+          doc,
+          a.WorkflowStep,
+          signKind,
         );
         const requiredPdfIds = resolveRequiredAttachmentIds({
           attachments: doc.DocAttachments,
-          isInitialSignStep,
+          signKind,
           signerSequence,
         });
         const requiredPdfCount = requiredPdfIds.length;
@@ -1233,6 +1235,14 @@ export class SignaturesService {
   private isInitialSignStep(step: any, doc: any) {
     if (!step) return false;
     return (
+      this.isInitialSignConfiguredStep(step, doc) ||
+      doc?.status === 'initial_signing'
+    );
+  }
+
+  private isInitialSignConfiguredStep(step: any, doc: any) {
+    if (!step) return false;
+    return (
       step.actionType === 'initial_sign' ||
       resolveDocumentStepInitialSignOnly(
         step,
@@ -1241,19 +1251,85 @@ export class SignaturesService {
     );
   }
 
+  private isApprovalSignStep(step: any, doc: any) {
+    if (!step) return false;
+    if (!['approve', 'review'].includes(step.actionType)) return false;
+    return !this.isInitialSignStep(step, doc);
+  }
+
+  private resolveSignKind(step: any, doc: any): 'initial' | 'approval' | 'internal' {
+    if (this.isInitialSignStep(step, doc)) return 'initial';
+    if (this.isApprovalSignStep(step, doc)) return 'approval';
+    return 'internal';
+  }
+
+  private draftSignatureTypeFilter(signKind: 'initial' | 'approval' | 'internal') {
+    if (signKind === 'initial') return { signatureType: 'INITIAL' };
+    if (signKind === 'approval') return { signatureType: 'APPROVAL' };
+    return { signatureType: 'INTERNAL' };
+  }
+
+  private containImageInBox(
+    box: { x: number; y: number; width: number; height: number },
+    image: { width?: number; height?: number },
+  ) {
+    const imageWidth = image.width || box.width;
+    const imageHeight = image.height || box.height;
+    const scale = Math.min(box.width / imageWidth, box.height / imageHeight);
+    const width = imageWidth * scale;
+    const height = imageHeight * scale;
+    return {
+      x: box.x + (box.width - width) / 2,
+      y: box.y + (box.height - height) / 2,
+      width,
+      height,
+    };
+  }
+
   private getSigningScope(doc: any, signatureCurrentStep: any) {
     const signatureSteps = doc.Workflow?.WorkflowSteps ?? [];
-    const isInitialSignStep = this.isInitialSignStep(signatureCurrentStep, doc);
-    const signerSequence = resolveSignerSequence(
-      signatureSteps,
-      signatureCurrentStep?.id,
+    const signKind = this.resolveSignKind(signatureCurrentStep, doc);
+    const isInitialSignStep = signKind === 'initial';
+    const isApprovalSignStep = signKind === 'approval';
+    const signerSequence = this.resolveSignerSequenceForKind(
+      doc,
+      signatureCurrentStep,
+      signKind,
     );
     const requiredPdfIds = resolveRequiredAttachmentIds({
       attachments: doc.DocAttachments ?? [],
-      isInitialSignStep,
+      signKind,
       signerSequence,
     });
-    return { isInitialSignStep, signerSequence, requiredPdfIds };
+    return {
+      isInitialSignStep,
+      isApprovalSignStep,
+      signKind,
+      signerSequence,
+      requiredPdfIds,
+    };
+  }
+
+  private resolveSignerSequenceForKind(
+    doc: any,
+    currentStep: any,
+    signKind: 'initial' | 'approval' | 'internal',
+  ) {
+    const signatureSteps = doc.Workflow?.WorkflowSteps ?? [];
+    const scopedSteps =
+      signKind === 'initial'
+        ? signatureSteps.filter((step) =>
+            this.isInitialSignConfiguredStep(step, doc),
+          )
+        : signKind === 'approval'
+          ? signatureSteps.filter(
+              (step) =>
+                ['approve', 'review'].includes(step.actionType) &&
+                !this.isInitialSignConfiguredStep(step, doc),
+            )
+          : signatureSteps.filter((step) => step.actionType === 'sign');
+
+    return resolveSignerSequence(scopedSteps, currentStep?.id);
   }
 
   private async assertRequiredAttachmentsSigned(params: {
@@ -1261,7 +1337,7 @@ export class SignaturesService {
     signerId: number;
     doc: any;
     signatureCurrentStep: any;
-    isInitialSignStep: boolean;
+    signKind: 'initial' | 'approval' | 'internal';
     requiredPdfIds: number[];
     isDelegatedToUser?: boolean;
     delegatedFromApprovalId?: number | null;
@@ -1269,7 +1345,7 @@ export class SignaturesService {
     const {
       documentId,
       signerId,
-      isInitialSignStep,
+      signKind,
       requiredPdfIds,
       isDelegatedToUser,
       delegatedFromApprovalId,
@@ -1279,17 +1355,18 @@ export class SignaturesService {
       ? params.doc.DocAttachments.length
       : 0;
 
-    // Nếu văn bản có PDF nhưng không có file nào được xác định là "cần ký" cho bước hiện tại,
-    // thì tuyệt đối không được cho finalize vì sẽ khiến bước ký/ký nháy tự "xong".
-    if (totalPdfCount > 0 && requiredPdfIds.length === 0) {
-      throw new BadRequestException(
-        isInitialSignStep
-          ? 'Chưa có file PDF cần ký nháy cho bước hiện tại. Vui lòng cấu hình/vẽ vùng ký nháy trước khi hoàn tất.'
-          : 'Chưa có file PDF cần ký cho bước hiện tại. Vui lòng cấu hình/vẽ vùng ký trước khi hoàn tất.',
-      );
-    }
-
-    if (requiredPdfIds.length === 0) return;
+    const zoneHint =
+      signKind === 'initial'
+        ? 'vùng ký nháy'
+        : signKind === 'approval'
+          ? 'vùng ký duyệt'
+          : 'vùng ký nội bộ';
+    const actionLabel =
+      signKind === 'initial'
+        ? 'ký nháy'
+        : signKind === 'approval'
+          ? 'ký duyệt'
+          : 'ký';
 
     const draftSignatures = await this.prisma.docSignature.findMany({
       where: {
@@ -1297,13 +1374,27 @@ export class SignaturesService {
         signerId,
         isDraft: true,
         attachmentId: { not: null },
-        ...(isInitialSignStep ? { signatureType: 'INITIAL' } : {}),
+        ...this.draftSignatureTypeFilter(signKind),
       },
       select: { attachmentId: true },
     });
     const signedAttachmentIds = new Set(
       draftSignatures.map((s) => s.attachmentId),
     );
+    const effectiveRequiredPdfIds =
+      requiredPdfIds.length > 0
+        ? requiredPdfIds
+        : Array.from(signedAttachmentIds).filter(
+            (id): id is number => typeof id === 'number',
+          );
+
+    if (totalPdfCount > 0 && effectiveRequiredPdfIds.length === 0) {
+      throw new BadRequestException(
+        `Chưa có file PDF cần ${actionLabel} cho bước hiện tại. Vui lòng cấu hình/vẽ ${zoneHint} trước khi hoàn tất.`,
+      );
+    }
+
+    if (effectiveRequiredPdfIds.length === 0) return;
 
     let unsignedFiles: number[] = [];
 
@@ -1330,21 +1421,21 @@ export class SignaturesService {
           }
         });
       }
-      const requiredByDelegate = requiredPdfIds.filter(
+      const requiredByDelegate = effectiveRequiredPdfIds.filter(
         (id) => !delegatorPreparedIds.has(id),
       );
       unsignedFiles = requiredByDelegate.filter(
         (id) => !signedAttachmentIds.has(id),
       );
     } else {
-      unsignedFiles = requiredPdfIds.filter((id) => !signedAttachmentIds.has(id));
+      unsignedFiles = effectiveRequiredPdfIds.filter(
+        (id) => !signedAttachmentIds.has(id),
+      );
     }
 
     if (unsignedFiles.length > 0) {
       throw new BadRequestException(
-        isInitialSignStep
-          ? `Chưa ký đủ file PDF cần ký nháy. Còn ${unsignedFiles.length}/${requiredPdfIds.length} file chưa được ký nháy.`
-          : `Chưa ký đủ file PDF cần ký. Còn ${unsignedFiles.length}/${requiredPdfIds.length} file chưa được ký.`,
+        `Chưa ${actionLabel} đủ file PDF. Còn ${unsignedFiles.length}/${effectiveRequiredPdfIds.length} file chưa hoàn tất.`,
       );
     }
   }
@@ -1537,6 +1628,7 @@ export class SignaturesService {
   private async resolveSignerSignatureBytes(
     signerId: number,
     overrideImageBase64?: string,
+    preferredSignatureType?: string,
   ): Promise<Buffer | null> {
     if (overrideImageBase64?.trim()) {
       try {
@@ -1551,14 +1643,28 @@ export class SignaturesService {
 
     const signer = await this.prisma.user.findUnique({
       where: { id: signerId },
-      select: { signatureImage: true, misaSignatureImages: true },
+      select: {
+        signatureImage: true,
+        initialSignatureImage: true,
+        approvalSignatureImage: true,
+        misaSignatureImages: true,
+      },
     });
     if (!signer) return null;
 
-    if (signer.signatureImage) {
+    const profileSignaturePath =
+      preferredSignatureType === 'INITIAL'
+        ? signer.signatureImage || signer.initialSignatureImage
+        : preferredSignatureType === 'APPROVAL'
+          ? signer.approvalSignatureImage
+          : signer.approvalSignatureImage ||
+            signer.initialSignatureImage ||
+            signer.signatureImage;
+
+    if (profileSignaturePath) {
       const profilePath = join(
         process.cwd(),
-        String(signer.signatureImage).replace(/^\/+/, ''),
+        String(profileSignaturePath).replace(/^\/+/, ''),
       );
       if (existsSync(profilePath)) {
         return readFileSync(profilePath);
@@ -1595,10 +1701,14 @@ export class SignaturesService {
     signerId: number,
     draftSignatures: any[],
     overrideImageBase64?: string,
+    signedAt: Date = new Date(),
   ) {
+    const preferredSignatureType =
+      draftSignatures.find((s) => s.signatureType)?.signatureType ?? undefined;
     const sigImageBytes = await this.resolveSignerSignatureBytes(
       signerId,
       overrideImageBase64,
+      preferredSignatureType,
     );
     if (!sigImageBytes) {
       throw new BadRequestException(
@@ -1713,6 +1823,13 @@ export class SignaturesService {
       .png()
       .toBuffer();
 
+    if (preferredSignatureType === 'INTERNAL') {
+      normalizedSigBytes = await appendSigningTimeToSignaturePng(
+        normalizedSigBytes,
+        signedAt,
+      );
+    }
+
     const signedDir = join(process.cwd(), 'uploads', 'signed');
     if (!existsSync(signedDir)) {
       mkdirSync(signedDir, { recursive: true });
@@ -1803,12 +1920,11 @@ export class SignaturesService {
           y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
         }
 
-        page.drawImage(embeddedSig, {
-          x,
-          y,
-          width: sigWidth,
-          height: sigHeight,
-        });
+        const contained = this.containImageInBox(
+          { x, y, width: sigWidth, height: sigHeight },
+          embeddedSig,
+        );
+        page.drawImage(embeddedSig, contained);
       }
 
       const stampedBytes = await pdfDoc.save();
@@ -1963,7 +2079,7 @@ export class SignaturesService {
         .filter(
           (s) =>
             satisfactionSignerIds.has(s.signerId) &&
-            (s.isConfirmed || s.isDraft) &&
+            (s.isConfirmed || s.isDraft || Boolean(s.signTime)) &&
             typeof s.attachmentId === 'number' &&
             requiredPdfIdSet.has(s.attachmentId),
         )
@@ -1971,7 +2087,9 @@ export class SignaturesService {
     );
 
     const confirmedAttachmentIds = new Set(
-      signatures.filter((s) => s.isConfirmed).map((s) => s.attachmentId),
+      signatures
+        .filter((s) => s.isConfirmed || Boolean(s.signTime))
+        .map((s) => s.attachmentId),
     );
 
     const currentUserRequiredSignedIds = new Set(
@@ -1979,7 +2097,7 @@ export class SignaturesService {
         .filter(
           (s) =>
             s.signerId === currentUserId &&
-            (s.isConfirmed || s.isDraft) &&
+            (s.isConfirmed || s.isDraft || Boolean(s.signTime)) &&
             typeof s.attachmentId === 'number' &&
             requiredPdfIdSet.has(s.attachmentId),
         )
@@ -2014,7 +2132,7 @@ export class SignaturesService {
         hPercent: s.hPercent,
         signatureType: s.signatureType,
         isDraft: s.isDraft,
-        isConfirmed: s.isConfirmed,
+        isConfirmed: s.isConfirmed || Boolean(s.signTime),
         signerId: s.signerId,
         signerName: s.Signer?.fullName ?? '',
         isCurrentUser: s.signerId === currentUserId,
@@ -2041,7 +2159,7 @@ export class SignaturesService {
     const useRealProviderFlow = Boolean(verifiedSession);
 
     const signatureSteps = doc.Workflow?.WorkflowSteps ?? [];
-    const signatureSignedActions = ['sign', 'approve', 'review'];
+    const signatureSignedActions = ['sign', 'approve', 'review', 'initial_sign'];
     const signatureCurrentStep = signatureSteps.find(
       (s) =>
         s.stepOrder === doc.currentStep &&
@@ -2096,7 +2214,7 @@ export class SignaturesService {
         signerId,
         doc,
         signatureCurrentStep: currentSignStep,
-        isInitialSignStep: signingScope.isInitialSignStep,
+        signKind: signingScope.signKind,
         requiredPdfIds: signingScope.requiredPdfIds,
         isDelegatedToUser,
         delegatedFromApprovalId: activeSignatureApproval.delegatedFromApprovalId,
@@ -2108,9 +2226,7 @@ export class SignaturesService {
           signerId,
           isDraft: true,
           attachmentId: { not: null },
-          ...(this.isInitialSignStep(currentSignStep, doc)
-            ? { signatureType: 'INITIAL' }
-            : {}),
+          ...this.draftSignatureTypeFilter(signingScope.signKind),
         },
       });
 
@@ -2564,15 +2680,47 @@ export class SignaturesService {
       }
 
       const totalPdfCount = doc.DocAttachments.length;
-      const { isInitialSignStep, requiredPdfIds } = signingScope;
+      const { signKind, requiredPdfIds } = signingScope;
+      const currentDraftTypes = await this.prisma.docSignature.findMany({
+        where: {
+          documentId,
+          signerId,
+          isDraft: true,
+          attachmentId: { not: null },
+        },
+        select: { signatureType: true },
+      });
+      const hasInternalDraft = currentDraftTypes.some(
+        (s) => s.signatureType === 'INTERNAL',
+      );
+      const hasApprovalDraft = currentDraftTypes.some(
+        (s) => s.signatureType === 'APPROVAL',
+      );
+      const hasInitialDraft = currentDraftTypes.some(
+        (s) => s.signatureType === 'INITIAL',
+      );
+      const effectiveSignKind =
+        hasInitialDraft &&
+        ((signKind === 'internal' && !hasInternalDraft) ||
+          (signKind === 'approval' && !hasApprovalDraft))
+          ? 'initial'
+          : signKind;
+      const effectiveRequiredPdfIds =
+        effectiveSignKind === signKind
+          ? requiredPdfIds
+          : resolveRequiredAttachmentIds({
+              attachments: doc.DocAttachments ?? [],
+              signKind: effectiveSignKind,
+              signerSequence: signingScope.signerSequence,
+            });
 
       await this.assertRequiredAttachmentsSigned({
         documentId,
         signerId,
         doc,
         signatureCurrentStep,
-        isInitialSignStep,
-        requiredPdfIds,
+        signKind: effectiveSignKind,
+        requiredPdfIds: effectiveRequiredPdfIds,
         isDelegatedToUser,
         delegatedFromApprovalId: activeSignatureApproval.delegatedFromApprovalId,
       });
@@ -2583,13 +2731,18 @@ export class SignaturesService {
           signerId,
           isDraft: true,
           attachmentId: { not: null },
-          ...(isInitialSignStep ? { signatureType: 'INITIAL' } : {}),
+          ...this.draftSignatureTypeFilter(effectiveSignKind),
         },
       });
 
       const sigImageBytes = await this.resolveSignerSignatureBytes(
         signerId,
         dto?.misaData?.signatureImageBase64,
+        effectiveSignKind === 'initial'
+          ? 'INITIAL'
+          : effectiveSignKind === 'approval'
+            ? 'APPROVAL'
+            : 'INTERNAL',
       );
       if (!sigImageBytes) {
         throw new BadRequestException(
@@ -2710,6 +2863,13 @@ export class SignaturesService {
         .png()
         .toBuffer();
 
+      if (effectiveSignKind === 'internal') {
+        normalizedSigBytes = await appendSigningTimeToSignaturePng(
+          normalizedSigBytes,
+          new Date(),
+        );
+      }
+
       const signedDir = join(process.cwd(), 'uploads', 'signed');
       if (!existsSync(signedDir)) {
         mkdirSync(signedDir, { recursive: true });
@@ -2803,12 +2963,11 @@ export class SignaturesService {
             y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
           }
 
-          page.drawImage(embeddedSig, {
-            x,
-            y,
-            width: sigWidth,
-            height: sigHeight,
-          });
+          const contained = this.containImageInBox(
+            { x, y, width: sigWidth, height: sigHeight },
+            embeddedSig,
+          );
+          page.drawImage(embeddedSig, contained);
         }
 
         const stampedBytes = await pdfDoc.save();
@@ -2948,6 +3107,7 @@ export class SignaturesService {
           where: { documentId, signerId, isDraft: true },
           data: {
             isDraft: false,
+            isConfirmed: true,
             signTime: new Date(),
             signatureHash: 'finalized',
           },
@@ -2965,6 +3125,7 @@ export class SignaturesService {
             },
             data: {
               isDraft: false,
+              isConfirmed: true,
               signTime: new Date(),
               signatureHash: 'finalized',
             },
@@ -3020,9 +3181,18 @@ export class SignaturesService {
       const stepWasInitialOnly = resolveDocumentStepInitialSignOnly(
         currentSignStep,
         getDocumentStepInitialSignOverrides(doc),
-      );
-      const historyAction = stepWasInitialOnly ? 'initial_sign' : 'sign';
-      const successVerb = stepWasInitialOnly ? 'Ký nháy' : 'Ký số';
+      ) || effectiveSignKind === 'initial';
+      const stepWasApproval = effectiveSignKind === 'approval';
+      const historyAction = stepWasInitialOnly
+        ? 'initial_sign'
+        : stepWasApproval
+          ? 'approve'
+          : 'sign';
+      const successVerb = stepWasInitialOnly
+        ? 'Ký nháy'
+        : stepWasApproval
+          ? 'Ký duyệt'
+          : 'Ký số';
 
       txOps.push(
         this.prisma.docHistory.create({
@@ -3080,12 +3250,16 @@ export class SignaturesService {
               ? `Văn bản đã được ký hộ: ${doc.documentNumber}`
               : stepWasInitialOnly
                 ? `Văn bản đã được ký nháy: ${doc.documentNumber}`
-                : `Văn bản đã được ký số: ${doc.documentNumber}`,
+                : stepWasApproval
+                  ? `Văn bản đã được ký duyệt: ${doc.documentNumber}`
+                  : `Văn bản đã được ký số: ${doc.documentNumber}`,
             message: isDelegatedToUser
               ? `Văn bản "${doc.title}" đã được ký hộ thành công (${totalPdfCount} file). Chuyển sang bước tiếp theo.`
               : stepWasInitialOnly
                 ? `Văn bản "${doc.title}" đã được ký nháy thành công (${totalPdfCount} file).`
-                : `Văn bản "${doc.title}" đã được ký số thành công (${totalPdfCount} file).`,
+                : stepWasApproval
+                  ? `Văn bản "${doc.title}" đã được ký duyệt thành công (${totalPdfCount} file).`
+                  : `Văn bản "${doc.title}" đã được ký số thành công (${totalPdfCount} file).`,
             type: 'signature',
             referenceType: 'document',
             referenceId: documentId,
@@ -3157,8 +3331,14 @@ export class SignaturesService {
         : {
             message: stepWasInitialOnly
               ? `Ký nháy thành công ${totalPdfCount} file PDF`
-              : `Ký số thành công ${totalPdfCount} file PDF`,
-            signingMode: stepWasInitialOnly ? 'initial' : 'digital',
+              : stepWasApproval
+                ? `Ký duyệt thành công ${totalPdfCount} file PDF`
+                : `Ký số thành công ${totalPdfCount} file PDF`,
+            signingMode: stepWasInitialOnly
+              ? 'initial'
+              : stepWasApproval
+                ? 'approval'
+                : 'digital',
           };
     } catch (err) {
       await this.prisma.docApproval.update({
@@ -3188,7 +3368,11 @@ export class SignaturesService {
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
 
-    const subject = `[E-Office] Mã OTP xác nhận ký số văn bản: ${doc.documentNumber || doc.title}`;
+    const subject = buildDocumentEmailSubject(
+      'OTP KÝ SỐ',
+      doc.documentNumber || doc.title,
+      'cần mã xác thực',
+    );
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
         <h2 style="color: #4f46e5; text-align: center; margin-bottom: 24px;">Xác Thực Ký Số Văn Bản</h2>

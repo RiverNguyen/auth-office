@@ -1,7 +1,8 @@
-import { containsIns, isSqlServer } from '../../utils/prisma-db.util';
+import { containsIns } from '../../utils/prisma-db.util';
 import { jsonInput, parseJsonValue } from '../../utils/prisma-json.util';
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
 import { DepartmentsService } from '../departments/departments.service';
+import { Prisma } from '@prisma/client';
 
 const STEP_INCLUDE = {
   orderBy: { stepOrder: 'asc' } as const,
@@ -113,75 +115,54 @@ export class WorkflowsService {
     return this.normalizeBravoDepartmentIds(user?.bravoDepartmentIds);
   }
 
-  /** Luồng áp dụng cho user theo phòng ban Bravo (rỗng = dùng chung). */
+  /** Luồng áp dụng cho user theo phòng ban Bravo (rỗng = dùng chung; cha bao gồm con). */
   private async findScopedWorkflowIds(
     userBravoIds: number[],
   ): Promise<number[]> {
-    if (isSqlServer()) {
-      const workflows = await this.prisma.workflow.findMany({
-        select: {
-          id: true,
-          bravoDepartmentIds: true,
-          DomainId: true,
-          Domain: { select: { bravoDepartmentIds: true } },
-        },
-      });
-      return workflows
-        .filter((w) => {
-          const wIds = this.normalizeBravoDepartmentIds(w.bravoDepartmentIds);
-          const dIds = w.Domain
-            ? this.normalizeBravoDepartmentIds(w.Domain.bravoDepartmentIds)
-            : [];
+    const workflows = await this.prisma.workflow.findMany({
+      select: {
+        id: true,
+        bravoDepartmentIds: true,
+        DomainId: true,
+        Domain: { select: { bravoDepartmentIds: true } },
+      },
+    });
 
-          if (userBravoIds.length === 0) {
-            return wIds.length === 0 && (w.DomainId == null || dIds.length === 0);
-          }
+    const matched: number[] = [];
+    for (const workflow of workflows) {
+      const workflowIds = this.normalizeBravoDepartmentIds(
+        workflow.bravoDepartmentIds,
+      );
+      const domainIds = workflow.Domain
+        ? this.normalizeBravoDepartmentIds(workflow.Domain.bravoDepartmentIds)
+        : [];
+      const effectiveIds = workflowIds.length > 0 ? workflowIds : domainIds;
 
-          // Luồng không gắn PB → dùng chung (khớp Postgres: jsonb_array_length = 0)
-          if (wIds.length === 0) {
-            return true;
-          }
+      if (userBravoIds.length === 0) {
+        if (
+          effectiveIds.length === 0 &&
+          (workflow.DomainId == null || domainIds.length === 0)
+        ) {
+          matched.push(workflow.id);
+        }
+        continue;
+      }
 
-          return userBravoIds.some((id) => wIds.includes(id));
-        })
-        .map((w) => w.id);
+      if (effectiveIds.length === 0) {
+        matched.push(workflow.id);
+        continue;
+      }
+
+      const expandedIds =
+        await this.departments.expandBravoDepartmentIdsWithDescendants(
+          effectiveIds,
+        );
+      if (userBravoIds.some((id) => expandedIds.includes(id))) {
+        matched.push(workflow.id);
+      }
     }
 
-    if (userBravoIds.length === 0) {
-      const rows = await this.prisma.$queryRaw<{ id: number }[]>`
-        SELECT w.id
-        FROM workflows w
-        LEFT JOIN domains d ON d.id = w.domain_id
-        WHERE COALESCE(jsonb_array_length(COALESCE(w.bravo_department_ids, '[]'::jsonb)), 0) = 0
-          AND (
-            w.domain_id IS NULL
-            OR COALESCE(jsonb_array_length(COALESCE(d.bravo_department_ids, '[]'::jsonb)), 0) = 0
-          )
-      `;
-      return rows.map((row) => row.id);
-    }
-
-    const rows = await this.prisma.$queryRaw<{ id: number }[]>`
-      SELECT w.id
-      FROM workflows w
-      LEFT JOIN domains d ON d.id = w.domain_id
-      WHERE COALESCE(jsonb_array_length(COALESCE(w.bravo_department_ids, '[]'::jsonb)), 0) = 0
-        OR EXISTS (
-          SELECT 1
-          FROM jsonb_array_elements_text(COALESCE(w.bravo_department_ids, '[]'::jsonb)) elem
-          WHERE elem::int = ANY(${userBravoIds}::int[])
-        )
-        OR (
-          COALESCE(jsonb_array_length(COALESCE(w.bravo_department_ids, '[]'::jsonb)), 0) = 0
-          AND w.domain_id IS NOT NULL
-          AND EXISTS (
-            SELECT 1
-            FROM jsonb_array_elements_text(COALESCE(d.bravo_department_ids, '[]'::jsonb)) elem
-            WHERE elem::int = ANY(${userBravoIds}::int[])
-          )
-        )
-    `;
-    return rows.map((row) => row.id);
+    return matched;
   }
 
   private applyScopedWorkflowIdsToWhere(
@@ -217,10 +198,27 @@ export class WorkflowsService {
     Object.assign(where, condition);
   }
 
-  private async buildWorkflowBravoPayload(dto: CreateWorkflowDto) {
-    const bravoDepartmentIds = this.normalizeBravoDepartmentIds(
+  private assertWorkflowOwner(
+    workflow: { createdBy: number | null },
+    currentUser: JwtUser,
+  ) {
+    if (workflow.createdBy !== currentUser.sub) {
+      throw new ForbiddenException(
+        'Chỉ người tạo luồng trình ký mới được phép chỉnh sửa hoặc xóa',
+      );
+    }
+  }
+
+  private async buildWorkflowBravoPayload(
+    dto: CreateWorkflowDto,
+    fallbackUserId?: number,
+  ) {
+    let bravoDepartmentIds = this.normalizeBravoDepartmentIds(
       dto.bravoDepartmentIds,
     );
+    if (bravoDepartmentIds.length === 0 && fallbackUserId) {
+      bravoDepartmentIds = await this.getUserBravoDepartmentIds(fallbackUserId);
+    }
     const bravoDepartmentNames =
       await this.resolveBravoDepartmentNames(bravoDepartmentIds);
     return {
@@ -548,7 +546,7 @@ export class WorkflowsService {
 
     await this.validateStepAssignees(dto.steps, branchId);
 
-    const bravoPayload = await this.buildWorkflowBravoPayload(dto);
+    const bravoPayload = await this.buildWorkflowBravoPayload(dto, currentUser.sub);
 
     const workflow = await this.prisma.workflow.create({
       data: {
@@ -612,6 +610,7 @@ export class WorkflowsService {
       include: { WorkflowSteps: true },
     });
     if (!wf) throw new NotFoundException('Luồng trình ký không tồn tại');
+    this.assertWorkflowOwner(wf, currentUser);
 
     if (!dto.steps || dto.steps.length === 0) {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
@@ -649,12 +648,22 @@ export class WorkflowsService {
         });
       }
 
-      let neg = -1;
-      for (const refId of referencedIds) {
-        await tx.workflowStep.update({
-          where: { id: refId },
-          data: { stepOrder: neg-- },
-        });
+      const referencedStepIds = [...referencedIds];
+      if (referencedStepIds.length > 0) {
+        const parkingCases = Prisma.join(
+          referencedStepIds.map(
+            (refId, index) =>
+              Prisma.sql`WHEN id = ${refId} THEN ${-30000 + index}`,
+          ),
+          ' ',
+        );
+        await tx.$executeRaw(
+          Prisma.sql`
+            UPDATE workflow_steps
+            SET step_order = CASE ${parkingCases} END
+            WHERE id IN (${Prisma.join(referencedStepIds)})
+          `,
+        );
       }
 
       const bravoPayload = await this.buildWorkflowBravoPayload(dto);
@@ -799,7 +808,7 @@ export class WorkflowsService {
     };
   }
 
-  async remove(id: number) {
+  async remove(id: number, currentUser: JwtUser) {
     const wf = await this.prisma.workflow.findUnique({
       where: { id },
       include: {
@@ -808,6 +817,7 @@ export class WorkflowsService {
     });
 
     if (!wf) throw new NotFoundException('Luồng trình ký không tồn tại');
+    this.assertWorkflowOwner(wf, currentUser);
 
     // Mới: Chỉ cho phép xóa nếu trạng thái là draft hoặc inactive
     if (wf.status !== 'draft' && wf.status !== 'inactive') {

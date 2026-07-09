@@ -91,20 +91,47 @@ const documentService = {
   createDraft: (payload: CreateDocumentPayload) =>
     apiClient.post("/api/v1/documents", payload).then((r) => r.data),
 
-  validateInfo: (payload: { title?: string; documentTypeId?: number; documentNumber?: string }) =>
-    apiClient.post("/api/v1/documents/validate-info", payload).then((r) => r.data),
+  validateInfo: (payload: {
+    title?: string;
+    documentTypeId?: number;
+    documentNumber?: string;
+  }) =>
+    apiClient
+      .post("/api/v1/documents/validate-info", payload)
+      .then((r) => r.data),
 
-  createOfficeDraft: (payload: { documentTypeId: number; documentNumber?: string; title?: string }) =>
-    apiClient.post("/api/v1/documents/office-draft", payload).then((r) => r.data),
+  createOfficeDraft: (payload: {
+    documentTypeId: number;
+    documentNumber?: string;
+    title?: string;
+  }) =>
+    apiClient
+      .post("/api/v1/documents/office-draft", payload)
+      .then((r) => r.data),
 
-  createBlankOfficeDraft: (payload?: { documentTypeId?: number; documentNumber?: string; title?: string }) =>
-    apiClient.post("/api/v1/documents/office-draft/blank", payload ?? {}).then((r) => r.data),
+  createBlankOfficeDraft: (payload?: {
+    documentTypeId?: number;
+    documentNumber?: string;
+    title?: string;
+  }) =>
+    apiClient
+      .post("/api/v1/documents/office-draft/blank", payload ?? {})
+      .then((r) => r.data),
 
-  createOfficeDraftFromUpload: (file: File, payload?: { documentTypeId?: number; documentNumber?: string; title?: string }) => {
+  createOfficeDraftFromUpload: (
+    file: File,
+    payload?: {
+      documentTypeId?: number;
+      documentNumber?: string;
+      title?: string;
+    },
+  ) => {
     const formData = new FormData();
     formData.append("file", file);
-    if (payload?.documentTypeId) formData.append("documentTypeId", String(payload.documentTypeId));
-    if (payload?.documentNumber) formData.append("documentNumber", payload.documentNumber);
+    if (payload?.documentTypeId)
+      formData.append("documentTypeId", String(payload.documentTypeId));
+    if (payload?.documentNumber)
+      formData.append("documentNumber", payload.documentNumber);
     if (payload?.title) formData.append("title", payload.title);
     return apiClient
       .post("/api/v1/documents/office-draft/upload", formData, {
@@ -113,7 +140,10 @@ const documentService = {
       .then((r) => r.data);
   },
 
-  createOfficeDraftFromDocument: (documentId: number, payload: { title?: string }) =>
+  createOfficeDraftFromDocument: (
+    documentId: number,
+    payload: { title?: string },
+  ) =>
     apiClient
       .post(`/api/v1/documents/${documentId}/office-draft`, payload)
       .then((r) => r.data),
@@ -147,7 +177,9 @@ const documentService = {
 
   /** Ban hành trực tiếp — chuyển trạng thái từ draft → published (không qua luồng ký) */
   publishDirectlyDoc: (id: number) =>
-    apiClient.post(`/api/v1/documents/${id}/publish-directly`).then((r) => r.data),
+    apiClient
+      .post(`/api/v1/documents/${id}/publish-directly`)
+      .then((r) => r.data),
 
   /** Đảm bảo docApproval waiting cho bước publish (dùng cho UI bật nút Ban hành/Từ chối). */
   ensurePublishPending: (id: number) =>
@@ -236,7 +268,11 @@ const documentService = {
       .post(`/api/v1/documents/${documentId}/ensure-html-pdf`, { html })
       .then((r) => r.data),
 
-  ensureOfficeDraftPdfAttachment: (documentId: number, officeDraftKey: string, documentKey?: string) =>
+  ensureOfficeDraftPdfAttachment: (
+    documentId: number,
+    officeDraftKey: string,
+    documentKey?: string,
+  ) =>
     apiClient
       .post(
         `/api/v1/documents/${documentId}/ensure-office-draft-pdf`,
