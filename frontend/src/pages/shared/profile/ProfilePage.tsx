@@ -56,34 +56,74 @@ import { ApprovalSignatureCreatorModal } from "./ApprovalSignatureCreatorModal";
 
 import { parseStringArray } from "@/utils/parseJsonArray";
 
-function formatProfileDepartment(
-  profile:
-    | {
-        Department?: { name?: string } | null;
-        bravoDepartmentNames?: string[] | string;
-      }
-    | null
-    | undefined,
-): string {
-  const deptNames = parseStringArray(profile?.bravoDepartmentNames);
+type ProfileLike = Record<string, any> | null | undefined;
+
+function getNestedValue(source: ProfileLike, path: string): unknown {
+  if (!source) return undefined;
+  return path.split(".").reduce<unknown>((current, key) => {
+    if (!current || typeof current !== "object") return undefined;
+    return (current as Record<string, unknown>)[key];
+  }, source);
+}
+
+function getProfileValue(source: ProfileLike, keys: string[]): unknown {
+  if (!source) return undefined;
+  const supplierProfile =
+    source.profile && typeof source.profile === "object"
+      ? source.profile
+      : null;
+
+  for (const key of keys) {
+    const direct = getNestedValue(source, key);
+    if (direct !== undefined && direct !== null && direct !== "") return direct;
+
+    const nested = getNestedValue(supplierProfile as ProfileLike, key);
+    if (nested !== undefined && nested !== null && nested !== "") return nested;
+  }
+
+  return undefined;
+}
+
+function getProfileString(source: ProfileLike, keys: string[]): string {
+  const value = getProfileValue(source, keys);
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  return "";
+}
+
+function formatProfileDepartment(profile: ProfileLike): string {
+  const deptNames = parseStringArray(
+    getProfileValue(profile as ProfileLike, [
+      "bravoDepartmentNames",
+      "departmentNames",
+      "departments",
+    ]),
+  );
   if (deptNames.length) {
     return deptNames.join(", ");
   }
-  return profile?.Department?.name?.trim() || "";
+  return getProfileString(profile as ProfileLike, [
+    "Department.name",
+    "department.name",
+    "departmentName",
+    "department_name",
+    "deptName",
+    "DeptName0",
+  ]);
 }
 
-function formatProfilePosition(
-  profile:
-    | {
-        Position?: { name?: string } | null;
-        bravoJobTitleName?: string | null;
-      }
-    | null
-    | undefined,
-): string {
-  return (
-    profile?.Position?.name?.trim() || profile?.bravoJobTitleName?.trim() || ""
-  );
+function formatProfilePosition(profile: ProfileLike): string {
+  return getProfileString(profile as ProfileLike, [
+    "Position.name",
+    "position.name",
+    "positionName",
+    "position_name",
+    "bravoJobTitleName",
+    "jobTitleName",
+    "JobTitleName0",
+    "title",
+  ]);
 }
 
 const NOTIF_TYPES: Array<{
@@ -250,7 +290,9 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
                       message.success("Đã xóa ảnh");
                       void loadImages();
                     } catch (e: any) {
-                      message.error(e?.response?.data?.message ?? "Xóa thất bại");
+                      message.error(
+                        e?.response?.data?.message ?? "Xóa thất bại",
+                      );
                     }
                   }}
                 />
@@ -499,41 +541,103 @@ const ProfilePage: React.FC = () => {
   const loadProfile = async () => {
     try {
       setLoading(true);
-      const p = await authService.getProfile();
+      if (!user) return;
+      const p = user;
       setProfile(p);
-      // Sync lại store để sidebar/app layout phản ánh đúng thông tin mới nhất.
-      // Lưu ý: `user` trong store có thể chưa hydrate kịp ở lần mount đầu tiên.
-      // Vì vậy cần setUser ngay cả khi store đang null.
-      const roleCode = p?.Role?.code;
+      const roleCode = user.role;
       const inferredRole =
         (roleCode && ROLE_CODE_MAP[roleCode]) || user?.role || "EMPLOYEE";
 
+      const fullNameValue =
+        getProfileString(user, [
+          "fullName",
+          "full_name",
+          "name",
+          "displayName",
+          "display_name",
+        ]) ||
+        user?.fullName ||
+        "";
+      const displayNameValue =
+        getProfileString(user, ["displayName", "display_name", "name"]) ||
+        user?.displayName ||
+        fullNameValue;
+      const emailValue =
+        getProfileString(user, ["email", "mail"]) || user?.email || "";
+      const phoneValue =
+        getProfileString(user ?? p, [
+          "phone",
+          "phoneNumber",
+          "mobile",
+          "tel",
+        ]) ||
+        user?.phone ||
+        "";
+      const avatarValue =
+        getProfileString(user ?? p, [
+          "avatarUrl",
+          "avatar_url",
+          "avatar",
+          "image",
+        ]) ||
+        (user as any)?.avatar ||
+        "";
+      const addressValue =
+        getProfileString(user ?? p, ["address"]) || user?.address || "";
+      const birthdayValue =
+        getProfileString(user ?? p, ["birthday", "birthDate"]) ||
+        user?.birthday ||
+        "";
+      const genderValue =
+        getProfileString(user ?? p, ["gender"]) || user?.gender || "";
+      const genderDisplay =
+        genderValue === "1" ? "Nam" : genderValue === "0" ? "Nữ" : genderValue;
       const departmentName =
-        formatProfileDepartment(p) || user?.departmentName || "";
-      const positionName = formatProfilePosition(p) || user?.positionName || "";
+        formatProfileDepartment(user) || user?.departmentName || "";
+      const positionName =
+        formatProfilePosition(user) || user?.positionName || "";
+      const supplierProfile =
+        user?.profile && typeof user.profile === "object"
+          ? user.profile
+          : undefined;
+      const statusValue = getProfileString(user, ["status"]) || "";
 
       setUser({
         ...(user ?? ({} as any)),
-        id: String(p?.id ?? user?.id ?? ""),
-        employeeId: String(p?.employeeCode ?? user?.employeeId ?? ""),
-        fullName: p?.fullName ?? user?.fullName,
-        displayName: p?.displayName ?? user?.displayName,
-        email: p?.email ?? user?.email,
-        phone: p?.phone ?? user?.phone,
-        avatar: p?.avatarUrl ?? (user as any)?.avatar,
-        branchId: p?.branchId ?? user?.branchId,
+        id: String(user?.id ?? ""),
+        employeeId: String(
+          getProfileString(user, [
+            "employeeCode",
+            "employee_code",
+            "username",
+          ]) ||
+            user?.employeeId ||
+            "",
+        ),
+        fullName: fullNameValue,
+        displayName: displayNameValue,
+        email: emailValue,
+        phone: phoneValue,
+        avatar: avatarValue || undefined,
+        address: addressValue || undefined,
+        birthday: birthdayValue || undefined,
+        gender: genderValue || undefined,
+        branchId: user?.branchId,
         role: inferredRole,
-        roleName: p?.Role?.name ?? user?.roleName,
+        roleName: user?.roleName,
         departmentName,
         positionName,
-        isActive:
-          (p?.status ?? user?.isActive) === "active" ? true : !!user?.isActive,
+        profile: supplierProfile,
+        isActive: statusValue ? statusValue === "active" : !!user?.isActive,
       } as any);
       formInfo.setFieldsValue({
-        fullName: p?.fullName ?? user?.fullName,
-        displayName: p?.displayName ?? user?.displayName ?? "",
-        email: p?.email ?? user?.email,
-        phone: p?.phone ?? user?.phone ?? "",
+        fullName: fullNameValue,
+        displayName: displayNameValue,
+        email: emailValue,
+        phone: phoneValue,
+        address: addressValue,
+        birthday: birthdayValue,
+        gender: genderDisplay,
         departmentName,
         positionName,
       });
@@ -578,8 +682,7 @@ const ProfilePage: React.FC = () => {
       .getByGroup("general")
       .then(setGeneralSettings)
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     if (theme) setLocalTheme(theme);
@@ -620,7 +723,10 @@ const ProfilePage: React.FC = () => {
         { type: "image/png" },
       );
 
-      const result = await signatureService.uploadSignature(processedFile, type);
+      const result = await signatureService.uploadSignature(
+        processedFile,
+        type,
+      );
       // eslint-disable-next-line no-console
       console.log(`[Profile] Upload success! New URL: ${result.signatureUrl}`);
       if (type === "initial") {
@@ -643,11 +749,41 @@ const ProfilePage: React.FC = () => {
     return false;
   };
 
-  const fullName = profile?.fullName || user?.fullName || "—";
-  const displayName = profile?.displayName || user?.displayName || fullName;
-  const email = profile?.email || user?.email || "—";
-  const dept = formatProfileDepartment(profile) || user?.departmentName || "—";
-  const pos = formatProfilePosition(profile) || user?.positionName || "—";
+  const effectiveProfile = profile ?? user ?? null;
+
+  const fullName =
+    getProfileString(effectiveProfile, [
+      "fullName",
+      "full_name",
+      "name",
+      "displayName",
+      "display_name",
+    ]) ||
+    user?.fullName ||
+    "—";
+  const displayName =
+    getProfileString(effectiveProfile, [
+      "displayName",
+      "display_name",
+      "name",
+    ]) ||
+    user?.displayName ||
+    fullName;
+  const email =
+    getProfileString(effectiveProfile, ["email", "mail"]) || user?.email || "—";
+  const phone =
+    getProfileString(effectiveProfile, [
+      "phone",
+      "phoneNumber",
+      "mobile",
+      "tel",
+    ]) ||
+    user?.phone ||
+    "—";
+  const dept =
+    formatProfileDepartment(effectiveProfile) || user?.departmentName || "—";
+  const pos =
+    formatProfilePosition(effectiveProfile) || user?.positionName || "—";
 
   const initials = useMemo(() => {
     // Avatar/initials nên bám theo "Tên hiển thị" (displayName) để đồng nhất với UI.
@@ -671,7 +807,15 @@ const ProfilePage: React.FC = () => {
     .replace(/\/api\/?$/i, "")
     .replace(/\/$/, "");
   const avatarUrl =
-    profile?.avatarUrl || (user as any)?.avatarUrl || user?.avatar || null;
+    getProfileString(effectiveProfile, [
+      "avatarUrl",
+      "avatar_url",
+      "avatar",
+      "image",
+    ]) ||
+    (user as any)?.avatarUrl ||
+    user?.avatar ||
+    null;
   const avatarSrc = avatarUrl
     ? avatarUrl.startsWith("http")
       ? avatarUrl
@@ -819,6 +963,10 @@ const ProfilePage: React.FC = () => {
                 <div className="profile-meta-row">
                   <MailOutlined />
                   <span className="profile-meta-email">{email}</span>
+                </div>
+                <div className="profile-meta-row">
+                  <PhoneOutlined />
+                  <span>{phone}</span>
                 </div>
                 <div className="profile-meta-row">
                   <TeamOutlined />
@@ -981,6 +1129,42 @@ const ProfilePage: React.FC = () => {
                         </Form.Item>
                       </Col>
                     </Row>
+                    <Row gutter={16}>
+                      <Col xs={24} md={12}>
+                        <Form.Item
+                          name="address"
+                          label={
+                            <span className="profile-form-label">Địa chỉ</span>
+                          }
+                        >
+                          <Input disabled size="large" />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={6}>
+                        <Form.Item
+                          name="birthday"
+                          label={
+                            <span className="profile-form-label">
+                              Ngày sinh
+                            </span>
+                          }
+                        >
+                          <Input disabled size="large" />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={6}>
+                        <Form.Item
+                          name="gender"
+                          label={
+                            <span className="profile-form-label">
+                              Giới tính
+                            </span>
+                          }
+                        >
+                          <Input disabled size="large" />
+                        </Form.Item>
+                      </Col>
+                    </Row>
                     <Button
                       type="primary"
                       icon={<SaveOutlined />}
@@ -1013,6 +1197,7 @@ const ProfilePage: React.FC = () => {
                                 formatProfilePosition(updated) ||
                                 user.positionName,
                               avatar: updated?.avatarUrl ?? user.avatar,
+                              profile: updated?.profile ?? user.profile,
                             });
                           }
                           message.success("✓ Đã cập nhật hồ sơ");
@@ -1188,51 +1373,51 @@ const ProfilePage: React.FC = () => {
                           }}
                         >
                           <div style={{ position: "relative" }}>
-                          <div
-                            style={{
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              opacity: 0.1,
-                              fontSize: 10,
-                              lineHeight: "12px",
-                              overflow: "hidden",
-                              pointerEvents: "none",
-                              color: "#000",
-                              textAlign: "left",
-                            }}
-                          >
-                            {Array(10)
-                              .fill(
-                                "Văn bản mẫu để kiểm tra độ trong suốt của chữ ký. ".repeat(
-                                  5,
-                                ),
-                              )
-                              .join("\n")}
+                            <div
+                              style={{
+                                position: "absolute",
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                opacity: 0.1,
+                                fontSize: 10,
+                                lineHeight: "12px",
+                                overflow: "hidden",
+                                pointerEvents: "none",
+                                color: "#000",
+                                textAlign: "left",
+                              }}
+                            >
+                              {Array(10)
+                                .fill(
+                                  "Văn bản mẫu để kiểm tra độ trong suốt của chữ ký. ".repeat(
+                                    5,
+                                  ),
+                                )
+                                .join("\n")}
+                            </div>
+                            <img
+                              src={initialSignatureSrc}
+                              alt="Ảnh ký duyệt"
+                              style={{
+                                maxHeight: 120,
+                                position: "relative",
+                                zIndex: 1,
+                                mixBlendMode: "multiply",
+                                display: "block",
+                              }}
+                            />
                           </div>
-                          <img
-                            src={initialSignatureSrc}
-                            alt="Ảnh ký duyệt"
-                            style={{
-                              maxHeight: 120,
-                              position: "relative",
-                              zIndex: 1,
-                              mixBlendMode: "multiply",
-                              display: "block",
-                            }}
-                          />
                         </div>
-                      </div>
-                    ) : (
-                      <Typography.Paragraph
-                        type="secondary"
-                        style={{ marginBottom: 0 }}
-                      >
-                        Chưa thiết lập ảnh ký duyệt.
-                      </Typography.Paragraph>
-                    )}
+                      ) : (
+                        <Typography.Paragraph
+                          type="secondary"
+                          style={{ marginBottom: 0 }}
+                        >
+                          Chưa thiết lập ảnh ký duyệt.
+                        </Typography.Paragraph>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1243,7 +1428,11 @@ const ProfilePage: React.FC = () => {
                   initialDisplayName={
                     fullName === "—"
                       ? undefined
-                      : fullName.trim().split(/\s+/).filter(Boolean).slice(-1)[0]
+                      : fullName
+                          .trim()
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .slice(-1)[0]
                   }
                   onSave={async (file) => {
                     await handleUploadSignature(file, "main");

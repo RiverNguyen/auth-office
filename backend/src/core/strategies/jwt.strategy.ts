@@ -1,24 +1,33 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
-import { PrismaService } from '../../prisma/prisma.service';
 
 export interface JwtPayload {
   sub: number;
   username: string;
   branchId: number | null;
   roleCode: string;
-  roleId: number;
+  roleId?: number | null;
   fullName: string;
+  email?: string | null;
+  phone?: string | null;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  roleName?: string | null;
+  roles?: string[];
+  permissions?: string[];
+  supplierUserId?: number | string;
+  userType?: string | null;
+  status?: string | null;
+  departmentName?: string | null;
+  positionName?: string | null;
+  mustChangePassword?: boolean;
 }
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(
-    configService: ConfigService,
-    private prisma: PrismaService,
-  ) {
+  constructor(configService: ConfigService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
@@ -27,14 +36,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload): Promise<JwtPayload> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub, deletedAt: null },
-    });
-    if (!user || user.status !== 'active') {
-      throw new UnauthorizedException(
-        'Tài khoản không tồn tại hoặc đã bị khóa',
-      );
-    }
     return payload;
   }
 }

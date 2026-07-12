@@ -101,6 +101,6 @@ export const useAuthStore = create<AuthState>()(
                 return true;
             },
         }),
-        { name: 'dms-auth' }
+        { name: 'dms-auth', version: 2 }
     )
 );

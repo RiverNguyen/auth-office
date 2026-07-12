@@ -15,8 +15,10 @@ apiClient.interceptors.request.use(
         if (config.data instanceof FormData) {
             delete config.headers['Content-Type'];
         }
+        const url = String(config.url ?? '');
+        const isPublicSsoExchange = /\/auth\/sso\/exchange$/i.test(url);
         const raw = localStorage.getItem('dms-auth');
-        if (raw) {
+        if (raw && !isPublicSsoExchange) {
             try {
                 const state = JSON.parse(raw) as { state?: { token?: string; user?: { branchId?: number } } };
                 const token = state?.state?.token;
@@ -42,7 +44,10 @@ apiClient.interceptors.response.use(
     (error) => {
         if (error.response?.status === 401) {
             localStorage.removeItem('dms-auth');
-            if (window.location.pathname !== '/login') {
+            if (
+                window.location.pathname !== '/login' &&
+                window.location.pathname !== '/sso/callback'
+            ) {
                 window.location.href = '/login';
             }
         }

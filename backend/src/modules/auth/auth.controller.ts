@@ -7,6 +7,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { SsoExchangeDto } from './dto/sso-exchange.dto';
 import { Public } from '../../core/decorators/public.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
@@ -25,6 +26,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Đăng nhập — nhận JWT Token' })
   login(@Body() dto: LoginDto, @Req() req: any) {
     return this.authService.login(dto, req);
+  }
+
+  @Public()
+  @Post('sso/exchange')
+  @ApiOperation({ summary: 'Đổi mã SSO thành JWT Token B-Office' })
+  ssoExchange(@Body() dto: SsoExchangeDto) {
+    return this.authService.ssoExchange(dto.code);
   }
 
   @Public()
@@ -54,7 +62,7 @@ export class AuthController {
     summary: 'Lấy danh sách permission codes của user đang đăng nhập',
   })
   getMyPermissions(@CurrentUser() user: JwtUser) {
-    return this.authService.getMyPermissions(user.roleId);
+    return this.authService.getMyPermissions(user);
   }
 
   @ApiBearerAuth()
@@ -68,13 +76,13 @@ export class AuthController {
   @Get('profile')
   @ApiOperation({ summary: 'Lấy thông tin cá nhân (Me)' })
   getProfile(@CurrentUser() user: JwtUser) {
-    return this.authService.getProfile(user.sub);
+    return this.authService.getProfile(user);
   }
 
   @ApiBearerAuth()
   @Put('profile')
   @ApiOperation({ summary: 'Cập nhật thông tin cá nhân' })
   updateProfile(@CurrentUser() user: JwtUser, @Body() dto: UpdateProfileDto) {
-    return this.authService.updateProfile(user.sub, dto);
+    return this.authService.updateProfile(user, dto);
   }
 }

@@ -44,6 +44,12 @@ const authService = {
       .post('/api/v1/auth/login', { username, password })
       .then(r => r.data),
 
+  /** Đổi mã SSO Supplier thành token B-Office */
+  ssoExchange: (code: string): Promise<any> =>
+    apiClient
+      .post('/api/v1/auth/sso/exchange', { code })
+      .then(r => r.data),
+
   /** Lấy thông tin cá nhân (profile) */
   getProfile: () =>
     apiClient.get('/api/v1/auth/profile').then(r => {

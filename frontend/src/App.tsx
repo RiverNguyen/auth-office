@@ -10,7 +10,8 @@ import { isTokenValid } from "@/services/jwtService";
 import AppLayout from "@/layouts/AppLayout";
 
 // ─── Auth (public) ───
-import LoginPage from "@/pages/auth/LoginPage";
+import RedirectToSupplierLogin from "@/pages/auth/RedirectToSupplierLogin";
+import SsoCallbackPage from "@/pages/auth/SsoCallbackPage";
 import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
 
 // ─── Admin pages ───
@@ -114,7 +115,8 @@ const App: React.FC = () => {
         >
           <Routes>
             {/* ─── Public ─── */}
-            <Route path="/login" element={<LoginPage />} />
+            <Route path="/login" element={<RedirectToSupplierLogin />} />
+            <Route path="/sso/callback" element={<SsoCallbackPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
             {/* ─── Protected (with Layout) ─── */}
