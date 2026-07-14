@@ -36,6 +36,7 @@ import {
 } from "@ant-design/icons";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import documentService from "@/services/documentService";
+import { historyActorFullName } from "@/utils/historyActor";
 import roleService, { Role } from "@/services/roleService";
 import departmentService, { Department } from "@/services/departmentService";
 import userService, { BackendUser } from "@/services/userService";
@@ -260,7 +261,7 @@ const DocumentDetailPage: React.FC = () => {
   useEffect(() => {
     if (!doc || !doc.id) return;
     if (doc.status !== "publishing") return;
-    const uId = currentUser?.id ? Number(currentUser.id) : null;
+    const uId = currentUser?.id != null ? String(currentUser.id) : null;
     if (!uId) return;
 
     const attemptKey = `${doc.id}:${uId}:${doc.status}`;
@@ -269,7 +270,9 @@ const DocumentDetailPage: React.FC = () => {
     const hasWaiting =
       Array.isArray(doc.DocApprovals) &&
       doc.DocApprovals.some(
-        (a: any) => a.approverId === uId && a.status === "waiting",
+        (a: any) =>
+          String(a.approverUsername ?? a.approverId ?? "") === uId &&
+          a.status === "waiting",
       );
     if (hasWaiting) return;
     if (ensuringPublishPending) return;
@@ -278,9 +281,13 @@ const DocumentDetailPage: React.FC = () => {
     const publishStep = (doc.Workflow?.WorkflowSteps ?? []).find(
       (s: any) => s.actionType === "publish",
     );
-    const specificAssignee = publishStep
-      ? Number((doc as any)?.specificAssignees?.[String(publishStep.id)] ?? 0)
-      : 0;
+    const specificAssigneeRaw = publishStep
+      ? (doc as any)?.specificAssignees?.[String(publishStep.id)]
+      : null;
+    const specificAssignee =
+      specificAssigneeRaw != null && specificAssigneeRaw !== ""
+        ? String(specificAssigneeRaw)
+        : "";
     if (specificAssignee && specificAssignee !== uId) return;
 
     ensurePublishAttemptedRef.current.add(attemptKey);
@@ -325,7 +332,11 @@ const DocumentDetailPage: React.FC = () => {
           ? (doc as any)?.specificAssignees?.[String(stepId)]
           : null;
       if (pickedId) {
-        const picked = users.find((u) => u.id === Number(pickedId));
+        const picked = users.find(
+          (u) =>
+            String(u.id) === String(pickedId) ||
+            String(u.username) === String(pickedId),
+        );
         if (picked?.fullName) return picked.fullName;
       }
       if (aType === "tgd") return "Tổng Giám đốc";
@@ -333,15 +344,15 @@ const DocumentDetailPage: React.FC = () => {
       if (aType === "block_head") return "Trưởng khối";
       if (!aId) return "Chưa chọn";
       if (aType === "department_head") {
-        const dept = departments.find((d) => d.id === aId);
+        const dept = departments.find((d) => d.id === Number(aId));
         return dept ? `TP. ${dept.name}` : `Phòng #${aId}`;
       }
       if (aType === "role") {
-        const role = roles.find((r) => r.id === aId);
+        const role = roles.find((r) => r.id === Number(aId));
         return role?.name ?? `Vai trò #${aId}`;
       }
       if (aType === "user") {
-        const user = users.find((u) => u.id === aId);
+        const user = users.find((u) => String(u.id) === String(aId) || String(u.username) === String(aId));
         return user?.fullName ?? `Người dùng #${aId}`;
       }
       return `#${aId}`;
@@ -425,6 +436,14 @@ const DocumentDetailPage: React.FC = () => {
     );
   }
 
+  const creatorUsername = String(
+    doc.createdByUsername ??
+      doc.createdBy ??
+      doc.Creator?.username ??
+      doc.Creator?.id ??
+      "",
+  );
+  const currentUsername = String(currentUser?.id ?? "");
   const canRecall =
     [
       "submitted",
@@ -433,8 +452,11 @@ const DocumentDetailPage: React.FC = () => {
       "signing",
       "publishing",
       "overdue",
-    ].includes(status) && Number(doc.createdBy) === Number(currentUser?.id);
-  const isDocumentOwner = Number(doc.createdBy) === Number(currentUser?.id);
+    ].includes(status) &&
+    !!creatorUsername &&
+    creatorUsername === currentUsername;
+  const isDocumentOwner =
+    !!creatorUsername && creatorUsername === currentUsername;
   const workflowSteps: any[] = doc.Workflow?.WorkflowSteps ?? [];
   const submitterFilterCtx = {
     submitterRoleCode: doc.Creator?.Role?.code,
@@ -475,21 +497,25 @@ const DocumentDetailPage: React.FC = () => {
     (doc.specificAssignees as any)?.__uploadRecipientUserIds,
   )
     ? ((doc.specificAssignees as any).__uploadRecipientUserIds as unknown[])
-        .map((value) => Number(value))
-        .filter((value) => Number.isFinite(value) && value > 0)
+        .map((value) => String(value ?? "").trim())
+        .filter((value) => !!value)
     : [];
   const uploadRecipientLabel = uploadRecipientUserIds.length
     ? uploadRecipientUserIds
         .map((userId) => {
-          const matchedUser = users.find((u) => Number(u.id) === userId);
+          const key = String(userId);
+          const matchedUser = users.find(
+            (u) => String(u.id) === key || String(u.username) === key,
+          );
           const notifiedRecipient = uploadNotifyRecipients.find(
-            (recipient) => Number(recipient.id) === userId,
+            (recipient) =>
+              String((recipient as any).username ?? recipient.id) === key,
           );
           return (
             matchedUser?.fullName?.trim() ||
             notifiedRecipient?.fullName?.trim() ||
             notifiedRecipient?.email?.trim() ||
-            `User #${userId}`
+            key
           );
         })
         .join(", ")
@@ -643,13 +669,17 @@ const DocumentDetailPage: React.FC = () => {
         });
 
   const getSignatureForStep = (stepId: number) => {
-    const signerIds = getApprovalsForStep(stepId)
-      .map((approval: any) => Number(approval.approverId))
-      .filter((signerId: number) => Number.isFinite(signerId));
-    if (!signerIds.length) return null;
+    const signerKeys = getApprovalsForStep(stepId)
+      .map((approval: any) =>
+        String(approval.approverUsername ?? approval.approverId ?? ""),
+      )
+      .filter((signerId: string) => !!signerId);
+    if (!signerKeys.length) return null;
     return (
       docSignatures.find((signature: any) =>
-        signerIds.includes(Number(signature.signerId)),
+        signerKeys.includes(
+          String(signature.signerUsername ?? signature.signerId ?? ""),
+        ),
       ) ?? null
     );
   };
@@ -697,11 +727,13 @@ const DocumentDetailPage: React.FC = () => {
   };
 
   // Check if current user is the pending approver (chỉ cho phép khi văn bản đang ở bước xử lý hợp lệ)
-  const userId = currentUser?.id ? Number(currentUser.id) : null;
+  const userId = currentUser?.id != null ? String(currentUser.id) : null;
   const pendingApproval =
     userId &&
     docApprovals.find(
-      (a: any) => a.approverId === userId && a.status === "waiting",
+      (a: any) =>
+        String(a.approverUsername ?? a.approverId ?? "") === userId &&
+        a.status === "waiting",
     );
   const currentStepData =
     pendingApproval && workflowSteps
@@ -740,7 +772,7 @@ const DocumentDetailPage: React.FC = () => {
     isPendingApprover && allowDelegateAction && allowDelegateRole;
   const delegateCandidates: BackendUser[] = (users || []).filter(
     (u: BackendUser) =>
-      u.id !== Number(currentUser?.id) &&
+      String(u.id) !== String(currentUser?.id ?? "") &&
       u.Role?.code === "ROLE_" + currentUser?.role,
   );
 
@@ -972,7 +1004,7 @@ const DocumentDetailPage: React.FC = () => {
         time: h.createdAt,
         color: colorMap[actionKey] ?? "gray",
         title: actionMap[actionKey] ?? (actionKey || "Thao tác"),
-        desc: `${h.User?.fullName ?? ""} — ${h.description ?? ""}`,
+        desc: `${historyActorFullName(h)} — ${h.description ?? ""}`,
       });
     });
 

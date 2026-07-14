@@ -24,7 +24,8 @@ import roleService, { Role } from "@/services/roleService";
 import departmentService, { Department } from "@/services/departmentService";
 import userService, { BackendUser } from "@/services/userService";
 import positionService, { Position } from "@/services/positionService";
-import { formatPositionLabel } from "@/components/workflows/workflowStepEditorShared";
+import { findPositionByAssigneeId, formatPositionLabel } from "@/components/workflows/workflowStepEditorShared";
+import { mergePositionCatalog } from "@/utils/positionCatalog";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useAuthStore } from "@/store/authStore";
 
@@ -136,23 +137,31 @@ const WorkflowDetailPage: React.FC = () => {
         setLoading(true);
         const [wf, dtRes, roleRes, deptRes, userRes, positionRes] =
           await Promise.all([
-          workflowService.getWorkflowById(Number(id)),
-          documentTypeService
-            .getDocTypes({ limit: 200 })
-            .catch(() => [] as DocumentType[]),
-          roleService.getRoles().catch(() => []),
-          departmentService.getDepartments().catch(() => []),
-          userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
-          positionService.getPositions({ includeInactive: true }).catch(() => []),
-        ]);
+            workflowService.getWorkflowById(Number(id)),
+            documentTypeService
+              .getDocTypes({ limit: 200 })
+              .catch(() => [] as DocumentType[]),
+            roleService.getRoles().catch(() => []),
+            departmentService.getDepartments().catch(() => []),
+            userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
+            positionService
+              .getPositions({ includeInactive: true })
+              .catch(() => []),
+          ]);
         const dtList: DocumentType[] = Array.isArray(dtRes)
           ? dtRes
           : ((dtRes as any).data ?? []);
         const dtMap = new Map(dtList.map((d) => [d.id, d.name]));
         setRoles(Array.isArray(roleRes) ? roleRes : []);
         setDepartments(Array.isArray(deptRes) ? deptRes : []);
-        setUsers(userRes.data || []);
-        setPositions(Array.isArray(positionRes) ? positionRes : []);
+        const userList = userRes.data || [];
+        setUsers(userList);
+        setPositions(
+          mergePositionCatalog(
+            Array.isArray(positionRes) ? positionRes : [],
+            userList,
+          ),
+        );
         setWorkflow({
           ...(fromState || wf),
           ...wf,
@@ -175,13 +184,20 @@ const WorkflowDetailPage: React.FC = () => {
   }, [id, fromState]);
 
   const steps: WorkflowStep[] = workflow?.WorkflowSteps ?? [];
-  const canManageWorkflow =
-    workflow?.Creator?.id != null &&
-    authUser?.id != null &&
-    Number(workflow.Creator.id) === Number(authUser.id);
+  const canManageWorkflow = (() => {
+    const current = String(authUser?.id ?? authUser?.username ?? "")
+      .trim()
+      .toLowerCase();
+    const owner = String(
+      workflow?.Creator?.username ?? workflow?.Creator?.id ?? "",
+    )
+      .trim()
+      .toLowerCase();
+    return Boolean(current && owner && current === owner);
+  })();
 
   const getAssigneeLabel = React.useCallback(
-    (aType: string, aId?: number): string => {
+    (aType: string, aId?: string | number): string => {
       const ASSIGN_TYPES_ALLOW_NO_ID = [
         "department_head",
         "tgd",
@@ -191,27 +207,34 @@ const WorkflowDetailPage: React.FC = () => {
       if (!aId && !ASSIGN_TYPES_ALLOW_NO_ID.includes(aType)) return "Chưa chọn";
 
       if (aType === "department_head") {
-        const dept = aId ? departments.find((d) => d.id === aId) : null;
+        const dept = aId ? departments.find((d) => d.id === Number(aId)) : null;
         return dept
           ? `Trưởng phòng: ${dept.name}`
           : "Trưởng phòng (tương ứng bộ phận)";
       }
       if (aType === "role") {
-        const role = roles.find((r) => r.id === aId);
+        const role = roles.find((r) => r.id === Number(aId));
         return role?.name ?? `Vai trò #${aId}`;
       }
       if (aType === "user") {
-        const user = users.find((u) => u.id === aId);
+        const user = users.find(
+          (u) =>
+            String(u.id) === String(aId) || String(u.username) === String(aId),
+        );
         return user?.fullName ?? `Người dùng #${aId}`;
       }
       if (aType === "position" && aId) {
-        const position = positions.find((p) => p.id === aId);
+        const position = findPositionByAssigneeId(positions, aId);
         return `Chức danh: ${formatPositionLabel(position, aId)}`;
       }
       if (aType === "tgd") {
         const tgdDept = departments.find((d) => d.code === "DEPT_TGD");
         if (tgdDept?.managerId) {
-          const manager = users.find((u) => u.id === tgdDept.managerId);
+          const manager = users.find(
+            (u) =>
+              String(u.id) === String(tgdDept.managerId ?? "") ||
+              String(u.username) === String(tgdDept.managerId ?? ""),
+          );
           if (manager) return `Tổng Giám đốc: ${manager.fullName}`;
         }
         return "Tổng Giám đốc";

@@ -22,10 +22,10 @@ function userMatchesDepartmentName(
 /** Phòng ban local của user: ưu tiên departmentId, fallback khớp tên Bravo đã lưu. */
 export async function resolveUserDepartmentId(
   prisma: PrismaService,
-  userId: number,
+  username: string,
 ): Promise<number | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
+  const user = await prisma.userOrg.findUnique({
+    where: { username },
     select: { departmentId: true, bravoDepartmentNames: true },
   });
   if (!user) return null;
@@ -53,10 +53,10 @@ export async function findUserInDepartmentByRole(
     roleId: number;
     departmentId: number;
   },
-): Promise<number | null> {
+): Promise<string | null> {
   const { branchId, roleId, departmentId } = params;
 
-  const direct = await prisma.user.findFirst({
+  const direct = await prisma.userOrg.findFirst({
     where: {
       roleId,
       branchId,
@@ -64,9 +64,9 @@ export async function findUserInDepartmentByRole(
       status: 'active',
       deletedAt: null,
     },
-    select: { id: true },
+    select: { username: true },
   });
-  if (direct) return direct.id;
+  if (direct) return direct.username;
 
   const dept = await prisma.department.findUnique({
     where: { id: departmentId },
@@ -74,34 +74,38 @@ export async function findUserInDepartmentByRole(
   });
   if (!dept?.name) return null;
 
-  const candidates = await prisma.user.findMany({
+  const candidates = await prisma.userOrg.findMany({
     where: {
       roleId,
       branchId,
       status: 'active',
       deletedAt: null,
     },
-    select: { id: true, departmentId: true, bravoDepartmentNames: true },
+    select: {
+      username: true,
+      departmentId: true,
+      bravoDepartmentNames: true,
+    },
   });
 
   const matched = candidates.find((user) =>
     userMatchesDepartmentName(dept.name, user, departmentId),
   );
-  return matched?.id ?? null;
+  return matched?.username ?? null;
 }
 
-/** Resolve Trưởng phòng cho phòng ban local (managerId hoặc ROLE_MANAGER khớp PB). */
-export async function resolveDepartmentHeadUserId(
+/** Resolve Trưởng phòng cho phòng ban local. */
+export async function resolveDepartmentHeadUsername(
   prisma: PrismaService,
   params: { branchId: number; departmentId: number },
-): Promise<number | null> {
+): Promise<string | null> {
   const { branchId, departmentId } = params;
   const dept = await prisma.department.findUnique({
     where: { id: departmentId },
-    select: { managerId: true, type: true, name: true },
+    select: { managerUsername: true, type: true, name: true },
   });
   if (!dept || dept.type === 'board') return null;
-  if (dept.managerId) return dept.managerId;
+  if (dept.managerUsername) return dept.managerUsername;
 
   const managerRole = await prisma.role.findFirst({
     where: { branchId, code: 'ROLE_MANAGER', status: 'active' },
@@ -115,3 +119,6 @@ export async function resolveDepartmentHeadUserId(
     departmentId,
   });
 }
+
+/** @deprecated Use resolveDepartmentHeadUsername */
+export const resolveDepartmentHeadUserId = resolveDepartmentHeadUsername;

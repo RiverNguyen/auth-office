@@ -11,8 +11,7 @@ VALUES
 (1, 'Quản trị hệ thống', 'ROLE_ADMIN', 'Toàn quyền quản trị', 'active', true, NOW(), NOW()),
 (1, 'Nhân viên', 'ROLE_EMPLOYEE', 'Soạn thảo văn bản', 'active', true, NOW(), NOW()),
 (1, 'Trưởng phòng', 'ROLE_MANAGER', 'Duyệt cấp phòng', 'active', true, NOW(), NOW()),
-(1, 'Lãnh đạo', 'ROLE_DIRECTOR', 'Ký văn bản', 'active', true, NOW(), NOW()),
-(1, 'Văn thư', 'ROLE_SECRETARY', 'Ban hành văn bản', 'active', true, NOW(), NOW());
+(1, 'Lãnh đạo', 'ROLE_DIRECTOR', 'Ký văn bản', 'active', true, NOW(), NOW());
 
 -- 3. DEPARTMENTS
 INSERT INTO departments (branch_id, name, code, description, status, sort_order, created_at, updated_at)

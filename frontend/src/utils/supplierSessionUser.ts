@@ -61,14 +61,19 @@ export function mapBackendAuthUser(backendUser: BackendUser): User {
     backendUser.email ||
     "";
 
+  const username =
+    getBackendString(backendUser, ["username"]) ||
+    String(backendUser.id ?? "");
+
   return {
-    id: String(backendUser.id),
+    // UserOrg PK — prefer username over legacy numeric id
+    id: username || String(backendUser.id ?? ""),
     employeeId:
       getBackendString(backendUser, [
         "employeeCode",
         "employee_code",
         "username",
-      ]) || String(backendUser.id),
+      ]) || username || String(backendUser.id ?? ""),
     fullName,
     displayName:
       getBackendString(backendUser, ["displayName", "display_name", "name"]) ||
@@ -114,5 +119,8 @@ export function mapBackendAuthUser(backendUser: BackendUser): User {
     isActive: backendUser.status
       ? String(backendUser.status).toLowerCase() === "active"
       : true,
+    mustChangePassword: Boolean(
+      backendUser.mustChangePassword ?? backendUser.must_change_password,
+    ),
   };
 }

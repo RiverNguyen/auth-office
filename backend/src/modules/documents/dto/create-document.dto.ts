@@ -121,7 +121,7 @@ export class CreateDocumentDto {
   contractValue?: number;
 
   @ApiPropertyOptional({
-    description: 'Ghi đè người xử lý theo từng bước, dạng map stepId -> userId',
+    description: 'Ghi đè người xử lý theo từng bước, dạng map stepId -> username',
     type: Object,
   })
   @IsOptional()

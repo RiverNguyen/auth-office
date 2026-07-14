@@ -54,7 +54,7 @@ export class MisaEsignController {
       clientKey,
       userName: userName || apiConfig.userName,
       password: password || apiConfig.password,
-      userId: user.sub,
+      username: user.sub,
     });
 
     return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
@@ -84,7 +84,7 @@ export class MisaEsignController {
       accessToken: dto.accessToken,
       userName: dto.userName || apiConfig.userName,
       password: dto.password || apiConfig.password,
-      userId: user.sub,
+      username: user.sub,
     });
 
     return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
@@ -99,7 +99,7 @@ export class MisaEsignController {
     return this.service.loginWithPassword({
       userName: dto.userName,
       password: dto.password,
-      userId: user.sub,
+      username: user.sub,
     });
   }
 
@@ -146,7 +146,7 @@ export class MisaEsignController {
       accessToken,
       userName: apiConfig.userName,
       password: apiConfig.password,
-      userId: user.sub,
+      username: user.sub,
     });
 
     return this.service.getCertificateSignatureImages(
@@ -182,7 +182,7 @@ export class MisaEsignController {
       accessToken: dto.accessToken,
       userName: dto.userName || apiConfig.userName,
       password: dto.password || apiConfig.password,
-      userId: user.sub,
+      username: user.sub,
     });
 
     const document = await this.prisma.document.findUnique({
@@ -211,7 +211,7 @@ export class MisaEsignController {
     }
 
     const certAlias = String(targetCert.keyAlias || targetCert.certAlias || dto.certificateId);
-    const certUserId = String(targetCert.userId || '');
+    const certUserId = String(targetCert.username || '');
     const certValue = targetCert.certificate;
     const certChainRaw = targetCert.certificateChain || targetCert.certiticateChain || [];
     const certChain = Array.isArray(certChainRaw) ? certChainRaw : [certChainRaw];
@@ -225,14 +225,14 @@ export class MisaEsignController {
       clientKey,
       accessToken: token,
       certAlias,
-      userId: certUserId,
+      username: certUserId,
       documentId: dto.documentId,
       attachmentId: attachment.id,
       filePath: attachment.filePath,
       fileName: attachment.fileName,
       certificate: certValue,
       certificateChain: certChain,
-      signerId: user.sub,
+      signerUsername: user.sub,
       signatureImageBase64: dto.signatureImageBase64,
     });
 
@@ -262,7 +262,7 @@ export class MisaEsignController {
       clientId,
       clientKey,
       accessToken,
-      userId: user.sub,
+      username: user.sub,
     });
 
     return this.service.checkStatus(clientId, clientKey, token, txId, user.sub);

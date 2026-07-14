@@ -23,12 +23,13 @@ function isSigningNotification(item: DocumentNotification): boolean {
   );
 }
 
-function getWaitingActionType(doc: any, userId: number | null): string | null {
-  if (!userId || !Array.isArray(doc?.DocApprovals)) return null;
+function getWaitingActionType(doc: any, username: string | null): string | null {
+  if (!username || !Array.isArray(doc?.DocApprovals)) return null;
 
   const approval = doc.DocApprovals.find(
-    (a: { approverId?: number; status?: string }) =>
-      a.approverId === userId && a.status === "waiting",
+    (a: { approverId?: number | string; approverUsername?: string; status?: string }) =>
+      String(a.approverUsername ?? a.approverId ?? "") === username &&
+      a.status === "waiting",
   );
   if (!approval) return null;
 
@@ -79,8 +80,9 @@ export async function navigateFromDocumentNotification(
       return;
     }
 
-    const uId = currentUser?.id ? Number(currentUser.id) : null;
-    const isCreator = doc?.createdBy === uId;
+    const uId = currentUser?.id != null ? String(currentUser.id) : null;
+    const isCreator =
+      String(doc?.createdByUsername ?? doc?.createdBy ?? "") === String(uId ?? "");
     if (isCreator && (docStatus === "draft" || docStatus === "rejected")) {
       navigate(`/documents/${docId}`);
       return;

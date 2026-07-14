@@ -16,19 +16,19 @@ export class DepartmentGroupsService {
   private async validateGroupMembers(
     tx: Prisma.TransactionClient,
     branchId: number,
-    memberIds: number[],
+    memberIds: string[],
   ) {
     if (!memberIds.length) return [];
 
-    const users = await tx.user.findMany({
+    const users = await tx.userOrg.findMany({
       where: {
-        id: { in: memberIds },
+        username: { in: memberIds },
         branchId,
         status: 'active',
         deletedAt: null,
         Role: { code: 'ROLE_EMPLOYEE' },
       },
-      select: { id: true },
+      select: { username: true },
     });
 
     if (users.length !== memberIds.length) {
@@ -54,14 +54,9 @@ export class DepartmentGroupsService {
         Department: { select: { id: true, name: true, code: true } },
         Members: {
           include: {
-            User: {
+            UserOrg: {
               select: {
-                id: true,
-                fullName: true,
-                username: true,
-                avatarUrl: true,
-                roleId: true,
-              },
+                fullName: true, username: true, avatarUrl: true, roleId: true},
             },
           },
           orderBy: { id: 'asc' },
@@ -85,14 +80,9 @@ export class DepartmentGroupsService {
         Department: { select: { id: true, name: true, code: true } },
         Members: {
           include: {
-            User: {
+            UserOrg: {
               select: {
-                id: true,
-                fullName: true,
-                username: true,
-                avatarUrl: true,
-                roleId: true,
-              },
+                fullName: true, username: true, avatarUrl: true, roleId: true},
             },
           },
         },
@@ -140,7 +130,7 @@ export class DepartmentGroupsService {
       if (memberIds.length) {
         const users = await this.validateGroupMembers(tx, branchId, memberIds);
         await tx.departmentGroupMember.createMany({
-          data: users.map((u) => ({ groupId: g.id, userId: u.id })),
+          data: users.map((u) => ({ groupId: g.id, username: u.username })),
           ...createManySkipDuplicates(),
         } as any);
       }
@@ -151,14 +141,9 @@ export class DepartmentGroupsService {
           Department: { select: { id: true, name: true, code: true } },
           Members: {
             include: {
-              User: {
+              UserOrg: {
                 select: {
-                  id: true,
-                  fullName: true,
-                  username: true,
-                  avatarUrl: true,
-                  roleId: true,
-                },
+                  fullName: true, username: true, avatarUrl: true, roleId: true},
               },
             },
           },
@@ -227,7 +212,7 @@ export class DepartmentGroupsService {
             memberIds,
           );
           await tx.departmentGroupMember.createMany({
-            data: users.map((u) => ({ groupId: id, userId: u.id })),
+            data: users.map((u) => ({ groupId: id, username: u.username })),
             ...createManySkipDuplicates(),
           } as any);
         }
@@ -239,14 +224,9 @@ export class DepartmentGroupsService {
           Department: { select: { id: true, name: true, code: true } },
           Members: {
             include: {
-              User: {
+              UserOrg: {
                 select: {
-                  id: true,
-                  fullName: true,
-                  username: true,
-                  avatarUrl: true,
-                  roleId: true,
-                },
+                  fullName: true, username: true, avatarUrl: true, roleId: true},
               },
             },
           },

@@ -39,9 +39,11 @@ import signatureService, {
   type SigningProviderItem,
 } from "@/services/signatureService";
 import authService from "@/services/authService";
+import apiClient from "@/services/apiClient";
 import documentService from "@/services/documentService";
 import aiService from "@/services/aiService";
 import userService, { type BackendUser } from "@/services/userService";
+import { processSignatureBackground } from "@/utils/imageUtils";
 import type {
   PdfAttachmentLite,
   SignedStampLite,
@@ -66,6 +68,7 @@ import {
   resolveSignerSequence,
 } from "@/utils/signatureZoneRequirements";
 import { ApprovalSignatureCreatorModal } from "@/pages/shared/profile/ApprovalSignatureCreatorModal";
+import { historyActorFullName } from "@/utils/historyActor";
 
 const URGENCY: Record<string, { color: string; label: string }> = {
   thuong: { color: "default", label: "Thường" },
@@ -87,6 +90,70 @@ const TRANSLATED_STATUS_MAP: Record<string, string> = {
   published: "Đã ban hành",
   overdue: "Quá hạn",
 };
+
+function resolveMisaImageSrc(imageBase64OrUrl?: string | null): string {
+  const raw = String(imageBase64OrUrl || "").trim();
+  if (!raw) return "";
+  if (
+    raw.startsWith("data:") ||
+    raw.startsWith("http://") ||
+    raw.startsWith("https://") ||
+    raw.startsWith("blob:") ||
+    raw.startsWith("/")
+  ) {
+    return raw;
+  }
+  return `data:image/png;base64,${raw}`;
+}
+
+function misaImagePreviewSrc(img?: {
+  imageBase64?: string | null;
+  imageUrl?: string | null;
+}): string {
+  return resolveMisaImageSrc(img?.imageUrl || img?.imageBase64 || "");
+}
+
+function profileString(
+  profile: Record<string, unknown> | null | undefined,
+  keys: string[],
+): string {
+  if (!profile) return "";
+  for (const key of keys) {
+    const value = profile[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/** Ảnh ký nháy / ký duyệt từ Supplier /me (không lấy user_org local). */
+function pickSupplierSignatureUrls(profile: Record<string, unknown>) {
+  const nested =
+    profile.profile && typeof profile.profile === "object"
+      ? (profile.profile as Record<string, unknown>)
+      : {};
+  const initial =
+    profileString(profile, ["signatureImage", "signature_image"]) ||
+    profileString(nested, ["signatureImage", "signature_image"]);
+  const approval =
+    profileString(profile, [
+      "approvalSignatureImage",
+      "approval_signature_image",
+    ]) ||
+    profileString(nested, [
+      "approvalSignatureImage",
+      "approval_signature_image",
+    ]);
+  return { initial: initial || null, approval: approval || null };
+}
+
+function filterMisaImagesByCert(
+  images: Array<{ certAlias?: string | null }>,
+  certId: string,
+) {
+  const key = String(certId).trim();
+  if (!key) return images;
+  return images.filter((img) => !img.certAlias || img.certAlias === key);
+}
 
 type CompletedSigningMode = "initial" | "approval" | "digital" | null;
 
@@ -224,25 +291,65 @@ export default function SignatureDetailPage() {
     setCoordsData(res.data);
   }, [docId]);
 
+  const uploadSignaturePathToServer = async (
+    processedBlob: Blob,
+    originalName: string,
+  ): Promise<string> => {
+    const processedFile = new File(
+      [processedBlob],
+      originalName.replace(/\.[^/.]+$/, "") + ".png",
+      { type: "image/png" },
+    );
+    const formData = new FormData();
+    formData.append("file", processedFile);
+    const uploadRes = await apiClient.post("/api/v1/upload/image", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    const relativeUrl = String(
+      uploadRes.data?.data?.url ?? uploadRes.data?.url ?? "",
+    ).trim();
+    if (!relativeUrl) throw new Error("Không nhận được URL ảnh chữ ký");
+    const signaturePath = relativeUrl.startsWith("http")
+      ? new URL(relativeUrl).pathname
+      : relativeUrl.startsWith("/")
+        ? relativeUrl
+        : `/${relativeUrl}`;
+    if (signaturePath.length > 500) {
+      throw new Error(
+        "Đường dẫn ảnh chữ ký vượt quá 500 ký tự — vui lòng liên hệ quản trị",
+      );
+    }
+    return signaturePath;
+  };
+
   const handleUploadSignatureImage = async (file: File) => {
     setUploadingSignatureImage(true);
     try {
-      const type = isApprovalSign ? "main" : "initial";
-      const res = await signatureService.uploadSignature(file, type);
-      const nextUrl = isApprovalSign
-        ? res.approvalSignatureUrl || res.signatureUrl
-        : res.initialSignatureUrl || res.signatureUrl;
-
-      if (isApprovalSign) {
-        setPersonalSignatureUrl(nextUrl || null);
-      } else {
-        setInitialSignatureUrl(nextUrl || null);
-      }
-      setMySignatureUrl(nextUrl || null);
+      const processedBlob = await processSignatureBackground(file);
+      const signaturePath = await uploadSignaturePathToServer(
+        processedBlob,
+        file.name,
+      );
+      // Lưu lên Supplier /me — cùng nguồn với Hồ sơ cá nhân
+      const updated = await authService.updateProfile(
+        isApprovalSign
+          ? { approvalSignatureImage: signaturePath }
+          : { signatureImage: signaturePath },
+      );
+      const urls = pickSupplierSignatureUrls(
+        updated as unknown as Record<string, unknown>,
+      );
+      setPersonalSignatureUrl(urls.approval);
+      setInitialSignatureUrl(urls.initial || urls.approval);
+      setSignatureError(false);
+      setMySignatureUrl(
+        isApprovalSign ? urls.approval : urls.initial || urls.approval,
+      );
       message.success(`Đã tải ảnh ${imageSignLabel.toLowerCase()} thành công`);
     } catch (err: any) {
       showErrorNotification(
         err?.response?.data?.message ??
+          err?.message ??
           `Không thể tải ảnh ${imageSignLabel.toLowerCase()}`,
       );
     } finally {
@@ -270,13 +377,17 @@ export default function SignatureDetailPage() {
       }
     })();
 
-    // Load user's personal signature image
-    signatureService
-      .getMySignature()
-      .then((res) => {
+    // Ảnh ký nháy / ký duyệt từ Supplier /me (không dùng user_org local)
+    authService
+      .getProfile()
+      .then((p) => {
+        const urls = pickSupplierSignatureUrls(
+          p as unknown as Record<string, unknown>,
+        );
         setSignatureError(false);
-        setPersonalSignatureUrl(res.approvalSignatureUrl || null);
-        setInitialSignatureUrl(res.signatureUrl || res.initialSignatureUrl || null);
+        setPersonalSignatureUrl(urls.approval);
+        // Giống hồ sơ: thiếu ký nháy thì tạm dùng ký duyệt
+        setInitialSignatureUrl(urls.initial || urls.approval);
       })
       .catch(() => {
         setSignatureError(true);
@@ -310,14 +421,15 @@ export default function SignatureDetailPage() {
   useEffect(() => {
     if (userSignatureConfig?.provider === "MISA_ESIGN") {
       setLoadingMyMisaImages(true);
-      signatureService
-        .listMyMisaSignatureImages()
-        .then((res) => {
-          const list = res?.data ?? res ?? [];
-          setMyMisaImages(list);
+      authService
+        .listMisaSignatureImages()
+        .then((list) => {
+          setMyMisaImages(Array.isArray(list) ? list : []);
         })
         .catch(() => setMyMisaImages([]))
         .finally(() => setLoadingMyMisaImages(false));
+    } else {
+      setMyMisaImages([]);
     }
   }, [userSignatureConfig]);
 
@@ -334,8 +446,8 @@ export default function SignatureDetailPage() {
       if (myMisaImages.length === 1) {
         // Exactly 1 image -> auto-select and use it
         const singleImg = myMisaImages[0];
-        if (singleImg?.imageBase64) {
-          const url = `data:image/png;base64,${singleImg.imageBase64}`;
+        const url = misaImagePreviewSrc(singleImg);
+        if (url) {
           setMySignatureUrl(url);
         }
       } else if (myMisaImages.length > 1) {
@@ -597,7 +709,7 @@ export default function SignatureDetailPage() {
         time: h.createdAt,
         color: colorMap[displayAction] ?? "gray",
         title: actionMap[displayAction] ?? displayAction,
-        desc: `${h.User?.fullName ?? ""} — ${resolveDisplayDescription(
+        desc: `${historyActorFullName(h)} — ${resolveDisplayDescription(
           h,
           displayAction,
         )}`,
@@ -683,7 +795,7 @@ export default function SignatureDetailPage() {
           h.newData.signatures.forEach((s: any) => {
             histSigs.push({
               ...s,
-              signerName: h.User?.fullName || "Hệ thống",
+              signerName: historyActorFullName(h, "Hệ thống"),
               signedAt: s.signTime || h.createdAt,
               isHistorical: true,
               isConfirmed: true,
@@ -693,7 +805,7 @@ export default function SignatureDetailPage() {
             h.newData.delegatorSignatures.forEach((ds: any) => {
               histSigs.push({
                 ...ds,
-                signerName: h.User?.fullName || "Hệ thống",
+                signerName: historyActorFullName(h, "Hệ thống"),
                 signedAt: ds.signTime || h.createdAt,
                 isHistorical: true,
                 isConfirmed: true,
@@ -704,7 +816,7 @@ export default function SignatureDetailPage() {
           // Single confirm event
           histSigs.push({
             ...h.newData,
-            signerName: h.User?.fullName || "Hệ thống",
+            signerName: historyActorFullName(h, "Hệ thống"),
             signedAt: h.newData.signTime || h.createdAt,
             isHistorical: true,
           });
@@ -958,8 +1070,8 @@ export default function SignatureDetailPage() {
 
     if (images.length === 1) {
       const selectedImage = images[0];
-      if (selectedImage?.imageBase64) {
-        const url = `data:image/png;base64,${selectedImage.imageBase64}`;
+      const url = misaImagePreviewSrc(selectedImage);
+      if (url) {
         setMySignatureUrl(url);
         try {
           localStorage.setItem(`misa_sig_url_doc_${docId}`, url);
@@ -986,9 +1098,8 @@ export default function SignatureDetailPage() {
     setMisaSignatureImages([]);
     setSelectedMisaSignatureId(null);
     try {
-      let images = normalizeMisaImageList(
-        await signatureService.listMyMisaSignatureImages(String(certId)),
-      );
+      const all = await authService.listMisaSignatureImages();
+      let images = filterMisaImagesByCert(all, String(certId));
 
       if (images.length === 0) {
         const res = await signatureService.getMisaCertSignatureImages(
@@ -1018,13 +1129,13 @@ export default function SignatureDetailPage() {
     const selectedImage = misaSignatureImages.find(
       (img) => img.id === selectedMisaSignatureId,
     );
-    if (!selectedImage?.imageBase64) {
+    const url = misaImagePreviewSrc(selectedImage);
+    if (!url) {
       message.warning("Vui lòng chọn ảnh chữ ký mẫu.");
       return;
     }
 
-    // Set the personal signature URL to use this MISA signature base64 so it can be placed in the PDF editor!
-    const url = `data:image/png;base64,${selectedImage.imageBase64}`;
+    // Set the personal signature URL to use this MISA signature so it can be placed in the PDF editor!
     setMySignatureUrl(url);
     try {
       localStorage.setItem(`misa_sig_url_doc_${docId}`, url);
@@ -1430,11 +1541,13 @@ export default function SignatureDetailPage() {
 
   const isFinalized =
     !isSigningAction && !["draft"].includes(doc?.status ?? "");
-  const userId = user?.id ? Number(user.id) : null;
+  const userId = user?.id != null ? String(user.id) : null;
   const pendingApproval =
     userId && Array.isArray(doc?.DocApprovals)
       ? doc.DocApprovals.find(
-          (a: any) => a.approverId === userId && a.status === "waiting",
+          (a: any) =>
+            String(a.approverUsername ?? a.approverId ?? "") === userId &&
+            a.status === "waiting",
         )
       : null;
   const isDelegateConfirm = Boolean(
@@ -1453,7 +1566,9 @@ export default function SignatureDetailPage() {
   const userDoneApproval = useMemo(() => {
     if (!userId || !Array.isArray(doc?.DocApprovals)) return null;
     const done = doc.DocApprovals.filter(
-      (a: any) => a.approverId === userId && a.status === "done",
+      (a: any) =>
+        String(a.approverUsername ?? a.approverId ?? "") === userId &&
+        a.status === "done",
     );
     return done.sort((a: any, b: any) => {
       const aTime = new Date(a.actedAt ?? a.updatedAt ?? a.createdAt ?? 0).getTime();
@@ -1564,9 +1679,10 @@ export default function SignatureDetailPage() {
   }, [attachments, signingContextMode, signerSequence]);
 
   const imageSignLabel = isApprovalSign ? "Ký duyệt" : "Ký nháy";
+  // Ký duyệt = approval_signature_image; ký nháy = signature_image (fallback approval)
   const imageSignatureUrl = isApprovalSign
     ? personalSignatureUrl
-    : initialSignatureUrl;
+    : initialSignatureUrl || personalSignatureUrl;
   const imageSignatureMissingText = isApprovalSign
     ? "Bạn chưa tải ảnh ký duyệt. Vui lòng cập nhật tại Hồ sơ cá nhân."
     : "Bạn chưa tải ảnh ký nháy. Vui lòng cập nhật tại Hồ sơ cá nhân.";
@@ -1721,7 +1837,7 @@ export default function SignatureDetailPage() {
             : "Xác nhận phê duyệt";
   const delegateCandidates = (users || []).filter(
     (u: BackendUser) =>
-      u.id !== Number(user?.id) &&
+      String(u.id) !== String(user?.id ?? "") &&
       u.status === "active" &&
       ["ROLE_MANAGER", "ROLE_DIRECTOR"].includes(u.Role?.code ?? ""),
   );
@@ -2319,7 +2435,7 @@ export default function SignatureDetailPage() {
                                               }}
                                             >
                                               <img
-                                                src={`data:image/png;base64,${myMisaImages[0].imageBase64}`}
+                                                src={misaImagePreviewSrc(myMisaImages[0])}
                                                 alt="Misa signature preview"
                                                 style={{
                                                   maxWidth: "100%",
@@ -3432,7 +3548,7 @@ export default function SignatureDetailPage() {
                       }}
                     >
                       <img
-                        src={`data:image/png;base64,${img.imageBase64}`}
+                        src={misaImagePreviewSrc(img)}
                         alt={img.name}
                         style={{
                           maxWidth: "100%",

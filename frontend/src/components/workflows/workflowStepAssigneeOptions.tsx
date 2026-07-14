@@ -108,12 +108,26 @@ export function buildFilteredAssigneeOptions(
   positions: Position[] = [],
   _params?: BuildAssigneeOptionsParams,
 ) {
+  // Giống form user admin: hiện cả bản active từ Bravo + bản local còn mirror
+  // (kể cả inactive) khi list đã merge từ API includeInactive.
   const positionGroup = positions
-    .filter((p) => p.status === "active")
-    .map((p) => ({
-      label: p.code ? `${p.code} — ${p.name}` : p.name,
-      value: `position:${p.id}`,
-    }));
+    .filter((p) => p.status === "active" || p.status === "inactive")
+    .map((p) => {
+      // Prefer local positions.id so UserOrg.positionId matches; fall back to Bravo Id.
+      const assigneeKey = p.localId ?? p.id;
+      const rowId = String(p.bravoRowId ?? "").trim();
+      const name = String(p.name ?? "").trim() || rowId || String(assigneeKey);
+      const label =
+        rowId && rowId !== name
+          ? `${name} (${rowId})`
+          : p.code && p.code !== name
+            ? `${name} (${p.code})`
+            : name;
+      return {
+        label,
+        value: `position:${assigneeKey}`,
+      };
+    });
 
   return [{ label: "Theo chức danh", options: positionGroup }];
 }

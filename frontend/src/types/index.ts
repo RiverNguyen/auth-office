@@ -3,7 +3,6 @@ export type Role =
   | "ADMIN"
   | "DIRECTOR"
   | "MANAGER"
-  | "SECRETARY"
   | "EMPLOYEE"
   | "CUSTOMER"
   | (string & {});
@@ -28,6 +27,8 @@ export interface User {
   isActive: boolean;
   permissions?: string[];
   profile?: Record<string, unknown>;
+  /** Từ Supplier /me — bắt buộc đổi MK lần đầu */
+  mustChangePassword?: boolean;
 }
 
 export interface AuthState {
@@ -126,11 +127,10 @@ export const STATUS_LABELS: Record<DocStatus, string> = {
   revoked: "Thu hồi",
 };
 
-export const ROLE_LABELS: Record<Role, string> = {
+export const ROLE_LABELS: Record<string, string> = {
   ADMIN: "Quản trị viên",
   DIRECTOR: "Giám đốc",
   MANAGER: "Trưởng phòng",
-  SECRETARY: "Văn thư",
   EMPLOYEE: "Nhân viên",
   CUSTOMER: "Khách hàng",
 };

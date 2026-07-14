@@ -1,102 +1,102 @@
 import { PrismaClient } from '@prisma/client';
 
 export async function purgeNonAdminUsers(prisma: PrismaClient) {
-  const admin = await prisma.user.findFirst({
+  const admin = await prisma.userOrg.findFirst({
     where: { username: 'admin', deletedAt: null },
-    select: { id: true },
+    select: { username: true },
   });
 
   if (!admin) {
     throw new Error('Admin user (username=admin) not found');
   }
 
-  const nonAdminIds = (
-    await prisma.user.findMany({
-      where: { id: { not: admin.id }, deletedAt: null },
-      select: { id: true },
+  const nonAdminUsernames = (
+    await prisma.userOrg.findMany({
+      where: { username: { not: admin.username }, deletedAt: null },
+      select: { username: true },
     })
-  ).map((u) => u.id);
+  ).map((u) => u.username);
 
-  if (!nonAdminIds.length) {
-    return { deletedUsers: 0, adminId: admin.id };
+  if (!nonAdminUsernames.length) {
+    return { deletedUsers: 0, adminUsername: admin.username };
   }
 
   await prisma.$transaction(async (tx) => {
     await tx.department.updateMany({
-      where: { managerId: { in: nonAdminIds } },
-      data: { managerId: null },
+      where: { managerUsername: { in: nonAdminUsernames } },
+      data: { managerUsername: null },
     });
 
     await tx.signingSession.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
 
     await tx.docApproval.deleteMany({
       where: {
         OR: [
-          { approverId: { in: nonAdminIds } },
-          { delegatedToUserId: { in: nonAdminIds } },
+          { approverUsername: { in: nonAdminUsernames } },
+          { delegatedToUsername: { in: nonAdminUsernames } },
         ],
       },
     });
     await tx.docSignature.deleteMany({
-      where: { signerId: { in: nonAdminIds } },
+      where: { signerUsername: { in: nonAdminUsernames } },
     });
     await tx.docPublish.deleteMany({
-      where: { publishedBy: { in: nonAdminIds } },
+      where: { publishedByUsername: { in: nonAdminUsernames } },
     });
     await tx.docHistory.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
     await tx.docRevision.deleteMany({
-      where: { changedBy: { in: nonAdminIds } },
+      where: { changedByUsername: { in: nonAdminUsernames } },
     });
     await tx.docAttachment.deleteMany({
-      where: { uploadedBy: { in: nonAdminIds } },
+      where: { uploadedByUsername: { in: nonAdminUsernames } },
     });
 
     await tx.document.deleteMany({
-      where: { createdBy: { in: nonAdminIds } },
+      where: { createdByUsername: { in: nonAdminUsernames } },
     });
 
     await tx.notification.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
     await tx.departmentGroupMember.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
     await tx.signDelegation.deleteMany({
       where: {
         OR: [
-          { delegateId: { in: nonAdminIds } },
-          { delegatorId: { in: nonAdminIds } },
+          { delegateUsername: { in: nonAdminUsernames } },
+          { delegatorUsername: { in: nonAdminUsernames } },
         ],
       },
     });
     await tx.userCertificate.deleteMany({
-      where: { userId: { in: nonAdminIds } },
-    });
-    await tx.passwordHistory.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
     await tx.aiChatHistory.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
     await tx.systemLog.deleteMany({
-      where: { userId: { in: nonAdminIds } },
+      where: { username: { in: nonAdminUsernames } },
     });
 
     await tx.workflow.updateMany({
-      where: { createdBy: { in: nonAdminIds } },
-      data: { createdBy: admin.id },
+      where: { createdByUsername: { in: nonAdminUsernames } },
+      data: { createdByUsername: admin.username },
     });
 
-    await tx.user.deleteMany({
-      where: { id: { in: nonAdminIds } },
+    await tx.userOrg.deleteMany({
+      where: { username: { in: nonAdminUsernames } },
     });
   });
 
-  return { deletedUsers: nonAdminIds.length, adminId: admin.id };
+  return {
+    deletedUsers: nonAdminUsernames.length,
+    adminUsername: admin.username,
+  };
 }
 
 async function main() {
@@ -104,7 +104,7 @@ async function main() {
   try {
     const result = await purgeNonAdminUsers(prisma);
     console.log(
-      `Removed ${result.deletedUsers} non-admin users. Kept admin id=${result.adminId}.`,
+      `Removed ${result.deletedUsers} non-admin users. Kept admin username=${result.adminUsername}.`,
     );
   } finally {
     await prisma.$disconnect();

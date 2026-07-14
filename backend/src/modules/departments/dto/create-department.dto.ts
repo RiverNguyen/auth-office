@@ -26,10 +26,10 @@ export class CreateDepartmentDto {
   @IsInt()
   parentId?: number;
 
-  @ApiPropertyOptional({ description: 'ID người quản lý phòng ban' })
+  @ApiPropertyOptional({ description: 'Username người quản lý phòng ban' })
   @IsOptional()
-  @IsInt()
-  managerId?: number;
+  @IsString()
+  managerUsername?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

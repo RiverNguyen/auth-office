@@ -23,18 +23,27 @@ export function isSubmitterRoleDuplicateStep(
   } = ctx;
 
   if (submitterRoleCode === "ROLE_MANAGER" && managerRoleId != null) {
-    if (step.assigneeType === "role" && step.assigneeId === managerRoleId) {
+    if (
+      step.assigneeType === "role" &&
+      Number(step.assigneeId) === managerRoleId
+    ) {
       return true;
     }
     if (step.assigneeType === "department_head") {
-      if (!step.assigneeId || step.assigneeId === creatorDepartmentId) {
+      if (
+        !step.assigneeId ||
+        Number(step.assigneeId) === creatorDepartmentId
+      ) {
         return true;
       }
     }
   }
 
   if (submitterRoleCode === "ROLE_EMPLOYEE" && employeeRoleId != null) {
-    if (step.assigneeType === "role" && step.assigneeId === employeeRoleId) {
+    if (
+      step.assigneeType === "role" &&
+      Number(step.assigneeId) === employeeRoleId
+    ) {
       return true;
     }
   }
@@ -45,9 +54,11 @@ export function isSubmitterRoleDuplicateStep(
 /** Bước trùng người trình ký — không hiển thị khi soạn văn bản (trừ Trình ký và Ban hành). */
 export function isSubmitterDuplicateWorkflowStep(
   step: Pick<WorkflowStep, "actionType" | "id" | "assigneeType" | "assigneeId">,
-  submitterUserId: number | null | undefined,
-  resolveStepUserId: (step: WorkflowStep) => number | null | undefined,
-  specificAssignees: Record<string, number>,
+  submitterUserId: string | number | null | undefined,
+  resolveStepUserId: (
+    step: WorkflowStep,
+  ) => string | number | null | undefined,
+  specificAssignees: Record<string, string | number>,
   roleCtx?: SubmitterStepFilterContext,
 ): boolean {
   if (roleCtx && isSubmitterRoleDuplicateStep(step, roleCtx)) {
@@ -56,16 +67,17 @@ export function isSubmitterDuplicateWorkflowStep(
   if (step.actionType === "submit" || step.actionType === "publish") {
     return false;
   }
-  if (submitterUserId == null || Number.isNaN(submitterUserId)) {
+  if (submitterUserId == null || submitterUserId === "") {
     return false;
   }
+  const submitterKey = String(submitterUserId);
   const key = String(step.id);
   const picked = specificAssignees[key];
-  if (picked != null && picked !== submitterUserId) {
+  if (picked != null && String(picked) !== submitterKey) {
     return false;
   }
   const resolved = resolveStepUserId(step as WorkflowStep);
-  return resolved != null && resolved === submitterUserId;
+  return resolved != null && String(resolved) === submitterKey;
 }
 
 export function filterVisibleWorkflowSteps<T extends WorkflowStep>(

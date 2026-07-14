@@ -9,7 +9,6 @@ import {
   Modal,
   Pagination,
   Popconfirm,
-  Select,
   Space,
   Spin,
   Table,
@@ -23,18 +22,12 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
-  SyncOutlined,
 } from "@ant-design/icons";
 import positionService, {
   Position,
   type PositionPayload,
 } from "@/services/positionService";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-
-const statusOptions = [
-  { value: "active", label: "Hoạt động" },
-  { value: "inactive", label: "Ngừng" },
-];
 
 const PositionListPage: React.FC = () => {
   const isMobile = useMediaQuery("(max-width: 768px)");
@@ -50,7 +43,6 @@ const PositionListPage: React.FC = () => {
   const [positions, setPositions] = useState<Position[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [viewing, setViewing] = useState<Position | null>(null);
   const [editing, setEditing] = useState<Position | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -80,7 +72,11 @@ const PositionListPage: React.FC = () => {
     positionService
       .getPositions({ includeInactive: true })
       .then((data) => setPositions(Array.isArray(data) ? data : []))
-      .catch(() => message.error("Không thể tải danh sách chức danh"))
+      .catch((error: { response?: { data?: { message?: string } } }) =>
+        message.error(
+          error.response?.data?.message || "Không thể tải danh sách chức danh",
+        ),
+      )
       .finally(() => setLoading(false));
   };
 
@@ -103,8 +99,6 @@ const PositionListPage: React.FC = () => {
     form.setFieldsValue({
       code: position.code,
       name: position.name,
-      description: position.description,
-      status: position.status as PositionPayload["status"],
     });
     setFormOpen(true);
   };
@@ -112,7 +106,6 @@ const PositionListPage: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ status: "active" });
     setFormOpen(true);
   };
 
@@ -129,8 +122,6 @@ const PositionListPage: React.FC = () => {
       const payload: PositionPayload = {
         code: values.code.trim(),
         name: values.name.trim(),
-        description: values.description?.trim() || undefined,
-        status: values.status,
       };
       if (editing) {
         await positionService.updatePosition(editing.id, payload);
@@ -142,7 +133,9 @@ const PositionListPage: React.FC = () => {
       closeForm();
       load();
     } catch (error: any) {
-      message.error(error.response?.data?.message || "Không thể cập nhật chức danh");
+      message.error(
+        error.response?.data?.message || "Không thể lưu chức danh",
+      );
     } finally {
       setSaving(false);
     }
@@ -151,58 +144,48 @@ const PositionListPage: React.FC = () => {
   const handleDelete = async (position: Position) => {
     try {
       const res = await positionService.deletePosition(position.id);
-      message.success(res.message || "Đã xử lý chức danh");
+      message.success(res.message || "Đã ngừng hoạt động chức danh");
       load();
     } catch (error: any) {
-      message.error(error.response?.data?.message || "Không thể xóa chức danh");
-    }
-  };
-
-  const handleSyncBravo = async () => {
-    setSyncing(true);
-    const hide = message.loading("Đang đồng bộ chức danh từ Bravo...", 0);
-    try {
-      const res = await positionService.syncBravoPositions();
-      hide();
-      message.success(res.message || "Đồng bộ chức danh Bravo thành công");
-      load();
-    } catch (error: any) {
-      hide();
       message.error(
-        error.response?.data?.message || "Đồng bộ chức danh Bravo thất bại",
+        error.response?.data?.message || "Không thể ngừng chức danh",
       );
-    } finally {
-      setSyncing(false);
     }
   };
 
-  const filtered = positions.filter(
-    (p) =>
-      !search ||
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.code.toLowerCase().includes(search.toLowerCase()),
-  );
+  const filtered = positions.filter((p) => {
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.code.toLowerCase().includes(q) ||
+      String(p.bravoRowId || "")
+        .toLowerCase()
+        .includes(q)
+    );
+  });
 
   const pagedForMobile = (() => {
     const start = (page - 1) * pageSize;
     return filtered.slice(start, start + pageSize);
   })();
 
-  const renderStatus = (value: string) => (
-    <span className={`status-badge ${value === "active" ? "active" : "inactive"}`}>
-      {value === "active" ? "Hoạt động" : "Ngừng"}
-    </span>
-  );
-
-  const deleteDescription = (record: Position) => {
+  /** Có NV gắn (≥ 1) → hiện Hoạt động, kể cả bản local/Bravo từng ngừng. */
+  const effectiveStatus = (record: Position): "active" | "inactive" => {
     const userCount = record._count?.Users ?? 0;
-    if (userCount > 0) {
-      return `Chức danh đang gán cho ${userCount} nhân viên. Hệ thống sẽ chuyển sang Ngừng hoạt động thay vì xóa hẳn.`;
-    }
-    if (record.status === "inactive") {
-      return "Xóa vĩnh viễn bản ghi chức danh khỏi DB local.";
-    }
-    return "Xóa khỏi DB local. Lần đồng bộ Bravo sau có thể tạo lại nếu chức danh vẫn còn trên Bravo.";
+    if (userCount >= 1) return "active";
+    return record.status === "active" ? "active" : "inactive";
+  };
+
+  const renderStatus = (record: Position) => {
+    const value = effectiveStatus(record);
+    return (
+      <span
+        className={`status-badge ${value === "active" ? "active" : "inactive"}`}
+      >
+        {value === "active" ? "Hoạt động" : "Ngừng"}
+      </span>
+    );
   };
 
   const renderActions = (record: Position, withText = false) => (
@@ -224,15 +207,15 @@ const PositionListPage: React.FC = () => {
         {withText ? "Sửa" : null}
       </Button>
       <Popconfirm
-        title={record._count?.Users ? "Ngừng hoạt động" : "Xóa chức danh"}
-        description={deleteDescription(record)}
-        okText={record._count?.Users ? "Ngừng" : "Xóa"}
+        title="Ngừng hoạt động"
+        description="Chức danh sẽ chuyển sang trạng thái ngừng hoạt động."
+        okText="Ngừng"
         cancelText="Hủy"
         okButtonProps={{ danger: true }}
         onConfirm={() => handleDelete(record)}
       >
         <Button type="text" danger icon={<DeleteOutlined />} size="small">
-          {withText ? (record._count?.Users ? "Ngừng" : "Xóa") : null}
+          {withText ? "Ngừng" : null}
         </Button>
       </Popconfirm>
     </Space>
@@ -261,7 +244,7 @@ const PositionListPage: React.FC = () => {
       ),
     },
     {
-      title: "RowId Bravo",
+      title: "RowId",
       dataIndex: "bravoRowId",
       width: 180,
       render: (value: string | null | undefined) => (
@@ -279,7 +262,7 @@ const PositionListPage: React.FC = () => {
       title: "Trạng thái",
       dataIndex: "status",
       width: 120,
-      render: renderStatus,
+      render: (_: unknown, record: Position) => renderStatus(record),
     },
     {
       title: "Thao tác",
@@ -304,7 +287,7 @@ const PositionListPage: React.FC = () => {
           }}
         >
           <Input
-            placeholder="Tìm kiếm chức danh..."
+            placeholder="Tìm theo tên, mã, RowId..."
             prefix={<SearchOutlined />}
             value={searchInput}
             onChange={handleSearchChange}
@@ -319,9 +302,14 @@ const PositionListPage: React.FC = () => {
           />
           <Space
             direction={isCompact ? "vertical" : "horizontal"}
-            style={isCompact ? { width: "100%" } : undefined }
+            style={isCompact ? { width: "100%" } : undefined}
           >
-            <Button icon={<ReloadOutlined />} onClick={load} loading={loading} block={isCompact}>
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={load}
+              loading={loading}
+              block={isCompact}
+            >
               Làm mới
             </Button>
             <Button
@@ -332,47 +320,91 @@ const PositionListPage: React.FC = () => {
             >
               Thêm chức danh
             </Button>
-            <Button
-              icon={<SyncOutlined />}
-              onClick={handleSyncBravo}
-              loading={syncing}
-              block={isCompact}
-            >
-              Đồng bộ Bravo
-            </Button>
           </Space>
         </div>
         <Spin spinning={loading}>
           {isCompact ? (
             <div style={{ padding: "12px 12px 16px" }}>
               {filtered.length === 0 ? (
-                <div style={{ padding: 24, textAlign: "center", color: "var(--gray-400)" }}>
-                  Chưa có chức danh. Bấm Thêm chức danh để tạo local hoặc Đồng bộ Bravo để tải dữ liệu.
+                <div
+                  style={{
+                    padding: 24,
+                    textAlign: "center",
+                    color: "var(--gray-400)",
+                  }}
+                >
+                  Chưa có chức danh.
                 </div>
               ) : (
                 <>
                   {pagedForMobile.map((record) => (
-                    <Card key={record.id} size="small" style={{ marginBottom: 12 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                    <Card
+                      key={record.id}
+                      size="small"
+                      style={{ marginBottom: 12 }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 12,
+                        }}
+                      >
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 900, color: "var(--gray-800)" }}>
+                          <div
+                            style={{
+                              fontWeight: 900,
+                              color: "var(--gray-800)",
+                            }}
+                          >
                             {record.name}
                           </div>
-                          <div style={{ color: "var(--gray-500)", fontSize: 12, marginTop: 4 }}>
-                            Mã: <code className="code-primary">{record.code}</code>
+                          <div
+                            style={{
+                              color: "var(--gray-500)",
+                              fontSize: 12,
+                              marginTop: 4,
+                            }}
+                          >
+                            Mã:{" "}
+                            <code className="code-primary">{record.code}</code>
+                            {record.bravoRowId
+                              ? ` · ${record.bravoRowId}`
+                              : null}
                           </div>
-                          <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 8 }}>
-                            <Tag style={{ margin: 0 }}>{record._count?.Users ?? 0} NV</Tag>
-                            {renderStatus(record.status)}
+                          <div
+                            style={{
+                              marginTop: 8,
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: 8,
+                            }}
+                          >
+                            <Tag style={{ margin: 0 }}>
+                              {record._count?.Users ?? 0} NV
+                            </Tag>
+                            {renderStatus(record)}
                           </div>
                         </div>
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                          }}
+                        >
                           {renderActions(record, true)}
                         </div>
                       </div>
                     </Card>
                   ))}
-                  <div style={{ display: "flex", justifyContent: "center", paddingTop: 4 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "center",
+                      paddingTop: 4,
+                    }}
+                  >
                     <Pagination
                       current={page}
                       pageSize={pageSize}
@@ -400,14 +432,20 @@ const PositionListPage: React.FC = () => {
               size="middle"
               className="responsive-table"
               scroll={{ x: "max-content", y: 400 }}
-              locale={{ emptyText: "Chưa có chức danh. Bấm Thêm chức danh để tạo local hoặc Đồng bộ Bravo để tải dữ liệu." }}
+              locale={{
+                emptyText: "Chưa có chức danh.",
+              }}
             />
           )}
         </Spin>
       </div>
 
       <Modal
-        title={editing ? `Cập nhật chức danh - ${editing.name}` : "Thêm chức danh"}
+        title={
+          editing
+            ? `Cập nhật chức danh - ${editing.name}`
+            : "Thêm chức danh"
+        }
         open={formOpen}
         onCancel={closeForm}
         onOk={handleSubmit}
@@ -416,49 +454,22 @@ const PositionListPage: React.FC = () => {
         confirmLoading={saving}
         width={480}
       >
-        <>
-          {editing?.bravoId || editing?.bravoRowId ? (
-            <Descriptions column={1} size="small" bordered style={{ marginBottom: 16 }}>
-              <Descriptions.Item label="Mã (Bravo)">
-                <code className="code-primary">{editing.code}</code>
-              </Descriptions.Item>
-              <Descriptions.Item label="Tên (Bravo)">{editing.name}</Descriptions.Item>
-              <Descriptions.Item label="RowId Bravo">
-                {editing.bravoRowId || "—"}
-              </Descriptions.Item>
-            </Descriptions>
-          ) : editing ? (
-            <Descriptions column={1} size="small" bordered style={{ marginBottom: 16 }}>
-              <Descriptions.Item label="Nguồn dữ liệu">Local</Descriptions.Item>
-            </Descriptions>
-          ) : null}
-          <Form form={form} layout="vertical">
-            <Form.Item
-              name="code"
-              label="Mã chức danh"
-              rules={[{ required: true, message: "Nhập mã chức danh" }]}
-            >
-              <Input placeholder="VD: POS_TGD hoặc 0001" />
-            </Form.Item>
-            <Form.Item
-              name="name"
-              label="Tên chức danh"
-              rules={[{ required: true, message: "Nhập tên chức danh" }]}
-            >
-              <Input placeholder="VD: Tổng giám đốc" />
-            </Form.Item>
-            <Form.Item name="description" label="Mô tả">
-              <Input.TextArea rows={3} placeholder="Ghi chú nội bộ (nếu có)" />
-            </Form.Item>
-            <Form.Item
-              name="status"
-              label="Trạng thái local"
-              rules={[{ required: true, message: "Chọn trạng thái" }]}
-            >
-              <Select options={statusOptions} />
-            </Form.Item>
-          </Form>
-        </>
+        <Form form={form} layout="vertical">
+          <Form.Item
+            name="code"
+            label="Mã chức danh"
+            rules={[{ required: true, message: "Nhập mã chức danh" }]}
+          >
+            <Input placeholder="VD: C0010 hoặc 0001" />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="Tên chức danh"
+            rules={[{ required: true, message: "Nhập tên chức danh" }]}
+          >
+            <Input placeholder="VD: Chánh văn phòng" />
+          </Form.Item>
+        </Form>
       </Modal>
 
       <Modal
@@ -473,12 +484,20 @@ const PositionListPage: React.FC = () => {
             <Descriptions.Item label="Mã chức danh">
               <code className="code-primary">{viewing.code}</code>
             </Descriptions.Item>
-            <Descriptions.Item label="Tên chức danh">{viewing.name}</Descriptions.Item>
-            <Descriptions.Item label="RowId Bravo" span={2}>
-              {viewing.bravoRowId || <span style={{ color: "#94a3b8" }}>—</span>}
+            <Descriptions.Item label="Tên chức danh">
+              {viewing.name}
             </Descriptions.Item>
-            <Descriptions.Item label="Số nhân viên">{viewing._count?.Users ?? 0}</Descriptions.Item>
-            <Descriptions.Item label="Trạng thái">{renderStatus(viewing.status)}</Descriptions.Item>
+            <Descriptions.Item label="RowId" span={2}>
+              {viewing.bravoRowId || (
+                <span style={{ color: "#94a3b8" }}>—</span>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="Số nhân viên">
+              {viewing._count?.Users ?? 0}
+            </Descriptions.Item>
+            <Descriptions.Item label="Trạng thái">
+              {renderStatus(viewing)}
+            </Descriptions.Item>
           </Descriptions>
         )}
       </Modal>

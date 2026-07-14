@@ -52,12 +52,11 @@ export class UpsertDepartmentGroupDto {
   status?: string;
 
   @ApiPropertyOptional({
-    description: 'Danh sách userId thuộc nhóm (cho phép chọn nhiều nhân viên)',
+    description: 'Danh sách username thuộc nhóm (cho phép chọn nhiều nhân viên)',
   })
   @IsOptional()
   @IsArray()
   @ArrayUnique()
-  @IsInt({ each: true })
-  @Type(() => Number)
-  memberUserIds?: number[];
+  @IsString({ each: true })
+  memberUserIds?: string[];
 }

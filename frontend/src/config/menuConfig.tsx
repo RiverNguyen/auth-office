@@ -67,17 +67,6 @@ const MANAGER_MENU: MenuItem[] = [
     { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
 ];
 
-const SECRETARY_MENU: MenuItem[] = [
-    { key: 'dashboard', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/dashboard' },
-    { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
-    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
-    { key: 'create-doc', icon: React.createElement(PlusCircleOutlined), label: 'Tạo văn bản', path: '/documents/create', requiredPermissions: ['DOC_CREATE'] },
-    { key: 'reviewing', icon: React.createElement(CheckCircleOutlined), label: 'Chờ xét duyệt', path: '/approvals/reviewing', requiredPermissions: ['DOC_APPROVE'] },
-    { key: 'publishing', icon: React.createElement(SendOutlined), label: 'Chờ ban hành', path: '/publishing/pending', requiredPermissions: ['DOC_PUBLISH'] },
-    { key: 'divider-2', icon: null as never, label: '', path: '', divider: true },
-    { key: 'ai-chat', icon: React.createElement(RobotOutlined), label: 'Trợ lý AI', path: '/ai-chat' },
-];
-
 const EMPLOYEE_MENU: MenuItem[] = [
     { key: 'dashboard', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/dashboard' },
     { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
@@ -131,7 +120,6 @@ export function getMenuByRole(role: Role, userPermissions?: string[]): MenuItem[
         ADMIN: ADMIN_MENU,
         DIRECTOR: DIRECTOR_MENU,
         MANAGER: MANAGER_MENU,
-        SECRETARY: SECRETARY_MENU,
         EMPLOYEE: EMPLOYEE_MENU,
         CUSTOMER: EMPLOYEE_MENU,
     };

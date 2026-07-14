@@ -2,15 +2,16 @@ import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreatePositionDto {
   @IsString()
-  @MaxLength(20)
+  @MaxLength(50)
   code: string;
 
   @IsString()
-  @MaxLength(100)
+  @MaxLength(200)
   name: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(255)
   description?: string;
 
   @IsOptional()

@@ -162,7 +162,9 @@ export const WorkflowStepDesignModal: React.FC<
       return c ? `KH (danh bạ): ${c.fullName}` : `KH danh bạ #${id}`;
     }
     if (type === "customer") {
-      const u = users.find((u) => u.id === id);
+      const u = users.find(
+        (u) => String(u.id) === String(id) || String(u.username) === String(id),
+      );
       return u ? `TK ngoài: ${u.fullName}` : `TK ngoài #${id}`;
     }
     if (type === "department") {
@@ -170,7 +172,9 @@ export const WorkflowStepDesignModal: React.FC<
       return d ? `PB: ${d.name}` : `PB #${id}`;
     }
     if (type === "user") {
-      const u = users.find((u) => u.id === id);
+      const u = users.find(
+        (u) => String(u.id) === String(id) || String(u.username) === String(id),
+      );
       return u ? u.fullName : `Người dùng #${id}`;
     }
     return rec;

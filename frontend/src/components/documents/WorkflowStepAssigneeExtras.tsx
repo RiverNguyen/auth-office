@@ -6,6 +6,7 @@ import type { Department } from "@/services/departmentService";
 import type { Position } from "@/services/positionService";
 import type { BackendUser } from "@/services/userService";
 import {
+  findPositionByAssigneeId,
   findUsersByPositionIdForAction,
   formatPositionLabel,
 } from "@/components/workflows/workflowStepEditorShared";
@@ -17,6 +18,9 @@ const assigneeBoxStyle: React.CSSProperties = {
   marginBottom: 16,
   padding: "20px 20px 22px",
   minHeight: 132,
+  width: "100%",
+  maxWidth: "none",
+  boxSizing: "border-box",
   background: "linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)",
   borderRadius: 14,
   border: "1.5px solid #e2e8f0",
@@ -40,14 +44,16 @@ const assigneeSubtitleStyle: React.CSSProperties = {
 const selectCommonProps = {
   size: "large" as const,
   style: { width: "100%" },
+  showSearch: true,
+  optionFilterProp: "children" as const,
 };
 
 export type WorkflowStepAssigneeExtrasProps = {
   step: WorkflowStep;
   sortedSteps: WorkflowStep[];
-  specificAssignees: Record<string, number>;
+  specificAssignees: Record<string, string | number>;
   setSpecificAssignees: React.Dispatch<
-    React.SetStateAction<Record<string, number>>
+    React.SetStateAction<Record<string, string | number>>
   >;
   users: BackendUser[];
   departments: Department[];
@@ -62,7 +68,9 @@ export type WorkflowStepAssigneeExtrasProps = {
   managerCandidates: BackendUser[];
   secretaryCandidates: BackendUser[];
   publisherCandidates: BackendUser[];
-  resolveStepAssigneeUserId: (step: WorkflowStep) => number | null | undefined;
+  resolveStepAssigneeUserId: (
+    step: WorkflowStep,
+  ) => string | number | null | undefined;
   /** Thứ tự hiển thị sau khi ẩn bước trùng người trình ký */
   displayStepOrder?: number;
 };
@@ -107,11 +115,15 @@ export const WorkflowStepAssigneeExtras: React.FC<
     thisUserId &&
     prevUserId === thisUserId;
   const conflictUserName =
-    users.find((u) => u.id === prevUserId)?.fullName ?? "";
+    users.find(
+      (u) =>
+        String(u.id) === String(prevUserId) ||
+        String(u.username) === String(prevUserId),
+    )?.fullName ?? "";
 
   return (
     <>
-      <div style={assigneeBoxStyle}>
+      <div className="wf-step-assignee-box" style={assigneeBoxStyle}>
         <div
           style={{
             fontWeight: 700,
@@ -128,7 +140,7 @@ export const WorkflowStepAssigneeExtras: React.FC<
         </div>
         {step.assigneeType === "role" &&
         directorRoleId != null &&
-        step.assigneeId === directorRoleId ? (
+        Number(step.assigneeId) === directorRoleId ? (
           (() => {
             const stepKey = String(step.id);
             const selectedUid = specificAssignees[stepKey];
@@ -158,7 +170,9 @@ export const WorkflowStepAssigneeExtras: React.FC<
                       <Option key={`tgd-${u.id}`} value={u.id}>
                         {u.fullName} -{" "}
                         {departments.find(
-                          (d) => d.managerId === u.id && d.code === "DEPT_TGD",
+                          (d) =>
+                            String(d.managerId ?? "") === String(u.id) &&
+                            d.code === "DEPT_TGD",
                         )?.name || "Tổng Giám đốc"}
                       </Option>
                     ))}
@@ -169,7 +183,7 @@ export const WorkflowStepAssigneeExtras: React.FC<
                         {u.fullName} -{" "}
                         {departments.find(
                           (d) =>
-                            d.managerId === u.id &&
+                            String(d.managerId ?? "") === String(u.id) &&
                             d.code?.startsWith("DEPT_PTGD"),
                         )?.name || "Phó Tổng Giám đốc"}
                       </Option>
@@ -180,7 +194,9 @@ export const WorkflowStepAssigneeExtras: React.FC<
                       <Option key={`block-${u.id}`} value={u.id}>
                         {u.fullName} -{" "}
                         {departments.find(
-                          (d) => d.type === "block" && d.managerId === u.id,
+                          (d) =>
+                            d.type === "block" &&
+                            String(d.managerId ?? "") === String(u.id),
                         )?.name || "—"}
                       </Option>
                     ))}
@@ -257,7 +273,9 @@ export const WorkflowStepAssigneeExtras: React.FC<
                   <Option key={`block-${u.id}`} value={u.id}>
                     {u.fullName} -{" "}
                     {departments.find(
-                      (d) => d.type === "block" && d.managerId === u.id,
+                      (d) =>
+                        d.type === "block" &&
+                        String(d.managerId ?? "") === String(u.id),
                     )?.name || "—"}
                   </Option>
                 ))}
@@ -267,11 +285,15 @@ export const WorkflowStepAssigneeExtras: React.FC<
         ) : step.assigneeType === "position" && step.assigneeId ? (
           (() => {
             const positionId = Number(step.assigneeId);
-            const position = positions.find((p) => p.id === positionId);
+            const position = findPositionByAssigneeId(
+              positions,
+              step.assigneeId,
+            );
             const candidates = findUsersByPositionIdForAction(
               users,
-              positionId,
+              step.assigneeId,
               step.actionType,
+              positions,
             );
             const stepKey = String(step.id);
             const selectedId = specificAssignees[stepKey];
@@ -312,13 +334,13 @@ export const WorkflowStepAssigneeExtras: React.FC<
             let title =
               "Chọn người ban hành (Văn thư / Trưởng phòng / Lãnh đạo)";
 
-            if (step.assigneeId === directorRoleId) {
+            if (Number(step.assigneeId) === directorRoleId) {
               candidates = directorCandidates;
               title = "Chọn lãnh đạo ban hành";
-            } else if (step.assigneeId === managerRoleId) {
+            } else if (Number(step.assigneeId) === managerRoleId) {
               candidates = managerCandidates;
               title = "Chọn trưởng phòng ban hành";
-            } else if (step.assigneeId === secretaryRoleId) {
+            } else if (Number(step.assigneeId) === secretaryRoleId) {
               candidates = secretaryCandidates;
               title = "Chọn văn thư ban hành";
             }

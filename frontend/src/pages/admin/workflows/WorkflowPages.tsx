@@ -41,6 +41,7 @@ import positionService, { Position } from "../../../services/positionService";
 import userService, { BackendUser } from "../../../services/userService";
 import customerService, { Customer } from "../../../services/customerService";
 import { flattenBravoDepartmentSelectOptions } from "@/utils/bravoDepartment";
+import { mergePositionCatalog } from "@/utils/positionCatalog";
 import { useAuthStore } from "@/store/authStore";
 import {
   isWorkflowStepInitialSignOnly,
@@ -65,7 +66,7 @@ interface Workflow {
   status: WorkflowStatus;
   createdAt: string;
   usedCount: number;
-  createdBy?: number;
+  createdBy?: string | number;
   createdByName?: string;
   description?: string;
   isDocumentInstance?: boolean;
@@ -186,7 +187,7 @@ export const WorkflowListPage: React.FC = () => {
           steps: w.WorkflowSteps?.length ?? 0,
           status: (w.status as WorkflowStatus) || "active",
           createdAt: new Date(w.createdAt).toLocaleDateString("vi-VN"),
-          createdBy: w.Creator?.id,
+          createdBy: w.Creator?.username ?? w.Creator?.id,
           createdByName: creatorName,
           usedCount: w._count?.Documents ?? 0,
           description: w.description,
@@ -256,13 +257,13 @@ export const WorkflowListPage: React.FC = () => {
     navigate(`/admin/workflows/${r.id}`, { state: r });
 
   const canManageWorkflow = (workflow: Pick<Workflow, "createdBy">) => {
-    const currentUserId = authUser?.id ? Number(authUser.id) : NaN;
-    const ownerId = workflow.createdBy ? Number(workflow.createdBy) : NaN;
-    return (
-      Number.isFinite(currentUserId) &&
-      Number.isFinite(ownerId) &&
-      currentUserId === ownerId
-    );
+    const current = String(authUser?.id ?? authUser?.username ?? "")
+      .trim()
+      .toLowerCase();
+    const owner = String(workflow.createdBy ?? "")
+      .trim()
+      .toLowerCase();
+    return Boolean(current && owner && current === owner);
   };
 
   const handleDelete = (r: Workflow) => {
@@ -808,7 +809,7 @@ type StepAssigneeType =
 interface FlowSubAssignee {
   signOrder: number;
   assigneeType: StepAssigneeType;
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadline: number;
   allowDelegate: boolean;
 }
@@ -819,7 +820,7 @@ interface FlowStep {
   name: string;
   action: string;
   assigneeType: StepAssigneeType;
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadline: number;
   allowDelegate: boolean;
   condition?: string;
@@ -917,16 +918,16 @@ export const WorkflowCreatePage: React.FC = () => {
     { value: number; label: string }[]
   >([]);
   const [saving, setSaving] = useState(false);
-  const [allWorkflows, setAllWorkflows] = useState<
-    import("../../../services/workflowService").Workflow[]
-  >([]);
-  const [loadedWfId, setLoadedWfId] = useState<number | null>(null);
-  const [canManageCurrentWorkflow, setCanManageCurrentWorkflow] = useState(!isEdit);
+  const [canManageCurrentWorkflow, setCanManageCurrentWorkflow] =
+    useState(!isEdit);
 
   const creatorBravoDepartmentIds = useMemo(() => {
-    const currentUserId = authUser?.id ? Number(authUser.id) : NaN;
-    if (!Number.isFinite(currentUserId)) return [];
-    const backendUser = users.find((item) => item.id === currentUserId);
+    const authKey = authUser?.id != null ? String(authUser.id) : "";
+    if (!authKey) return [];
+    const backendUser = users.find(
+      (item) =>
+        String(item.id) === authKey || String(item.username) === authKey,
+    );
     return (backendUser?.bravoDepartmentIds ?? [])
       .map((deptId) => Number(deptId))
       .filter((deptId) => Number.isFinite(deptId) && deptId > 0);
@@ -935,9 +936,9 @@ export const WorkflowCreatePage: React.FC = () => {
   const isMobile = useMediaQuery("(max-width: 1024px)");
 
   const isInvalidDepartmentHeadTarget = React.useCallback(
-    (departmentId?: number) => {
-      if (!departmentId) return false;
-      const dept = departments.find((d) => d.id === departmentId);
+    (departmentId?: string | number) => {
+      if (departmentId == null || departmentId === "") return false;
+      const dept = departments.find((d) => d.id === Number(departmentId));
       if (!dept) return false;
       return dept.type !== "department" || isExcludedTruongPhongCucThe(dept);
     },
@@ -989,7 +990,6 @@ export const WorkflowCreatePage: React.FC = () => {
     Promise.all([
       documentTypeService.getDocTypes({ limit: 100 }),
       roleService.getRoles(),
-      workflowService.getWorkflows({ limit: 1000, scoped: false }),
       departmentService.getDepartments(),
       userService.getUsers({ limit: 1000 }),
       positionService.getPositions({ includeInactive: true }).catch(() => []),
@@ -998,37 +998,49 @@ export const WorkflowCreatePage: React.FC = () => {
         .catch(() => ({ data: [] })),
       departmentService.getBravoTree().catch(() => ({ data: [] })),
     ])
-      .then(([dtRes, roleRes, wfRes, deptRes, userRes, positionRes, custRes, bravoRes]) => {
-        // Document Types
-        const dtData = Array.isArray(dtRes) ? dtRes : (dtRes as any).data || [];
-        setDocTypes(dtData.filter((d: any) => d.status === "active"));
+      .then(
+        ([
+          dtRes,
+          roleRes,
+          deptRes,
+          userRes,
+          positionRes,
+          custRes,
+          bravoRes,
+        ]) => {
+          // Document Types
+          const dtData = Array.isArray(dtRes)
+            ? dtRes
+            : (dtRes as any).data || [];
+          setDocTypes(dtData.filter((d: any) => d.status === "active"));
 
-        // Roles
-        setRoles(Array.isArray(roleRes) ? roleRes : []);
+          // Roles
+          setRoles(Array.isArray(roleRes) ? roleRes : []);
 
-        // Workflows
-        const wfData = Array.isArray(wfRes) ? wfRes : (wfRes as any).data || [];
-        setAllWorkflows(wfData);
+          // Departments
+          setDepartments(Array.isArray(deptRes) ? deptRes : []);
 
-        // Departments
-        setDepartments(Array.isArray(deptRes) ? deptRes : []);
+          // Positions — gộp chức danh đang gán user (giống form user admin)
+          const userList = userRes.data || [];
+          setUsers(userList);
+          setPositions(
+            mergePositionCatalog(
+              Array.isArray(positionRes) ? positionRes : [],
+              userList,
+            ),
+          );
 
-        // Users
-        setUsers(userRes.data || []);
+          // CRM Customers
+          const custData = Array.isArray(custRes)
+            ? custRes
+            : (custRes as any).data || [];
+          setCrmCustomers(custData);
 
-        // Positions
-        setPositions(Array.isArray(positionRes) ? positionRes : []);
-
-        // CRM Customers
-        const custData = Array.isArray(custRes)
-          ? custRes
-          : (custRes as any).data || [];
-        setCrmCustomers(custData);
-
-        setBravoDepartmentOptions(
-          flattenBravoDepartmentSelectOptions(bravoRes?.data ?? []),
-        );
-      })
+          setBravoDepartmentOptions(
+            flattenBravoDepartmentSelectOptions(bravoRes?.data ?? []),
+          );
+        },
+      )
       .catch((err) => {
         console.error("WorkflowCreatePage initial load error:", err);
       });
@@ -1048,12 +1060,13 @@ export const WorkflowCreatePage: React.FC = () => {
     workflowService
       .getWorkflowById(Number(id))
       .then((wf) => {
-        const currentUserId = authUser?.id ? Number(authUser.id) : NaN;
-        const ownerId = wf.Creator?.id ? Number(wf.Creator.id) : NaN;
-        const canManage =
-          Number.isFinite(currentUserId) &&
-          Number.isFinite(ownerId) &&
-          currentUserId === ownerId;
+        const current = String(authUser?.id ?? authUser?.username ?? "")
+          .trim()
+          .toLowerCase();
+        const owner = String(wf.Creator?.username ?? wf.Creator?.id ?? "")
+          .trim()
+          .toLowerCase();
+        const canManage = Boolean(current && owner && current === owner);
         setCanManageCurrentWorkflow(canManage);
         if (!canManage) {
           message.error("Chỉ người tạo luồng trình ký mới được phép chỉnh sửa");
@@ -1070,44 +1083,11 @@ export const WorkflowCreatePage: React.FC = () => {
         });
         const mapped = mapWfStepsToFlowSteps(wf.WorkflowSteps || []);
         setSteps(mapped.length ? mapped : INIT_STEPS);
-        setLoadedWfId(wf.id);
       })
       .catch(() => {
         message.error("Không thể tải dữ liệu quy trình");
       });
   }, [isEdit, id, form, mapWfStepsToFlowSteps, authUser?.id, navigate]);
-
-  const handleDocTypeChange = (docTypeId: number | undefined) => {
-    form.setFieldsValue({ documentTypeId: docTypeId });
-    if (!docTypeId) return;
-
-    const matchedWf = allWorkflows.find((w) => w.documentTypeId === docTypeId);
-    if (!matchedWf) {
-      if (!isEdit) {
-        setSteps([]);
-        setLoadedWfId(null);
-      }
-      return;
-    }
-
-    if (matchedWf.id === loadedWfId) return;
-
-    workflowService
-      .getWorkflowById(matchedWf.id)
-      .then((wf) => {
-        form.setFieldsValue({
-          name: wf.name,
-          code: wf.code,
-          description: wf.description,
-          documentTypeId: wf.documentTypeId,
-          status: wf.status,
-        });
-        const mapped = mapWfStepsToFlowSteps(wf.WorkflowSteps || []);
-        setSteps(mapped.length ? mapped : []);
-        setLoadedWfId(wf.id);
-      })
-      .catch(() => {});
-  };
 
   const openAdd = () => {
     setEditingStep(null);
@@ -1240,7 +1220,9 @@ export const WorkflowCreatePage: React.FC = () => {
       }
 
       const validActions = ["submit", "review", "approve", "sign", "publish"];
-      const selectedBravoDepartmentIds = Array.isArray(values.bravoDepartmentIds)
+      const selectedBravoDepartmentIds = Array.isArray(
+        values.bravoDepartmentIds,
+      )
         ? values.bravoDepartmentIds
             .map((deptId: number) => Number(deptId))
             .filter((deptId: number) => Number.isFinite(deptId) && deptId > 0)
@@ -1473,7 +1455,6 @@ export const WorkflowCreatePage: React.FC = () => {
                       placeholder="Tất cả loại VB"
                       allowClear
                       style={{ width: "100%" }}
-                      onChange={handleDocTypeChange}
                     >
                       {docTypes.map((dt) => (
                         <Select.Option key={dt.id} value={dt.id}>

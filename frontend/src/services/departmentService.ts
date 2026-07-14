@@ -8,7 +8,9 @@ export interface Department {
   id: number;
   branchId?: number;
   parentId?: number | null;
-  managerId?: number | null;
+  /** @deprecated Prefer managerUsername — may hold username string after UserOrg migration */
+  managerId?: string | number | null;
+  managerUsername?: string | null;
   name: string;
   code: string;
   description?: string;
@@ -18,7 +20,7 @@ export interface Department {
   isActive: boolean;
   createdAt: string;
   Parent?: { id: number; name: string } | null;
-  Head?: { id: number; fullName: string } | null;
+  Head?: { id?: string | number; username?: string; fullName: string } | null;
   _count?: { Users: number };
   Domains?: { Domain: { id: number, name: string } }[];
 }
@@ -27,7 +29,8 @@ export interface DepartmentPayload {
   name: string;
   code: string;
   parentId?: number | null;
-  managerId?: number | null;
+  managerId?: string | number | null;
+  managerUsername?: string | null;
   description?: string;
   type?: string;
   quota?: number;
@@ -56,11 +59,21 @@ export interface BravoDepartmentPayload {
   parentId?: number | null;
 }
 
-const transformDept = (d: any): Department => ({
-  ...d,
-  isActive: d.isActive !== undefined ? d.isActive : d.status === 'active',
-  Head: d.Head ?? d.Manager ?? null,
-});
+const transformDept = (d: any): Department => {
+  const managerUsername =
+    d.managerUsername ??
+    d.Manager?.username ??
+    (typeof d.managerId === 'string' ? d.managerId : null) ??
+    null;
+  return {
+    ...d,
+    isActive: d.isActive !== undefined ? d.isActive : d.status === 'active',
+    managerUsername,
+    // Compat: existing UI compares u.id === dept.managerId (both usernames now)
+    managerId: managerUsername ?? d.managerId ?? null,
+    Head: d.Head ?? d.Manager ?? null,
+  };
+};
 
 const departmentService = {
   /** Danh sách phòng ban */

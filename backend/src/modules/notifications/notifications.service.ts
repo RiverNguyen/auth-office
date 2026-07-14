@@ -52,7 +52,7 @@ export class NotificationsService implements OnModuleInit {
   }
 
   private prefKey(
-    userId: number,
+    username: string,
     channel:
       | 'email'
       | 'sms'
@@ -61,7 +61,7 @@ export class NotificationsService implements OnModuleInit {
       | 'typeDocumentStatus'
       | 'typeSignApprove',
   ) {
-    return `user:${userId}:${channel}Enabled`;
+    return `user:${username}:${channel}Enabled`;
   }
 
   private buildNotificationTypeVisibilityWhere(prefs: {
@@ -90,28 +90,28 @@ export class NotificationsService implements OnModuleInit {
     return { OR: or };
   }
 
-  private async resolveBranchId(userId: number, branchId: number) {
+  private async resolveBranchId(username: string, branchId: number) {
     if (Number.isFinite(branchId) && branchId > 0) {
       return branchId;
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+    const user = await this.prisma.userOrg.findUnique({
+      where: { username: username },
       select: { branchId: true },
     });
     return user?.branchId ?? null;
   }
 
-  async getUserNotificationPreferences(userId: number, branchId: number) {
-    const effectiveBranchId = await this.resolveBranchId(userId, branchId);
+  async getUserNotificationPreferences(username: string, branchId: number) {
+    const effectiveBranchId = await this.resolveBranchId(username, branchId);
 
     const keys = [
-      this.prefKey(userId, 'email'),
-      this.prefKey(userId, 'sms'),
-      this.prefKey(userId, 'inApp'),
-      this.prefKey(userId, 'typeSystem'),
-      this.prefKey(userId, 'typeDocumentStatus'),
-      this.prefKey(userId, 'typeSignApprove'),
+      this.prefKey(username, 'email'),
+      this.prefKey(username, 'sms'),
+      this.prefKey(username, 'inApp'),
+      this.prefKey(username, 'typeSystem'),
+      this.prefKey(username, 'typeDocumentStatus'),
+      this.prefKey(username, 'typeSignApprove'),
     ];
 
     const [globalRows, branchRows] = await Promise.all([
@@ -139,31 +139,31 @@ export class NotificationsService implements OnModuleInit {
 
     return {
       emailEnabled: this.parseBool(
-        map.get(this.prefKey(userId, 'email')),
+        map.get(this.prefKey(username, 'email')),
         true,
       ),
-      smsEnabled: this.parseBool(map.get(this.prefKey(userId, 'sms')), false),
+      smsEnabled: this.parseBool(map.get(this.prefKey(username, 'sms')), false),
       inAppEnabled: this.parseBool(
-        map.get(this.prefKey(userId, 'inApp')),
+        map.get(this.prefKey(username, 'inApp')),
         true,
       ),
       systemNotificationsEnabled: this.parseBool(
-        map.get(this.prefKey(userId, 'typeSystem')),
+        map.get(this.prefKey(username, 'typeSystem')),
         true,
       ),
       documentStatusNotificationsEnabled: this.parseBool(
-        map.get(this.prefKey(userId, 'typeDocumentStatus')),
+        map.get(this.prefKey(username, 'typeDocumentStatus')),
         true,
       ),
       signingApprovalNotificationsEnabled: this.parseBool(
-        map.get(this.prefKey(userId, 'typeSignApprove')),
+        map.get(this.prefKey(username, 'typeSignApprove')),
         true,
       ),
     };
   }
 
   async updateUserNotificationPreferences(
-    userId: number,
+    username: string,
     branchId: number,
     prefs: {
       emailEnabled?: boolean;
@@ -174,22 +174,22 @@ export class NotificationsService implements OnModuleInit {
       signingApprovalNotificationsEnabled?: boolean;
     },
   ) {
-    const effectiveBranchId = await this.resolveBranchId(userId, branchId);
+    const effectiveBranchId = await this.resolveBranchId(username, branchId);
     if (!effectiveBranchId) {
-      return this.getUserNotificationPreferences(userId, branchId);
+      return this.getUserNotificationPreferences(username, branchId);
     }
 
     const updates: Array<[string, boolean | undefined]> = [
-      [this.prefKey(userId, 'email'), prefs.emailEnabled],
-      [this.prefKey(userId, 'sms'), prefs.smsEnabled],
-      [this.prefKey(userId, 'inApp'), prefs.inAppEnabled],
-      [this.prefKey(userId, 'typeSystem'), prefs.systemNotificationsEnabled],
+      [this.prefKey(username, 'email'), prefs.emailEnabled],
+      [this.prefKey(username, 'sms'), prefs.smsEnabled],
+      [this.prefKey(username, 'inApp'), prefs.inAppEnabled],
+      [this.prefKey(username, 'typeSystem'), prefs.systemNotificationsEnabled],
       [
-        this.prefKey(userId, 'typeDocumentStatus'),
+        this.prefKey(username, 'typeDocumentStatus'),
         prefs.documentStatusNotificationsEnabled,
       ],
       [
-        this.prefKey(userId, 'typeSignApprove'),
+        this.prefKey(username, 'typeSignApprove'),
         prefs.signingApprovalNotificationsEnabled,
       ],
     ];
@@ -219,21 +219,21 @@ export class NotificationsService implements OnModuleInit {
       await this.prisma.$transaction(ops);
     }
 
-    return this.getUserNotificationPreferences(userId, branchId);
+    return this.getUserNotificationPreferences(username, branchId);
   }
 
-  async isStepArrivalInAppEnabled(userId: number, branchId: number) {
-    const prefs = await this.getUserNotificationPreferences(userId, branchId);
+  async isStepArrivalInAppEnabled(username: string, branchId: number) {
+    const prefs = await this.getUserNotificationPreferences(username, branchId);
     return prefs.inAppEnabled;
   }
 
-  async isStepArrivalSmsEnabled(userId: number, branchId: number) {
-    const prefs = await this.getUserNotificationPreferences(userId, branchId);
+  async isStepArrivalSmsEnabled(username: string, branchId: number) {
+    const prefs = await this.getUserNotificationPreferences(username, branchId);
     return prefs.smsEnabled;
   }
 
-  async isStepArrivalEmailEnabled(userId: number, branchId: number) {
-    const prefs = await this.getUserNotificationPreferences(userId, branchId);
+  async isStepArrivalEmailEnabled(username: string, branchId: number) {
+    const prefs = await this.getUserNotificationPreferences(username, branchId);
     return prefs.emailEnabled;
   }
 
@@ -241,18 +241,18 @@ export class NotificationsService implements OnModuleInit {
    * Gửi email trình ký / luồng ký với template HTML chuẩn Bateco.
    */
   async dispatchSigningEmailForUsers(
-    userIds: number[],
+    usernames: string[],
     branchId: number,
     baseParams: Omit<SigningEmailParams, 'recipientName'>,
   ) {
     try {
-      const distinctIds = [...new Set(userIds)].filter((id) => !!id);
+      const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
-      const users = await this.prisma.user.findMany({
-        where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
+      const users = await this.prisma.userOrg.findMany({
+        where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
         select: {
-          id: true,
+          username: true,
           email: true,
           fullName: true,
           branchId: true,
@@ -264,7 +264,7 @@ export class NotificationsService implements OnModuleInit {
         if (!isValidInternalEmailRecipient(user)) continue;
         const effectiveBranchId = branchId || user.branchId;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
-          user.id,
+          user.username,
           effectiveBranchId,
         );
         if (!emailEnabled) continue;
@@ -292,7 +292,7 @@ export class NotificationsService implements OnModuleInit {
    * Gửi email cho danh sách user (fallback plain text khi không có documentId).
    */
   async dispatchEmailForUsers(
-    userIds: number[],
+    usernames: string[],
     title: string,
     message: string,
     opts?: { documentId?: number; branchId?: number },
@@ -304,7 +304,7 @@ export class NotificationsService implements OnModuleInit {
       });
       if (doc) {
         await this.dispatchSigningEmailForUsers(
-          userIds,
+          usernames,
           opts.branchId ?? 0,
           {
             variant: 'custom',
@@ -325,13 +325,13 @@ export class NotificationsService implements OnModuleInit {
     }
 
     try {
-      const distinctIds = [...new Set(userIds)].filter((id) => !!id);
+      const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
-      const users = await this.prisma.user.findMany({
-        where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
+      const users = await this.prisma.userOrg.findMany({
+        where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
         select: {
-          id: true,
+          username: true,
           email: true,
           fullName: true,
           branchId: true,
@@ -354,7 +354,7 @@ export class NotificationsService implements OnModuleInit {
       for (const user of users) {
         if (!isValidInternalEmailRecipient(user)) continue;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
-          user.id,
+          user.username,
           opts?.branchId ?? user.branchId,
         );
         if (!emailEnabled) continue;
@@ -373,14 +373,14 @@ export class NotificationsService implements OnModuleInit {
   /**
    * Gửi SMS cho danh sách User
    */
-  async dispatchSmsForUsers(userIds: number[], title: string, message: string) {
+  async dispatchSmsForUsers(usernames: string[], title: string, message: string) {
     try {
-      const distinctIds = [...new Set(userIds)].filter((id) => !!id);
+      const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
-      const users = await this.prisma.user.findMany({
-        where: { id: { in: distinctIds }, deletedAt: null, status: 'active' },
-        select: { id: true, phone: true, branchId: true },
+      const users = await this.prisma.userOrg.findMany({
+        where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
+        select: { username: true, phone: true, branchId: true },
       });
 
       for (const user of users) {
@@ -388,7 +388,7 @@ export class NotificationsService implements OnModuleInit {
           continue;
         }
         const smsEnabled = await this.isStepArrivalSmsEnabled(
-          user.id,
+          user.username,
           user.branchId,
         );
         if (smsEnabled) {
@@ -405,7 +405,7 @@ export class NotificationsService implements OnModuleInit {
     await this.prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS user_device_tokens (
         id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL,
+        username VARCHAR(50) NOT NULL,
         branch_id INTEGER NOT NULL,
         token VARCHAR(255) NOT NULL,
         platform VARCHAR(20),
@@ -415,14 +415,14 @@ export class NotificationsService implements OnModuleInit {
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        UNIQUE (user_id, token)
+        UNIQUE (username, token)
       )
     `);
   }
 
-  async findAll(userId: number, page = 1, limit = 10) {
+  async findAll(username: string, page = 1, limit = 10) {
     const skip = (page - 1) * limit;
-    const prefs = await this.getUserNotificationPreferences(userId, 0);
+    const prefs = await this.getUserNotificationPreferences(username, 0);
     const visibilityWhere = this.buildNotificationTypeVisibilityWhere({
       systemNotificationsEnabled: prefs.systemNotificationsEnabled,
       documentStatusNotificationsEnabled:
@@ -431,7 +431,7 @@ export class NotificationsService implements OnModuleInit {
         prefs.signingApprovalNotificationsEnabled,
     });
     const where: Prisma.NotificationWhereInput = {
-      userId,
+      username,
       ...(visibilityWhere ?? {}),
     };
 
@@ -443,7 +443,7 @@ export class NotificationsService implements OnModuleInit {
         orderBy: { createdAt: 'desc' },
       }),
       this.prisma.notification.count({ where }),
-      this.prisma.notification.count({ where: { userId, isRead: false } }),
+      this.prisma.notification.count({ where: { username, isRead: false } }),
     ]);
 
     return {
@@ -458,9 +458,9 @@ export class NotificationsService implements OnModuleInit {
     };
   }
 
-  async markAsRead(id: number, userId: number) {
+  async markAsRead(id: number, username: string) {
     const noti = await this.prisma.notification.findFirst({
-      where: { id, userId },
+      where: { id, username },
     });
     if (!noti) throw new NotFoundException(`Notification #${id} not found`);
 
@@ -470,21 +470,21 @@ export class NotificationsService implements OnModuleInit {
     });
   }
 
-  async markAllRead(userId: number) {
+  async markAllRead(username: string) {
     return this.prisma.notification.updateMany({
-      where: { userId, isRead: false },
+      where: { username, isRead: false },
       data: { isRead: true, readAt: new Date() },
     });
   }
 
-  async deleteAllRead(userId: number) {
+  async deleteAllRead(username: string) {
     return this.prisma.notification.deleteMany({
-      where: { userId, isRead: true },
+      where: { username, isRead: true },
     });
   }
 
   async registerDeviceToken(
-    userId: number,
+    username: string,
     branchId: number,
     dto: {
       token: string;
@@ -503,10 +503,10 @@ export class NotificationsService implements OnModuleInit {
     if (isSqlServer()) {
       await this.prisma.user_device_tokens.upsert({
         where: {
-          user_id_token: { user_id: userId, token: dto.token },
+          username_token: { username, token: dto.token },
         },
         create: {
-          user_id: userId,
+          username,
           branch_id: branchId,
           token: dto.token,
           platform: dto.platform ?? null,
@@ -528,9 +528,9 @@ export class NotificationsService implements OnModuleInit {
     }
     await this.prisma.$executeRawUnsafe(
       `
-      INSERT INTO user_device_tokens (user_id, branch_id, token, platform, app_version, device_name, is_active, last_seen_at, updated_at)
+      INSERT INTO user_device_tokens (username, branch_id, token, platform, app_version, device_name, is_active, last_seen_at, updated_at)
       VALUES ($1, $2, $3, $4, $5, $6, TRUE, NOW(), NOW())
-      ON CONFLICT (user_id, token)
+      ON CONFLICT (username, token)
       DO UPDATE SET
         branch_id = EXCLUDED.branch_id,
         platform = EXCLUDED.platform,
@@ -540,7 +540,7 @@ export class NotificationsService implements OnModuleInit {
         last_seen_at = NOW(),
         updated_at = NOW()
       `,
-      userId,
+      username,
       branchId,
       dto.token,
       dto.platform ?? null,
@@ -550,44 +550,44 @@ export class NotificationsService implements OnModuleInit {
     return { saved: true };
   }
 
-  async unregisterDeviceToken(userId: number, token: string) {
+  async unregisterDeviceToken(username: string, token: string) {
     if (isSqlServer()) {
       await this.prisma.user_device_tokens.updateMany({
-        where: { user_id: userId, token },
+        where: { username, token },
         data: { is_active: false, updated_at: new Date() },
       });
       return { removed: true };
     }
     await this.prisma.$executeRawUnsafe(
-      `UPDATE user_device_tokens SET is_active = FALSE, updated_at = NOW() WHERE user_id = $1 AND token = $2`,
-      userId,
+      `UPDATE user_device_tokens SET is_active = FALSE, updated_at = NOW() WHERE username = $1 AND token = $2`,
+      username,
       token,
     );
     return { removed: true };
   }
 
-  async dispatchPushForUsers(userIds: number[]) {
-    const distinctIds = [...new Set(userIds)].filter((x) => Number.isFinite(x));
+  async dispatchPushForUsers(usernames: string[]) {
+    const distinctIds = [...new Set(usernames)].filter((x) => typeof x === "string" && x.trim().length > 0);
     if (!distinctIds.length) return { sent: 0, users: 0 };
 
     const notifications = await this.prisma.notification.findMany({
-      where: { userId: { in: distinctIds }, isRead: false },
+      where: { username: { in: distinctIds }, isRead: false },
       orderBy: { createdAt: 'desc' },
       take: Math.min(300, distinctIds.length * 3),
     });
     if (!notifications.length) return { sent: 0, users: distinctIds.length };
 
     const rowsUnknown = await this.prisma.$queryRawUnsafe(
-      `SELECT user_id as "userId", token FROM user_device_tokens WHERE is_active = TRUE AND user_id = ANY($1::int[])`,
+      `SELECT username, token FROM user_device_tokens WHERE is_active = TRUE AND username = ANY($1::text[])`,
       distinctIds,
     );
-    const rows = rowsUnknown as Array<{ userId: number; token: string }>;
+    const rows = rowsUnknown as Array<{ username: string; token: string }>;
     if (!rows.length) return { sent: 0, users: distinctIds.length };
 
-    const tokenByUser = new Map<number, string[]>();
+    const tokenByUser = new Map<string, string[]>();
     rows.forEach((r) => {
-      if (!tokenByUser.has(r.userId)) tokenByUser.set(r.userId, []);
-      tokenByUser.get(r.userId)!.push(r.token);
+      if (!tokenByUser.has(r.username)) tokenByUser.set(r.username, []);
+      tokenByUser.get(r.username)!.push(r.token);
     });
 
     const messages: Array<{
@@ -597,7 +597,7 @@ export class NotificationsService implements OnModuleInit {
       data?: any;
     }> = [];
     notifications.forEach((n) => {
-      const tokens = tokenByUser.get(n.userId) ?? [];
+      const tokens = tokenByUser.get(n.username) ?? [];
       tokens.forEach((token) =>
         messages.push({
           to: token,

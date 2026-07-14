@@ -12,6 +12,12 @@ import {
   Avatar,
   Spin,
   Typography,
+  QRCode,
+  Alert,
+  Space,
+  Modal,
+  Tag,
+  Popconfirm,
 } from "antd";
 import {
   UserOutlined,
@@ -28,10 +34,19 @@ import {
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
+  SafetyCertificateOutlined,
+  CopyOutlined,
+  DesktopOutlined,
+  LogoutOutlined,
+  ReloadOutlined,
 } from "@ant-design/icons";
 import { useAuthStore } from "@/store/authStore";
 import { useUIStore } from "@/store/uiStore";
-import authService, { ROLE_CODE_MAP } from "@/services/authService";
+import authService from "@/services/authService";
+import type {
+  MisaSignatureImage,
+  SupplierSession,
+} from "@/services/authService";
 import signatureService from "@/services/signatureService";
 import settingsService from "@/services/settingsService";
 import notificationService, {
@@ -53,6 +68,7 @@ import {
 } from "@/utils/allowedFileExtensions";
 import { MisaSignatureCreatorModal } from "./MisaSignatureCreatorModal";
 import { ApprovalSignatureCreatorModal } from "./ApprovalSignatureCreatorModal";
+import { redirectToSupplierLogin } from "@/utils/supplierAuth";
 
 import { parseStringArray } from "@/utils/parseJsonArray";
 
@@ -106,6 +122,7 @@ function formatProfileDepartment(profile: ProfileLike): string {
   return getProfileString(profile as ProfileLike, [
     "Department.name",
     "department.name",
+    "dept_name",
     "departmentName",
     "department_name",
     "deptName",
@@ -117,6 +134,7 @@ function formatProfilePosition(profile: ProfileLike): string {
   return getProfileString(profile as ProfileLike, [
     "Position.name",
     "position.name",
+    "job_position_name",
     "positionName",
     "position_name",
     "bravoJobTitleName",
@@ -167,12 +185,25 @@ const SectionHead: React.FC<SectionProps> = ({ color, icon, title, sub }) => (
   </div>
 );
 
+function resolveMisaImageSrc(imageBase64OrUrl: string): string {
+  const raw = String(imageBase64OrUrl || "").trim();
+  if (!raw) return "";
+  if (
+    raw.startsWith("data:") ||
+    raw.startsWith("http://") ||
+    raw.startsWith("https://") ||
+    raw.startsWith("blob:") ||
+    raw.startsWith("/")
+  ) {
+    return raw;
+  }
+  return `data:image/png;base64,${raw}`;
+}
+
 const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
   provider,
 }) => {
-  const [images, setImages] = useState<
-    Array<{ id: string; name: string; imageBase64: string }>
-  >([]);
+  const [images, setImages] = useState<MisaSignatureImage[]>([]);
   const [loading, setLoading] = useState(false);
   const [isCreatorOpen, setIsCreatorOpen] = useState(false);
   const [editingImage, setEditingImage] = useState<{
@@ -184,8 +215,7 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
   const loadImages = async () => {
     setLoading(true);
     try {
-      const res = await signatureService.listMyMisaSignatureImages();
-      const list = res?.data ?? res ?? [];
+      const list = await authService.listMisaSignatureImages();
       setImages(Array.isArray(list) ? list : []);
     } catch {
       setImages([]);
@@ -244,7 +274,9 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
                 }}
               >
                 <img
-                  src={`data:image/png;base64,${img.imageBase64}`}
+                  src={resolveMisaImageSrc(
+                    img.imageUrl || img.imageBase64 || "",
+                  )}
                   alt={img.name}
                   style={{
                     maxWidth: "100%",
@@ -286,12 +318,18 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
                   title="Xóa ảnh chữ ký"
                   onClick={async () => {
                     try {
-                      await signatureService.deleteMisaSignatureImage(img.id);
+                      const next = await authService.deleteMisaSignatureImage(
+                        img.id,
+                        images,
+                      );
+                      setImages(Array.isArray(next) ? next : []);
                       message.success("Đã xóa ảnh");
-                      void loadImages();
                     } catch (e: any) {
                       message.error(
-                        e?.response?.data?.message ?? "Xóa thất bại",
+                        e?.response?.data?.error?.message ??
+                          e?.response?.data?.message ??
+                          e?.message ??
+                          "Xóa thất bại",
                       );
                     }
                   }}
@@ -322,11 +360,15 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
             setEditingImage(null);
           }}
           onSave={async (file, name, certId) => {
-            await signatureService.uploadMisaSignatureImage(file, name, certId);
-            if (editingImage) {
-              await signatureService.deleteMisaSignatureImage(editingImage.id);
-              message.success("Đã thay thế ảnh chữ ký");
-            }
+            await authService.upsertMisaSignatureImage(
+              file,
+              name,
+              certId,
+              editingImage?.id,
+            );
+            message.success(
+              editingImage ? "Đã thay thế ảnh chữ ký" : "Đã thêm ảnh chữ ký",
+            );
             setIsCreatorOpen(false);
             setEditingImage(null);
             void loadImages();
@@ -355,14 +397,15 @@ const DigitalSignatureConfigForm: React.FC = () => {
         const provRes = await signatureService.getProviders();
         setProviders(provRes.data?.providers || []);
 
-        // Fetch user config
+        // Fetch user config từ Supplier /me
         const config = await authService.getDigitalSignatureConfig();
         if (config) {
           form.setFieldsValue({
             provider: config.provider,
             username: config.username,
+            password: undefined,
           });
-          setSelectedProvider(config.provider);
+          setSelectedProvider(config.provider || undefined);
         }
       } catch (err) {
         // Ignore
@@ -385,7 +428,9 @@ const DigitalSignatureConfigForm: React.FC = () => {
       form.setFieldsValue({ password: "" }); // Clear password after saving
     } catch (err: any) {
       message.error(
-        err?.response?.data?.message || "Cập nhật cấu hình thất bại",
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Cập nhật cấu hình thất bại",
       );
     } finally {
       setSaving(false);
@@ -453,6 +498,493 @@ const DigitalSignatureConfigForm: React.FC = () => {
   );
 };
 
+function supplierErrorMessage(err: any, fallback: string): string {
+  return (
+    err?.response?.data?.error?.message ||
+    err?.response?.data?.message ||
+    err?.message ||
+    fallback
+  );
+}
+
+const TwoFactorSection: React.FC = () => {
+  const [loading, setLoading] = useState(true);
+  const [enabled, setEnabled] = useState(false);
+  const [setupLoading, setSetupLoading] = useState(false);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [disableLoading, setDisableLoading] = useState(false);
+  const [setup, setSetup] = useState<{
+    secret?: string;
+    otpauthUrl?: string;
+  } | null>(null);
+  const [confirmForm] = Form.useForm();
+  const [disableForm] = Form.useForm();
+
+  const refreshStatus = async () => {
+    setLoading(true);
+    try {
+      const on = await authService.getTwoFactorStatus();
+      setEnabled(on);
+      if (on) setSetup(null);
+    } catch (err: any) {
+      message.error(supplierErrorMessage(err, "Không tải được trạng thái 2FA"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshStatus();
+  }, []);
+
+  const handleStartSetup = async () => {
+    try {
+      setSetupLoading(true);
+      const res = await authService.setupTwoFactor();
+      if (!res.secret && !res.otpauthUrl) {
+        throw new Error("Không nhận được secret 2FA từ máy chủ");
+      }
+      setSetup({
+        secret: res.secret,
+        otpauthUrl: res.otpauthUrl,
+      });
+      confirmForm.resetFields();
+    } catch (err: any) {
+      message.error(supplierErrorMessage(err, "Không thể khởi tạo 2FA"));
+    } finally {
+      setSetupLoading(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    try {
+      const vals = await confirmForm.validateFields();
+      setConfirmLoading(true);
+      await authService.confirmTwoFactor(vals.code);
+      message.success("Đã bật xác thực hai bước");
+      setSetup(null);
+      confirmForm.resetFields();
+      await refreshStatus();
+    } catch (err: any) {
+      if (err?.errorFields) return;
+      message.error(supplierErrorMessage(err, "Mã xác thực không hợp lệ"));
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  const handleDisable = async () => {
+    try {
+      const vals = await disableForm.validateFields();
+      setDisableLoading(true);
+      await authService.disableTwoFactor(vals.password, vals.totpCode);
+      message.success("Đã tắt xác thực hai bước");
+      disableForm.resetFields();
+      await refreshStatus();
+    } catch (err: any) {
+      if (err?.errorFields) return;
+      message.error(supplierErrorMessage(err, "Tắt 2FA thất bại"));
+    } finally {
+      setDisableLoading(false);
+    }
+  };
+
+  const copySecret = async () => {
+    if (!setup?.secret) return;
+    try {
+      await navigator.clipboard.writeText(setup.secret);
+      message.success("Đã sao chép secret");
+    } catch {
+      message.error("Không sao chép được secret");
+    }
+  };
+
+  return (
+    <Spin spinning={loading}>
+      <div className="profile-max-form">
+        {enabled ? (
+          <>
+            <Alert
+              type="success"
+              showIcon
+              style={{ marginBottom: 20 }}
+              message="Xác thực hai bước đang bật"
+              description="Mỗi lần đăng nhập qua Supplier sẽ yêu cầu mã 6 số từ ứng dụng Authenticator."
+            />
+            <Form form={disableForm} layout="vertical">
+              <Form.Item
+                name="password"
+                label={
+                  <span className="profile-form-label">Mật khẩu hiện tại</span>
+                }
+                rules={[{ required: true, message: "Nhập mật khẩu hiện tại" }]}
+              >
+                <Input.Password
+                  placeholder="Nhập mật khẩu hiện tại"
+                  size="large"
+                />
+              </Form.Item>
+              <Form.Item
+                name="totpCode"
+                label={
+                  <span className="profile-form-label">
+                    Mã xác thực (Authenticator)
+                  </span>
+                }
+                rules={[
+                  { required: true, message: "Nhập mã 6 số" },
+                  {
+                    pattern: /^\d{6}$/,
+                    message: "Mã phải gồm đúng 6 chữ số",
+                  },
+                ]}
+              >
+                <Input
+                  placeholder="123456"
+                  size="large"
+                  maxLength={6}
+                  inputMode="numeric"
+                />
+              </Form.Item>
+              <Button
+                danger
+                block
+                size="large"
+                loading={disableLoading}
+                onClick={() => void handleDisable()}
+              >
+                Tắt xác thực hai bước
+              </Button>
+            </Form>
+          </>
+        ) : setup ? (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 20 }}
+              message="Quét mã QR bằng Google Authenticator / Microsoft Authenticator"
+              description="Sau khi thêm tài khoản, nhập mã 6 số để xác nhận bật 2FA."
+            />
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 12,
+                marginBottom: 20,
+              }}
+            >
+              {setup.otpauthUrl ? (
+                <QRCode value={setup.otpauthUrl} size={180} />
+              ) : null}
+              {setup.secret ? (
+                <Space>
+                  <Typography.Text code copyable={false}>
+                    {setup.secret}
+                  </Typography.Text>
+                  <Button
+                    type="text"
+                    icon={<CopyOutlined />}
+                    onClick={() => void copySecret()}
+                  >
+                    Sao chép secret
+                  </Button>
+                </Space>
+              ) : null}
+            </div>
+            <Form form={confirmForm} layout="vertical">
+              <Form.Item
+                name="code"
+                label={
+                  <span className="profile-form-label">
+                    Mã xác thực từ ứng dụng
+                  </span>
+                }
+                rules={[
+                  { required: true, message: "Nhập mã 6 số" },
+                  {
+                    pattern: /^\d{6}$/,
+                    message: "Mã phải gồm đúng 6 chữ số",
+                  },
+                ]}
+              >
+                <Input
+                  placeholder="123456"
+                  size="large"
+                  maxLength={6}
+                  inputMode="numeric"
+                />
+              </Form.Item>
+              <Space style={{ width: "100%" }} direction="vertical" size={12}>
+                <Button
+                  type="primary"
+                  block
+                  size="large"
+                  loading={confirmLoading}
+                  onClick={() => void handleConfirm()}
+                >
+                  Xác nhận & bật 2FA
+                </Button>
+                <Button
+                  block
+                  size="large"
+                  onClick={() => {
+                    setSetup(null);
+                    confirmForm.resetFields();
+                  }}
+                >
+                  Hủy
+                </Button>
+              </Space>
+            </Form>
+          </>
+        ) : (
+          <>
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 20 }}
+              message="Chưa bật xác thực hai bước"
+              description="Bật 2FA để bảo vệ tài khoản bằng mã TOTP từ ứng dụng Authenticator khi đăng nhập."
+            />
+            <Button
+              type="primary"
+              block
+              size="large"
+              loading={setupLoading}
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => void handleStartSetup()}
+            >
+              Bật xác thực hai bước
+            </Button>
+          </>
+        )}
+      </div>
+    </Spin>
+  );
+};
+
+function formatSessionTime(value?: string | null): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const SessionsSection: React.FC = () => {
+  const logoutStore = useAuthStore((s) => s.logout);
+  const [loading, setLoading] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | number | null>(null);
+  const [sessions, setSessions] = useState<SupplierSession[]>([]);
+
+  const loadSessions = async () => {
+    setLoading(true);
+    try {
+      const list = await authService.getSessions();
+      setSessions(Array.isArray(list) ? list : []);
+    } catch (err: any) {
+      message.error(supplierErrorMessage(err, "Không tải được danh sách phiên"));
+      setSessions([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSessions();
+  }, []);
+
+  const handleRevoke = async (session: SupplierSession) => {
+    const isCurrent = Boolean(session.is_current ?? session.current);
+    try {
+      setRevokingId(session.id);
+      await authService.deleteSession(session.id);
+      if (isCurrent) {
+        message.success("Đã kết thúc phiên hiện tại");
+        logoutStore();
+        redirectToSupplierLogin();
+        return;
+      }
+      message.success("Đã kết thúc phiên");
+      await loadSessions();
+    } catch (err: any) {
+      message.error(supplierErrorMessage(err, "Không thể kết thúc phiên"));
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleLogoutAll = () => {
+    Modal.confirm({
+      title: "Đăng xuất mọi thiết bị?",
+      content:
+        "Tất cả phiên đăng nhập (kể cả thiết bị này) sẽ bị thu hồi. Bạn cần đăng nhập lại.",
+      okText: "Đăng xuất tất cả",
+      okType: "danger",
+      cancelText: "Hủy",
+      onOk: async () => {
+        try {
+          setLoggingOutAll(true);
+          await authService.logoutAll();
+          message.success("Đã đăng xuất trên mọi thiết bị");
+          logoutStore();
+          redirectToSupplierLogin();
+        } catch (err: any) {
+          message.error(
+            supplierErrorMessage(err, "Không thể đăng xuất mọi thiết bị"),
+          );
+          // Token có thể đã bị thu hồi — vẫn đưa về login
+          logoutStore();
+          redirectToSupplierLogin();
+        } finally {
+          setLoggingOutAll(false);
+        }
+      },
+    });
+  };
+
+  return (
+    <div>
+      <div
+        style={{
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
+          marginBottom: 16,
+          justifyContent: "space-between",
+        }}
+      >
+        <Typography.Paragraph type="secondary" style={{ margin: 0, flex: 1 }}>
+          Quản lý các thiết bị đang đăng nhập. Kết thúc phiên từ xa hoặc đăng
+          xuất tất cả thiết bị.
+        </Typography.Paragraph>
+        <Space wrap>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={() => void loadSessions()}
+            loading={loading}
+          >
+            Làm mới
+          </Button>
+          <Button
+            danger
+            icon={<LogoutOutlined />}
+            loading={loggingOutAll}
+            onClick={handleLogoutAll}
+            disabled={sessions.length === 0}
+          >
+            Đăng xuất tất cả
+          </Button>
+        </Space>
+      </div>
+
+      <Spin spinning={loading}>
+        {sessions.length === 0 ? (
+          <Alert
+            type="info"
+            showIcon
+            message="Không có phiên đang hoạt động"
+            description="Danh sách trống hoặc phiên đã hết hạn."
+          />
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {sessions.map((session) => {
+              const isCurrent = Boolean(
+                session.is_current ?? session.current,
+              );
+              return (
+                <div
+                  key={String(session.id)}
+                  style={{
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 10,
+                    padding: "14px 16px",
+                    background: isCurrent ? "#f8fafc" : "#fff",
+                    display: "flex",
+                    gap: 12,
+                    alignItems: "flex-start",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", gap: 12, minWidth: 0 }}>
+                    <DesktopOutlined
+                      style={{ fontSize: 22, color: "#64748b", marginTop: 2 }}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 8,
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          marginBottom: 4,
+                        }}
+                      >
+                        <Typography.Text strong>
+                          {session.device_label?.trim() || "Thiết bị không rõ"}
+                        </Typography.Text>
+                        {isCurrent ? (
+                          <Tag color="blue">Phiên hiện tại</Tag>
+                        ) : null}
+                      </div>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 13, display: "block" }}
+                      >
+                        IP: {session.ip_address || "—"}
+                      </Typography.Text>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12, display: "block" }}
+                      >
+                        Đăng nhập: {formatSessionTime(session.created_at)} ·
+                        Dùng lần cuối:{" "}
+                        {formatSessionTime(session.last_used_at)}
+                        {session.expires_at
+                          ? ` · Hết hạn: ${formatSessionTime(session.expires_at)}`
+                          : ""}
+                      </Typography.Text>
+                    </div>
+                  </div>
+                  <Popconfirm
+                    title={
+                      isCurrent
+                        ? "Kết thúc phiên hiện tại và đăng xuất?"
+                        : "Kết thúc phiên này?"
+                    }
+                    okText="Kết thúc"
+                    cancelText="Hủy"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => void handleRevoke(session)}
+                  >
+                    <Button
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      loading={revokingId === session.id}
+                    >
+                      {isCurrent ? "Đăng xuất" : "Kết thúc"}
+                    </Button>
+                  </Popconfirm>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Spin>
+    </div>
+  );
+};
+
 const ProfilePage: React.FC = () => {
   const isMobile = useMediaQuery("(max-width: 768px)");
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
@@ -466,6 +998,11 @@ const ProfilePage: React.FC = () => {
   const [formInfo] = Form.useForm();
   const [formPwd] = Form.useForm();
   const [profile, setProfile] = useState<any>(null);
+  /** Phòng ban / chức danh từ Bravo (qua B-Office GET /auth/profile) */
+  const [bravoOrg, setBravoOrg] = useState<{
+    departmentName?: string | null;
+    positionName?: string | null;
+  } | null>(null);
 
   const [mySignatureUrl, setMySignatureUrl] = useState<string | null>(null);
   const [initialSignatureUrl, setInitialSignatureUrl] = useState<string | null>(
@@ -541,125 +1078,234 @@ const ProfilePage: React.FC = () => {
   const loadProfile = async () => {
     try {
       setLoading(true);
-      if (!user) return;
-      const p = user;
+      // Hồ sơ từ Supplier /me (gồm dept_name / job_position_name)
+      const p = await authService.getProfile();
       setProfile(p);
-      const roleCode = user.role;
-      const inferredRole =
-        (roleCode && ROLE_CODE_MAP[roleCode]) || user?.role || "EMPLOYEE";
+
+      const departmentName =
+        getProfileString(p as any, [
+          "departmentName",
+          "dept_name",
+          "Department.name",
+        ]) ||
+        user?.departmentName ||
+        "";
+      const positionName =
+        getProfileString(p as any, [
+          "positionName",
+          "job_position_name",
+          "Position.name",
+        ]) ||
+        user?.positionName ||
+        "";
+      setBravoOrg({
+        departmentName: departmentName || null,
+        positionName: positionName || null,
+      });
 
       const fullNameValue =
-        getProfileString(user, [
+        getProfileString(p, [
           "fullName",
           "full_name",
           "name",
           "displayName",
           "display_name",
-        ]) ||
-        user?.fullName ||
-        "";
+        ]) || "";
       const displayNameValue =
-        getProfileString(user, ["displayName", "display_name", "name"]) ||
-        user?.displayName ||
+        getProfileString(p, ["displayName", "display_name", "name"]) ||
         fullNameValue;
-      const emailValue =
-        getProfileString(user, ["email", "mail"]) || user?.email || "";
+      const emailValue = getProfileString(p, ["email", "mail"]) || "";
       const phoneValue =
-        getProfileString(user ?? p, [
-          "phone",
-          "phoneNumber",
-          "mobile",
-          "tel",
-        ]) ||
-        user?.phone ||
-        "";
+        getProfileString(p, ["phone", "phoneNumber", "mobile", "tel"]) || "";
       const avatarValue =
-        getProfileString(user ?? p, [
-          "avatarUrl",
-          "avatar_url",
-          "avatar",
-          "image",
-        ]) ||
-        (user as any)?.avatar ||
+        getProfileString(p, ["avatarUrl", "avatar_url", "avatar", "image"]) ||
         "";
-      const addressValue =
-        getProfileString(user ?? p, ["address"]) || user?.address || "";
-      const birthdayValue =
-        getProfileString(user ?? p, ["birthday", "birthDate"]) ||
-        user?.birthday ||
-        "";
-      const genderValue =
-        getProfileString(user ?? p, ["gender"]) || user?.gender || "";
-      const genderDisplay =
-        genderValue === "1" ? "Nam" : genderValue === "0" ? "Nữ" : genderValue;
-      const departmentName =
-        formatProfileDepartment(user) || user?.departmentName || "";
-      const positionName =
-        formatProfilePosition(user) || user?.positionName || "";
-      const supplierProfile =
-        user?.profile && typeof user.profile === "object"
-          ? user.profile
-          : undefined;
-      const statusValue = getProfileString(user, ["status"]) || "";
 
-      setUser({
-        ...(user ?? ({} as any)),
-        id: String(user?.id ?? ""),
-        employeeId: String(
-          getProfileString(user, [
-            "employeeCode",
-            "employee_code",
-            "username",
-          ]) ||
-            user?.employeeId ||
-            "",
-        ),
-        fullName: fullNameValue,
-        displayName: displayNameValue,
-        email: emailValue,
-        phone: phoneValue,
-        avatar: avatarValue || undefined,
-        address: addressValue || undefined,
-        birthday: birthdayValue || undefined,
-        gender: genderValue || undefined,
-        branchId: user?.branchId,
-        role: inferredRole,
-        roleName: user?.roleName,
-        departmentName,
-        positionName,
-        profile: supplierProfile,
-        isActive: statusValue ? statusValue === "active" : !!user?.isActive,
-      } as any);
+      // Không ghi đè role/permissions B-Office bằng role Supplier /me
+      // (Supplier role khác hệ menu local → sidebar bị tụt còn vài mục).
+      const supplierProfile =
+        (p as any)?.profile && typeof (p as any).profile === "object"
+          ? (p as any).profile
+          : undefined;
+      const statusValue = getProfileString(p, ["status"]) || "";
+      const signatureImage =
+        getProfileString(p, ["signatureImage", "signature_image"]) ||
+        (p as any)?.signatureImage ||
+        "";
+      const approvalSignatureImage =
+        getProfileString(p, [
+          "approvalSignatureImage",
+          "approval_signature_image",
+        ]) ||
+        (p as any)?.approvalSignatureImage ||
+        "";
+
+      if (signatureImage) {
+        setMySignatureUrl(signatureImage);
+      } else {
+        setMySignatureUrl(null);
+      }
+
+      if (approvalSignatureImage) {
+        setInitialSignatureUrl(approvalSignatureImage);
+      } else {
+        setInitialSignatureUrl(null);
+      }
+
+      if (user) {
+        setUser({
+          ...user,
+          fullName: fullNameValue || user.fullName,
+          displayName: displayNameValue || user.displayName,
+          email: emailValue || user.email,
+          phone: phoneValue || undefined,
+          avatar: avatarValue || undefined,
+          departmentName: departmentName || user.departmentName,
+          positionName: positionName || user.positionName,
+          profile: supplierProfile,
+          mustChangePassword: Boolean(
+            (p as any)?.mustChangePassword ??
+              (p as any)?.must_change_password ??
+              user.mustChangePassword,
+          ),
+          isActive: statusValue
+            ? statusValue.toLowerCase() === "active"
+            : user.isActive,
+        });
+      }
+
       formInfo.setFieldsValue({
-        fullName: fullNameValue,
-        displayName: displayNameValue,
+        fullName: fullNameValue || displayNameValue,
         email: emailValue,
         phone: phoneValue,
-        address: addressValue,
-        birthday: birthdayValue,
-        gender: genderDisplay,
         departmentName,
         positionName,
       });
-    } catch {
-      // fallback: still render with store user
+    } catch (e: any) {
+      message.error(
+        e?.response?.data?.message ||
+          e?.message ||
+          "Không tải được hồ sơ từ Supplier",
+      );
     } finally {
       setLoading(false);
     }
   };
 
   const loadSignature = async () => {
+    // Ảnh ký duyệt lấy từ Supplier /me (approval_signature_image)
     try {
-      const r = await signatureService.getMySignature();
-      if (r.signatureUrl) setMySignatureUrl(r.signatureUrl);
-      if (r.approvalSignatureUrl) {
-        setInitialSignatureUrl(r.approvalSignatureUrl);
-      } else {
-        setInitialSignatureUrl(null);
-      }
+      const p = await authService.getProfile();
+      const approval =
+        getProfileString(p as any, [
+          "approvalSignatureImage",
+          "approval_signature_image",
+        ]) ||
+        (p as any)?.approvalSignatureImage ||
+        "";
+      setInitialSignatureUrl(approval || null);
     } catch {
-      // No signature setup yet
+      // No approval signature setup yet
     }
+  };
+
+  const uploadSignaturePath = async (
+    processedBlob: Blob,
+    originalName: string,
+  ): Promise<string> => {
+    const processedFile = new File(
+      [processedBlob],
+      originalName.replace(/\.[^/.]+$/, "") + ".png",
+      { type: "image/png" },
+    );
+    const formData = new FormData();
+    formData.append("file", processedFile);
+    const uploadRes = await apiClient.post("/api/v1/upload/image", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    const relativeUrl = String(
+      uploadRes.data?.data?.url ?? uploadRes.data?.url ?? "",
+    ).trim();
+    if (!relativeUrl) throw new Error("Không nhận được URL ảnh chữ ký");
+
+    const signaturePath = relativeUrl.startsWith("http")
+      ? new URL(relativeUrl).pathname
+      : relativeUrl.startsWith("/")
+        ? relativeUrl
+        : `/${relativeUrl}`;
+
+    if (signaturePath.length > 500) {
+      throw new Error(
+        "Đường dẫn ảnh chữ ký vượt quá 500 ký tự — vui lòng liên hệ quản trị",
+      );
+    }
+    return signaturePath;
+  };
+
+  const handleUploadSignature = async (
+    file: File,
+    type: "main" | "initial" = "main",
+  ) => {
+    const ext =
+      "." +
+      String(file.name ?? "")
+        .split(".")
+        .pop()
+        ?.toLowerCase();
+    if (!allowedSignatureExts.includes(ext)) {
+      message.error(
+        `Định dạng file ${ext} không nằm trong danh sách định dạng chữ ký được phép (${allowedSignatureExts.join(", ")})`,
+      );
+      return false;
+    }
+    if (type === "initial") setUploadingInitialSignature(true);
+    else setUploadingSignature(true);
+    try {
+      const processedBlob = await processSignatureBackground(file);
+      const signaturePath = await uploadSignaturePath(processedBlob, file.name);
+
+      if (type === "initial") {
+        const updated = await authService.updateProfile({
+          signatureImage: signaturePath,
+        });
+        const nextUrl =
+          updated?.signatureImage ||
+          getProfileString(updated, ["signatureImage", "signature_image"]) ||
+          signaturePath;
+        setMySignatureUrl(nextUrl);
+        setProfile(updated);
+        message.success("Đã xử lý xóa nền & cập nhật ảnh ký nháy thành công!");
+      } else {
+        const updated = await authService.updateProfile({
+          approvalSignatureImage: signaturePath,
+        });
+        const nextUrl =
+          (updated as any)?.approvalSignatureImage ||
+          getProfileString(updated as any, [
+            "approvalSignatureImage",
+            "approval_signature_image",
+          ]) ||
+          signaturePath;
+        setInitialSignatureUrl(nextUrl);
+        setProfile(updated);
+        message.success("Đã xử lý xóa nền & cập nhật ảnh ký duyệt thành công!");
+      }
+    } catch (err: any) {
+      console.error("[Profile] Upload error:", err);
+      const detail =
+        err?.response?.data?.error?.message ||
+        err?.response?.data?.message ||
+        err?.message;
+      message.error(
+        typeof detail === "string" && detail.trim()
+          ? detail
+          : "Lỗi tải ảnh chữ ký",
+      );
+    } finally {
+      if (type === "initial") setUploadingInitialSignature(false);
+      else setUploadingSignature(false);
+    }
+    return false;
   };
 
   const loadNotificationPreferences = async () => {
@@ -682,6 +1328,7 @@ const ProfilePage: React.FC = () => {
       .getByGroup("general")
       .then(setGeneralSettings)
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   useEffect(() => {
@@ -692,104 +1339,46 @@ const ProfilePage: React.FC = () => {
     if (density) setLocalDensity(density);
   }, [density]);
 
-  const handleUploadSignature = async (
-    file: File,
-    type: "main" | "initial" = "main",
-  ) => {
-    const ext =
-      "." +
-      String(file.name ?? "")
-        .split(".")
-        .pop()
-        ?.toLowerCase();
-    if (!allowedSignatureExts.includes(ext)) {
-      message.error(
-        `Định dạng file ${ext} không nằm trong danh sách định dạng chữ ký được phép (${allowedSignatureExts.join(", ")})`,
-      );
-      return false;
-    }
-    // eslint-disable-next-line no-console
-    console.log(
-      `[Profile] Uploading signature: name=${file.name}, size=${(file.size / 1024).toFixed(2)}KB, type=${file.type}`,
-    );
-    if (type === "initial") setUploadingInitialSignature(true);
-    else setUploadingSignature(true);
-    try {
-      // Xử lý lọc nền trắng tại client trước khi upload
-      const processedBlob = await processSignatureBackground(file);
-      const processedFile = new File(
-        [processedBlob],
-        file.name.replace(/\.[^/.]+$/, "") + ".png",
-        { type: "image/png" },
-      );
-
-      const result = await signatureService.uploadSignature(
-        processedFile,
-        type,
-      );
-      // eslint-disable-next-line no-console
-      console.log(`[Profile] Upload success! New URL: ${result.signatureUrl}`);
-      if (type === "initial") {
-        setMySignatureUrl(result.signatureUrl);
-        message.success("Đã xử lý xóa nền & tải ảnh ký nháy thành công!");
-      } else {
-        setInitialSignatureUrl(
-          result.approvalSignatureUrl || result.signatureUrl,
-        );
-        message.success("Đã xử lý xóa nền & tải ảnh ký duyệt thành công!");
-      }
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error("[Profile] Upload error:", err);
-      message.error("Lỗi tải ảnh chữ ký");
-    } finally {
-      if (type === "initial") setUploadingInitialSignature(false);
-      else setUploadingSignature(false);
-    }
-    return false;
-  };
-
-  const effectiveProfile = profile ?? user ?? null;
-
+  // Card: tên/email/SĐT/avatar/status từ /me; phòng ban & chức danh từ Bravo
+  const me = profile;
   const fullName =
-    getProfileString(effectiveProfile, [
+    getProfileString(me, [
       "fullName",
       "full_name",
       "name",
       "displayName",
       "display_name",
-    ]) ||
-    user?.fullName ||
-    "—";
+    ]) || "—";
   const displayName =
-    getProfileString(effectiveProfile, [
-      "displayName",
-      "display_name",
-      "name",
-    ]) ||
-    user?.displayName ||
-    fullName;
-  const email =
-    getProfileString(effectiveProfile, ["email", "mail"]) || user?.email || "—";
+    getProfileString(me, ["displayName", "display_name", "name"]) || fullName;
+  const email = getProfileString(me, ["email", "mail"]) || "—";
   const phone =
-    getProfileString(effectiveProfile, [
-      "phone",
-      "phoneNumber",
-      "mobile",
-      "tel",
-    ]) ||
-    user?.phone ||
-    "—";
+    getProfileString(me, ["phone", "phoneNumber", "mobile", "tel"]) || "—";
   const dept =
-    formatProfileDepartment(effectiveProfile) || user?.departmentName || "—";
+    bravoOrg?.departmentName?.trim() ||
+    user?.departmentName?.trim() ||
+    "—";
   const pos =
-    formatProfilePosition(effectiveProfile) || user?.positionName || "—";
+    bravoOrg?.positionName?.trim() ||
+    user?.positionName?.trim() ||
+    "—";
+  const statusRaw = (
+    getProfileString(me, ["status"]) || ""
+  ).toLowerCase();
+  const isActiveAccount =
+    !statusRaw ||
+    statusRaw === "active" ||
+    statusRaw === "1" ||
+    statusRaw === "true";
+  const statusLabel = isActiveAccount
+    ? "Tài khoản hoạt động"
+    : "Tài khoản ngưng hoạt động";
 
   const initials = useMemo(() => {
     // Avatar/initials nên bám theo "Tên hiển thị" (displayName) để đồng nhất với UI.
     // Tránh lỗi lấy thiếu chữ cái đầu (ví dụ "Quản trị viên" bị thành "TV").
     const base = String(displayName || fullName || "").trim();
-    if (!base) return "U";
+    if (!base || base === "—") return "U";
     const parts = base.split(/\s+/).filter(Boolean);
     // Giới hạn tối đa 3 chữ cái để hiển thị gọn trong Avatar.
     return parts
@@ -807,15 +1396,12 @@ const ProfilePage: React.FC = () => {
     .replace(/\/api\/?$/i, "")
     .replace(/\/$/, "");
   const avatarUrl =
-    getProfileString(effectiveProfile, [
+    getProfileString(me, [
       "avatarUrl",
       "avatar_url",
       "avatar",
       "image",
-    ]) ||
-    (user as any)?.avatarUrl ||
-    user?.avatar ||
-    null;
+    ]) || null;
   const avatarSrc = avatarUrl
     ? avatarUrl.startsWith("http")
       ? avatarUrl
@@ -840,6 +1426,16 @@ const ProfilePage: React.FC = () => {
   const tabs = [
     { key: "info", label: "Thông tin cá nhân", icon: <UserOutlined /> },
     { key: "password", label: "Đổi mật khẩu", icon: <LockOutlined /> },
+    {
+      key: "twoFactor",
+      label: "Xác thực 2 bước",
+      icon: <SafetyCertificateOutlined />,
+    },
+    {
+      key: "sessions",
+      label: "Phiên đăng nhập",
+      icon: <DesktopOutlined />,
+    },
     {
       key: "digitalSignature",
       label: "Cấu hình Ký số",
@@ -894,21 +1490,8 @@ const ProfilePage: React.FC = () => {
                         return;
                       }
 
-                      const formData = new FormData();
-                      formData.append("file", avatarFile);
-
-                      const res = await apiClient.post(
-                        "/api/v1/upload/image",
-                        formData,
-                        {
-                          headers: { "Content-Type": "multipart/form-data" },
-                        },
-                      );
-                      const url = res.data?.data?.url ?? res.data?.url;
-                      if (!url) throw new Error("No avatar url returned");
-
                       const updated = await authService.updateProfile({
-                        avatarUrl: url,
+                        imageFile: avatarFile,
                       });
                       setProfile(updated);
                       if (user) {
@@ -928,7 +1511,9 @@ const ProfilePage: React.FC = () => {
                       onSuccess?.(updated);
                     } catch (err: any) {
                       const status = Number(err?.response?.status || 0);
-                      const raw = err?.response?.data?.message;
+                      const raw =
+                        err?.response?.data?.error?.message ||
+                        err?.response?.data?.message;
                       const detail = Array.isArray(raw)
                         ? raw.join("; ")
                         : String(raw ?? err?.message ?? "");
@@ -957,7 +1542,7 @@ const ProfilePage: React.FC = () => {
                   </button>
                 </Upload>
               </div>
-              <p className="profile-name">{displayName}</p>
+              <p className="profile-name">{fullName !== "—" ? fullName : displayName}</p>
               <p className="profile-pos">{pos}</p>
               <div className="profile-meta">
                 <div className="profile-meta-row">
@@ -973,9 +1558,16 @@ const ProfilePage: React.FC = () => {
                   <span>{dept}</span>
                 </div>
                 <div className="profile-meta-row">
-                  <CheckCircleFilled />
-                  <span className="profile-status-text">
-                    Tài khoản hoạt động
+                  <CheckCircleFilled
+                    style={{ color: isActiveAccount ? undefined : "#94a3b8" }}
+                  />
+                  <span
+                    className="profile-status-text"
+                    style={
+                      isActiveAccount ? undefined : { color: "#94a3b8" }
+                    }
+                  >
+                    {statusLabel}
                   </span>
                 </div>
               </div>
@@ -1010,24 +1602,28 @@ const ProfilePage: React.FC = () => {
                   sub="Cập nhật thông tin hiển thị trên hệ thống"
                 />
                 <Spin spinning={loading}>
-                  <Form form={formInfo} layout="vertical">
-                    <Row gutter={16}>
-                      <Col xs={24} md={12}>
+                  <Form
+                    form={formInfo}
+                    layout="vertical"
+                    className="profile-info-form"
+                    requiredMark={false}
+                  >
+                    <Row gutter={[20, 4]}>
+                      <Col xs={24}>
                         <Form.Item
                           name="fullName"
                           label={
-                            <span className="profile-form-label">
-                              Họ và tên{" "}
-                              <span className="profile-form-label-sub">
-                                (không thể đổi)
-                              </span>
-                            </span>
+                            <span className="profile-form-label">Họ và tên</span>
                           }
+                          rules={[
+                            { required: true, message: "Nhập họ và tên" },
+                          ]}
                         >
                           <Input
                             prefix={<UserOutlined />}
-                            disabled
+                            placeholder="VD: Nguyễn Văn A"
                             size="large"
+                            allowClear
                           />
                         </Form.Item>
                       </Col>
@@ -1046,27 +1642,6 @@ const ProfilePage: React.FC = () => {
                           <Input
                             prefix={<MailOutlined />}
                             disabled
-                            size="large"
-                          />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                    <Row gutter={16}>
-                      <Col xs={24} md={12}>
-                        <Form.Item
-                          name="displayName"
-                          label={
-                            <span className="profile-form-label">
-                              Tên hiển thị
-                            </span>
-                          }
-                          rules={[
-                            { required: true, message: "Nhập tên hiển thị" },
-                          ]}
-                        >
-                          <Input
-                            prefix={<UserOutlined />}
-                            placeholder="VD: Nguyễn Văn A"
                             size="large"
                           />
                         </Form.Item>
@@ -1091,11 +1666,10 @@ const ProfilePage: React.FC = () => {
                             prefix={<PhoneOutlined />}
                             placeholder="VD: 0901234567"
                             size="large"
+                            allowClear
                           />
                         </Form.Item>
                       </Col>
-                    </Row>
-                    <Row gutter={16}>
                       <Col xs={24} md={12}>
                         <Form.Item
                           name="departmentName"
@@ -1112,7 +1686,7 @@ const ProfilePage: React.FC = () => {
                           />
                         </Form.Item>
                       </Col>
-                      <Col xs={24} md={8}>
+                      <Col xs={24} md={12}>
                         <Form.Item
                           name="positionName"
                           label={
@@ -1129,88 +1703,70 @@ const ProfilePage: React.FC = () => {
                         </Form.Item>
                       </Col>
                     </Row>
-                    <Row gutter={16}>
-                      <Col xs={24} md={12}>
-                        <Form.Item
-                          name="address"
-                          label={
-                            <span className="profile-form-label">Địa chỉ</span>
-                          }
-                        >
-                          <Input disabled size="large" />
-                        </Form.Item>
-                      </Col>
-                      <Col xs={24} md={6}>
-                        <Form.Item
-                          name="birthday"
-                          label={
-                            <span className="profile-form-label">
-                              Ngày sinh
-                            </span>
-                          }
-                        >
-                          <Input disabled size="large" />
-                        </Form.Item>
-                      </Col>
-                      <Col xs={24} md={6}>
-                        <Form.Item
-                          name="gender"
-                          label={
-                            <span className="profile-form-label">
-                              Giới tính
-                            </span>
-                          }
-                        >
-                          <Input disabled size="large" />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                    <Button
-                      type="primary"
-                      icon={<SaveOutlined />}
-                      size="large"
-                      loading={savingInfo}
-                      onClick={async () => {
-                        try {
-                          const vals = await formInfo.validateFields([
-                            "displayName",
-                            "phone",
-                          ]);
-                          setSavingInfo(true);
-                          const updated = await authService.updateProfile({
-                            displayName: vals.displayName?.trim(),
-                            phone: vals.phone?.trim() || undefined,
-                            avatarUrl: profile?.avatarUrl,
-                          });
-                          setProfile(updated);
-                          // sync minimal data back to store
-                          if (user) {
-                            setUser({
-                              ...user,
-                              displayName:
-                                updated?.displayName ?? user.displayName,
-                              phone: updated?.phone ?? user.phone,
-                              departmentName:
-                                formatProfileDepartment(updated) ||
-                                user.departmentName,
-                              positionName:
-                                formatProfilePosition(updated) ||
-                                user.positionName,
-                              avatar: updated?.avatarUrl ?? user.avatar,
-                              profile: updated?.profile ?? user.profile,
+                    <div className="profile-form-actions">
+                      <Button
+                        type="primary"
+                        icon={<SaveOutlined />}
+                        size="large"
+                        loading={savingInfo}
+                        onClick={async () => {
+                          try {
+                            const vals = await formInfo.validateFields([
+                              "fullName",
+                              "phone",
+                            ]);
+                            setSavingInfo(true);
+                            const name = vals.fullName?.trim();
+                            const updated = await authService.updateProfile({
+                              fullName: name,
+                              displayName: name,
+                              name,
+                              phone: vals.phone?.trim() || undefined,
                             });
+                            setProfile(updated);
+                            if (user) {
+                              setUser({
+                                ...user,
+                                fullName:
+                                  updated?.fullName ?? name ?? user.fullName,
+                                displayName:
+                                  updated?.displayName ??
+                                  updated?.fullName ??
+                                  name ??
+                                  user.displayName,
+                                phone: updated?.phone ?? user.phone,
+                                departmentName:
+                                  formatProfileDepartment(updated) ||
+                                  user.departmentName,
+                                positionName:
+                                  formatProfilePosition(updated) ||
+                                  user.positionName,
+                                avatar: updated?.avatarUrl ?? user.avatar,
+                                profile: updated?.profile ?? user.profile,
+                              });
+                            }
+                            formInfo.setFieldsValue({
+                              fullName:
+                                updated?.fullName ??
+                                updated?.displayName ??
+                                name,
+                            });
+                            message.success("✓ Đã cập nhật hồ sơ");
+                          } catch (e: any) {
+                            if (e?.errorFields) return;
+                            message.error(
+                              e?.response?.data?.message ||
+                                e?.message ||
+                                "Cập nhật thất bại",
+                            );
+                          } finally {
+                            setSavingInfo(false);
                           }
-                          message.success("✓ Đã cập nhật hồ sơ");
-                        } catch (e: any) {
-                          if (e?.errorFields) return;
-                          message.error("Cập nhật thất bại");
-                        } finally {
-                          setSavingInfo(false);
-                        }
-                      }}
-                    >
-                      Lưu thay đổi
-                    </Button>
+                        }}
+                      >
+                        Lưu thay đổi
+                      </Button>
+                    </div>
                   </Form>
                 </Spin>
 
@@ -1291,11 +1847,13 @@ const ProfilePage: React.FC = () => {
                             padding: 18,
                             borderRadius: 12,
                             border: "1px solid #e2e8f0",
-                            width: 280,
+                            width: "100%",
+                            maxWidth: 360,
                             minHeight: 120,
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
+                            overflow: "hidden",
                           }}
                         >
                           <img
@@ -1303,9 +1861,13 @@ const ProfilePage: React.FC = () => {
                             alt="Ảnh ký nháy"
                             style={{
                               maxHeight: 86,
-                              maxWidth: 220,
+                              maxWidth: "100%",
+                              width: "auto",
+                              height: "auto",
+                              objectFit: "contain",
                               mixBlendMode: "multiply",
                               display: "block",
+                              margin: "0 auto",
                             }}
                           />
                         </div>
@@ -1368,25 +1930,35 @@ const ProfilePage: React.FC = () => {
                             padding: 18,
                             borderRadius: 12,
                             border: "1px solid #e2e8f0",
-                            width: 280,
+                            width: "100%",
+                            maxWidth: 360,
                             minHeight: 140,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            overflow: "hidden",
                           }}
                         >
-                          <div style={{ position: "relative" }}>
+                          <div
+                            style={{
+                              position: "relative",
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
                             <div
                               style={{
                                 position: "absolute",
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                opacity: 0.1,
+                                inset: 0,
+                                opacity: 0.08,
                                 fontSize: 10,
                                 lineHeight: "12px",
                                 overflow: "hidden",
                                 pointerEvents: "none",
                                 color: "#000",
-                                textAlign: "left",
+                                textAlign: "center",
                               }}
                             >
                               {Array(10)
@@ -1402,10 +1974,15 @@ const ProfilePage: React.FC = () => {
                               alt="Ảnh ký duyệt"
                               style={{
                                 maxHeight: 120,
+                                maxWidth: "100%",
+                                width: "auto",
+                                height: "auto",
+                                objectFit: "contain",
                                 position: "relative",
                                 zIndex: 1,
                                 mixBlendMode: "multiply",
                                 display: "block",
+                                margin: "0 auto",
                               }}
                             />
                           </div>
@@ -1548,10 +2125,15 @@ const ProfilePage: React.FC = () => {
                           );
                           message.success("✓ Đổi mật khẩu thành công");
                           formPwd.resetFields();
+                          if (user?.mustChangePassword) {
+                            setUser({ ...user, mustChangePassword: false });
+                          }
                         } catch (e: any) {
                           if (e?.errorFields) return;
                           message.error(
-                            e?.response?.data?.message ??
+                            e?.response?.data?.error?.message ??
+                              e?.response?.data?.message ??
+                              e?.message ??
                               "Đổi mật khẩu thất bại",
                           );
                         } finally {
@@ -1563,6 +2145,32 @@ const ProfilePage: React.FC = () => {
                     </Button>
                   </Form>
                 </div>
+              </div>
+            )}
+
+            {/* TAB: Xác thực 2 bước */}
+            {activeTab === "twoFactor" && (
+              <div className="profile-tab-content">
+                <SectionHead
+                  color="purple"
+                  icon={<SafetyCertificateOutlined />}
+                  title="Xác thực hai bước (2FA)"
+                  sub="Bảo vệ tài khoản bằng mã TOTP từ ứng dụng Authenticator"
+                />
+                <TwoFactorSection />
+              </div>
+            )}
+
+            {/* TAB: Phiên đăng nhập */}
+            {activeTab === "sessions" && (
+              <div className="profile-tab-content">
+                <SectionHead
+                  color="orange"
+                  icon={<DesktopOutlined />}
+                  title="Phiên đăng nhập"
+                  sub="Xem và thu hồi các thiết bị đang đăng nhập (Supplier sessions)"
+                />
+                <SessionsSection />
               </div>
             )}
 

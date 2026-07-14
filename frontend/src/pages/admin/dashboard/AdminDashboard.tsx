@@ -362,7 +362,7 @@ const AdminDashboard: React.FC = () => {
                             <div>
                                 {activities.map(a => (
                                     <div key={a.id} style={{ padding: '8px 0', borderBottom: '1px solid #f0f0f0', fontSize: 13 }}>
-                                        <div><strong>{a.User?.fullName ?? 'Hệ thống'}</strong> — <Tag color="blue" style={{ margin: 0 }}>{a.action}</Tag></div>
+                                        <div><strong>{a.UserOrg?.fullName ?? a.User?.fullName ?? 'Hệ thống'}</strong> — <Tag color="blue" style={{ margin: 0 }}>{a.action}</Tag></div>
                                         <div style={{ color: '#888', marginTop: 2 }}>{a.description ?? a.module} · {new Date(a.createdAt).toLocaleString('vi-VN')}</div>
                                     </div>
                                 ))}

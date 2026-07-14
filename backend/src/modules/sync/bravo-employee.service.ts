@@ -228,6 +228,7 @@ export class BravoEmployeeService {
       FROM ${this.jobPositionsViewName}
       WHERE
         ISNULL(IsGroup, 0) = 0
+        AND (Type IS NULL OR LTRIM(RTRIM(Type)) = '' OR UPPER(LTRIM(RTRIM(Type))) = 'CVU')
         AND Code IS NOT NULL
         AND LTRIM(RTRIM(Code)) <> ''
         AND Name IS NOT NULL
@@ -276,6 +277,89 @@ export class BravoEmployeeService {
     `);
 
     return result.recordset;
+  }
+
+  /** Tra cứu phòng ban / chức danh Bravo theo username (B00UserList) hoặc email nhân viên. */
+  async findOrgByUsernameOrEmail(
+    username?: string | null,
+    email?: string | null,
+  ): Promise<{
+    departmentId: number | null;
+    departmentName: string | null;
+    positionName: string | null;
+    employeeCode: string | null;
+  } | null> {
+    if (!this.isConfigured()) return null;
+
+    const uname = username?.trim() || '';
+    const mail = email?.trim() || '';
+    if (!uname && !mail) return null;
+
+    try {
+      let employee: BravoEmployeeRow | undefined;
+
+      if (uname) {
+        const account = await this.findUserAccountByUsername(uname);
+        const code = account?.Ma_CbNv?.trim();
+        if (code) {
+          const rows = await this.findEmployeesByCodes([code]);
+          employee = rows[0];
+        }
+      }
+
+      if (!employee && mail) {
+        const pool = await this.sqlServer.getPool();
+        const result = await pool
+          .request()
+          .input('email', sql.NVarChar, mail)
+          .query<BravoEmployeeRow>(`
+            SELECT TOP 1
+              Id,
+              Code,
+              Name,
+              Name2,
+              BranchCode,
+              DeptId0,
+              DeptName0,
+              RowId_JobPosition0,
+              JobTitleName0,
+              BirthDate,
+              Address,
+              FileNo,
+              tel,
+              email,
+              FirstWorkingDate,
+              CreatedAt,
+              IsActive
+            FROM ${this.viewName}
+            WHERE IsGroup = 0
+              AND email IS NOT NULL
+              AND UPPER(LTRIM(RTRIM(email))) = UPPER(@email)
+          `);
+        employee = result.recordset[0];
+      }
+
+      if (!employee) return null;
+
+      const departmentName = employee.DeptName0?.trim() || null;
+      const positionName =
+        employee.JobTitleName0?.trim() || employee.Name2?.trim() || null;
+      const departmentId =
+        employee.DeptId0 && Number(employee.DeptId0) > 0
+          ? Number(employee.DeptId0)
+          : null;
+
+      if (!departmentName && !positionName) return null;
+
+      return {
+        departmentId,
+        departmentName,
+        positionName,
+        employeeCode: employee.Code?.trim() || null,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async findEmployees(query: BravoEmployeeQuery): Promise<{

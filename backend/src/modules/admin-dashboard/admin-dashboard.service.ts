@@ -24,8 +24,8 @@ export class AdminDashboardService {
       totalRoles,
       totalWorkflows,
     ] = await Promise.all([
-      this.prisma.user.count({ where: { ...branchWhere, deletedAt: null } }),
-      this.prisma.user.count({
+      this.prisma.userOrg.count({ where: { ...branchWhere, deletedAt: null } }),
+      this.prisma.userOrg.count({
         where: { ...branchWhere, status: 'active', deletedAt: null },
       }),
       this.prisma.department.count({
@@ -187,13 +187,16 @@ export class AdminDashboardService {
       : {};
     const logs = await this.prisma.systemLog.findMany({
       where: branchWhere,
-      include: { User: { select: { id: true, fullName: true } } },
+      include: { UserOrg: { select: { username: true, fullName: true} } },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
     return {
       message: 'Lấy hoạt động gần đây thành công',
-      data: logs,
+      data: logs.map((log) => ({
+        ...log,
+        User: log.UserOrg ?? null,
+      })),
     };
   }
 
@@ -230,8 +233,8 @@ export class AdminDashboardService {
       where.OR = [
         { action: containsIns(query.search) },
         { description: containsIns(query.search) },
-        { User: { fullName: containsIns(query.search) } },
-        { User: { username: containsIns(query.search) } },
+        { UserOrg: { fullName: containsIns(query.search) } },
+        { UserOrg: { username: containsIns(query.search) } },
       ];
     }
 
@@ -254,7 +257,7 @@ export class AdminDashboardService {
         skip,
         take: lm,
         include: {
-          User: { select: { id: true, fullName: true, username: true } },
+          UserOrg: { select: { fullName: true, username: true} },
         },
         orderBy: { createdAt: 'desc' },
       }),

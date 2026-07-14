@@ -4,15 +4,14 @@ export type Role =
   | 'ADMIN'
   | 'DIRECTOR'
   | 'MANAGER'
-  | 'SECRETARY'
   | 'EMPLOYEE';
 
 export const ROLE_CODE_MAP: Record<string, Role> = {
   ROLE_ADMIN: 'ADMIN',
   ROLE_DIRECTOR: 'DIRECTOR',
   ROLE_MANAGER: 'MANAGER',
-  ROLE_SECRETARY: 'SECRETARY',
   ROLE_EMPLOYEE: 'EMPLOYEE',
+  ROLE_SECRETARY: 'EMPLOYEE',
 };
 
 export interface BackendAuthUser {

@@ -80,7 +80,7 @@ export class DocumentsService {
   private async generateDocumentNumberByRule(
     branchId: number,
     documentTypeId: number,
-    createdBy: number,
+    createdByUsername: string,
   ): Promise<string> {
     const documentType = await this.prisma.documentType.findUnique({
       where: { id: documentTypeId },
@@ -91,7 +91,8 @@ export class DocumentsService {
       throw new BadRequestException('Loại văn bản không tồn tại');
     }
 
-    const unitCode = await this.departments.resolveUserUnitCode(createdBy);
+    const unitCode =
+      await this.departments.resolveUserUnitCode(createdByUsername);
     if (!unitCode) {
       throw new BadRequestException(
         'Không tìm thấy mã phòng ban của người tạo để sinh số hiệu',
@@ -137,12 +138,12 @@ export class DocumentsService {
   previewDocumentNumber(params: {
     branchId: number;
     documentTypeId: number;
-    userId: number;
+    username: string;
   }) {
     return this.generateDocumentNumberByRule(
       params.branchId,
       params.documentTypeId,
-      params.userId,
+      params.username,
     );
   }
 
@@ -337,7 +338,7 @@ export class DocumentsService {
     branchId: number;
     documentTypeId?: number;
     documentNumber?: string;
-    user: { sub: number };
+    user: { sub: string };
   }) {
     const manualNumber = String(params.documentNumber ?? '').trim();
     if (manualNumber) return manualNumber;
@@ -390,7 +391,7 @@ export class DocumentsService {
     key: string;
     fileStatMtimeMs: number;
     title: string;
-    user: { sub: number; username?: string };
+    user: { sub: string; username?: string };
   }) {
     const baseUrl = this.publicBaseUrl();
     return withOnlyOfficeToken({
@@ -429,7 +430,7 @@ export class DocumentsService {
     branchId: number;
     documentNumber?: string;
     title?: string;
-    user: { sub: number; username?: string };
+    user: { sub: string; username?: string };
   }) {
     if (!Number.isFinite(params.documentTypeId) || params.documentTypeId <= 0) {
       throw new BadRequestException('Vui lòng chọn loại văn bản');
@@ -481,7 +482,7 @@ export class DocumentsService {
     documentTypeId?: number;
     documentNumber?: string;
     title?: string;
-    user: { sub: number; username?: string };
+    user: { sub: string; username?: string };
   }) {
     if (!existsSync(OFFICE_DRAFT_DIR))
       mkdirSync(OFFICE_DRAFT_DIR, { recursive: true });
@@ -520,7 +521,7 @@ export class DocumentsService {
     documentTypeId?: number;
     documentNumber?: string;
     title?: string;
-    user: { sub: number; username?: string };
+    user: { sub: string; username?: string };
   }) {
     if (!params.filePath || !existsSync(params.filePath)) {
       throw new BadRequestException('Vui lòng tải lên file DOCX');
@@ -562,7 +563,7 @@ export class DocumentsService {
   async createOfficeDraftFromDocument(params: {
     documentId: number;
     title?: string;
-    user: { sub: number; username?: string };
+    user: { sub: string; username?: string };
   }) {
     const doc = await this.prisma.document.findUnique({
       where: { id: params.documentId },
@@ -713,7 +714,7 @@ export class DocumentsService {
   private async attachOfficeDraftToDocument(params: {
     documentId: number;
     branchId: number;
-    userId: number;
+    username: string;
     officeDraftKey?: string;
     title?: string;
   }) {
@@ -741,7 +742,7 @@ export class DocumentsService {
         mimeType:
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         fileHash: randomBytes(16).toString('hex').slice(0, 64),
-        uploadedBy: params.userId,
+        uploadedByUsername: params.username,
       },
     });
   }
@@ -867,13 +868,13 @@ export class DocumentsService {
    */
   private async ensurePdfAttachmentFromHtml(params: {
     documentId: number;
-    userId: number;
+    username: string;
     branchId: number;
     html: string;
     documentNumber?: string | null;
     title?: string | null;
   }) {
-    const { documentId, userId, branchId, html, documentNumber, title } =
+    const { documentId, username, branchId, html, documentNumber, title } =
       params;
 
     // Some frontend payloads may accidentally contain Quill UI (toolbar/container).
@@ -1217,7 +1218,7 @@ export class DocumentsService {
           fileType: 'pdf',
           mimeType: 'application/pdf',
           fileHash,
-          uploadedBy: userId,
+          uploadedByUsername: username,
         },
       });
 
@@ -1247,11 +1248,11 @@ export class DocumentsService {
    */
   async ensureHtmlPdfAttachment(params: {
     documentId: number;
-    userId: number;
+    username: string;
     branchId: number;
     htmlOverride?: string;
   }) {
-    const { documentId, userId, branchId, htmlOverride } = params;
+    const { documentId, username, branchId, htmlOverride } = params;
 
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -1301,7 +1302,7 @@ export class DocumentsService {
 
     await this.ensurePdfAttachmentFromHtml({
       documentId,
-      userId,
+      username,
       branchId,
       html: htmlForPdf,
       documentNumber: (doc as any).documentNumber ?? null,
@@ -1322,12 +1323,12 @@ export class DocumentsService {
 
   async ensureOfficeDraftPdfAttachment(params: {
     documentId: number;
-    userId: number;
+    username: string;
     branchId: number;
     officeDraftKey: string;
     documentKey?: string;
   }) {
-    const { documentId, userId, branchId } = params;
+    const { documentId, username, branchId } = params;
     const key = this.assertOfficeDraftKey(
       String(params.officeDraftKey ?? '').trim(),
     );
@@ -1405,7 +1406,7 @@ export class DocumentsService {
         fileType: 'pdf',
         mimeType: 'application/pdf',
         fileHash: randomBytes(16).toString('hex').slice(0, 64),
-        uploadedBy: userId,
+        uploadedByUsername: username,
       },
     });
 
@@ -1421,7 +1422,7 @@ export class DocumentsService {
   async updateAttachmentSignatureZones(params: {
     documentId: number;
     attachmentId: number;
-    userId: number;
+    username: string;
     zones: any[];
   }) {
     const { documentId, attachmentId, zones } = params;
@@ -1579,7 +1580,7 @@ export class DocumentsService {
 
   async findAll(
     query: QueryDocumentDto,
-    userId?: number,
+    username?: string,
     roleCode?: string,
     branchId?: number | null,
   ) {
@@ -1597,10 +1598,10 @@ export class DocumentsService {
     }
 
     // Phân quyền theo filterType
-    if (userId) {
+    if (username) {
       // Tải thông tin vai trò, phòng ban và vị trí của user hiện tại
-      const me = await this.prisma.user.findUnique({
-        where: { id: userId },
+      const me = await this.prisma.userOrg.findUnique({
+        where: { username: username },
         select: {
           departmentId: true,
           bravoDepartmentIds: true,
@@ -1619,8 +1620,8 @@ export class DocumentsService {
         me?.Position?.code === 'POS_QLNV' ||
         me?.Role?.code === 'ROLE_MANAGER';
 
-      const myDeptId = userId
-        ? await resolveUserDepartmentId(this.prisma, userId)
+      const myDeptId = username
+        ? await resolveUserDepartmentId(this.prisma, username)
         : (me?.departmentId ?? null);
       const myBravoDeptIds = Array.isArray(me?.bravoDepartmentIds)
         ? (me.bravoDepartmentIds as unknown[])
@@ -1632,7 +1633,7 @@ export class DocumentsService {
         const receivedUploadNotifications =
           await this.prisma.notification.findMany({
             where: {
-              userId,
+              username,
               referenceType: 'document',
               referenceId: { not: null },
             },
@@ -1658,7 +1659,7 @@ export class DocumentsService {
           : [];
         const publicUploadedDocIds =
           await this.findBranchPublicUploadedDocumentIds(branchId);
-        const accessOr: any[] = [{ createdBy: userId }];
+        const accessOr: any[] = [{ createdByUsername: username }];
         if (receivedUploadedDocs.length > 0) {
           accessOr.push({
             id: { in: receivedUploadedDocs.map((doc) => doc.id) },
@@ -1676,7 +1677,7 @@ export class DocumentsService {
         ];
       } else if (filterType === 'managed_all') {
         if (me?.Role?.code === 'ROLE_CUSTOMER') {
-          where.createdBy = userId;
+          where.createdByUsername = username;
         } else if (isCompanyWide) {
           // Lãnh đạo cấp cao nhất (TGD/Admin): xem toàn bộ văn bản trong chi nhánh (giữ nguyên where nền theo branch/status/keyword).
         } else if (isIntermediateManager) {
@@ -1684,7 +1685,7 @@ export class DocumentsService {
             where: {
               branchId: branchId ?? undefined,
               status: 'active',
-              managerId: userId,
+              managerUsername: username,
             },
             select: { id: true },
           });
@@ -1703,7 +1704,7 @@ export class DocumentsService {
           if (scopedDeptIds.length === 0) {
             where.id = { in: [] };
           } else {
-            const managedUsers = await this.prisma.user.findMany({
+            const managedUsers = await this.prisma.userOrg.findMany({
               where: {
                 branchId: branchId ?? undefined,
                 deletedAt: null,
@@ -1723,11 +1724,11 @@ export class DocumentsService {
                   },
                 ],
               },
-              select: { id: true },
+              select: { username: true },
             });
 
-            const managedUserIds = Array.from(
-              new Set([userId, ...managedUsers.map((u) => u.id)]),
+            const managedUsernames = Array.from(
+              new Set([username, ...managedUsers.map((u) => u.username)]),
             );
 
             const [createdDocs, receivedDocs, approvalDocs] = await Promise.all(
@@ -1736,7 +1737,7 @@ export class DocumentsService {
                   where: {
                     branchId: branchId ?? undefined,
                     deletedAt: null,
-                    createdBy: { in: managedUserIds },
+                    createdByUsername: { in: managedUsernames },
                   },
                   select: { id: true },
                 }),
@@ -1750,7 +1751,7 @@ export class DocumentsService {
                 }),
                 this.prisma.docApproval.findMany({
                   where: {
-                    approverId: { in: managedUserIds },
+                    approverUsername: { in: managedUsernames },
                     Document: {
                       branchId: branchId ?? undefined,
                       deletedAt: null,
@@ -1773,15 +1774,15 @@ export class DocumentsService {
           }
         } else {
           // Các role còn lại không có phạm vi quản lý mở rộng (Nhân viên, Văn thư...)
-          where.createdBy = userId;
+          where.createdByUsername = username;
         }
       } else if (filterType === 'incoming') {
         if (me?.Role?.code === 'ROLE_CUSTOMER') {
-          where.createdBy = userId;
+          where.createdByUsername = username;
         } else {
           // VB đến = VB đang chờ xử lý + VB đã ban hành (có lọc theo phòng ban nếu không phải TGD/Admin)
           const pendingApprovals = await this.prisma.docApproval.findMany({
-            where: { approverId: userId, status: 'waiting' },
+            where: { approverUsername: username, status: 'waiting' },
             select: { documentId: true },
           });
 
@@ -1882,7 +1883,7 @@ export class DocumentsService {
           if (roleCode === 'ROLE_MANAGER' || roleCode === 'ROLE_DIRECTOR') {
             overdueProcessed = await this.prisma.docApproval.findMany({
               where: {
-                approverId: userId,
+                approverUsername: username,
                 status: { in: ['done', 'delegated'] },
                 Document: { status: 'overdue', deletedAt: null },
               },
@@ -1904,17 +1905,17 @@ export class DocumentsService {
 
           const myProcessedApprovals = await this.prisma.docApproval.findMany({
             where: {
-              approverId: userId,
+              approverUsername: username,
               status: { in: ['done', 'delegated'] },
             },
             select: { documentId: true },
           });
           const myCreatedDocs = await this.prisma.document.findMany({
-            where: { createdBy: userId },
+            where: { createdByUsername: username },
             select: { id: true },
           });
           const publishedByMe = await this.prisma.docPublish.findMany({
-            where: { publishedBy: userId },
+            where: { publishedByUsername: username },
             select: { documentId: true },
           });
 
@@ -1932,7 +1933,7 @@ export class DocumentsService {
         }
       } else if (filterType === 'outgoing') {
         if (roleCode === 'ROLE_CUSTOMER') {
-          where.createdBy = userId;
+          where.createdByUsername = username;
         } else if (
           roleCode === 'ROLE_MANAGER' ||
           roleCode === 'ROLE_DIRECTOR'
@@ -1940,14 +1941,14 @@ export class DocumentsService {
           // VB đi (TP/Lãnh đạo) = VB mình đã xử lý xong + VB mình đã ký + VB do mình tạo + VB mình đã từ chối
           const processedApprovals = await this.prisma.docApproval.findMany({
             where: {
-              approverId: userId,
+              approverUsername: username,
               status: { in: ['done', 'delegated'] },
             },
             select: { documentId: true },
           });
           const historyRejections = await this.prisma.docHistory.findMany({
             where: {
-              userId,
+              username,
               action: {
                 in: [
                   'reject',
@@ -1961,14 +1962,14 @@ export class DocumentsService {
           });
           const createdDocuments = await this.prisma.document.findMany({
             where: {
-              createdBy: userId,
+              createdByUsername: username,
               status: { not: 'draft' },
               deletedAt: null,
             },
             select: { id: true },
           });
           const publishedByMe = await this.prisma.docPublish.findMany({
-            where: { publishedBy: userId },
+            where: { publishedByUsername: username },
             select: { documentId: true },
           });
 
@@ -1983,14 +1984,14 @@ export class DocumentsService {
           // VB đi = VB do mình tạo + VB mình đã từng xử lý (xong/chuyển ký) + VB mình đã từ chối
           const approvals = await this.prisma.docApproval.findMany({
             where: {
-              approverId: userId,
+              approverUsername: username,
               status: { in: ['done', 'delegated'] },
             },
             select: { documentId: true },
           });
           const historyRejections = await this.prisma.docHistory.findMany({
             where: {
-              userId,
+              username,
               action: {
                 in: [
                   'reject',
@@ -2004,14 +2005,14 @@ export class DocumentsService {
           });
           const createdDocuments = await this.prisma.document.findMany({
             where: {
-              createdBy: userId,
+              createdByUsername: username,
               status: { not: 'draft' },
               deletedAt: null,
             },
             select: { id: true },
           });
           const publishedByMe = await this.prisma.docPublish.findMany({
-            where: { publishedBy: userId },
+            where: { publishedByUsername: username },
             select: { documentId: true },
           });
 
@@ -2037,7 +2038,7 @@ export class DocumentsService {
           DocumentType: true,
           Creator: {
             select: {
-              id: true,
+              username: true,
               fullName: true,
               Department: { select: { name: true } },
             },
@@ -2109,7 +2110,7 @@ export class DocumentsService {
           select: {
             documentId: true,
             createdAt: true,
-            User: { select: { fullName: true } },
+            UserOrg: { select: { fullName: true } },
           },
           orderBy: [{ documentId: 'asc' }, { createdAt: 'desc' }],
         }),
@@ -2131,11 +2132,11 @@ export class DocumentsService {
             { createdAt: 'desc' },
           ],
         }),
-        userId
+        username
           ? this.prisma.docApproval.findMany({
               where: {
                 documentId: { in: docIds },
-                approverId: userId,
+                approverUsername: username,
                 status: { in: ['done', 'delegated'] },
               },
               select: {
@@ -2219,7 +2220,7 @@ export class DocumentsService {
         if (!overdueByDoc.has(row.documentId)) {
           overdueByDoc.set(row.documentId, {
             overdueAt: row.createdAt,
-            actorName: row.User?.fullName,
+            actorName: row.UserOrg?.fullName,
           });
         }
       });
@@ -2372,7 +2373,7 @@ export class DocumentsService {
         },
         Creator: {
           select: {
-            id: true,
+            username: true,
             fullName: true,
             email: true,
             departmentId: true,
@@ -2384,17 +2385,17 @@ export class DocumentsService {
         DocAttachments: { where: { deletedAt: null } },
         DocApprovals: {
           include: {
-            Approver: { select: { id: true, fullName: true } },
-            DelegatedToUser: { select: { id: true, fullName: true } },
+            Approver: { select: { username: true, fullName: true } },
+            DelegatedToUser: { select: { username: true, fullName: true } },
           },
           orderBy: { createdAt: 'asc' },
         },
         DocSignatures: {
-          include: { Signer: { select: { id: true, fullName: true } } },
+          include: { Signer: { select: { username: true, fullName: true } } },
           orderBy: { signTime: 'asc' },
         },
         DocHistories: {
-          include: { User: { select: { id: true, fullName: true } } },
+          include: { UserOrg: { select: { username: true, fullName: true } } },
           orderBy: { createdAt: 'desc' },
         },
         DocPublish: true,
@@ -2409,7 +2410,28 @@ export class DocumentsService {
       }
     }
     const enriched = await this.enrichDocumentDepartmentLabels(doc);
-    return this.normalizeDocumentAttachmentNames(enriched);
+    return this.normalizeDocumentAttachmentNames(
+      this.normalizeDocumentHistoryActors(enriched),
+    );
+  }
+
+  /** FE còn đọc DocHistories[].User — map từ UserOrg sau identity rebuild. */
+  private normalizeDocumentHistoryActors<
+    T extends {
+      DocHistories?: Array<{
+        UserOrg?: { username?: string; fullName?: string | null } | null;
+        User?: { username?: string; fullName?: string | null } | null;
+      }>;
+    },
+  >(doc: T): T {
+    if (!doc.DocHistories?.length) return doc;
+    return {
+      ...doc,
+      DocHistories: doc.DocHistories.map((h) => ({
+        ...h,
+        User: h.User ?? h.UserOrg ?? null,
+      })),
+    };
   }
 
   private normalizeDocumentAttachmentNames<
@@ -2490,7 +2512,11 @@ export class DocumentsService {
     ];
   }
 
-  async create(dto: CreateDocumentDto, createdBy: number, branchId: number) {
+  async create(
+    dto: CreateDocumentDto,
+    createdByUsername: string,
+    branchId: number,
+  ) {
     const manualNumber = String(dto.documentNumber ?? '').trim();
     const autoGenerate = !manualNumber;
 
@@ -2510,7 +2536,7 @@ export class DocumentsService {
         ? await this.generateDocumentNumberByRule(
             branchId,
             dto.documentTypeId,
-            createdBy,
+            createdByUsername,
           )
         : manualNumber;
 
@@ -2537,8 +2563,8 @@ export class DocumentsService {
           !receiverDepartmentId &&
           !receiverBravoDepartmentId
         ) {
-          const creator = await this.prisma.user.findUnique({
-            where: { id: createdBy },
+          const creator = await this.prisma.userOrg.findUnique({
+            where: { username: createdByUsername },
             select: {
               departmentId: true,
               bravoDepartmentIds: true,
@@ -2609,7 +2635,7 @@ export class DocumentsService {
             contractValue: dto.contractValue,
             specificAssignees: jsonInput(specificAssignees),
             stepInitialSignOverrides: jsonInput(dto.stepInitialSignOverrides),
-            createdBy,
+            createdByUsername,
             branchId,
             status: 'draft',
           },
@@ -2618,14 +2644,14 @@ export class DocumentsService {
         await this.attachOfficeDraftToDocument({
           documentId: doc.id,
           branchId,
-          userId: createdBy,
+          username: createdByUsername,
           officeDraftKey: dto.officeDraftKey,
           title: dto.title,
         });
 
         void this.systemLog
           .createLog({
-            userId: createdBy,
+            username: createdByUsername,
             branchId,
             action: 'DOC_CREATE',
             module: 'documents',
@@ -2655,9 +2681,9 @@ export class DocumentsService {
     );
   }
 
-  async update(id: number, dto: UpdateDocumentDto, userId: number) {
+  async update(id: number, dto: UpdateDocumentDto, username: string) {
     const doc = await this.findOne(id);
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new ForbiddenException('Chỉ người tạo văn bản mới được chỉnh sửa');
     }
     if (!['draft', 'rejected', 'uploaded'].includes(doc.status)) {
@@ -2781,14 +2807,14 @@ export class DocumentsService {
     await this.attachOfficeDraftToDocument({
       documentId: id,
       branchId: doc.branchId,
-      userId: doc.createdBy,
+      username: doc.createdByUsername,
       officeDraftKey: dto.officeDraftKey,
       title: dto.title ?? doc.title,
     });
 
     void this.systemLog
       .createLog({
-        userId: undefined,
+        username: undefined,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_UPDATE',
         module: 'documents',
@@ -2816,7 +2842,7 @@ export class DocumentsService {
 
     void this.systemLog
       .createLog({
-        userId: undefined,
+        username: undefined,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_DELETE',
         module: 'documents',
@@ -2830,7 +2856,7 @@ export class DocumentsService {
     return removed;
   }
 
-  async submit(id: number, userId: number, branchId?: number) {
+  async submit(id: number, username: string, branchId?: number) {
     const doc = await this.prisma.document.findUnique({
       where: { id },
       include: {
@@ -2852,7 +2878,7 @@ export class DocumentsService {
         'Chỉ trình ký văn bản ở trạng thái Nháp hoặc Bị từ chối',
       );
     }
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new ForbiddenException('Chỉ người tạo văn bản mới được trình ký');
     }
 
@@ -2874,7 +2900,7 @@ export class DocumentsService {
       // render HTML -> PDF attachment để các bước ký theo PDF hoạt động.
       await this.ensurePdfAttachmentFromHtml({
         documentId: id,
-        userId,
+        username,
         branchId: doc.branchId,
         html: doc.content ?? '',
         documentNumber: doc.documentNumber,
@@ -2932,14 +2958,14 @@ export class DocumentsService {
 
     const steps = doc.Workflow.WorkflowSteps;
     const submitStep = steps.find((s) => s.actionType === 'submit') ?? steps[0];
-    const roleCtx = await loadSubmitterStepFilterContext(this.prisma, userId);
+    const roleCtx = await loadSubmitterStepFilterContext(this.prisma, username);
     const nextStep = await findNextWorkflowStepForSubmitter(
       steps,
       submitStep.stepOrder,
       {
-        createdBy: userId,
+        createdByUsername: username,
         specificAssignees: (doc as any).specificAssignees as
-          | Record<string, number>
+          | Record<string, string>
           | undefined,
         roleCtx,
       },
@@ -2947,7 +2973,7 @@ export class DocumentsService {
         this.resolveAssignee(
           step,
           branchId!,
-          userId,
+          username,
           doc.receiverDepartmentId,
           (doc as any).specificAssignees,
         ),
@@ -2991,7 +3017,7 @@ export class DocumentsService {
         data: {
           branchId: doc.branchId,
           documentId: id,
-          userId,
+          username,
           action: 'submit',
           description: `Trình ký văn bản, chuyển sang bước "${nextStep.stepName}"`,
         },
@@ -3000,7 +3026,7 @@ export class DocumentsService {
 
     // Support sub-assignees: if the next step has Assignees, use the first one
     const subAssignees = nextStep.Assignees ?? [];
-    let assigneeId: number | null;
+    let assigneeId: string | null;
     let deadlineHours: number | null | undefined;
     let subLabel = '';
 
@@ -3011,7 +3037,7 @@ export class DocumentsService {
       assigneeId = await this.resolveAssignee(
         { ...firstSub, id: nextStep.id, actionType: nextStep.actionType },
         branchId,
-        doc.createdBy,
+        doc.createdByUsername,
         doc.receiverDepartmentId,
         (doc as any).specificAssignees,
       );
@@ -3021,7 +3047,7 @@ export class DocumentsService {
       assigneeId = await this.resolveAssignee(
         nextStep,
         branchId,
-        doc.createdBy,
+        doc.createdByUsername,
         doc.receiverDepartmentId,
         (doc as any).specificAssignees,
       );
@@ -3044,7 +3070,7 @@ export class DocumentsService {
           branchId: doc.branchId,
           documentId: id,
           stepId: nextStep.id,
-          approverId: assigneeId,
+          approverUsername: assigneeId,
           action: 'pending',
           status: 'waiting',
           deadline,
@@ -3082,7 +3108,7 @@ export class DocumentsService {
       this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
-          userId: assigneeId,
+          username: assigneeId,
           title: `Văn bản cần ${notificationActionTitle}${subLabel}`,
           message: `Văn bản "${doc.title}" đang chờ bạn ${notificationActionLabel}`,
           type: notifTypeMap[notificationActionKey] ?? 'info',
@@ -3100,11 +3126,11 @@ export class DocumentsService {
         documentNumber: doc.documentNumber,
         title: doc.title,
         branchId: doc.branchId,
-        createdBy: doc.createdBy,
+        createdByUsername: doc.createdByUsername,
       },
       steps,
       specificAssignees: (doc as any).specificAssignees as
-        | Record<string, number>
+        | Record<string, string>
         | undefined,
       receiverDepartmentId: doc.receiverDepartmentId,
       currentAssigneeId: assigneeId,
@@ -3113,7 +3139,7 @@ export class DocumentsService {
 
     void this.systemLog
       .createLog({
-        userId,
+        username,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_SUBMIT',
         module: 'documents',
@@ -3127,7 +3153,7 @@ export class DocumentsService {
     return { message: 'Trình ký văn bản thành công' };
   }
 
-  async recall(id: number, userId: number, dto: RecallDocumentDto) {
+  async recall(id: number, username: string, dto: RecallDocumentDto) {
     const reason = dto.reason?.trim();
     if (!reason) {
       throw new BadRequestException('Vui lòng nhập lý do thu hồi');
@@ -3141,13 +3167,13 @@ export class DocumentsService {
         documentNumber: true,
         branchId: true,
         status: true,
-        createdBy: true,
+        createdByUsername: true,
         currentStep: true,
       },
     });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
 
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new ForbiddenException(
         'Chỉ người trình mới có thể thu hồi văn bản',
       );
@@ -3206,14 +3232,14 @@ export class DocumentsService {
         documentId: id,
         status: { in: ['waiting', 'processing'] },
       },
-      select: { approverId: true },
+      select: { approverUsername: true },
     });
     const notifyUserIds = [
-      ...new Set(waitingApprovals.map((a) => a.approverId)),
+      ...new Set(waitingApprovals.map((a) => a.approverUsername)),
     ];
 
-    const submitter = await this.prisma.user.findUnique({
-      where: { id: userId },
+    const submitter = await this.prisma.userOrg.findUnique({
+      where: { username: username },
       select: { fullName: true },
     });
 
@@ -3243,19 +3269,19 @@ export class DocumentsService {
         data: {
           branchId: doc.branchId,
           documentId: id,
-          userId,
+          username,
           action: 'recall',
           description: `Thu hồi văn bản: ${reason}`,
         },
       }),
     ]);
 
-    for (const approverId of notifyUserIds) {
-      if (approverId === userId) continue;
+    for (const approverUsername of notifyUserIds) {
+      if (approverUsername === username) continue;
       await this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
-          userId: approverId,
+          username: approverUsername,
           title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
           message: `${submitter?.fullName ?? 'Người trình'} đã thu hồi văn bản "${doc.title}". Lý do: ${reason}`,
           type: 'warning',
@@ -3266,9 +3292,9 @@ export class DocumentsService {
     }
 
     if (notifyUserIds.length > 0) {
-      const recipients = await this.prisma.user.findMany({
+      const recipients = await this.prisma.userOrg.findMany({
         where: {
-          id: { in: notifyUserIds.filter((uid) => uid !== userId) },
+          username: { in: notifyUserIds.filter((uid) => uid !== username) },
           status: 'active',
           deletedAt: null,
           email: { not: '' },
@@ -3303,12 +3329,7 @@ export class DocumentsService {
         });
 
         void this.mailer
-          .sendMail(
-            recipient.email,
-            subject,
-            html,
-            doc.branchId,
-          )
+          .sendMail(recipient.email, subject, html, doc.branchId)
           .catch((error) => {
             console.warn(
               `[DocumentsService] Không gửi được email thu hồi document #${id} tới ${recipient.email}:`,
@@ -3320,7 +3341,7 @@ export class DocumentsService {
 
     void this.systemLog
       .createLog({
-        userId,
+        username,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_RECALL',
         module: 'documents',
@@ -3334,7 +3355,7 @@ export class DocumentsService {
     return { message: 'Thu hồi văn bản thành công' };
   }
 
-  async publishDirectly(id: number, userId: number, branchId: number) {
+  async publishDirectly(id: number, username: string, branchId: number) {
     const doc = await this.prisma.document.findUnique({
       where: { id },
       select: {
@@ -3357,7 +3378,7 @@ export class DocumentsService {
 
     const result = await this.publishingService.autoPublishOnWorkflowComplete(
       id,
-      userId,
+      username,
       effectiveBranchId,
     );
 
@@ -3371,7 +3392,7 @@ export class DocumentsService {
 
     void this.systemLog
       .createLog({
-        userId,
+        username,
         branchId: effectiveBranchId,
         action: 'DOC_PUBLISH',
         module: 'documents',
@@ -3389,24 +3410,24 @@ export class DocumentsService {
     step: {
       id?: number;
       assigneeType: string;
-      assigneeId: number | null;
+      assigneeId: string | null;
       actionType?: string;
     },
     branchId: number,
-    creatorId?: number,
+    creatorUsername?: string,
     receiverDepartmentId?: number | null,
     specificAssignees?: any,
-  ): Promise<number | null> {
+  ): Promise<string | null> {
     // Check specific assignee override (stepId mapping)
     if (step.id && specificAssignees && specificAssignees[step.id]) {
-      const overrideUserId = Number(specificAssignees[step.id]);
+      const overrideUserId = String(specificAssignees[step.id]);
       const requiredPerm = step.actionType
         ? STEP_ACTION_PERMISSION_MAP[step.actionType]
         : null;
       if (!requiredPerm) return overrideUserId;
-      const eligible = await this.prisma.user.findFirst({
+      const eligible = await this.prisma.userOrg.findFirst({
         where: {
-          id: overrideUserId,
+          username: overrideUserId,
           branchId,
           status: 'active',
           deletedAt: null,
@@ -3416,9 +3437,9 @@ export class DocumentsService {
             },
           },
         },
-        select: { id: true },
+        select: { username: true },
       });
-      return eligible?.id ?? null;
+      return eligible?.username ?? null;
     }
 
     if (
@@ -3448,52 +3469,52 @@ export class DocumentsService {
         : {};
       const targetDepartmentId =
         receiverDepartmentId ??
-        (creatorId
-          ? await resolveUserDepartmentId(this.prisma, creatorId)
+        (creatorUsername
+          ? await resolveUserDepartmentId(this.prisma, creatorUsername)
           : null);
 
       if (targetDepartmentId) {
-        const sameDeptUser = await this.prisma.user.findFirst({
+        const sameDeptUser = await this.prisma.userOrg.findFirst({
           where: {
-            positionId: step.assigneeId!,
+            positionId: Number(step.assigneeId),
             branchId,
             departmentId: targetDepartmentId,
             status: 'active',
             deletedAt: null,
             ...permissionWhere,
           },
-          orderBy: { id: 'asc' },
-          select: { id: true },
+          orderBy: { username: 'asc' },
+          select: { username: true },
         });
-        if (sameDeptUser) return sameDeptUser.id;
+        if (sameDeptUser) return sameDeptUser.username;
       }
 
-      const anyBranchPositionUser = await this.prisma.user.findFirst({
+      const anyBranchPositionUser = await this.prisma.userOrg.findFirst({
         where: {
-          positionId: step.assigneeId!,
+          positionId: Number(step.assigneeId),
           branchId,
           status: 'active',
           deletedAt: null,
           ...permissionWhere,
         },
-        orderBy: { id: 'asc' },
-        select: { id: true },
+        orderBy: { username: 'asc' },
+        select: { username: true },
       });
-      return anyBranchPositionUser?.id ?? null;
+      return anyBranchPositionUser?.username ?? null;
     }
 
     if (step.assigneeType === 'role') {
       // Use receiverDepartmentId if provided, otherwise use creator's department
       const targetDepartmentId =
         receiverDepartmentId ??
-        (creatorId
-          ? await resolveUserDepartmentId(this.prisma, creatorId)
+        (creatorUsername
+          ? await resolveUserDepartmentId(this.prisma, creatorUsername)
           : null);
 
       if (targetDepartmentId) {
         const sameDeptUser = await findUserInDepartmentByRole(this.prisma, {
           branchId,
-          roleId: step.assigneeId!,
+          roleId: Number(step.assigneeId),
           departmentId: targetDepartmentId,
         });
         if (sameDeptUser) return sameDeptUser;
@@ -3501,16 +3522,20 @@ export class DocumentsService {
       // Some roles (e.g., director) should be resolved globally within a branch,
       // not tied to receiverDepartmentId/creator.departmentId.
       const role = await this.prisma.role.findUnique({
-        where: { id: step.assigneeId! },
+        where: { id: Number(step.assigneeId) },
         select: { code: true },
       });
       const isGlobalRole = role?.code === 'ROLE_DIRECTOR';
       if (isGlobalRole) {
-        const anyBranchRoleUser = await this.prisma.user.findFirst({
-          where: { roleId: step.assigneeId!, branchId, status: 'active' },
-          select: { id: true },
+        const anyBranchRoleUser = await this.prisma.userOrg.findFirst({
+          where: {
+            roleId: Number(step.assigneeId),
+            branchId,
+            status: 'active',
+          },
+          select: { username: true },
         });
-        return anyBranchRoleUser?.id ?? null;
+        return anyBranchRoleUser?.username ?? null;
       }
 
       return null;
@@ -3519,11 +3544,14 @@ export class DocumentsService {
     if (step.assigneeType === 'department_head') {
       // Nếu admin đã cấu hình "Trưởng phòng cụ thể" (assigneeId = departmentId),
       // phải ưu tiên assigneeId trước để không bị ghi đè theo nơi nhận/phòng ban người tạo.
-      const creatorDeptId = creatorId
-        ? await resolveUserDepartmentId(this.prisma, creatorId)
+      const creatorDeptId = creatorUsername
+        ? await resolveUserDepartmentId(this.prisma, creatorUsername)
         : null;
       const deptId =
-        step.assigneeId ?? receiverDepartmentId ?? creatorDeptId ?? null;
+        (step.assigneeId ? Number(step.assigneeId) : null) ??
+        receiverDepartmentId ??
+        creatorDeptId ??
+        null;
       if (!deptId) return null;
       return resolveDepartmentHeadUserId(this.prisma, {
         branchId,
@@ -3532,14 +3560,16 @@ export class DocumentsService {
     }
 
     if (step.assigneeType === 'block_head') {
-      const creatorDeptId = creatorId
-        ? await resolveUserDepartmentId(this.prisma, creatorId)
+      const creatorDeptId = creatorUsername
+        ? await resolveUserDepartmentId(this.prisma, creatorUsername)
         : null;
 
       // If admin configured a specific block head department (step.assigneeId),
       // prioritize it; otherwise fallback to receiver department, then creator's department.
       const startDeptId =
-        receiverDepartmentId ?? step.assigneeId ?? creatorDeptId;
+        receiverDepartmentId ??
+        (step.assigneeId ? Number(step.assigneeId) : null) ??
+        creatorDeptId;
 
       if (!startDeptId) return null;
 
@@ -3547,10 +3577,15 @@ export class DocumentsService {
       while (currentDeptId) {
         const dept = await this.prisma.department.findUnique({
           where: { id: currentDeptId },
-          select: { id: true, type: true, managerId: true, parentId: true },
+          select: {
+            id: true,
+            type: true,
+            managerUsername: true,
+            parentId: true,
+          },
         });
         if (!dept) break;
-        if (dept.type === 'block') return dept.managerId;
+        if (dept.type === 'block') return dept.managerUsername;
         currentDeptId = dept.parentId;
       }
       return null;
@@ -3559,27 +3594,27 @@ export class DocumentsService {
     if (step.assigneeType === 'tgd') {
       const dept = await this.prisma.department.findFirst({
         where: { branchId, code: 'DEPT_TGD' },
-        select: { managerId: true },
+        select: { managerUsername: true },
       });
-      return dept?.managerId ?? null;
+      return dept?.managerUsername ?? null;
     }
 
     if (step.assigneeType === 'ptgd') {
       // Logic: If assigneeId is provided, use it as a specific PTGD department ID (DEPT_PTGD_1/2)
       // Otherwise, find any PTGD in the branch
-      const deptId = step.assigneeId;
+      const deptId = step.assigneeId ? Number(step.assigneeId) : null;
       if (deptId) {
         const dept = await this.prisma.department.findUnique({
           where: { id: deptId },
-          select: { managerId: true },
+          select: { managerUsername: true },
         });
-        return dept?.managerId ?? null;
+        return dept?.managerUsername ?? null;
       }
       const dept = await this.prisma.department.findFirst({
         where: { branchId, code: { startsWith: 'DEPT_PTGD' } },
-        select: { managerId: true },
+        select: { managerUsername: true },
       });
-      return dept?.managerId ?? null;
+      return dept?.managerUsername ?? null;
     }
 
     return null;
@@ -3588,7 +3623,7 @@ export class DocumentsService {
   async uploadAttachments(
     id: number,
     files: any[],
-    userId: number,
+    username: string,
     branchId: number,
     zonesMap?: Record<string, any[]>,
   ) {
@@ -3610,7 +3645,7 @@ export class DocumentsService {
       }
     }
 
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new BadRequestException(
         'Chỉ người tạo mới có thể tải lên tệp đính kèm',
       );
@@ -3633,7 +3668,7 @@ export class DocumentsService {
         fileType: extname(fileName).substring(1).toLowerCase() || 'unknown',
         mimeType: file.mimetype,
         fileHash: file.filename, // Using filename as hash for simplicity
-        uploadedBy: userId,
+        uploadedByUsername: username,
         signatureZones: jsonInput(
           this.normalizeSignatureZones(
             zonesMap?.[fileName] ?? zonesMap?.[file.originalname] ?? undefined,
@@ -3648,7 +3683,7 @@ export class DocumentsService {
 
     void this.systemLog
       .createLog({
-        userId,
+        username,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_UPLOAD_ATTACHMENTS',
         module: 'documents',
@@ -3671,18 +3706,20 @@ export class DocumentsService {
 
   private normalizeUploadNotifyRecipient(
     recipient: {
-      id: number;
+      username: string;
       fullName?: string | null;
       email?: string | null;
       emailSent?: boolean;
       emailEligible?: boolean;
       Role?: { code?: string | null } | null;
     },
-    roleByUserId?: Map<number, { code?: string | null }>,
+    roleByUsername?: Map<string, { code?: string | null }>,
   ) {
     const role =
       recipient.Role ??
-      (roleByUserId ? (roleByUserId.get(recipient.id) ?? null) : null);
+      (roleByUsername
+        ? (roleByUsername.get(recipient.username) ?? null)
+        : null);
     const emailEligible =
       recipient.emailEligible ??
       isValidInternalEmailRecipient({
@@ -3690,7 +3727,8 @@ export class DocumentsService {
         Role: role,
       });
     return {
-      id: recipient.id,
+      username: recipient.username,
+      id: recipient.username,
       fullName: recipient.fullName ?? null,
       email: recipient.email ?? null,
       emailSent: Boolean(recipient.emailSent),
@@ -3700,23 +3738,23 @@ export class DocumentsService {
 
   private countEmailEligibleUploadRecipients(
     recipients: Array<{
-      id: number;
+      username: string;
       fullName?: string | null;
       email?: string | null;
       emailSent?: boolean;
       emailEligible?: boolean;
       Role?: { code?: string | null } | null;
     }>,
-    roleByUserId?: Map<number, { code?: string | null }>,
+    roleByUsername?: Map<string, { code?: string | null }>,
   ): number {
     return recipients.filter(
       (recipient) =>
-        this.normalizeUploadNotifyRecipient(recipient, roleByUserId)
+        this.normalizeUploadNotifyRecipient(recipient, roleByUsername)
           .emailEligible,
     ).length;
   }
 
-  async notifyUploadedDocument(documentId: number, userId: number) {
+  async notifyUploadedDocument(documentId: number, username: string) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       select: {
@@ -3724,7 +3762,7 @@ export class DocumentsService {
         title: true,
         documentNumber: true,
         branchId: true,
-        createdBy: true,
+        createdByUsername: true,
         receiverDepartmentId: true,
         receiverDepartmentIds: true,
         receiverBravoDepartmentId: true,
@@ -3740,13 +3778,13 @@ export class DocumentsService {
       },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new ForbiddenException(
         'Bạn không có quyền gửi thông báo cho văn bản này',
       );
     }
 
-    await this.markUploadedDocument(documentId, userId);
+    await this.markUploadedDocument(documentId, username);
 
     const previousNotifyHistories = await this.prisma.docHistory.findMany({
       where: { documentId, action: 'upload_notify' },
@@ -3754,10 +3792,10 @@ export class DocumentsService {
       select: { newData: true },
     });
     const isReNotify = previousNotifyHistories.length > 0;
-    const previouslyNotifiedById = new Map<
-      number,
+    const previouslyNotifiedByUsername = new Map<
+      string,
       {
-        id: number;
+        username: string;
         fullName: string | null;
         email: string | null;
         emailSent: boolean;
@@ -3768,11 +3806,13 @@ export class DocumentsService {
       const storedRecipients = (history.newData as any)?.recipients;
       if (!Array.isArray(storedRecipients)) continue;
       for (const recipient of storedRecipients) {
-        const recipientId = Number(recipient?.id);
-        if (!Number.isFinite(recipientId) || recipientId <= 0) continue;
-        if (!previouslyNotifiedById.has(recipientId)) {
-          previouslyNotifiedById.set(recipientId, {
-            id: recipientId,
+        const recipientUsername = String(
+          recipient?.username ?? recipient?.id ?? '',
+        ).trim();
+        if (!recipientUsername) continue;
+        if (!previouslyNotifiedByUsername.has(recipientUsername)) {
+          previouslyNotifiedByUsername.set(recipientUsername, {
+            username: recipientUsername,
             fullName: recipient?.fullName ?? null,
             email: recipient?.email ?? null,
             emailSent: Boolean(recipient?.emailSent),
@@ -3816,8 +3856,8 @@ export class DocumentsService {
       (doc.specificAssignees as any)?.__uploadRecipientUserIds,
     )
       ? (doc.specificAssignees as any).__uploadRecipientUserIds
-          .map((id: unknown) => Number(id))
-          .filter((id: number) => Number.isFinite(id) && id > 0)
+          .map((value: unknown) => String(value).trim())
+          .filter((value: string) => value.length > 0)
       : [];
 
     const isPublicUpload =
@@ -3830,8 +3870,8 @@ export class DocumentsService {
     for (const deptId of bravoDeptIds) {
       orWhere.push({ bravoDepartmentIds: jsonArrayContains(deptId) });
     }
-    const selectedRecipientIds = uploadRecipientUserIds.filter(
-      (id) => id !== userId,
+    const selectedRecipientUsernames = uploadRecipientUserIds.filter(
+      (recipientUsername) => recipientUsername !== username,
     );
     const storedUploadAudience = (doc.specificAssignees as any)
       ?.__uploadAudience;
@@ -3846,13 +3886,13 @@ export class DocumentsService {
           : 'department';
     if (
       uploadRecipientUserIds.length > 0 &&
-      selectedRecipientIds.length === 0
+      selectedRecipientUsernames.length === 0
     ) {
       await this.prisma.docHistory.create({
         data: {
           branchId: doc.branchId,
           documentId,
-          userId,
+          username,
           action: 'upload_notify',
           description:
             'Không có người nhận hợp lệ để gửi thông báo văn bản upload',
@@ -3872,15 +3912,15 @@ export class DocumentsService {
         recipients: [],
       };
     }
-    const allRecipients = await this.prisma.user.findMany({
+    const allRecipients = await this.prisma.userOrg.findMany({
       where: {
         branchId: doc.branchId ?? undefined,
         deletedAt: null,
         status: 'active',
-        id:
-          selectedRecipientIds.length > 0
-            ? { in: selectedRecipientIds }
-            : { not: userId },
+        username:
+          selectedRecipientUsernames.length > 0
+            ? { in: selectedRecipientUsernames }
+            : { not: username },
         ...(uploadRecipientUserIds.length > 0
           ? {}
           : isPublicUpload
@@ -3888,22 +3928,25 @@ export class DocumentsService {
             : { OR: orWhere }),
       },
       select: {
-        id: true,
+        username: true,
         email: true,
         fullName: true,
         branchId: true,
         Role: { select: { code: true } },
       },
     });
-    const roleByUserId = new Map(
-      allRecipients.map((recipient) => [recipient.id, recipient.Role ?? null]),
+    const roleByUsername = new Map(
+      allRecipients.map((recipient) => [
+        recipient.username,
+        recipient.Role ?? null,
+      ]),
     );
-    if (allRecipients.length === 0 && previouslyNotifiedById.size === 0) {
+    if (allRecipients.length === 0 && previouslyNotifiedByUsername.size === 0) {
       await this.prisma.docHistory.create({
         data: {
           branchId: doc.branchId,
           documentId,
-          userId,
+          username,
           action: 'upload_notify',
           description:
             'Không có người nhận phù hợp để gửi thông báo văn bản upload',
@@ -3926,15 +3969,15 @@ export class DocumentsService {
 
     const recipientsToNotify = isReNotify
       ? allRecipients.filter(
-          (recipient) => !previouslyNotifiedById.has(recipient.id),
+          (recipient) => !previouslyNotifiedByUsername.has(recipient.username),
         )
       : allRecipients;
 
     if (isReNotify && recipientsToNotify.length === 0) {
       const cumulativeRecipients = Array.from(
-        previouslyNotifiedById.values(),
+        previouslyNotifiedByUsername.values(),
       ).map((recipient) =>
-        this.normalizeUploadNotifyRecipient(recipient, roleByUserId),
+        this.normalizeUploadNotifyRecipient(recipient, roleByUsername),
       );
       const cumulativeEmailed = cumulativeRecipients.filter(
         (recipient) => recipient.emailSent,
@@ -3954,7 +3997,7 @@ export class DocumentsService {
     await this.prisma.notification.createMany({
       data: recipientsToNotify.map((recipient) => ({
         branchId: recipient.branchId ?? doc.branchId,
-        userId: recipient.id,
+        username: recipient.username,
         title: buildDocumentEmailSubject(
           'TẢI LÊN',
           doc.documentNumber,
@@ -3972,7 +4015,7 @@ export class DocumentsService {
       data: {
         branchId: doc.branchId,
         documentId,
-        userId,
+        username,
         action: 'upload_notify',
         description: isReNotify
           ? `Đã gửi thông báo bổ sung cho ${recipientsToNotify.length} người nhận mới, email thành công 0 người`
@@ -3987,9 +4030,10 @@ export class DocumentsService {
     });
 
     let emailedThisRound = 0;
-    const emailSentUserIds: number[] = [];
+    const emailSentUsernames: string[] = [];
     const newRecipientResults: Array<{
-      id: number;
+      username: string;
+      id: string;
       fullName: string | null;
       email: string | null;
       emailSent: boolean;
@@ -4043,7 +4087,7 @@ export class DocumentsService {
       if (ok) {
         emailedThisRound += 1;
         emailSent = true;
-        emailSentUserIds.push(recipient.id);
+        emailSentUsernames.push(recipient.username);
       }
       newRecipientResults.push(
         this.normalizeUploadNotifyRecipient({
@@ -4055,28 +4099,29 @@ export class DocumentsService {
     }
 
     const cumulativeRecipientMap = new Map<
-      number,
+      string,
       {
-        id: number;
+        username: string;
+        id: string;
         fullName: string | null;
         email: string | null;
         emailSent: boolean;
         emailEligible: boolean;
       }
     >();
-    for (const recipient of Array.from(previouslyNotifiedById.values())) {
+    for (const recipient of Array.from(previouslyNotifiedByUsername.values())) {
       cumulativeRecipientMap.set(
-        recipient.id,
-        this.normalizeUploadNotifyRecipient(recipient, roleByUserId),
+        recipient.username,
+        this.normalizeUploadNotifyRecipient(recipient, roleByUsername),
       );
     }
     for (const recipient of newRecipientResults) {
-      cumulativeRecipientMap.set(recipient.id, recipient);
+      cumulativeRecipientMap.set(recipient.username, recipient);
     }
     for (const recipient of allRecipients) {
-      if (!cumulativeRecipientMap.has(recipient.id)) {
+      if (!cumulativeRecipientMap.has(recipient.username)) {
         cumulativeRecipientMap.set(
-          recipient.id,
+          recipient.username,
           this.normalizeUploadNotifyRecipient(recipient),
         );
       }
@@ -4088,12 +4133,12 @@ export class DocumentsService {
     const emailEligible =
       this.countEmailEligibleUploadRecipients(cumulativeRecipients);
 
-    if (emailSentUserIds.length > 0) {
+    if (emailSentUsernames.length > 0) {
       await this.prisma.notification.updateMany({
         where: {
           referenceType: 'document',
           referenceId: doc.id,
-          userId: { in: emailSentUserIds },
+          username: { in: emailSentUsernames },
         },
         data: { isEmailSent: true },
       });
@@ -4129,13 +4174,13 @@ export class DocumentsService {
     };
   }
 
-  async markUploadedDocument(documentId: number, userId: number) {
+  async markUploadedDocument(documentId: number, username: string) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: { DocAttachments: { where: { deletedAt: null } } },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new ForbiddenException(
         'Chỉ người tạo văn bản mới được cập nhật trạng thái upload',
       );
@@ -4160,7 +4205,7 @@ export class DocumentsService {
       data: {
         branchId: doc.branchId,
         documentId,
-        userId,
+        username,
         action: 'upload',
         description: 'Upload văn bản lên hệ thống',
       },
@@ -4171,14 +4216,14 @@ export class DocumentsService {
   async deleteAttachment(
     documentId: number,
     attachmentId: number,
-    userId: number,
+    username: string,
   ) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: { DocAttachments: { where: { deletedAt: null } } },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
-    if (doc.createdBy !== userId) {
+    if (doc.createdByUsername !== username) {
       throw new ForbiddenException(
         'Chỉ người tạo văn bản mới được xóa file đính kèm',
       );
@@ -4258,14 +4303,14 @@ export class DocumentsService {
 
     const roleCtx = await loadSubmitterStepFilterContext(
       this.prisma,
-      doc.createdBy,
+      doc.createdByUsername,
     );
     const resolved = await this.resolveAssignee(
       currentStep,
       doc.branchId,
-      doc.createdBy,
+      doc.createdByUsername,
       doc.receiverDepartmentId,
-      doc.specificAssignees as Record<string, number> | null,
+      doc.specificAssignees as Record<string, string> | null,
     );
 
     // Một số luồng dùng step `approve/review` nhưng cấu hình "chỉ ký nháy" (initialSignOnly),
@@ -4284,9 +4329,9 @@ export class DocumentsService {
     if (
       !shouldSkipWorkflowStepForSubmitter(
         currentStep,
-        doc.createdBy,
+        doc.createdByUsername,
         resolved,
-        doc.specificAssignees as Record<string, number> | null,
+        doc.specificAssignees as Record<string, string> | null,
         roleCtx,
       )
     ) {
@@ -4297,10 +4342,10 @@ export class DocumentsService {
       steps,
       currentStep.stepOrder,
       {
-        createdBy: doc.createdBy,
+        createdByUsername: doc.createdByUsername,
         specificAssignees: doc.specificAssignees as Record<
           string,
-          number
+          string
         > | null,
         roleCtx,
       },
@@ -4308,9 +4353,9 @@ export class DocumentsService {
         this.resolveAssignee(
           step,
           doc.branchId,
-          doc.createdBy,
+          doc.createdByUsername,
           doc.receiverDepartmentId,
-          doc.specificAssignees as Record<string, number> | null,
+          doc.specificAssignees as Record<string, string> | null,
         ),
     );
 
@@ -4354,7 +4399,7 @@ export class DocumentsService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId: doc.createdBy,
+          username: doc.createdByUsername,
           action: 'auto_skip',
           description: nextStep
             ? `Bỏ qua bước "${currentStep.stepName}" (người trình ký), chuyển sang "${nextStep.stepName}"`
@@ -4363,10 +4408,10 @@ export class DocumentsService {
       }),
     ];
 
-    let stepArrivalAssigneeId: number | null = null;
+    let stepArrivalAssigneeId: string | null = null;
     if (nextStep) {
       const subAssignees = nextStep.Assignees ?? [];
-      let assigneeId: number | null = null;
+      let assigneeId: string | null = null;
       let deadlineHours: number | null | undefined;
 
       if (subAssignees.length > 0) {
@@ -4374,18 +4419,18 @@ export class DocumentsService {
         assigneeId = await this.resolveAssignee(
           { ...firstSub, id: nextStep.id, actionType: nextStep.actionType },
           doc.branchId,
-          doc.createdBy,
+          doc.createdByUsername,
           doc.receiverDepartmentId,
-          doc.specificAssignees as Record<string, number> | null,
+          doc.specificAssignees as Record<string, string> | null,
         );
         deadlineHours = firstSub.deadlineHours;
       } else {
         assigneeId = await this.resolveAssignee(
           nextStep,
           doc.branchId,
-          doc.createdBy,
+          doc.createdByUsername,
           doc.receiverDepartmentId,
-          doc.specificAssignees as Record<string, number> | null,
+          doc.specificAssignees as Record<string, string> | null,
         );
         deadlineHours = nextStep.deadlineHours;
       }
@@ -4402,7 +4447,7 @@ export class DocumentsService {
             branchId: doc.branchId,
             documentId,
             stepId: nextStep.id,
-            approverId: assigneeId,
+            approverUsername: assigneeId,
             action: 'pending',
             status: 'waiting',
             deadline,
@@ -4411,7 +4456,7 @@ export class DocumentsService {
         this.prisma.notification.create({
           data: {
             branchId: doc.branchId,
-            userId: assigneeId,
+            username: assigneeId,
             title: `Văn bản cần ${nextStep.stepName}`,
             message: `Văn bản "${doc.title}" đang chờ bạn ${(nextStep.stepName ?? nextStep.actionType).toLowerCase()}`,
             type: 'approval',
@@ -4427,7 +4472,7 @@ export class DocumentsService {
     if (!nextStep) {
       void this.approvalsService.completeWithAutoPublish(
         documentId,
-        doc.createdBy,
+        doc.createdByUsername,
         doc.branchId,
       );
     }

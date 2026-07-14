@@ -31,8 +31,8 @@ export class DocumentTypesService {
 
   private async getUserScope(user?: JwtUser) {
     if (!user?.sub) return { branchId: null, departmentId: null };
-    const current = await this.prisma.user.findUnique({
-      where: { id: user.sub },
+    const current = await this.prisma.userOrg.findUnique({
+      where: { username: user.sub },
       select: {
         branchId: true,
         departmentId: true,
@@ -138,7 +138,7 @@ export class DocumentTypesService {
           _count: {
             select: { Documents: true },
           },
-          Creator: { select: { id: true, fullName: true, username: true } },
+          Creator: { select: { fullName: true, username: true} },
           Department: { select: { id: true, name: true } },
         },
       }),
@@ -163,14 +163,14 @@ export class DocumentTypesService {
       ? await this.prisma.documentType.findFirst({
           where: { id, ...(await this.buildVisibilityWhere(user)) },
           include: {
-            Creator: { select: { id: true, fullName: true, username: true } },
+            Creator: { select: { fullName: true, username: true} },
             Department: { select: { id: true, name: true } },
           },
         })
       : await this.prisma.documentType.findUnique({
           where: { id },
           include: {
-            Creator: { select: { id: true, fullName: true, username: true } },
+            Creator: { select: { fullName: true, username: true} },
             Department: { select: { id: true, name: true } },
           },
         });
@@ -189,10 +189,10 @@ export class DocumentTypesService {
         ...dto,
         branchId: scope.branchId,
         departmentId: scope.departmentId,
-        createdBy: user.sub,
+        createdByUsername: user.sub,
       },
       include: {
-        Creator: { select: { id: true, fullName: true, username: true } },
+        Creator: { select: { fullName: true, username: true} },
         Department: { select: { id: true, name: true } },
       },
     });

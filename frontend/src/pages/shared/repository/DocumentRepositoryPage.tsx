@@ -138,7 +138,7 @@ const DocumentRepositoryPage: React.FC = () => {
   const userOptions = useMemo(
     () =>
       users
-        .filter((u) => u.id !== Number(currentUser?.id))
+        .filter((u) => String(u.id) !== String(currentUser?.id ?? ""))
         .map((u) => ({
           value: u.id,
           label: `${u.fullName} (${u.username})`,

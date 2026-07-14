@@ -62,13 +62,13 @@ export class SignaturesService {
   private autoPublishIfWorkflowCompleted(
     isCompleted: boolean,
     documentId: number,
-    actorId: number,
+    actorUsername: string,
     branchId: number,
   ) {
     if (!isCompleted) return;
     void this.approvalsService.completeWithAutoPublish(
       documentId,
-      actorId,
+      actorUsername,
       branchId,
     );
   }
@@ -155,13 +155,13 @@ export class SignaturesService {
    * không cần mở app CA lại (web + mobile).
    */
   private async findReusableSigningSession(
-    userId: number,
+    username: string,
     branchId: number,
     provider: string,
   ) {
     return (this.prisma as any).signingSession.findFirst({
       where: {
-        userId,
+        username,
         branchId,
         provider,
         status: 'success',
@@ -173,12 +173,12 @@ export class SignaturesService {
   }
 
   async getActiveSigningSession(
-    userId: number,
+    username: string,
     branchId: number,
     provider?: string,
   ) {
     const where: Record<string, unknown> = {
-      userId,
+      username,
       branchId,
       status: 'success',
       expiresAt: { gt: new Date() },
@@ -212,7 +212,7 @@ export class SignaturesService {
   private async ensureSessionForFinalize(
     sessionId: string | undefined,
     documentId: number,
-    userId: number,
+    username: string,
     branchId: number,
   ) {
     if (!sessionId) return null;
@@ -221,7 +221,7 @@ export class SignaturesService {
     const session = await (this.prisma as any).signingSession.findFirst({
       where: {
         id: sessionId,
-        userId,
+        username,
         branchId,
       },
     });
@@ -255,9 +255,9 @@ export class SignaturesService {
     return session;
   }
 
-  async getSigningSession(sessionId: string, userId: number, branchId: number) {
+  async getSigningSession(sessionId: string, username: string, branchId: number) {
     const session = await (this.prisma as any).signingSession.findFirst({
-      where: { id: sessionId, userId, branchId },
+      where: { id: sessionId, username, branchId },
       select: {
         id: true,
         documentId: true,
@@ -282,11 +282,11 @@ export class SignaturesService {
 
   async completeSigningSession(
     sessionId: string,
-    userId: number,
+    username: string,
     branchId: number,
   ) {
     const session = await (this.prisma as any).signingSession.findFirst({
-      where: { id: sessionId, userId, branchId },
+      where: { id: sessionId, username, branchId },
     });
     if (!session) {
       throw new NotFoundException('Không tìm thấy phiên ký số');
@@ -361,7 +361,7 @@ export class SignaturesService {
         ? (bodyRaw as Record<string, unknown>)
         : {
             documentId: '{documentId}',
-            userId: '{userId}',
+            username: '{username}',
             provider: '{provider}',
             callbackUrl: '{callbackUrl}',
           };
@@ -453,14 +453,14 @@ export class SignaturesService {
     };
   }
 
-  async initSigning(dto: InitSigningDto, userId: number, branchId: number) {
+  async initSigning(dto: InitSigningDto, username: string, branchId: number) {
     const { documentId } = dto;
     const initProvider = (dto.provider || 'VNPT_SMARTCA').toUpperCase();
 
-    await this.checkSignPermission(documentId, userId);
+    await this.checkSignPermission(documentId, username);
 
     const reusable = await this.findReusableSigningSession(
-      userId,
+      username,
       branchId,
       initProvider,
     );
@@ -527,7 +527,7 @@ export class SignaturesService {
     const baseVars: Record<string, string> = {
       documentId: String(documentId),
       provider: initProvider,
-      userId: String(userId),
+      username: String(username),
     };
     const configVars = Object.fromEntries(
       Object.entries(appConfig).map(([k, v]) => {
@@ -591,7 +591,7 @@ export class SignaturesService {
         data: {
           branchId,
           documentId,
-          userId,
+          username,
           provider: initProvider,
           status: sessionStatus,
           signingUrl,
@@ -624,12 +624,12 @@ export class SignaturesService {
     };
   }
 
-  async findPending(signerId: number) {
-    // Dùng DocApproval waiting theo người được gán thực tế (approverId),
+  async findPending(signerUsername: string) {
+    // Dùng DocApproval waiting theo người được gán thực tế (approverUsername),
     // để hỗ trợ đầy đủ case override specificAssignees (chọn người đích danh).
     const approvals = await this.prisma.docApproval.findMany({
       where: {
-        approverId: signerId,
+        approverUsername: signerUsername,
         status: 'waiting',
         Document: {
           status: { not: 'overdue' },
@@ -646,14 +646,14 @@ export class SignaturesService {
             currentStep: true,
             createdAt: true,
             stepInitialSignOverrides: true,
-            Creator: { select: { id: true, fullName: true } },
+            Creator: { select: { username: true, fullName: true} },
             DocumentType: { select: { id: true, name: true } },
             DocAttachments: {
               where: { fileType: 'pdf', deletedAt: null },
               select: { id: true, signatureZones: true },
             },
             DocSignatures: {
-              where: { signerId },
+              where: { signerUsername },
               select: { attachmentId: true, isConfirmed: true, isDraft: true },
             },
             Workflow: {
@@ -736,10 +736,10 @@ export class SignaturesService {
     });
   }
 
-  async findSignedByUser(signerId: number) {
+  async findSignedByUser(signerUsername: string) {
     const rows = (await this.prisma.docSignature.findMany({
       where: {
-        signerId,
+        signerUsername,
         isConfirmed: true,
         isDraft: false,
         Document: {
@@ -756,7 +756,7 @@ export class SignaturesService {
             status: true,
             currentStep: true,
             createdAt: true,
-            Creator: { select: { id: true, fullName: true } },
+            Creator: { select: { username: true, fullName: true} },
             DocumentType: { select: { id: true, name: true, code: true } },
           },
         },
@@ -774,7 +774,7 @@ export class SignaturesService {
         status: string;
         currentStep: number | null;
         createdAt: Date;
-        Creator: { id: number; fullName: string } | null;
+        Creator: { username: string; fullName: string } | null;
         DocumentType: { id: number; name: string; code: string } | null;
       } | null;
     }>;
@@ -789,7 +789,7 @@ export class SignaturesService {
         status: string;
         currentStep: number | null;
         createdAt: Date;
-        Creator: { id: number; fullName: string } | null;
+        Creator: { username: string; fullName: string } | null;
         DocumentType: { id: number; name: string; code: string } | null;
         signedAt: Date | null;
       }
@@ -808,7 +808,7 @@ export class SignaturesService {
 
   async sign(
     documentId: number,
-    signerId: number,
+    signerUsername: string,
     branchId: number,
     dto: SignDocumentDto,
     ipAddress: string,
@@ -838,7 +838,7 @@ export class SignaturesService {
       where: {
         documentId,
         stepId: currentSignStep.id,
-        approverId: signerId,
+        approverUsername: signerUsername,
         status: 'waiting',
       },
       select: { id: true },
@@ -869,13 +869,13 @@ export class SignaturesService {
       : (FINAL_STATUS_MAP[currentSignStep?.actionType ?? ''] ?? 'approved');
     const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
 
-    let stepArrivalAssigneeId: number | null = null;
+    let stepArrivalAssigneeId: string | null = null;
     const txOps: any[] = [
       this.prisma.docSignature.create({
         data: {
           branchId,
           documentId,
-          signerId,
+          signerUsername,
           signMethod: dto.signMethod || 'soft_cert',
           signatureHash: dto.signatureHash,
           ipAddress,
@@ -890,7 +890,7 @@ export class SignaturesService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId: signerId,
+          username: signerUsername,
           action: 'sign',
           description: `Ký số văn bản thành công${nextStep ? `, chuyển sang bước "${nextStep.stepName}"` : ''}`,
         },
@@ -906,18 +906,19 @@ export class SignaturesService {
     ];
 
     if (nextStep) {
-      stepArrivalAssigneeId = await this.approvalsService.createApprovalForStep(
-        txOps,
-        nextStep,
-        doc,
-      );
+      stepArrivalAssigneeId =
+        await this.approvalsService.createApprovalForStep(
+          txOps,
+          nextStep,
+          doc,
+        );
     }
 
     txOps.push(
       this.prisma.notification.create({
         data: {
           branchId,
-          userId: doc.createdBy,
+          username: doc.createdByUsername,
           title: `Văn bản đã được ký số: ${doc.documentNumber}`,
           message: `Văn bản "${doc.title}" đã được ký số thành công.`,
           type: 'signature',
@@ -941,7 +942,7 @@ export class SignaturesService {
       this.autoPublishIfWorkflowCompleted(
         true,
         documentId,
-        signerId,
+        signerUsername,
         branchId,
       );
       void this.workflowStepMail.sendForWorkflowStep({
@@ -957,7 +958,7 @@ export class SignaturesService {
 
     void this.systemLog
       .createLog({
-        userId: signerId,
+        username: signerUsername,
         branchId,
         action: 'DOC_SIGN',
         module: 'signatures',
@@ -972,7 +973,7 @@ export class SignaturesService {
     return { message: 'Ký số văn bản thành công' };
   }
 
-  async reject(documentId: number, signerId: number, dto: RejectSignDto) {
+  async reject(documentId: number, signerUsername: string, dto: RejectSignDto) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -983,8 +984,8 @@ export class SignaturesService {
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
 
-    const signer = await this.prisma.user.findUnique({
-      where: { id: signerId },
+    const signer = await this.prisma.userOrg.findUnique({
+      where: { username: signerUsername },
       select: { fullName: true },
     });
 
@@ -1002,7 +1003,7 @@ export class SignaturesService {
       where: {
         documentId,
         stepId: currentStep.id,
-        approverId: signerId,
+        approverUsername: signerUsername,
         status: 'waiting',
       },
       select: { id: true },
@@ -1019,25 +1020,25 @@ export class SignaturesService {
           .sort((a, b) => b.stepOrder - a.stepOrder)[0]
       : null;
 
-    let sendBackToUserId = doc.createdBy;
+    let sendBackToUserId = doc.createdByUsername;
     if (previousStep) {
       const prevApproval = await this.prisma.docApproval.findFirst({
         where: { documentId, stepId: previousStep.id, status: 'done' },
         orderBy: { actedAt: 'desc' },
-        select: { approverId: true },
+        select: { approverUsername: true },
       });
-      if (prevApproval) sendBackToUserId = prevApproval.approverId;
+      if (prevApproval) sendBackToUserId = prevApproval.approverUsername;
     }
 
     const reason = dto.reason || 'Từ chối ký số';
     if (currentStep.sendBackToStep) {
-      const res = await this.approvalsService.sendBack(documentId, signerId, {
+      const res = await this.approvalsService.sendBack(documentId, signerUsername, {
         comment: reason,
       });
 
       void this.systemLog
         .createLog({
-          userId: signerId,
+          username: signerUsername,
           branchId: doc.branchId ?? undefined,
           action: 'DOC_SIGN_REJECT',
           module: 'signatures',
@@ -1063,7 +1064,7 @@ export class SignaturesService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId: signerId,
+          username: signerUsername,
           action: 'reject_sign',
           description: `Từ chối ký số tại bước "${currentStep?.stepName ?? ''}": ${reason}`,
         },
@@ -1080,7 +1081,7 @@ export class SignaturesService {
       this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
-          userId: sendBackToUserId,
+          username: sendBackToUserId,
           title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
           message: `Văn bản "${doc.title}" đã bị ${signer?.fullName ?? ''} từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
           type: 'rejection',
@@ -1090,12 +1091,12 @@ export class SignaturesService {
       }),
     ];
 
-    if (sendBackToUserId !== doc.createdBy) {
+    if (sendBackToUserId !== doc.createdByUsername) {
       txOps.push(
         this.prisma.notification.create({
           data: {
             branchId: doc.branchId,
-            userId: doc.createdBy,
+            username: doc.createdByUsername,
             title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
             message: `Văn bản "${doc.title}" đã bị từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
             type: 'rejection',
@@ -1110,7 +1111,7 @@ export class SignaturesService {
 
     void this.systemLog
       .createLog({
-        userId: signerId,
+        username: signerUsername,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_SIGN_REJECT',
         module: 'signatures',
@@ -1124,7 +1125,7 @@ export class SignaturesService {
     return { message: 'Từ chối ký số thành công' };
   }
 
-  async downloadAllAttachments(documentId: number, userId: number, res: any) {
+  async downloadAllAttachments(documentId: number, username: string, res: any) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -1170,7 +1171,7 @@ export class SignaturesService {
 
     void this.systemLog
       .createLog({
-        userId,
+        username,
         branchId: doc.branchId ?? 0,
         action: 'DOC_DOWNLOAD_ZIP',
         module: 'signatures',
@@ -1184,7 +1185,7 @@ export class SignaturesService {
 
   // ─────────────── 2-Step Commit: Draft & Finalize ───────────────
 
-  private async checkSignPermission(documentId: number, userId: number) {
+  private async checkSignPermission(documentId: number, username: string) {
     const doc: any = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -1198,12 +1199,12 @@ export class SignaturesService {
           },
         },
         DocApprovals: {
-          where: { approverId: userId, status: 'waiting' },
+          where: { approverUsername: username, status: 'waiting' },
         },
       },
     });
 
-    // We need to ensure scalar fields like receiverDepartmentId, specificAssignees, createdBy
+    // We need to ensure scalar fields like receiverDepartmentId, specificAssignees, createdByUsername
     // are present. findUnique returns them by default if we don't use `select`.
     // The `include` above adds the relations.
 
@@ -1334,7 +1335,7 @@ export class SignaturesService {
 
   private async assertRequiredAttachmentsSigned(params: {
     documentId: number;
-    signerId: number;
+    signerUsername: string;
     doc: any;
     signatureCurrentStep: any;
     signKind: 'initial' | 'approval' | 'internal';
@@ -1344,7 +1345,7 @@ export class SignaturesService {
   }) {
     const {
       documentId,
-      signerId,
+      signerUsername,
       signKind,
       requiredPdfIds,
       isDelegatedToUser,
@@ -1371,7 +1372,7 @@ export class SignaturesService {
     const draftSignatures = await this.prisma.docSignature.findMany({
       where: {
         documentId,
-        signerId,
+        signerUsername,
         isDraft: true,
         attachmentId: { not: null },
         ...this.draftSignatureTypeFilter(signKind),
@@ -1401,15 +1402,15 @@ export class SignaturesService {
     if (isDelegatedToUser && delegatedFromApprovalId) {
       const delegatorApproval = await this.prisma.docApproval.findUnique({
         where: { id: delegatedFromApprovalId },
-        select: { approverId: true },
+        select: { approverUsername: true },
       });
-      const delegatorId = delegatorApproval?.approverId;
+      const delegatorUsername = delegatorApproval?.approverUsername;
       const delegatorPreparedIds = new Set<number>();
-      if (delegatorId) {
+      if (delegatorUsername) {
         const delegatorPrepared = await this.prisma.docSignature.findMany({
           where: {
             documentId,
-            signerId: delegatorId,
+            signerUsername: delegatorUsername,
             attachmentId: { not: null },
             isDraft: true,
           },
@@ -1442,12 +1443,12 @@ export class SignaturesService {
 
   async saveDraft(
     documentId: number,
-    signerId: number,
+    signerUsername: string,
     branchId: number,
     dto: SaveDraftDto,
     ipAddress: string,
   ) {
-    const doc = await this.checkSignPermission(documentId, signerId);
+    const doc = await this.checkSignPermission(documentId, signerUsername);
 
     const attachments = await this.prisma.docAttachment.findMany({
       where: { documentId, fileType: 'pdf', deletedAt: null },
@@ -1489,7 +1490,7 @@ export class SignaturesService {
         this.prisma.docSignature.deleteMany({
           where: {
             documentId,
-            signerId,
+            signerUsername,
             attachmentId: { in: Array.from(targetAttachmentIds) },
           },
         }),
@@ -1503,7 +1504,7 @@ export class SignaturesService {
           branchId: doc.branchId,
           documentId,
           attachmentId: sig.attachmentId,
-          signerId,
+          signerUsername,
           page: sig.page,
           xPercent: sig.xPercent,
           yPercent: sig.yPercent,
@@ -1524,7 +1525,7 @@ export class SignaturesService {
 
     void this.systemLog
       .createLog({
-        userId: signerId,
+        username: signerUsername,
         branchId,
         action: 'DOC_SIGN_DRAFT',
         module: 'signatures',
@@ -1545,17 +1546,17 @@ export class SignaturesService {
   async confirmSignature(
     documentId: number,
     attachmentId: number,
-    signerId: number,
+    signerUsername: string,
     branchId: number,
     ipAddress: string,
   ) {
-    await this.checkSignPermission(documentId, signerId);
+    await this.checkSignPermission(documentId, signerUsername);
 
     const signatures = await this.prisma.docSignature.findMany({
       where: {
         documentId,
         attachmentId,
-        signerId,
+        signerUsername,
       },
       select: { isConfirmed: true, id: true },
     });
@@ -1570,7 +1571,7 @@ export class SignaturesService {
       where: {
         documentId,
         attachmentId,
-        signerId,
+        signerUsername,
       },
       data: { isConfirmed: true, signTime: new Date() },
     });
@@ -1582,7 +1583,7 @@ export class SignaturesService {
         data: {
           branchId,
           documentId,
-          userId: signerId,
+          username: signerUsername,
           action: 'confirm_coords',
           description: `Xác nhận ${unconfirmed.length} tọa độ chữ ký cho file #${attachmentId} của văn bản #${documentId}`,
         },
@@ -1591,7 +1592,7 @@ export class SignaturesService {
 
     void this.systemLog
       .createLog({
-        userId: signerId,
+        username: signerUsername,
         branchId,
         action: 'DOC_SIGN_CONFIRM',
         module: 'signatures',
@@ -1626,7 +1627,7 @@ export class SignaturesService {
    * Lấy bytes ảnh chữ ký: profile upload → ảnh MISA đã đồng bộ → override base64 (CA/MISA).
    */
   private async resolveSignerSignatureBytes(
-    signerId: number,
+    signerUsername: string,
     overrideImageBase64?: string,
     preferredSignatureType?: string,
   ): Promise<Buffer | null> {
@@ -1641,8 +1642,8 @@ export class SignaturesService {
       }
     }
 
-    const signer = await this.prisma.user.findUnique({
-      where: { id: signerId },
+    const signer = await this.prisma.userOrg.findUnique({
+      where: { username: signerUsername },
       select: {
         signatureImage: true,
         initialSignatureImage: true,
@@ -1698,7 +1699,7 @@ export class SignaturesService {
    */
   private async stampDraftSignaturesToPdf(
     doc: any,
-    signerId: number,
+    signerUsername: string,
     draftSignatures: any[],
     overrideImageBase64?: string,
     signedAt: Date = new Date(),
@@ -1706,7 +1707,7 @@ export class SignaturesService {
     const preferredSignatureType =
       draftSignatures.find((s) => s.signatureType)?.signatureType ?? undefined;
     const sigImageBytes = await this.resolveSignerSignatureBytes(
-      signerId,
+      signerUsername,
       overrideImageBase64,
       preferredSignatureType,
     );
@@ -1966,7 +1967,7 @@ export class SignaturesService {
         this.prisma.docAttachment.update({
           where: { id: attachment.id },
           data: {
-            uploadedBy: signerId,
+            uploadedByUsername: signerUsername,
             fileName: newFileName,
             filePath: `/uploads/signed/${newFileName}`,
             fileSize: BigInt(stampedBytes.length),
@@ -1979,7 +1980,7 @@ export class SignaturesService {
     return signedAttachmentOps;
   }
 
-  async getCoords(documentId: number, currentUserId: number) {
+  async getCoords(documentId: number, currentUsername: string) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -2000,12 +2001,12 @@ export class SignaturesService {
           },
         },
         DocApprovals: {
-          where: { approverId: currentUserId, status: 'waiting' },
+          where: { approverUsername: currentUsername, status: 'waiting' },
           select: {
             stepId: true,
             action: true,
             delegatedFromApprovalId: true,
-            delegatedToUserId: true,
+            delegatedToUsername: true,
           },
         },
       },
@@ -2014,7 +2015,7 @@ export class SignaturesService {
 
     const signatures: any[] = await this.prisma.docSignature.findMany({
       where: { documentId, attachmentId: { not: null } },
-      include: { Signer: { select: { id: true, fullName: true } } },
+      include: { Signer: { select: { username: true, fullName: true} } },
       orderBy: { signTime: 'asc' },
     });
 
@@ -2040,7 +2041,7 @@ export class SignaturesService {
     // - normal signer: only their own confirmed
     // - delegate (ký hộ): confirmed by delegate OR by delegator (delegator's drafts are considered "ready" and will be stamped on delegate_confirm)
     // - delegate_confirm: confirmed by delegator OR by delegate (delegate stamps already exist; delegator drafts will be stamped now)
-    const satisfactionSignerIds = new Set<number>([currentUserId]);
+    const satisfactionSignerIds = new Set<string>([currentUsername]);
 
     if (currentApproval?.action === 'delegate_confirm') {
       if (signatureCurrentStep?.id) {
@@ -2048,24 +2049,24 @@ export class SignaturesService {
           where: {
             documentId,
             stepId: signatureCurrentStep.id,
-            approverId: currentUserId,
-            delegatedToUserId: { not: null },
+            approverUsername: currentUsername,
+            delegatedToUsername: { not: null },
           },
-          select: { delegatedToUserId: true },
+          select: { delegatedToUsername: true },
           orderBy: { createdAt: 'desc' },
         });
 
-        if (delegated?.delegatedToUserId) {
-          satisfactionSignerIds.add(delegated.delegatedToUserId);
+        if (delegated?.delegatedToUsername) {
+          satisfactionSignerIds.add(delegated.delegatedToUsername);
         }
       }
     } else if (currentApproval?.delegatedFromApprovalId) {
       const delegatorApproval = await this.prisma.docApproval.findUnique({
         where: { id: currentApproval.delegatedFromApprovalId },
-        select: { approverId: true },
+        select: { approverUsername: true },
       });
-      if (delegatorApproval?.approverId) {
-        satisfactionSignerIds.add(delegatorApproval.approverId);
+      if (delegatorApproval?.approverUsername) {
+        satisfactionSignerIds.add(delegatorApproval.approverUsername);
       }
     }
 
@@ -2078,7 +2079,7 @@ export class SignaturesService {
       signatures
         .filter(
           (s) =>
-            satisfactionSignerIds.has(s.signerId) &&
+            satisfactionSignerIds.has(s.signerUsername) &&
             (s.isConfirmed || s.isDraft || Boolean(s.signTime)) &&
             typeof s.attachmentId === 'number' &&
             requiredPdfIdSet.has(s.attachmentId),
@@ -2096,7 +2097,7 @@ export class SignaturesService {
       signatures
         .filter(
           (s) =>
-            s.signerId === currentUserId &&
+            s.signerUsername === currentUsername &&
             (s.isConfirmed || s.isDraft || Boolean(s.signTime)) &&
             typeof s.attachmentId === 'number' &&
             requiredPdfIdSet.has(s.attachmentId),
@@ -2133,9 +2134,9 @@ export class SignaturesService {
         signatureType: s.signatureType,
         isDraft: s.isDraft,
         isConfirmed: s.isConfirmed || Boolean(s.signTime),
-        signerId: s.signerId,
+        signerUsername: s.signerUsername,
         signerName: s.Signer?.fullName ?? '',
-        isCurrentUser: s.signerId === currentUserId,
+        isCurrentUser: s.signerUsername === currentUsername,
         signedAt: s.signTime,
       })),
     };
@@ -2143,17 +2144,17 @@ export class SignaturesService {
 
   async finalize(
     documentId: number,
-    signerId: number,
+    signerUsername: string,
     branchId: number,
     ipAddress: string,
     dto?: FinalizeSigningDto,
   ) {
-    const doc = await this.checkSignPermission(documentId, signerId);
+    const doc = await this.checkSignPermission(documentId, signerUsername);
 
     const verifiedSession = await this.ensureSessionForFinalize(
       dto?.sessionId?.trim() || undefined,
       documentId,
-      signerId,
+      signerUsername,
       branchId,
     );
     const useRealProviderFlow = Boolean(verifiedSession);
@@ -2211,7 +2212,7 @@ export class SignaturesService {
 
       await this.assertRequiredAttachmentsSigned({
         documentId,
-        signerId,
+        signerUsername,
         doc,
         signatureCurrentStep: currentSignStep,
         signKind: signingScope.signKind,
@@ -2223,7 +2224,7 @@ export class SignaturesService {
       const draftSignatures: any[] = await this.prisma.docSignature.findMany({
         where: {
           documentId,
-          signerId,
+          signerUsername,
           isDraft: true,
           attachmentId: { not: null },
           ...this.draftSignatureTypeFilter(signingScope.signKind),
@@ -2233,7 +2234,7 @@ export class SignaturesService {
       const signedAttachmentOps = draftSignatures.length
         ? await this.stampDraftSignaturesToPdf(
             doc,
-            signerId,
+            signerUsername,
             draftSignatures,
             dto.misaData.signatureImageBase64,
           )
@@ -2264,7 +2265,7 @@ export class SignaturesService {
           data: {
             branchId,
             documentId,
-            signerId,
+            signerUsername,
             signMethod: 'MISA_ESIGN',
             certSerial,
             certSubject,
@@ -2280,7 +2281,7 @@ export class SignaturesService {
         this.prisma.docSignature.updateMany({
           where: {
             documentId,
-            signerId,
+            signerUsername,
             isDraft: true,
             attachmentId: { not: null },
           },
@@ -2295,7 +2296,7 @@ export class SignaturesService {
           where: {
             documentId,
             stepId: currentSignStep.id,
-            approverId: signerId,
+            approverUsername: signerUsername,
             status: 'waiting',
           },
           data: {
@@ -2317,7 +2318,7 @@ export class SignaturesService {
           data: {
             branchId: doc.branchId,
             documentId,
-            userId: signerId,
+            username: signerUsername,
             action: 'sign',
             description: isCompleted
               ? 'Ký số bằng MISA eSign thành công, văn bản đã hoàn tất luồng xử lý.'
@@ -2327,7 +2328,7 @@ export class SignaturesService {
         }),
       ];
 
-      let stepArrivalAssigneeId: number | null = null;
+      let stepArrivalAssigneeId: string | null = null;
       if (nextStep) {
         stepArrivalAssigneeId =
           await this.approvalsService.createApprovalForStep(
@@ -2350,7 +2351,7 @@ export class SignaturesService {
       this.autoPublishIfWorkflowCompleted(
         isCompleted,
         documentId,
-        signerId,
+        signerUsername,
         doc.branchId,
       );
 
@@ -2410,7 +2411,7 @@ export class SignaturesService {
             where: {
               documentId,
               stepId: currentSignStep.id,
-              approverId: signerId,
+              approverUsername: signerUsername,
               status: 'processing',
             },
             data: {
@@ -2430,7 +2431,7 @@ export class SignaturesService {
           }),
         ];
 
-        let stepArrivalAssigneeId: number | null = null;
+        let stepArrivalAssigneeId: string | null = null;
         if (nextStep) {
           stepArrivalAssigneeId =
             await this.approvalsService.createApprovalForStep(
@@ -2445,7 +2446,7 @@ export class SignaturesService {
             data: {
               branchId: doc.branchId,
               documentId,
-              userId: signerId,
+              username: signerUsername,
               action: 'sign',
               description: isCompleted
                 ? `Xác nhận ký hộ thành công (${totalPdfCount} file PDF). Văn bản đã hoàn tất luồng xử lý.`
@@ -2455,7 +2456,7 @@ export class SignaturesService {
           this.prisma.notification.create({
             data: {
               branchId: doc.branchId,
-              userId: doc.createdBy,
+              username: doc.createdByUsername,
               title: `Văn bản đã được xác nhận ký hộ: ${doc.documentNumber}`,
               message: `Văn bản "${doc.title}" đã được xác nhận ký hộ thành công (${totalPdfCount} file).`,
               type: 'signature',
@@ -2470,7 +2471,7 @@ export class SignaturesService {
             this.prisma.notification.create({
               data: {
                 branchId: doc.branchId,
-                userId: doc.createdBy,
+                username: doc.createdByUsername,
                 title: 'Văn bản đã hoàn tất quá trình ký/phê duyệt',
                 message: `Văn bản "${doc.title}" đã hoàn tất tất cả các bước.`,
                 type: 'success',
@@ -2494,7 +2495,7 @@ export class SignaturesService {
         this.autoPublishIfWorkflowCompleted(
           isCompleted,
           documentId,
-          signerId,
+          signerUsername,
           doc.branchId,
         );
 
@@ -2512,7 +2513,7 @@ export class SignaturesService {
 
         void this.systemLog
           .createLog({
-            userId: signerId,
+            username: signerUsername,
             branchId: doc.branchId ?? undefined,
             action: 'DOC_SIGN_FINALIZE',
             module: 'signatures',
@@ -2562,7 +2563,7 @@ export class SignaturesService {
             data: {
               branchId,
               documentId,
-              signerId,
+              signerUsername,
               signMethod: 'provider_ca',
               signatureHash:
                 verifiedSession.providerTxId ||
@@ -2579,7 +2580,7 @@ export class SignaturesService {
             where: {
               documentId,
               stepId: currentSignStep.id,
-              approverId: signerId,
+              approverUsername: signerUsername,
               status: 'processing',
             },
             data: {
@@ -2601,7 +2602,7 @@ export class SignaturesService {
             data: {
               branchId: doc.branchId,
               documentId,
-              userId: signerId,
+              username: signerUsername,
               action: 'sign',
               description: isCompleted
                 ? 'Ký số bằng phần mềm CA thành công, văn bản đã hoàn tất luồng xử lý.'
@@ -2616,7 +2617,7 @@ export class SignaturesService {
           this.prisma.notification.create({
             data: {
               branchId: doc.branchId,
-              userId: doc.createdBy,
+              username: doc.createdByUsername,
               title: `Văn bản đã được ký số: ${doc.documentNumber}`,
               message: `Văn bản "${doc.title}" đã được ký số thành công bằng phần mềm CA.`,
               type: 'signature',
@@ -2626,7 +2627,7 @@ export class SignaturesService {
           }),
         ];
 
-        let stepArrivalAssigneeId: number | null = null;
+        let stepArrivalAssigneeId: string | null = null;
         if (nextStep) {
           stepArrivalAssigneeId =
             await this.approvalsService.createApprovalForStep(
@@ -2651,7 +2652,7 @@ export class SignaturesService {
         this.autoPublishIfWorkflowCompleted(
           isCompleted,
           documentId,
-          signerId,
+          signerUsername,
           doc.branchId,
         );
 
@@ -2684,7 +2685,7 @@ export class SignaturesService {
       const currentDraftTypes = await this.prisma.docSignature.findMany({
         where: {
           documentId,
-          signerId,
+          signerUsername,
           isDraft: true,
           attachmentId: { not: null },
         },
@@ -2716,7 +2717,7 @@ export class SignaturesService {
 
       await this.assertRequiredAttachmentsSigned({
         documentId,
-        signerId,
+        signerUsername,
         doc,
         signatureCurrentStep,
         signKind: effectiveSignKind,
@@ -2728,7 +2729,7 @@ export class SignaturesService {
       const draftSignatures: any[] = await this.prisma.docSignature.findMany({
         where: {
           documentId,
-          signerId,
+          signerUsername,
           isDraft: true,
           attachmentId: { not: null },
           ...this.draftSignatureTypeFilter(effectiveSignKind),
@@ -2736,7 +2737,7 @@ export class SignaturesService {
       });
 
       const sigImageBytes = await this.resolveSignerSignatureBytes(
-        signerId,
+        signerUsername,
         dto?.misaData?.signatureImageBase64,
         effectiveSignKind === 'initial'
           ? 'INITIAL'
@@ -3009,7 +3010,7 @@ export class SignaturesService {
           this.prisma.docAttachment.update({
             where: { id: attachment.id },
             data: {
-              uploadedBy: signerId,
+              uploadedByUsername: signerUsername,
               fileName: newFileName,
               filePath: `/uploads/signed/${newFileName}`,
               // Prisma model `fileSize` là BigInt (file_size).
@@ -3025,7 +3026,7 @@ export class SignaturesService {
       // (e.g. đã xác nhận tọa độ cho file 1) but didn't finalize.
       // When delegate finalizes, stamp those delegator-confirmed drafts too, so files
       // are fully signed and show up in history, then advance workflow.
-      let delegatorIdToFinalize: number | null = null;
+      let delegatorUsernameToFinalize: string | null = null;
       if (
         isDelegatedToUser &&
         activeSignatureApproval?.delegatedFromApprovalId
@@ -3034,16 +3035,16 @@ export class SignaturesService {
           activeSignatureApproval.delegatedFromApprovalId;
         const delegatorApproval = await this.prisma.docApproval.findUnique({
           where: { id: delegatorApprovalId },
-          select: { approverId: true },
+          select: { approverUsername: true },
         });
-        delegatorIdToFinalize = delegatorApproval?.approverId ?? null;
+        delegatorUsernameToFinalize = delegatorApproval?.approverUsername ?? null;
 
-        if (delegatorIdToFinalize) {
+        if (delegatorUsernameToFinalize) {
           const delegatorDraftSignatures: any[] =
             await this.prisma.docSignature.findMany({
               where: {
                 documentId,
-                signerId: delegatorIdToFinalize,
+                signerUsername: delegatorUsernameToFinalize,
                 isDraft: true,
                 isConfirmed: true,
                 attachmentId: { not: null },
@@ -3054,7 +3055,7 @@ export class SignaturesService {
             const delegatorSignedAttachmentOps =
               await this.stampDraftSignaturesToPdf(
                 doc,
-                delegatorIdToFinalize,
+                delegatorUsernameToFinalize,
                 delegatorDraftSignatures,
               );
             signedAttachmentOps.push(...delegatorSignedAttachmentOps);
@@ -3104,7 +3105,7 @@ export class SignaturesService {
       const txOps: any[] = [
         ...signedAttachmentOps,
         this.prisma.docSignature.updateMany({
-          where: { documentId, signerId, isDraft: true },
+          where: { documentId, signerUsername, isDraft: true },
           data: {
             isDraft: false,
             isConfirmed: true,
@@ -3114,12 +3115,12 @@ export class SignaturesService {
         }),
       ];
 
-      if (delegatorIdToFinalize) {
+      if (delegatorUsernameToFinalize) {
         txOps.push(
           this.prisma.docSignature.updateMany({
             where: {
               documentId,
-              signerId: delegatorIdToFinalize,
+              signerUsername: delegatorUsernameToFinalize,
               isDraft: true,
               isConfirmed: true,
             },
@@ -3146,7 +3147,7 @@ export class SignaturesService {
         );
       }
 
-      let stepArrivalAssigneeId: number | null = null;
+      let stepArrivalAssigneeId: string | null = null;
       if (nextStep && canAdvanceWorkflow) {
         stepArrivalAssigneeId =
           await this.approvalsService.createApprovalForStep(
@@ -3162,7 +3163,7 @@ export class SignaturesService {
             where: {
               documentId,
               stepId: currentSignStep.id,
-              approverId: signerId,
+              approverUsername: signerUsername,
               status: 'processing',
             },
             data: {
@@ -3199,7 +3200,7 @@ export class SignaturesService {
           data: {
             branchId: doc.branchId,
             documentId,
-            userId: signerId,
+            username: signerUsername,
             action: historyAction,
             description: isDelegatedToUser
               ? isCompleted
@@ -3220,12 +3221,12 @@ export class SignaturesService {
                 signatureType: s.signatureType,
                 signTime: new Date(),
               })),
-              delegatorSignatures: delegatorIdToFinalize
+              delegatorSignatures: delegatorUsernameToFinalize
                 ? (
                     await this.prisma.docSignature.findMany({
                       where: {
                         documentId,
-                        signerId: delegatorIdToFinalize,
+                        signerUsername: delegatorUsernameToFinalize,
                         isConfirmed: true,
                       },
                     })
@@ -3245,7 +3246,7 @@ export class SignaturesService {
         this.prisma.notification.create({
           data: {
             branchId: doc.branchId,
-            userId: doc.createdBy,
+            username: doc.createdByUsername,
             title: isDelegatedToUser
               ? `Văn bản đã được ký hộ: ${doc.documentNumber}`
               : stepWasInitialOnly
@@ -3272,7 +3273,7 @@ export class SignaturesService {
           this.prisma.notification.create({
             data: {
               branchId: doc.branchId,
-              userId: doc.createdBy,
+              username: doc.createdByUsername,
               title: 'Văn bản đã hoàn tất quá trình ký/phê duyệt',
               message: `Văn bản "${doc.title}" đã hoàn tất tất cả các bước.`,
               type: 'success',
@@ -3296,7 +3297,7 @@ export class SignaturesService {
       this.autoPublishIfWorkflowCompleted(
         canAdvanceWorkflow && isCompleted,
         documentId,
-        signerId,
+        signerUsername,
         branchId,
       );
 
@@ -3314,7 +3315,7 @@ export class SignaturesService {
 
       void this.systemLog
         .createLog({
-          userId: signerId,
+          username: signerUsername,
           branchId,
           action: 'DOC_SIGN_FINALIZE',
           module: 'signatures',
@@ -3349,10 +3350,10 @@ export class SignaturesService {
     }
   }
 
-  async sendOtp(documentId: number, userId: number) {
-    const doc = await this.checkSignPermission(documentId, userId);
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+  async sendOtp(documentId: number, username: string) {
+    const doc = await this.checkSignPermission(documentId, username);
+    const user = await this.prisma.userOrg.findUnique({
+      where: { username: username },
       select: { email: true, fullName: true, Role: { select: { code: true } } },
     });
 
@@ -3363,7 +3364,7 @@ export class SignaturesService {
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    this.signOtps.set(`${documentId}_${userId}`, {
+    this.signOtps.set(`${documentId}_${username}`, {
       otp,
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
@@ -3418,12 +3419,12 @@ export class SignaturesService {
 
   async finalizeWithOtp(
     documentId: number,
-    userId: number,
+    username: string,
     branchId: number,
     otp: string,
     ipAddress: string,
   ) {
-    const key = `${documentId}_${userId}`;
+    const key = `${documentId}_${username}`;
     const stored = this.signOtps.get(key);
 
     if (!stored) {
@@ -3446,6 +3447,6 @@ export class SignaturesService {
     }
 
     this.signOtps.delete(key);
-    return this.finalize(documentId, userId, branchId, ipAddress);
+    return this.finalize(documentId, username, branchId, ipAddress);
   }
 }

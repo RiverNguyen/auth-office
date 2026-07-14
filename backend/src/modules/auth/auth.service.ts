@@ -10,8 +10,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { JwtPayload } from '../../core/strategies/jwt.strategy';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -19,12 +19,12 @@ import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
-import { MailerService } from '../mailer/mailer.service';
-import { buildSystemEmailSubject } from '../../utils/email-subject.util';
-import { SmsService } from '../mailer/sms.service';
+import { SsoExchangeDto } from './dto/sso-exchange.dto';
+import { SyncSupplierOrgDto } from './dto/sync-supplier-org.dto';
 import { SystemLogService } from '../system-log/system-log.service';
 import { BravoDepartmentService } from '../sync/bravo-department.service';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { jsonInput } from '../../utils/prisma-json.util';
 
 interface SupplierSsoUser {
   id: number | string;
@@ -44,33 +44,27 @@ interface SupplierSsoVerifyResponse {
   app_code?: string;
   mfa_verified?: boolean;
   verified_at?: string;
+  access_token?: string;
+  refresh_token?: string;
+  token_type?: string;
+  expires_at?: string;
+  refresh_expires_at?: string;
+  remember_me?: boolean;
   user?: SupplierSsoUser;
   error_code?: string;
   code?: string;
   message?: string;
 }
 
+const SSO_PASSWORD_MESSAGE =
+  'Mật khẩu được quản lý bởi Supplier SSO. Vui lòng đổi mật khẩu trên hệ thống đăng nhập tập trung.';
+
 @Injectable()
 export class AuthService {
-  private formatVietnamTime(date: Date) {
-    const vietnamTime = new Date(date.getTime() + 7 * 60 * 60 * 1000);
-
-    const pad = (value: number) => value.toString().padStart(2, '0');
-    const hours = pad(vietnamTime.getUTCHours());
-    const minutes = pad(vietnamTime.getUTCMinutes());
-    const seconds = pad(vietnamTime.getUTCSeconds());
-    const day = pad(vietnamTime.getUTCDate());
-    const month = pad(vietnamTime.getUTCMonth() + 1);
-    const year = vietnamTime.getUTCFullYear();
-
-    return `${hours}:${minutes}:${seconds} ${day}/${month}/${year}`;
-  }
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
     private systemLog: SystemLogService,
-    private mailer: MailerService,
-    private sms: SmsService,
     private bravoEmployees: BravoEmployeeService,
     private bravoDepartments: BravoDepartmentService,
     private config: ConfigService,
@@ -93,6 +87,24 @@ export class AuthService {
       if (typeof value === 'string' && value.trim()) return value.trim();
     }
     return null;
+  }
+
+  /** Clamp SSO profile strings to user_org column limits. */
+  private clampDbString(
+    value: string | null | undefined,
+    max: number,
+  ): string | null {
+    if (value == null) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+  }
+
+  private normalizeSsoAvatarUrl(value: string | null): string | null {
+    if (!value) return null;
+    // data: URLs are not usable as stored avatar paths — skip
+    if (value.startsWith('data:')) return null;
+    return this.clampDbString(value, 2000);
   }
 
   private getSupplierErrorCode(payload: SupplierSsoVerifyResponse): string {
@@ -171,104 +183,416 @@ export class AuthService {
     return [];
   }
 
-  private buildSsoUserResponse(
-    supplierUser: SupplierSsoUser,
-    permissions: string[],
-  ) {
-    const profile = supplierUser.profile ?? {};
-    const primaryRole = this.normalizeSupplierRole(supplierUser.roles?.[0]);
-    const normalizedRoles = (
-      supplierUser.roles?.length ? supplierUser.roles : [primaryRole]
-    ).map((role) => this.normalizeSupplierRole(role));
-    const supplierId = Number(supplierUser.id);
+  private async resolveDefaultEmployeeRole(branchId: number) {
+    const employeeRole = await this.prisma.role.findFirst({
+      where: { branchId, code: 'ROLE_EMPLOYEE', status: 'active' },
+      select: { id: true, code: true, name: true },
+    });
+    if (employeeRole) return employeeRole;
 
-    if (!Number.isInteger(supplierId) || supplierId <= 0) {
-      throw new UnauthorizedException('Thông tin tài khoản SSO không hợp lệ');
+    const anyRole = await this.prisma.role.findFirst({
+      where: { branchId, status: 'active' },
+      select: { id: true, code: true, name: true },
+      orderBy: { id: 'asc' },
+    });
+    if (anyRole) return anyRole;
+
+    const fallback = await this.prisma.role.findFirst({
+      where: { status: 'active' },
+      select: { id: true, code: true, name: true },
+      orderBy: { id: 'asc' },
+    });
+    if (!fallback) {
+      throw new ForbiddenException('Chưa có vai trò mặc định trong hệ thống');
+    }
+    return fallback;
+  }
+
+  private getProfileNumber(
+    profile: Record<string, unknown> | undefined,
+    keys: string[],
+  ): number | null {
+    if (!profile) return null;
+    for (const key of keys) {
+      const value = profile[key];
+      const n = Number(value);
+      if (Number.isInteger(n) && n > 0) return n;
+    }
+    return null;
+  }
+
+  /** Map Supplier profile (dept_id, row_id_job_position…) → user_org local fields. */
+  private async resolveSupplierOrgSyncData(
+    profile: Record<string, unknown>,
+    branchId: number,
+  ): Promise<Record<string, unknown>> {
+    const data: Record<string, unknown> = {};
+
+    const deptId = this.getProfileNumber(profile, [
+      'dept_id',
+      'deptId',
+      'department_id',
+      'departmentId',
+    ]);
+    const deptName = this.clampDbString(
+      this.getProfileString(profile, [
+        'dept_name',
+        'department_name',
+        'departmentName',
+        'deptName',
+      ]),
+      100,
+    );
+
+    if (deptId != null) {
+      data.bravoDepartmentIds = jsonInput([deptId]);
+      if (!deptName && this.bravoDepartments.isConfigured()) {
+        try {
+          const dept = await this.bravoDepartments.findById(deptId);
+          if (dept?.Name?.trim()) {
+            data.bravoDepartmentNames = jsonInput([dept.Name.trim()]);
+          }
+        } catch {
+          // ignore lookup errors
+        }
+      }
+    }
+    if (deptName) {
+      data.bravoDepartmentNames = jsonInput([deptName]);
     }
 
-    const username =
-      supplierUser.username?.trim() ||
+    const rowId = this.getProfileString(profile, [
+      'row_id_job_position',
+      'rowId_JobPosition0',
+      'job_position_row_id',
+    ]);
+    const jobTitleName = this.clampDbString(
       this.getProfileString(profile, [
-        'username',
-        'userName',
-        'employeeCode',
-      ]) ||
-      String(supplierUser.id);
-    const fullName =
-      this.getProfileString(profile, [
-        'fullName',
-        'full_name',
-        'name',
-        'displayName',
-        'display_name',
-      ]) ||
-      supplierUser.username?.trim() ||
-      supplierUser.email?.trim() ||
-      username;
-    const email =
-      supplierUser.email?.trim() ||
-      this.getProfileString(profile, ['email', 'mail']);
-    const phone = this.getProfileString(profile, [
-      'phone',
-      'phoneNumber',
-      'mobile',
-      'tel',
-    ]);
-    const departmentName = this.getProfileString(profile, [
-      'departmentName',
-      'department_name',
-      'deptName',
-      'DeptName0',
-    ]);
-    const positionName = this.getProfileString(profile, [
-      'positionName',
-      'position_name',
-      'jobTitleName',
-      'JobTitleName0',
-    ]);
-    const roleName = primaryRole.replace(/^ROLE_/, '');
-    const avatarUrl = this.getProfileString(profile, [
-      'avatarUrl',
-      'avatar_url',
-      'avatar',
-      'image',
-    ]);
+        'job_position_name',
+        'jobPositionName',
+        'JobTitleName0',
+        'job_title_name',
+      ]),
+      100,
+    );
 
-    return {
-      id: supplierId,
-      supplierUserId: supplierUser.id,
-      username,
-      fullName,
-      email: email ?? '',
-      phone,
-      displayName:
-        this.getProfileString(profile, ['displayName', 'display_name']) ?? null,
-      avatarUrl: avatarUrl || null,
-      address: this.getProfileString(profile, ['address']) || null,
-      birthday:
-        this.getProfileString(profile, ['birthday', 'birthDate']) || null,
-      gender: this.getProfileString(profile, ['gender']) || null,
-      branchId: null,
-      roleCode: primaryRole,
-      roleName,
-      roles: normalizedRoles,
-      permissions,
-      departmentName,
-      positionName,
-      mustChangePassword: Boolean(supplierUser.must_change_password),
-      type: supplierUser.type ?? null,
-      status: supplierUser.status ?? null,
+    if (rowId || jobTitleName) {
+      const positionId = await this.resolveLocalPositionIdFromSupplier(
+        rowId,
+        jobTitleName,
+        branchId,
+      );
+      if (positionId != null) {
+        data.positionId = positionId;
+        // Có NV gắn → coi chức danh đang dùng là hoạt động (mirror local).
+        await this.prisma.position.updateMany({
+          where: { id: positionId, status: { not: 'active' } },
+          data: { status: 'active' },
+        });
+      }
+      if (jobTitleName) {
+        data.bravoJobTitleName = jobTitleName;
+      } else if (positionId != null) {
+        const pos = await this.prisma.position.findUnique({
+          where: { id: positionId },
+          select: { name: true },
+        });
+        if (pos?.name?.trim()) {
+          data.bravoJobTitleName = pos.name.trim();
+        }
+      }
+    }
+
+    return data;
+  }
+
+  private async resolveLocalPositionIdFromSupplier(
+    rowId: string | null,
+    jobTitleName: string | null,
+    branchId: number,
+  ): Promise<number | null> {
+    if (rowId) {
+      const byRow =
+        (await this.prisma.position.findFirst({
+          where: { bravoRowId: rowId, branchId },
+          select: { id: true },
+        })) ??
+        (await this.prisma.position.findFirst({
+          where: { bravoRowId: rowId },
+          select: { id: true },
+        }));
+      if (byRow) return byRow.id;
+    }
+
+    if (jobTitleName) {
+      const byName =
+        (await this.prisma.position.findFirst({
+          where: {
+            name: { equals: jobTitleName, mode: 'insensitive' },
+            branchId,
+          },
+          select: { id: true },
+        })) ??
+        (await this.prisma.position.findFirst({
+          where: { name: { equals: jobTitleName, mode: 'insensitive' } },
+          select: { id: true },
+        }));
+      if (byName) return byName.id;
+    }
+
+    return null;
+  }
+
+  private async resolveDefaultBranchId(): Promise<number> {
+    const firstBranch = await this.prisma.branch.findFirst({
+      where: { status: 'active' },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    return firstBranch?.id ?? 1;
+  }
+
+  private async upsertUserOrgFromSso(params: {
+    username: string;
+    supplierUser: SupplierSsoUser;
+    supplierEmail: string | null;
+  }) {
+    const { username: rawUsername, supplierUser, supplierEmail } = params;
+    const username = rawUsername.trim();
+    if (!username || username.length > 50) {
+      throw new BadRequestException(
+        'Username SSO không hợp lệ hoặc vượt quá 50 ký tự',
+      );
+    }
+
+    const profile = supplierUser.profile ?? {};
+    const fullName =
+      this.clampDbString(
+        this.getProfileString(profile, [
+          'fullName',
+          'full_name',
+          'name',
+          'displayName',
+          'display_name',
+        ]) ||
+          supplierUser.username?.trim() ||
+          supplierEmail ||
+          username,
+        100,
+      ) || username;
+    const email =
+      this.clampDbString(
+        supplierEmail ||
+          `${username.replace(/[^a-zA-Z0-9._-]/g, '_')}@sso.local`,
+        100,
+      ) || `${username.slice(0, 64)}@sso.local`;
+    const phone = this.clampDbString(
+      this.getProfileString(profile, [
+        'phone',
+        'phoneNumber',
+        'mobile',
+        'tel',
+      ]),
+      30,
+    );
+    const displayName = this.clampDbString(
+      this.getProfileString(profile, ['displayName', 'display_name']),
+      100,
+    );
+    const avatarUrl = this.normalizeSsoAvatarUrl(
+      this.getProfileString(profile, [
+        'avatarUrl',
+        'avatar_url',
+        'avatar',
+        'image',
+      ]),
+    );
+    const supplierUserId = Number(supplierUser.id);
+    const supplierUserIdValue =
+      Number.isInteger(supplierUserId) && supplierUserId > 0
+        ? supplierUserId
+        : null;
+
+    const userOrgInclude = {
+      Role: true,
+      Department: true,
+      Position: true,
+    } as const;
+
+    // Prefer existing org row (case-insensitive username, then Supplier id, then email)
+    // so SSO does not try to create a duplicate when Bravo usernames differ only by case
+    // or the same person already exists under the migrated email.
+    let existing =
+      (await this.prisma.userOrg.findFirst({
+        where: { username: equalsIns(username) },
+        include: userOrgInclude,
+      })) ||
+      (supplierUserIdValue != null
+        ? await this.prisma.userOrg.findUnique({
+            where: { supplierUserId: supplierUserIdValue },
+            include: userOrgInclude,
+          })
+        : null) ||
+      (await this.prisma.userOrg.findFirst({
+        where: { email: equalsIns(email) },
+        include: userOrgInclude,
+      }));
+
+    if (existing) {
+      if (existing.status !== 'active') {
+        throw new HttpException(
+          {
+            message: 'Tài khoản SSO không khả dụng',
+            errorCode: 'SSO_USER_INVALID',
+          },
+          HttpStatus.FORBIDDEN,
+        );
+      }
+
+      const otherWithEmail = email
+        ? await this.prisma.userOrg.findFirst({
+            where: {
+              email: equalsIns(email),
+              NOT: { username: equalsIns(existing.username) },
+            },
+            select: { username: true },
+          })
+        : null;
+
+      const otherWithSupplierId =
+        supplierUserIdValue != null
+          ? await this.prisma.userOrg.findFirst({
+              where: {
+                supplierUserId: supplierUserIdValue,
+                NOT: { username: equalsIns(existing.username) },
+              },
+              select: { username: true },
+            })
+          : null;
+
+      const orgSync = await this.resolveSupplierOrgSyncData(
+        profile,
+        existing.branchId,
+      );
+
+      return this.prisma.userOrg.update({
+        where: { username: existing.username },
+        data: {
+          lastLoginAt: new Date(),
+          ...(supplierUserIdValue != null && !otherWithSupplierId
+            ? { supplierUserId: supplierUserIdValue }
+            : {}),
+          ...(fullName ? { fullName } : {}),
+          ...(email && !otherWithEmail ? { email } : {}),
+          ...(phone ? { phone } : {}),
+          ...(displayName !== null ? { displayName } : {}),
+          ...(avatarUrl ? { avatarUrl } : {}),
+          ...orgSync,
+        },
+        include: userOrgInclude,
+      });
+    }
+
+    const branchId = await this.resolveDefaultBranchId();
+    const role = await this.resolveDefaultEmployeeRole(branchId);
+    const orgSync = await this.resolveSupplierOrgSyncData(profile, branchId);
+
+    // Guarantee unique email on create (email is unique in user_org)
+    let createEmail = email;
+    const emailConflict = await this.prisma.userOrg.findFirst({
+      where: { email: equalsIns(createEmail) },
+      select: { username: true },
+    });
+    if (emailConflict) {
+      createEmail =
+        this.clampDbString(
+          `${username.replace(/[^a-zA-Z0-9._-]/g, '_')}@sso.local`,
+          100,
+        ) || `${username.slice(0, 40)}.${Date.now()}@sso.local`;
+    }
+
+    return this.prisma.userOrg.create({
+      data: {
+        username,
+        supplierUserId: supplierUserIdValue,
+        branchId,
+        fullName,
+        email: createEmail,
+        phone,
+        displayName,
+        avatarUrl,
+        roleId: role.id,
+        status: 'active',
+        lastLoginAt: new Date(),
+        ...orgSync,
+      },
+      include: userOrgInclude,
+    });
+  }
+
+  /** Đồng bộ phòng ban / chức danh từ Supplier /me → user_org (phiên đang mở). */
+  async syncSupplierOrg(currentUser: JwtUser, dto: SyncSupplierOrgDto) {
+    const username = currentUser.sub || currentUser.username;
+    const user = await this.prisma.userOrg.findUnique({
+      where: { username },
+      select: { branchId: true },
+    });
+    if (!user) {
+      throw new BadRequestException('Người dùng không tồn tại');
+    }
+
+    const profile: Record<string, unknown> = {};
+    if (dto.dept_id != null) profile.dept_id = dto.dept_id;
+    if (dto.dept_name?.trim()) profile.dept_name = dto.dept_name.trim();
+    if (dto.row_id_job_position?.trim()) {
+      profile.row_id_job_position = dto.row_id_job_position.trim();
+    }
+    if (dto.job_position_name?.trim()) {
+      profile.job_position_name = dto.job_position_name.trim();
+    }
+
+    const orgSync = await this.resolveSupplierOrgSyncData(
       profile,
+      user.branchId,
+    );
+    if (Object.keys(orgSync).length === 0) {
+      return {
+        message: 'Không có dữ liệu phòng ban / chức danh để đồng bộ',
+        data: null,
+      };
+    }
+
+    const updated = await this.prisma.userOrg.update({
+      where: { username },
+      data: orgSync,
+      include: { Role: true, Department: true, Position: true },
+    });
+    const enriched = await this.enrichProfileUser(
+      updated as unknown as Record<string, unknown>,
+    );
+    return {
+      message: 'Đã đồng bộ phòng ban / chức danh từ Supplier',
+      data: enriched,
     };
   }
 
-  async ssoExchange(code: string) {
+  async ssoExchange(dto: SsoExchangeDto) {
     const verifyUrl = this.config.get<string>('SUPPLIER_SSO_VERIFY_URL');
     const clientId = this.config.get<string>('SSO_CLIENT_ID') || 'boffice';
     const clientSecret = this.config.get<string>('SSO_CLIENT_SECRET');
 
     if (!verifyUrl || !clientSecret) {
       throw new ForbiddenException('Cấu hình SSO chưa đầy đủ');
+    }
+
+    const verifyBody: Record<string, unknown> = {
+      code: dto.code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      device_label: dto.device_label?.trim() || 'B-Office Web',
+    };
+    if (typeof dto.remember_me === 'boolean') {
+      verifyBody.remember_me = dto.remember_me;
     }
 
     let supplierPayload: SupplierSsoVerifyResponse;
@@ -280,11 +604,7 @@ export class AuthService {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({
-          code,
-          client_id: clientId,
-          client_secret: clientSecret,
-        }),
+        body: JSON.stringify(verifyBody),
       });
       supplierStatus = response.status;
       supplierPayload = (await response.json()) as SupplierSsoVerifyResponse;
@@ -323,19 +643,76 @@ export class AuthService {
       });
     }
 
-    const rawPermissions = supplierPayload.user.profile?.permissions;
-    const permissions: string[] = Array.isArray(rawPermissions)
+    const supplierUser = supplierPayload.user;
+    const supplierUsername =
+      supplierUser.username?.trim() ||
+      this.getProfileString(supplierUser.profile, [
+        'username',
+        'userName',
+        'employeeCode',
+      ]);
+
+    if (!supplierUsername) {
+      throw new UnauthorizedException(
+        'Tài khoản SSO thiếu username — không thể tạo phiên B-Office',
+      );
+    }
+
+    const supplierEmail =
+      supplierUser.email?.trim() ||
+      this.getProfileString(supplierUser.profile, ['email', 'mail']);
+
+    const rawPermissions = supplierUser.profile?.permissions;
+    let permissions: string[] = Array.isArray(rawPermissions)
       ? rawPermissions.filter(
           (permission): permission is string => typeof permission === 'string',
         )
       : [];
-    const user = this.buildSsoUserResponse(supplierPayload.user, permissions);
+
+    const localUser = await this.upsertUserOrgFromSso({
+      username: supplierUsername,
+      supplierUser,
+      supplierEmail,
+    });
+
+    if (permissions.length === 0) {
+      permissions = await this.loadPermissionsByRoleCode(localUser.Role.code);
+    }
+
+    const enrichedUser = await this.enrichProfileUser(
+      localUser as unknown as Record<string, unknown>,
+    );
+    const user = {
+      id: localUser.username,
+      supplierUserId: supplierUser.id,
+      username: localUser.username,
+      fullName: localUser.fullName,
+      email: localUser.email,
+      phone: localUser.phone || null,
+      displayName: localUser.displayName || null,
+      avatarUrl: localUser.avatarUrl || null,
+      address: null as string | null,
+      birthday: null as string | null,
+      gender: null as string | null,
+      branchId: localUser.branchId,
+      roleCode: localUser.Role.code,
+      roleName: localUser.Role.name,
+      roles: [localUser.Role.code],
+      permissions,
+      departmentName: this.resolveDepartmentName(enrichedUser),
+      positionName: this.resolvePositionName(enrichedUser),
+      mustChangePassword: Boolean(supplierUser.must_change_password),
+      type: supplierUser.type ?? null,
+      status: localUser.status,
+      profile: supplierUser.profile ?? {},
+    };
+
     const payload: JwtPayload = {
-      sub: user.id,
+      sub: localUser.username,
       username: user.username,
       branchId: user.branchId,
       roleCode: user.roleCode,
-      roleId: null,
+      roleId: localUser.roleId,
       fullName: user.fullName,
       email: user.email,
       phone: user.phone,
@@ -356,6 +733,15 @@ export class AuthService {
       message: 'Đăng nhập SSO thành công',
       data: {
         accessToken: this.jwtService.sign(payload),
+        token_source: 'boffice',
+        supplier_access_token: supplierPayload.access_token ?? null,
+        supplier_refresh_token: supplierPayload.refresh_token ?? null,
+        token_type: supplierPayload.token_type ?? 'Bearer',
+        expires_at: supplierPayload.expires_at ?? null,
+        refresh_expires_at: supplierPayload.refresh_expires_at ?? null,
+        remember_me: Boolean(supplierPayload.remember_me),
+        refresh_cookie:
+          !supplierPayload.refresh_token && !!supplierPayload.access_token,
         user,
       },
     };
@@ -455,7 +841,6 @@ export class AuthService {
       enriched.bravoDepartmentIds,
     );
 
-    // Luôn ưu tiên tên phòng ban theo bravoDepartmentIds hiện tại, không dùng label cũ.
     if (deptIds.length > 0 && this.bravoDepartments.isConfigured()) {
       try {
         const names = await this.lookupBravoDepartmentNames(deptIds);
@@ -519,363 +904,72 @@ export class AuthService {
       }
     }
 
+    if (
+      this.bravoEmployees.isConfigured() &&
+      (!this.resolveDepartmentName(enriched) ||
+        !this.resolvePositionName(enriched))
+    ) {
+      const username =
+        typeof enriched.username === 'string' ? enriched.username : '';
+      const email = typeof enriched.email === 'string' ? enriched.email : '';
+      try {
+        const org = await this.bravoEmployees.findOrgByUsernameOrEmail(
+          username,
+          email,
+        );
+        if (org) {
+          if (org.departmentName && !this.resolveDepartmentName(enriched)) {
+            enriched.bravoDepartmentNames = [org.departmentName];
+            enriched.Department = {
+              id: org.departmentId ?? 0,
+              name: org.departmentName,
+            };
+            if (org.departmentId) {
+              enriched.bravoDepartmentIds = [org.departmentId];
+            }
+          }
+          if (org.positionName && !this.resolvePositionName(enriched)) {
+            enriched.Position = { id: 0, name: org.positionName };
+            enriched.bravoJobTitleName = org.positionName;
+          }
+          if (org.employeeCode && !employeeCode) {
+            enriched.employeeCode = org.employeeCode;
+          }
+        }
+      } catch {
+        // ignore Bravo lookup errors
+      }
+    }
+
+    enriched.departmentName = this.resolveDepartmentName(enriched);
+    enriched.positionName = this.resolvePositionName(enriched);
+    if (typeof enriched.username === 'string') {
+      enriched.id = enriched.username;
+    }
+
     return enriched;
   }
 
-  private async loadLoginPolicy(branchId: number | null) {
-    const keys = ['maxLoginAttempts', 'lockDuration'];
-    const globalRows = await this.prisma.systemSetting.findMany({
-      where: {
-        group: 'general',
-        branchId: null,
-        key: { in: keys },
-      },
-    });
-
-    const branchRows = branchId
-      ? await this.prisma.systemSetting.findMany({
-          where: {
-            group: 'general',
-            branchId,
-            key: { in: keys },
-          },
-        })
-      : [];
-
-    const settings: { maxLoginAttempts: number; lockDuration: number } = {
-      maxLoginAttempts: 5,
-      lockDuration: 30,
-    };
-
-    for (const row of globalRows) {
-      if (row.key === 'maxLoginAttempts' && row.value) {
-        settings.maxLoginAttempts =
-          Number(row.value) || settings.maxLoginAttempts;
-      }
-      if (row.key === 'lockDuration' && row.value) {
-        settings.lockDuration = Number(row.value) || settings.lockDuration;
-      }
-    }
-
-    for (const row of branchRows) {
-      if (row.key === 'maxLoginAttempts' && row.value) {
-        settings.maxLoginAttempts =
-          Number(row.value) || settings.maxLoginAttempts;
-      }
-      if (row.key === 'lockDuration' && row.value) {
-        settings.lockDuration = Number(row.value) || settings.lockDuration;
-      }
-    }
-
-    if (settings.maxLoginAttempts < 1) {
-      settings.maxLoginAttempts = 5;
-    }
-    if (settings.lockDuration < 1) {
-      settings.lockDuration = 30;
-    }
-
-    return settings;
+  async forgotPassword(_dto: ForgotPasswordDto) {
+    throw new BadRequestException(SSO_PASSWORD_MESSAGE);
   }
 
-  async forgotPassword(dto: ForgotPasswordDto) {
-    const user = await this.prisma.user.findFirst({
-      where: { email: dto.email, deletedAt: null },
-    });
-    if (!user) {
-      throw new BadRequestException('Email không tồn tại trong hệ thống');
-    }
+  async resetPassword(_dto: ResetPasswordDto) {
+    throw new BadRequestException(SSO_PASSWORD_MESSAGE);
+  }
 
-    // Tắt tất cả OTP chưa dùng trước đó để chỉ giữ OTP mới nhất có hiệu lực
-    await this.prisma.passwordReset.updateMany({
-      where: {
-        email: user.email,
-        isUsed: false,
-        expiresAt: { gt: new Date() },
-      },
-      data: { isUsed: true },
-    });
+  async verifyOtp(_dto: VerifyOtpDto) {
+    throw new BadRequestException(SSO_PASSWORD_MESSAGE);
+  }
 
-    // Tạo OTP 6 số
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // Hết hạn sau 5 phút
-
-    // Lưu vào DB
-    await this.prisma.passwordReset.create({
-      data: {
-        email: user.email,
-        otp,
-        expiresAt,
-      },
-    });
-
-    const message = `Mã xác thực khôi phục mật khẩu E-Office của bạn là: ${otp}. Mã này có hiệu lực trong 15 phút.`;
-
-    // Gửi Email
-    await this.mailer.sendMail(
-      user.email,
-      buildSystemEmailSubject('E-OFFICE', 'Mã xác thực khôi phục mật khẩu'),
-      `<h3>Khôi phục mật khẩu</h3><p>${message}</p>`,
-      user.branchId,
+  async login(_dto: LoginDto, _req: any) {
+    throw new ForbiddenException(
+      'Đăng nhập mật khẩu cục bộ đã tắt. Vui lòng đăng nhập qua Supplier SSO.',
     );
-
-    // Gửi SMS nếu người dùng có SĐT
-    if (user.phone) {
-      await this.sms.sendSms(user.phone, message, user.branchId);
-    }
-
-    return {
-      message: 'Mã xác thực đã được gửi qua Email và SMS (nếu có)',
-      data: null,
-    };
   }
 
-  async resetPassword(dto: ResetPasswordDto) {
-    const resetEntry = await this.prisma.passwordReset.findFirst({
-      where: {
-        email: dto.email,
-        otp: dto.otp,
-        isUsed: false,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (!resetEntry) {
-      throw new BadRequestException('Mã xác thực không đúng hoặc đã hết hạn');
-    }
-
-    const user = await this.prisma.user.findFirst({
-      where: { email: dto.email, deletedAt: null },
-    });
-    if (!user) throw new BadRequestException('Người dùng không tồn tại');
-
-    const hashed = await bcrypt.hash(dto.newPassword, 10);
-
-    // Cập nhật mật khẩu và đánh dấu đã dùng mã
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: user.id },
-        data: { passwordHash: hashed, failedLoginCount: 0, lockedUntil: null },
-      }),
-      this.prisma.passwordReset.update({
-        where: { id: resetEntry.id },
-        data: { isUsed: true },
-      }),
-      this.prisma.passwordHistory.create({
-        data: {
-          branchId: user.branchId,
-          userId: user.id,
-          passwordHash: user.passwordHash,
-        },
-      }),
-    ]);
-
-    return { message: 'Đặt lại mật khẩu thành công', data: null };
-  }
-
-  async verifyOtp(dto: VerifyOtpDto) {
-    const resetEntry = await this.prisma.passwordReset.findFirst({
-      where: {
-        email: dto.email,
-        otp: dto.otp,
-        isUsed: false,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (!resetEntry) {
-      throw new BadRequestException('Mã xác thực không đúng hoặc đã hết hạn');
-    }
-
-    return { message: 'Mã xác thực hợp lệ', data: null };
-  }
-
-  async login(dto: LoginDto, req: any) {
-    const username = dto.username.trim();
-    const user = await this.prisma.user.findFirst({
-      where: {
-        username: equalsIns(username),
-        deletedAt: null,
-      },
-      include: { Role: true, Department: true, Position: true },
-    });
-
-    if (!user) {
-      throw new BadRequestException('Tài khoản không tồn tại');
-    }
-
-    const bravoLoginAllowed =
-      await this.bravoEmployees.isUsernameLoginAllowedInBravo(user.username);
-    if (bravoLoginAllowed === false) {
-      throw new ForbiddenException(
-        'Tài khoản đã ngừng hoạt động trên Bravo. Vui lòng liên hệ quản trị viên',
-      );
-    }
-
-    const now = new Date();
-    const accountIsExpiredLock = user.lockedUntil && user.lockedUntil <= now;
-
-    // Check account locked by time
-    if (user.lockedUntil && user.lockedUntil > now) {
-      throw new ForbiddenException({
-        message: `Tài khoản bị khóa tạm thời. Vui lòng thử lại sau ${this.formatVietnamTime(
-          user.lockedUntil,
-        )}`,
-        lockedUntil: user.lockedUntil.toISOString(),
-      });
-    }
-
-    if (user.status !== 'active') {
-      throw new ForbiddenException(
-        'Tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên',
-      );
-    }
-
-    const isPasswordValid = await bcrypt.compare(
-      dto.password,
-      user.passwordHash,
-    );
-    if (!isPasswordValid) {
-      const { maxLoginAttempts, lockDuration } = await this.loadLoginPolicy(
-        user.branchId ?? null,
-      );
-      const currentFailCount = accountIsExpiredLock ? 0 : user.failedLoginCount;
-      const failCount = currentFailCount + 1;
-      const updateData: {
-        failedLoginCount: number;
-        lockedUntil?: Date | null;
-      } = {
-        failedLoginCount: failCount,
-      };
-      if (accountIsExpiredLock) {
-        updateData.lockedUntil = null;
-      }
-
-      let errorMessage = `Tên đăng nhập hoặc mật khẩu không đúng.`;
-      const safeFails = 2;
-      const effectiveFailCount = Math.max(0, failCount - safeFails);
-      const attemptsLeft = maxLoginAttempts - effectiveFailCount;
-
-      if (effectiveFailCount >= maxLoginAttempts) {
-        updateData.lockedUntil = new Date(
-          Date.now() + lockDuration * 60 * 1000,
-        );
-        errorMessage = `Tên đăng nhập hoặc mật khẩu không đúng. Tài khoản sẽ bị khóa tạm thời ${lockDuration} phút do quá nhiều lần thử sai.`;
-      } else if (effectiveFailCount >= 1) {
-        errorMessage = `Tên đăng nhập hoặc mật khẩu không đúng. Còn ${attemptsLeft} lần thử trước khi tài khoản bị khóa.`;
-      }
-
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: updateData,
-      });
-      throw new UnauthorizedException({
-        message: errorMessage,
-        lockedUntil: updateData.lockedUntil?.toISOString(),
-      });
-    }
-
-    // Reset failed count on successful login
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        failedLoginCount: 0,
-        lockedUntil: null,
-        lastLoginAt: new Date(),
-      },
-    });
-
-    const payload: JwtPayload = {
-      sub: user.id,
-      username: user.username,
-      branchId: user.branchId,
-      roleCode: user.Role.code,
-      roleId: user.roleId,
-      fullName: user.fullName,
-    };
-
-    const accessToken = this.jwtService.sign(payload);
-
-    const ip =
-      req?.ip ||
-      req?.headers?.['x-forwarded-for'] ||
-      req?.socket?.remoteAddress ||
-      '0.0.0.0';
-    const method = req?.method || 'POST';
-    const url = req?.originalUrl || req?.url || '/api/v1/auth/login';
-    const userAgent = req?.headers?.['user-agent'] as string | undefined;
-
-    // Ghi log đăng nhập (không chặn nếu lỗi ghi log)
-    void this.systemLog
-      .createLog({
-        userId: user.id,
-        branchId: user.branchId ?? undefined,
-        action: 'LOGIN_SUCCESS',
-        module: 'auth',
-        description: 'Đăng nhập hệ thống thành công',
-        severity: 'info',
-        ipAddress: typeof ip === 'string' ? ip : String(ip),
-        requestMethod: method,
-        requestUrl: url,
-        userAgent,
-      })
-      .catch(() => undefined);
-
-    const enrichedUser = await this.enrichProfileUser(
-      user as unknown as Record<string, unknown>,
-    );
-
-    return {
-      message: 'Đăng nhập thành công',
-      data: {
-        accessToken,
-        user: {
-          id: user.id,
-          username: user.username,
-          fullName: user.fullName,
-          email: user.email,
-          phone: user.phone || null,
-          displayName: user.displayName || null,
-          avatarUrl: user.avatarUrl || null,
-          branchId: user.branchId,
-          roleCode: user.Role.code,
-          roleName: user.Role.name,
-          departmentName: this.resolveDepartmentName(enrichedUser),
-          positionName: this.resolvePositionName(enrichedUser),
-          mustChangePassword: user.mustChangePassword,
-        },
-      },
-    };
-  }
-
-  async changePassword(userId: number, dto: ChangePasswordDto) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new BadRequestException('Người dùng không tồn tại');
-
-    const isValid = await bcrypt.compare(
-      dto.currentPassword,
-      user.passwordHash,
-    );
-    if (!isValid) throw new BadRequestException('Mật khẩu hiện tại không đúng');
-
-    const hashed = await bcrypt.hash(dto.newPassword, 10);
-
-    // Save old password to history
-    await this.prisma.passwordHistory.create({
-      data: {
-        branchId: user.branchId,
-        userId: user.id,
-        passwordHash: user.passwordHash,
-      },
-    });
-
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { passwordHash: hashed, mustChangePassword: false },
-    });
-
-    return { message: 'Đổi mật khẩu thành công', data: null };
+  async changePassword(_username: string, _dto: ChangePasswordDto) {
+    throw new BadRequestException(SSO_PASSWORD_MESSAGE);
   }
 
   async getMyPermissions(user: JwtPayload): Promise<string[]> {
@@ -895,35 +989,9 @@ export class AuthService {
   }
 
   async getProfile(currentUser: JwtPayload) {
-    if (!currentUser.roleId) {
-      return {
-        message: 'Lấy thông tin thành công',
-        data: {
-          id: currentUser.sub,
-          supplierUserId: currentUser.supplierUserId,
-          username: currentUser.username,
-          fullName: currentUser.fullName,
-          email: currentUser.email ?? '',
-          phone: currentUser.phone ?? null,
-          displayName: currentUser.displayName ?? null,
-          avatarUrl: currentUser.avatarUrl ?? null,
-          branchId: currentUser.branchId,
-          roleCode: currentUser.roleCode,
-          roleName:
-            currentUser.roleName ?? currentUser.roleCode.replace(/^ROLE_/, ''),
-          roles: currentUser.roles ?? [currentUser.roleCode],
-          permissions: currentUser.permissions ?? [],
-          departmentName: currentUser.departmentName ?? null,
-          positionName: currentUser.positionName ?? null,
-          mustChangePassword: Boolean(currentUser.mustChangePassword),
-          type: currentUser.userType ?? null,
-          status: currentUser.status ?? null,
-        },
-      };
-    }
-
-    const user = await this.prisma.user.findUnique({
-      where: { id: currentUser.sub },
+    const username = currentUser.sub || currentUser.username;
+    const user = await this.prisma.userOrg.findUnique({
+      where: { username },
       include: {
         Role: true,
         Department: true,
@@ -933,55 +1001,31 @@ export class AuthService {
     });
     if (!user) throw new BadRequestException('Người dùng không tồn tại');
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash, ...safeUser } = user;
     const enriched = await this.enrichProfileUser(
-      safeUser as unknown as Record<string, unknown>,
+      user as unknown as Record<string, unknown>,
     );
     return { message: 'Lấy thông tin thành công', data: enriched };
   }
 
   async updateProfile(currentUser: JwtPayload, dto: UpdateProfileDto) {
-    if (!currentUser.roleId) {
-      return {
-        message: 'Cập nhật thông tin thành công',
-        data: {
-          id: currentUser.sub,
-          supplierUserId: currentUser.supplierUserId,
-          username: currentUser.username,
-          fullName: currentUser.fullName,
-          email: currentUser.email ?? '',
-          phone: dto.phone ?? currentUser.phone ?? null,
-          displayName: dto.displayName ?? currentUser.displayName ?? null,
-          avatarUrl: dto.avatarUrl ?? currentUser.avatarUrl ?? null,
-          branchId: currentUser.branchId,
-          roleCode: currentUser.roleCode,
-          roleName:
-            currentUser.roleName ?? currentUser.roleCode.replace(/^ROLE_/, ''),
-          roles: currentUser.roles ?? [currentUser.roleCode],
-          permissions: currentUser.permissions ?? [],
-          departmentName: currentUser.departmentName ?? null,
-          positionName: currentUser.positionName ?? null,
-          mustChangePassword: Boolean(currentUser.mustChangePassword),
-          type: currentUser.userType ?? null,
-          status: currentUser.status ?? null,
-        },
-      };
-    }
-
-    const updated = await this.prisma.user.update({
-      where: { id: currentUser.sub },
+    const username = currentUser.sub || currentUser.username;
+    const name = (dto.fullName ?? dto.displayName)?.trim();
+    const updated = await this.prisma.userOrg.update({
+      where: { username },
       data: {
-        displayName: dto.displayName,
-        phone: dto.phone,
-        avatarUrl: dto.avatarUrl,
+        ...(name
+          ? {
+              fullName: name.slice(0, 100),
+              displayName: name.slice(0, 100),
+            }
+          : {}),
+        ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+        ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
       },
       include: { Role: true, Department: true, Position: true },
     });
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash, ...safeUser } = updated;
     const enriched = await this.enrichProfileUser(
-      safeUser as unknown as Record<string, unknown>,
+      updated as unknown as Record<string, unknown>,
     );
     return { message: 'Cập nhật thông tin thành công', data: enriched };
   }

@@ -16,7 +16,7 @@ export interface WorkflowStepAssignee {
     | "tgd"
     | "ptgd"
     | "block_head";
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadlineHours?: number;
   allowDelegate?: boolean;
 }
@@ -41,7 +41,7 @@ export interface WorkflowStep {
     | "tgd"
     | "ptgd"
     | "block_head";
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadlineHours?: number;
   allowDelegate?: boolean;
   sendBackToStep?: number;
@@ -73,7 +73,7 @@ export interface Workflow {
   WorkflowSteps: WorkflowStep[];
   _count?: { Documents: number };
   Creator?: {
-    id: number;
+    id?: string | number;
     fullName?: string | null;
     username?: string | null;
   } | null;
@@ -82,7 +82,7 @@ export interface Workflow {
 export interface WorkflowStepAssigneePayload {
   signOrder: number;
   assigneeType: string;
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadlineHours?: number;
   allowDelegate?: boolean;
 }
@@ -92,7 +92,7 @@ export interface WorkflowStepPayload {
   stepName: string;
   actionType: string;
   assigneeType: string;
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadlineHours?: number;
   allowDelegate?: boolean;
   sendBackToStep?: number;

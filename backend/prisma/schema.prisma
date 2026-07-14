@@ -37,27 +37,25 @@ model Branch {
   Documents                 Document[]
   Domains                   Domain[]
   Notifications             Notification[]
-  PasswordHistory           PasswordHistory[]
   Positions                 Position[]
   Roles                     Role[]
   SignDelegations           SignDelegation[]
   SystemLogs                SystemLog[]
   UserCertificates          UserCertificate[]
-  Users                     User[]
+  UserOrgs                  UserOrg[]
   Workflows                 Workflow[]
 
   @@map("branches")
 }
 
-model User {
-  id                       Int                            @id @default(autoincrement())
+model UserOrg {
+  username                 String                         @id @db.VarChar(50)
+  supplierUserId           Int?                           @unique @map("supplier_user_id")
   branchId                 Int                            @map("branch_id")
-  employeeCode             String                         @unique @map("employee_code") @db.VarChar(20)
+  employeeCode             String?                        @unique @map("employee_code") @db.VarChar(20)
   fullName                 String                         @map("full_name") @db.VarChar(100)
-  username                 String                         @unique @db.VarChar(50)
-  passwordHash             String                         @map("password_hash") @db.VarChar(255)
   email                    String                         @unique @db.VarChar(100)
-  phone                    String?                        @db.VarChar(15)
+  phone                    String?                        @db.VarChar(30)
   birthDate                DateTime?                      @map("birth_date") @db.Date
   hometown                 String?                        @db.VarChar(255)
   departmentId             Int?                           @map("department_id")
@@ -73,11 +71,8 @@ model User {
   usbTokenCode             String?                        @unique @map("usb_token_code") @db.VarChar(50)
   caPhone                  String?                        @map("ca_phone") @db.VarChar(15)
   certActivated            Boolean                        @default(false) @map("cert_activated")
-  avatarUrl                String?                        @map("avatar_url") @db.VarChar(500)
-  failedLoginCount         Int                            @default(0) @map("failed_login_count") @db.SmallInt
-  lockedUntil              DateTime?                      @map("locked_until")
+  avatarUrl                String?                        @map("avatar_url") @db.VarChar(2000)
   lastLoginAt              DateTime?                      @map("last_login_at")
-  mustChangePassword       Boolean                        @default(false) @map("must_change_password")
   createdAt                DateTime                       @default(now()) @map("created_at")
   updatedAt                DateTime                       @updatedAt @map("updated_at")
   deletedAt                DateTime?                      @map("deleted_at")
@@ -102,7 +97,6 @@ model User {
   DocumentTypesCreated     DocumentType[]                 @relation("DocumentTypeCreator")
   DocumentsCreated         Document[]                     @relation("DocumentCreator")
   Notifications            Notification[]
-  PasswordHistories        PasswordHistory[]
   SignDelegatee            SignDelegation[]               @relation("Delegatee")
   SignDelegator            SignDelegation[]               @relation("Delegator")
   SystemLogs               SystemLog[]
@@ -119,18 +113,18 @@ model User {
   @@index([branchId, departmentId])
   @@index([branchId, roleId])
   @@index([branchId, status])
-  @@map("users")
+  @@map("user_org")
 }
 
 model AiChatHistory {
   id              Int      @id @default(autoincrement())
   branchId        Int?     @map("branch_id")
-  userId          Int      @unique @map("user_id")
+  username        String   @unique @db.VarChar(50)
   sessionsPayload Json     @default("[]") @map("sessions_payload")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
   Branch          Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  User            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  UserOrg         UserOrg  @relation(fields: [username], references: [username], onDelete: Cascade)
 
   @@index([branchId])
   @@map("ai_chat_histories")
@@ -148,7 +142,7 @@ model Role {
   updatedAt       DateTime         @updatedAt @map("updated_at")
   RolePermissions RolePermission[]
   Branch          Branch?          @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Users           User[]
+  UserOrgs        UserOrg[]
 
   @@unique([branchId, code])
   @@unique([branchId, name])
@@ -185,7 +179,7 @@ model Department {
   name              String             @db.VarChar(100)
   code              String             @db.VarChar(20)
   parentId          Int?               @map("parent_id")
-  managerId         Int?               @map("manager_id")
+  managerUsername   String?            @map("manager_username") @db.VarChar(50)
   description       String?
   status            String             @default("active")
   sortOrder         Int                @default(0) @map("sort_order")
@@ -195,12 +189,12 @@ model Department {
   Domains           DepartmentDomain[]
   Groups            DepartmentGroup[]
   Branch            Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Manager           User?              @relation("DepartmentManager", fields: [managerId], references: [id])
+  Manager           UserOrg?           @relation("DepartmentManager", fields: [managerUsername], references: [username])
   Parent            Department?        @relation("DepartmentToDepartment", fields: [parentId], references: [id])
   Children          Department[]       @relation("DepartmentToDepartment")
   DocumentTypes     DocumentType[]
   ReceivedDocuments Document[]         @relation("DocumentReceiverDepartment")
-  Users             User[]
+  UserOrgs          UserOrg[]
 
   @@unique([branchId, code])
   @@unique([branchId, name])
@@ -231,55 +225,42 @@ model DepartmentGroup {
 model DepartmentGroupMember {
   id        Int             @id @default(autoincrement())
   groupId   Int             @map("group_id")
-  userId    Int             @map("user_id")
+  username  String          @db.VarChar(50)
   createdAt DateTime        @default(now()) @map("created_at")
   Group     DepartmentGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  User      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  UserOrg   UserOrg         @relation(fields: [username], references: [username], onDelete: Cascade)
 
-  @@unique([groupId, userId])
-  @@index([userId])
+  @@unique([groupId, username])
+  @@index([username])
   @@map("department_group_members")
 }
 
 model Position {
-  id          Int      @id @default(autoincrement())
-  branchId    Int?     @map("branch_id")
-  name        String   @db.VarChar(100)
-  code        String   @db.VarChar(20)
+  id          Int       @id @default(autoincrement())
+  branchId    Int?      @map("branch_id")
+  name        String    @db.VarChar(100)
+  code        String    @db.VarChar(20)
   description String?
-  bravoId     Int?     @map("bravo_id")
-  bravoRowId  String?  @map("bravo_row_id") @db.VarChar(50)
-  sortOrder   Int      @default(0) @map("sort_order")
-  level       Int      @default(1) @db.SmallInt
-  status      String   @default("active")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-  quota       Int      @default(1)
-  Branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Users       User[]
+  bravoId     Int?      @map("bravo_id")
+  bravoRowId  String?   @map("bravo_row_id") @db.VarChar(50)
+  sortOrder   Int       @default(0) @map("sort_order")
+  level       Int       @default(1) @db.SmallInt
+  status      String    @default("active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  quota       Int       @default(1)
+  Branch      Branch?   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  UserOrgs    UserOrg[]
 
   @@unique([branchId, code])
   @@map("positions")
-}
-
-model PasswordHistory {
-  id           Int      @id @default(autoincrement())
-  branchId     Int      @map("branch_id")
-  userId       Int      @map("user_id")
-  passwordHash String   @map("password_hash") @db.VarChar(255)
-  createdAt    DateTime @default(now()) @map("created_at")
-  Branch       Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  User         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@map("password_history")
 }
 
 model DocumentType {
   id                Int         @id @default(autoincrement())
   branchId          Int?        @map("branch_id")
   departmentId      Int?        @map("department_id")
-  createdBy         Int?        @map("created_by")
+  createdByUsername String?     @map("created_by_username") @db.VarChar(50)
   name              String      @db.VarChar(200)
   code              String      @db.VarChar(20)
   description       String?
@@ -292,13 +273,13 @@ model DocumentType {
   prefix            String?     @db.VarChar(100)
   Branch            Branch?     @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Department        Department? @relation(fields: [departmentId], references: [id])
-  Creator           User?       @relation("DocumentTypeCreator", fields: [createdBy], references: [id])
+  Creator           UserOrg?    @relation("DocumentTypeCreator", fields: [createdByUsername], references: [username])
   DefaultWorkflow   Workflow?   @relation("DefaultWorkflow", fields: [defaultWorkflowId], references: [id])
   Documents         Document[]
 
   @@unique([branchId, code])
   @@index([branchId, departmentId])
-  @@index([createdBy])
+  @@index([createdByUsername])
   @@map("document_types")
 }
 
@@ -311,7 +292,7 @@ model Workflow {
   documentTypeId       Int?           @map("document_type_id")
   status               String         @default("active")
   version              Int            @default(1)
-  createdBy            Int?           @map("created_by")
+  createdByUsername    String?        @map("created_by_username") @db.VarChar(50)
   createdAt            DateTime       @default(now()) @map("created_at")
   updatedAt            DateTime       @updatedAt @map("updated_at")
   DomainId             Int?           @map("domain_id")
@@ -321,7 +302,7 @@ model Workflow {
   Documents            Document[]
   WorkflowSteps        WorkflowStep[]
   Branch               Branch?        @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Creator              User?          @relation("WorkflowCreator", fields: [createdBy], references: [id])
+  Creator              UserOrg?       @relation("WorkflowCreator", fields: [createdByUsername], references: [username])
   Domain               Domain?        @relation(fields: [DomainId], references: [id])
 
   @@unique([branchId, code])
@@ -335,7 +316,8 @@ model WorkflowStep {
   stepName       String                 @map("step_name") @db.VarChar(200)
   actionType     String                 @map("action_type")
   assigneeType   String                 @map("assignee_type")
-  assigneeId     Int?                   @map("assignee_id")
+  /// Stores username when assigneeType=user; otherwise stores role/position/department id as string
+  assigneeId     String?                @map("assignee_id") @db.VarChar(50)
   deadlineHours  Int?                   @map("deadline_hours")
   allowDelegate  Boolean                @default(false) @map("allow_delegate")
   conditions     Json?
@@ -354,7 +336,8 @@ model WorkflowStepAssignee {
   stepId        Int          @map("step_id")
   signOrder     Int          @map("sign_order") @db.SmallInt
   assigneeType  String       @map("assignee_type")
-  assigneeId    Int?         @map("assignee_id")
+  /// Stores username when assigneeType=user; otherwise stores role/position/department id as string
+  assigneeId    String?      @map("assignee_id") @db.VarChar(50)
   deadlineHours Int?         @map("deadline_hours")
   allowDelegate Boolean      @default(false) @map("allow_delegate")
   createdAt     DateTime     @default(now()) @map("created_at")
@@ -387,7 +370,7 @@ model Document {
   title                      String            @db.VarChar(500)
   documentTypeId             Int               @map("document_type_id")
   workflowId                 Int?              @map("workflow_id")
-  createdBy                  Int               @map("created_by")
+  createdByUsername          String            @map("created_by_username") @db.VarChar(50)
   urgency                    String            @default("thuong")
   confidentiality            String            @default("cong_khai")
   content                    String?
@@ -416,18 +399,18 @@ model Document {
   DocSignatures              DocSignature[]
   DocumentArchive            DocumentArchive[]
   Branch                     Branch            @relation(fields: [branchId], references: [id])
-  Creator                    User              @relation("DocumentCreator", fields: [createdBy], references: [id])
+  Creator                    UserOrg           @relation("DocumentCreator", fields: [createdByUsername], references: [username])
   DocumentType               DocumentType      @relation(fields: [documentTypeId], references: [id])
   ReceiverDepartment         Department?       @relation("DocumentReceiverDepartment", fields: [receiverDepartmentId], references: [id])
   Workflow                   Workflow?         @relation(fields: [workflowId], references: [id])
 
   @@unique([branchId, documentNumber])
   @@index([branchId, status])
-  @@index([branchId, createdBy])
+  @@index([branchId, createdByUsername])
   @@index([branchId, documentTypeId])
   @@index([branchId, createdAt])
   @@index([branchId, submittedAt])
-  @@index([branchId, status, createdBy, createdAt])
+  @@index([branchId, status, createdByUsername, createdAt])
   @@map("documents")
 }
 
@@ -441,59 +424,59 @@ model DocAttachment {
   fileType       String         @map("file_type") @db.VarChar(20)
   mimeType       String         @map("mime_type") @db.VarChar(100)
   fileHash       String         @map("file_hash") @db.VarChar(64)
-  uploadedBy     Int            @map("uploaded_by")
+  uploadedByUsername String     @map("uploaded_by_username") @db.VarChar(50)
   uploadedAt     DateTime       @default(now()) @map("uploaded_at")
   deletedAt      DateTime?      @map("deleted_at")
   signatureZones Json?          @map("signature_zones")
   Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document       Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  Uploader       User           @relation(fields: [uploadedBy], references: [id])
+  Uploader       UserOrg        @relation(fields: [uploadedByUsername], references: [username])
   DocSignatures  DocSignature[]
 
   @@map("doc_attachments")
 }
 
 model DocumentRepositoryFile {
-  id           Int       @id @default(autoincrement())
-  branchId     Int       @map("branch_id")
-  folderId     Int?      @map("folder_id")
-  title        String    @db.VarChar(255)
-  description  String?
-  originalName String    @map("original_name") @db.VarChar(255)
-  fileName     String    @map("file_name") @db.VarChar(255)
-  filePath     String    @map("file_path") @db.VarChar(500)
-  mimeType     String?   @map("mime_type") @db.VarChar(120)
-  fileSize     Int       @map("file_size")
-  visibility   String    @default("public") @db.VarChar(20)
-  uploadedBy   Int       @map("uploaded_by")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
-  deletedAt    DateTime? @map("deleted_at")
+  id                  Int       @id @default(autoincrement())
+  branchId            Int       @map("branch_id")
+  folderId            Int?      @map("folder_id")
+  title               String    @db.VarChar(255)
+  description         String?
+  originalName        String    @map("original_name") @db.VarChar(255)
+  fileName            String    @map("file_name") @db.VarChar(255)
+  filePath            String    @map("file_path") @db.VarChar(500)
+  mimeType            String?   @map("mime_type") @db.VarChar(120)
+  fileSize            Int       @map("file_size")
+  visibility          String    @default("public") @db.VarChar(20)
+  uploadedByUsername  String    @map("uploaded_by_username") @db.VarChar(50)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
 
   Branch   Branch                         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Folder   DocumentRepositoryFolder?      @relation(fields: [folderId], references: [id])
-  Uploader User                           @relation("RepositoryFileUploader", fields: [uploadedBy], references: [id])
+  Uploader UserOrg                        @relation("RepositoryFileUploader", fields: [uploadedByUsername], references: [username])
   Viewers  DocumentRepositoryFileViewer[]
 
   @@index([branchId, visibility, createdAt])
-  @@index([branchId, uploadedBy, createdAt])
+  @@index([branchId, uploadedByUsername, createdAt])
   @@index([branchId, folderId, createdAt])
   @@map("document_repository_files")
 }
 
 model DocumentRepositoryFolder {
-  id          Int       @id @default(autoincrement())
-  branchId    Int       @map("branch_id")
-  name        String    @db.VarChar(120)
-  description String?
-  createdBy   Int       @map("created_by")
-  sortOrder   Int       @default(0) @map("sort_order")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-  deletedAt   DateTime? @map("deleted_at")
+  id                Int       @id @default(autoincrement())
+  branchId          Int       @map("branch_id")
+  name              String    @db.VarChar(120)
+  description       String?
+  createdByUsername String    @map("created_by_username") @db.VarChar(50)
+  sortOrder         Int       @default(0) @map("sort_order")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
 
   Branch  Branch                   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Creator User                     @relation("RepositoryFolderCreator", fields: [createdBy], references: [id])
+  Creator UserOrg                  @relation("RepositoryFolderCreator", fields: [createdByUsername], references: [username])
   Files   DocumentRepositoryFile[]
 
   @@unique([branchId, name])
@@ -504,14 +487,14 @@ model DocumentRepositoryFolder {
 model DocumentRepositoryFileViewer {
   id        Int      @id @default(autoincrement())
   fileId    Int      @map("file_id")
-  userId    Int      @map("user_id")
+  username  String   @db.VarChar(50)
   createdAt DateTime @default(now()) @map("created_at")
 
-  File DocumentRepositoryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
-  User User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  File    DocumentRepositoryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  UserOrg UserOrg                @relation(fields: [username], references: [username], onDelete: Cascade)
 
-  @@unique([fileId, userId])
-  @@index([userId])
+  @@unique([fileId, username])
+  @@index([username])
   @@map("document_repository_file_viewers")
 }
 
@@ -520,7 +503,7 @@ model DocApproval {
   branchId                Int           @map("branch_id")
   documentId              Int           @map("document_id")
   stepId                  Int           @map("step_id")
-  approverId              Int           @map("approver_id")
+  approverUsername        String        @map("approver_username") @db.VarChar(50)
   action                  String        @default("pending")
   comment                 String?
   status                  String        @default("waiting")
@@ -528,19 +511,19 @@ model DocApproval {
   actedAt                 DateTime?     @map("acted_at")
   createdAt               DateTime      @default(now()) @map("created_at")
   delegatedFromApprovalId Int?          @map("delegated_from_approval_id")
-  delegatedToUserId       Int?          @map("delegated_to_user_id")
-  Approver                User          @relation(fields: [approverId], references: [id])
+  delegatedToUsername     String?       @map("delegated_to_username") @db.VarChar(50)
+  Approver                UserOrg       @relation(fields: [approverUsername], references: [username])
   Branch                  Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
   DelegatedFromApproval   DocApproval?  @relation("Delegation", fields: [delegatedFromApprovalId], references: [id])
   SubsequentApprovals     DocApproval[] @relation("Delegation")
-  DelegatedToUser         User?         @relation("DelegatedToUser", fields: [delegatedToUserId], references: [id])
+  DelegatedToUser         UserOrg?      @relation("DelegatedToUser", fields: [delegatedToUsername], references: [username])
   Document                Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
   WorkflowStep            WorkflowStep  @relation(fields: [stepId], references: [id])
 
   @@index([documentId])
-  @@index([approverId])
+  @@index([approverUsername])
   @@index([status])
-  @@index([branchId, approverId, status, createdAt])
+  @@index([branchId, approverUsername, status, createdAt])
   @@map("doc_approvals")
 }
 
@@ -548,7 +531,7 @@ model DocSignature {
   id             Int            @id @default(autoincrement())
   branchId       Int            @map("branch_id")
   documentId     Int            @map("document_id")
-  signerId       Int            @map("signer_id")
+  signerUsername String         @map("signer_username") @db.VarChar(50)
   signTime       DateTime       @default(now()) @map("sign_time")
   signMethod     String         @map("sign_method")
   ipAddress      String         @map("ip_address") @db.VarChar(45)
@@ -575,31 +558,31 @@ model DocSignature {
   Attachment     DocAttachment? @relation(fields: [attachmentId], references: [id])
   Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document       Document       @relation(fields: [documentId], references: [id])
-  Signer         User           @relation(fields: [signerId], references: [id])
+  Signer         UserOrg        @relation(fields: [signerUsername], references: [username])
 
   @@index([documentId])
-  @@index([signerId])
+  @@index([signerUsername])
   @@index([branchId, documentId, status, signTime])
   @@map("doc_signatures")
 }
 
 model DocPublish {
-  id                Int       @id @default(autoincrement())
-  branchId          Int       @map("branch_id")
-  documentId        Int       @unique @map("document_id")
-  publishedBy       Int       @map("published_by")
-  publishDate       DateTime  @map("publish_date") @db.Date
-  publishNumber     String?   @map("publish_number") @db.VarChar(50)
-  distributionScope String    @default("all") @map("distribution_scope")
-  distributionList  Json?     @map("distribution_list")
-  emailSent         Boolean   @default(false) @map("email_sent")
-  emailRecipients   Json?     @map("email_recipients")
-  emailSentAt       DateTime? @map("email_sent_at")
-  notes             String?
-  publishedAt       DateTime  @default(now()) @map("published_at")
-  Branch            Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Document          Document  @relation(fields: [documentId], references: [id])
-  Publisher         User      @relation(fields: [publishedBy], references: [id])
+  id                  Int       @id @default(autoincrement())
+  branchId            Int       @map("branch_id")
+  documentId          Int       @unique @map("document_id")
+  publishedByUsername String    @map("published_by_username") @db.VarChar(50)
+  publishDate         DateTime  @map("publish_date") @db.Date
+  publishNumber       String?   @map("publish_number") @db.VarChar(50)
+  distributionScope   String    @default("all") @map("distribution_scope")
+  distributionList    Json?     @map("distribution_list")
+  emailSent           Boolean   @default(false) @map("email_sent")
+  emailRecipients     Json?     @map("email_recipients")
+  emailSentAt         DateTime? @map("email_sent_at")
+  notes               String?
+  publishedAt         DateTime  @default(now()) @map("published_at")
+  Branch              Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  Document            Document  @relation(fields: [documentId], references: [id])
+  Publisher           UserOrg   @relation(fields: [publishedByUsername], references: [username])
 
   @@map("doc_publish")
 }
@@ -608,7 +591,7 @@ model DocHistory {
   id          Int      @id @default(autoincrement())
   branchId    Int      @map("branch_id")
   documentId  Int      @map("document_id")
-  userId      Int      @map("user_id")
+  username    String   @db.VarChar(50)
   action      String   @db.VarChar(50)
   description String?
   oldData     Json?    @map("old_data")
@@ -618,10 +601,10 @@ model DocHistory {
   createdAt   DateTime @default(now()) @map("created_at")
   Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  User        User     @relation(fields: [userId], references: [id])
+  UserOrg     UserOrg  @relation(fields: [username], references: [username])
 
   @@index([documentId])
-  @@index([userId])
+  @@index([username])
   @@index([action])
   @@index([createdAt])
   @@map("doc_history")
@@ -634,11 +617,11 @@ model DocRevision {
   version           Int      @default(1)
   title             String   @db.VarChar(500)
   content           String?
-  changedBy         Int      @map("changed_by")
+  changedByUsername String   @map("changed_by_username") @db.VarChar(50)
   changeDescription String?  @map("change_description")
   createdAt         DateTime @default(now()) @map("created_at")
   Branch            Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Changer           User     @relation(fields: [changedBy], references: [id])
+  Changer           UserOrg  @relation(fields: [changedByUsername], references: [username])
   Document          Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
   @@unique([documentId, version])
@@ -648,7 +631,7 @@ model DocRevision {
 model SystemLog {
   id            Int      @id @default(autoincrement())
   branchId      Int?     @map("branch_id")
-  userId        Int?     @map("user_id")
+  username      String?  @db.VarChar(50)
   action        String   @db.VarChar(50)
   module        String   @db.VarChar(50)
   description   String?
@@ -661,9 +644,9 @@ model SystemLog {
   severity      String   @default("info")
   createdAt     DateTime @default(now()) @map("created_at")
   Branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  User          User?    @relation(fields: [userId], references: [id])
+  UserOrg       UserOrg? @relation(fields: [username], references: [username])
 
-  @@index([userId])
+  @@index([username])
   @@index([action])
   @@index([module])
   @@index([createdAt])
@@ -675,7 +658,7 @@ model SystemLog {
 model Notification {
   id            Int       @id @default(autoincrement())
   branchId      Int       @map("branch_id")
-  userId        Int       @map("user_id")
+  username      String    @db.VarChar(50)
   title         String    @db.VarChar(200)
   message       String
   type          String    @default("info")
@@ -687,19 +670,19 @@ model Notification {
   isSmsSent     Boolean   @default(false) @map("is_sms_sent")
   createdAt     DateTime  @default(now()) @map("created_at")
   Branch        Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  User          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  UserOrg       UserOrg   @relation(fields: [username], references: [username], onDelete: Cascade)
 
-  @@index([userId])
-  @@index([userId, isRead])
+  @@index([username])
+  @@index([username, isRead])
   @@index([createdAt])
-  @@index([branchId, userId, isRead, createdAt(sort: Desc)])
+  @@index([branchId, username, isRead, createdAt(sort: Desc)])
   @@map("notifications")
 }
 
 model UserCertificate {
   id          Int      @id @default(autoincrement())
   branchId    Int      @map("branch_id")
-  userId      Int      @map("user_id")
+  username    String   @db.VarChar(50)
   certSerial  String   @unique @map("cert_serial") @db.VarChar(100)
   certIssuer  String   @map("cert_issuer") @db.VarChar(200)
   certSubject String   @map("cert_subject") @db.VarChar(500)
@@ -711,32 +694,32 @@ model UserCertificate {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
   Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  User        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  UserOrg     UserOrg  @relation(fields: [username], references: [username], onDelete: Cascade)
 
-  @@index([userId])
+  @@index([username])
   @@index([status])
   @@index([validTo])
   @@map("user_certificates")
 }
 
 model SignDelegation {
-  id          Int      @id @default(autoincrement())
-  branchId    Int      @map("branch_id")
-  delegatorId Int      @map("delegator_id")
-  delegateId  Int      @map("delegate_id")
-  startDate   DateTime @map("start_date") @db.Date
-  endDate     DateTime @map("end_date") @db.Date
-  scope       Json?
-  reason      String?
-  status      String   @default("active")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-  Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Delegatee   User     @relation("Delegatee", fields: [delegateId], references: [id], onDelete: Cascade)
-  Delegator   User     @relation("Delegator", fields: [delegatorId], references: [id], onDelete: Cascade)
+  id                Int      @id @default(autoincrement())
+  branchId          Int      @map("branch_id")
+  delegatorUsername String   @map("delegator_username") @db.VarChar(50)
+  delegateUsername  String   @map("delegate_username") @db.VarChar(50)
+  startDate         DateTime @map("start_date") @db.Date
+  endDate           DateTime @map("end_date") @db.Date
+  scope             Json?
+  reason            String?
+  status            String   @default("active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+  Branch            Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  Delegatee         UserOrg  @relation("Delegatee", fields: [delegateUsername], references: [username], onDelete: Cascade)
+  Delegator         UserOrg  @relation("Delegator", fields: [delegatorUsername], references: [username], onDelete: Cascade)
 
-  @@index([delegatorId])
-  @@index([delegateId])
+  @@index([delegatorUsername])
+  @@index([delegateUsername])
   @@index([startDate, endDate])
   @@map("sign_delegations")
 }
@@ -852,7 +835,7 @@ model SigningSession {
   id                     String    @id @default(uuid()) @db.VarChar(50)
   branchId               Int       @map("branch_id")
   documentId             Int       @map("document_id")
-  userId                 Int       @map("user_id")
+  username               String    @db.VarChar(50)
   provider               String    @db.VarChar(50)
   status                 String    @default("pending") @db.VarChar(20)
   signingUrl             String?   @map("signing_url") @db.VarChar(1000)
@@ -866,26 +849,14 @@ model SigningSession {
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
-  @@index([branchId, documentId, userId, status])
+  @@index([branchId, documentId, username, status])
   @@index([provider, status, expiresAt])
   @@map("signing_sessions")
 }
 
-model PasswordReset {
-  id        Int      @id @default(autoincrement())
-  email     String   @db.VarChar(100)
-  otp       String   @db.VarChar(10)
-  expiresAt DateTime @map("expires_at")
-  isUsed    Boolean  @default(false) @map("is_used")
-  createdAt DateTime @default(now()) @map("created_at")
-
-  @@index([email])
-  @@map("password_resets")
-}
-
 model user_device_tokens {
   id           Int      @id @default(autoincrement())
-  user_id      Int
+  username     String   @db.VarChar(50)
   branch_id    Int
   token        String   @db.VarChar(255)
   platform     String?  @db.VarChar(20)
@@ -896,5 +867,5 @@ model user_device_tokens {
   created_at   DateTime @default(now()) @db.Timestamptz(6)
   updated_at   DateTime @default(now()) @db.Timestamptz(6)
 
-  @@unique([user_id, token])
+  @@unique([username, token])
 }

@@ -15,7 +15,7 @@ interface LocalStep {
     stepName: string;
     actionType: string;
     assigneeType: string;
-    assigneeId?: number;
+    assigneeId?: string | number;
     deadlineHours: number;
     allowDelegate: boolean;
     conditions?: string;
@@ -131,11 +131,11 @@ const WorkflowCreatePage: React.FC = () => {
         loadInitialData();
     }, [id, isEdit, form]);
 
-    const getAssigneeLabel = (type: string, id?: number): string => {
+    const getAssigneeLabel = (type: string, id?: string | number): string => {
         if (!id) return 'Chưa chọn';
         if (type === 'role') return roles.find(r => r.id === id)?.name || `Vai trò #${id}`;
         if (type === 'department_head') return departments.find(d => d.id === id)?.name ? `TP. ${departments.find(d => d.id === id)?.name}` : `Phòng #${id}`;
-        if (type === 'user') return users.find(u => u.id === id)?.fullName || `User #${id}`;
+        if (type === 'user') return users.find(u => String(u.id) === String(id) || String(u.username) === String(id))?.fullName || `User #${id}`;
         return `Loại #${type} ID ${id}`;
     };
 

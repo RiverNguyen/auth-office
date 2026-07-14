@@ -89,7 +89,7 @@ export class BravoAccountSyncService {
     const bravoEmails = employees
       .map((employee) => employee.email?.trim())
       .filter(Boolean) as string[];
-    const existingUsers = await this.prisma.user.findMany({
+    const existingUsers = await this.prisma.userOrg.findMany({
       where: {
         deletedAt: null,
         OR: [
@@ -106,13 +106,12 @@ export class BravoAccountSyncService {
       existingUsers.map((user) => user.username.trim().toLowerCase()),
     );
     const existingEmployeeCodes = new Set(
-      existingUsers.map((user) => user.employeeCode.trim().toLowerCase()),
+      existingUsers.map((user) => user.employeeCode?.trim().toLowerCase()).filter(Boolean) as string[],
     );
     const existingEmails = new Set(
       existingUsers.map((user) => user.email.trim().toLowerCase()),
     );
-    const passwordHash = await bcrypt.hash('Admin@123', 10);
-    const positions = await this.prisma.position.findMany({
+        const positions = await this.prisma.position.findMany({
       where: { branchId: targetBranch.id, status: 'active' },
       select: { id: true, name: true, bravoRowId: true },
     });
@@ -187,7 +186,7 @@ export class BravoAccountSyncService {
         positionIdByRowId,
       );
 
-      await this.prisma.user.create({
+      await this.prisma.userOrg.create({
         data: {
           branchId: targetBranch.id,
           employeeCode,
@@ -196,7 +195,6 @@ export class BravoAccountSyncService {
           username,
           email,
           phone,
-          passwordHash,
           roleId: role.id,
           positionId,
           bravoDepartmentIds: jsonInput(bravoDepartmentIds),
@@ -207,7 +205,6 @@ export class BravoAccountSyncService {
           hometown,
           joinDate: employee.FirstWorkingDate ?? undefined,
           createdAt: account.CreatedAt ?? undefined,
-          mustChangePassword: true,
         },
       });
 
@@ -238,10 +235,10 @@ export class BravoAccountSyncService {
       };
     }
 
-    const users = await this.prisma.user.findMany({
+    const users = await this.prisma.userOrg.findMany({
       where: { branchId: targetBranch.id, deletedAt: null },
       select: {
-        id: true,
+        username: true,
         employeeCode: true,
         positionId: true,
         bravoDepartmentIds: true,
@@ -292,8 +289,8 @@ export class BravoAccountSyncService {
           positionIdByName,
         );
         if (positionId != null && user.positionId !== positionId) {
-          await this.prisma.user.update({
-            where: { id: user.id },
+          await this.prisma.userOrg.update({
+            where: { username: user.username },
             data: { positionId },
           });
           updated++;
@@ -349,8 +346,8 @@ export class BravoAccountSyncService {
         continue;
       }
 
-      await this.prisma.user.update({
-        where: { id: user.id },
+      await this.prisma.userOrg.update({
+        where: { username: user.username },
         data: {
           ...(needsDeptUpdate ? { bravoDepartmentIds: jsonInput(bravoDepartmentIds) } : {}),
           ...(needsDeptNamesUpdate
@@ -380,14 +377,14 @@ export class BravoAccountSyncService {
     }
 
     const [users, positions] = await Promise.all([
-      this.prisma.user.findMany({
+      this.prisma.userOrg.findMany({
         where: {
           branchId: targetBranch.id,
           deletedAt: null,
           bravoJobTitleName: { not: null },
         },
         select: {
-          id: true,
+          username: true,
           positionId: true,
           bravoJobTitleName: true,
         },
@@ -415,8 +412,8 @@ export class BravoAccountSyncService {
         continue;
       }
 
-      await this.prisma.user.update({
-        where: { id: user.id },
+      await this.prisma.userOrg.update({
+        where: { username: user.username },
         data: { positionId },
       });
       updated++;

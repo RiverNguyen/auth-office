@@ -75,7 +75,7 @@ type Props = {
   draftSignatures?: SignedStampLite[];
   onReject?: (reason: string, attachmentId?: number) => Promise<void>;
   onDelegate?: (toUserId: number) => Promise<void>;
-  delegateCandidates?: { id: number; fullName: string; roleName?: string }[];
+  delegateCandidates?: { id: string | number; fullName: string; roleName?: string }[];
   allowReject?: boolean;
   allowDelegate?: boolean;
   /** Chỉ cho phép đặt chữ ký nháy (ẩn ký nội bộ / CA). */

@@ -147,9 +147,12 @@ export function findDepartmentHeadUser(
   const dept = departments.find((d) => d.id === departmentId);
   if (!dept) return null;
 
-  if (dept.managerId) {
+  if (dept.managerUsername || dept.managerId) {
+    const managerKey = String(dept.managerUsername ?? dept.managerId);
     const manager = users.find(
-      (u) => u.status === "active" && u.id === dept.managerId,
+      (u) =>
+        u.status === "active" &&
+        (String(u.id) === managerKey || String(u.username) === managerKey),
     );
     if (manager) return manager;
   }

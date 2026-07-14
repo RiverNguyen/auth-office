@@ -102,7 +102,7 @@ export type WorkflowStepsInlineEditorProps = {
   departments: Department[];
   users: BackendUser[];
   positions?: Position[];
-  maxHeight?: number;
+  maxHeight?: number | "none";
   showAddButton?: boolean;
   /** Admin: dùng modal chỉnh sửa bước của trang cha */
   externalStepEditor?: boolean;
@@ -452,7 +452,14 @@ export const WorkflowStepsInlineEditor = forwardRef<
   );
 
   return (
-    <div style={{ maxHeight, overflowY: "auto", paddingRight: 4 }}>
+    <div
+      className="wf-steps-inline"
+      style={
+        maxHeight === "none"
+          ? { width: "100%", paddingRight: 4 }
+          : { width: "100%", maxHeight, overflowY: "auto", paddingRight: 4 }
+      }
+    >
       {showAddButton && (
         <div
           style={{
@@ -504,10 +511,13 @@ export const WorkflowStepsInlineEditor = forwardRef<
         return (
           <div key={step.id}>
             <div
+              className="wf-step-card"
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: 12,
+                width: "100%",
+                boxSizing: "border-box",
                 borderRadius: 12,
                 padding: "10px 14px",
                 border: `1.5px solid ${cfg.border}`,

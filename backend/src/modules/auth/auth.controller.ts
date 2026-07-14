@@ -8,6 +8,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { SsoExchangeDto } from './dto/sso-exchange.dto';
+import { SyncSupplierOrgDto } from './dto/sync-supplier-org.dto';
 import { Public } from '../../core/decorators/public.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
@@ -30,9 +31,11 @@ export class AuthController {
 
   @Public()
   @Post('sso/exchange')
-  @ApiOperation({ summary: 'Đổi mã SSO thành JWT Token B-Office' })
+  @ApiOperation({
+    summary: 'Đổi mã SSO Supplier thành phiên đăng nhập B-Office',
+  })
   ssoExchange(@Body() dto: SsoExchangeDto) {
-    return this.authService.ssoExchange(dto.code);
+    return this.authService.ssoExchange(dto);
   }
 
   @Public()
@@ -70,6 +73,19 @@ export class AuthController {
   @ApiOperation({ summary: 'Đổi mật khẩu' })
   changePassword(@CurrentUser() user: JwtUser, @Body() dto: ChangePasswordDto) {
     return this.authService.changePassword(user.sub, dto);
+  }
+
+  @ApiBearerAuth()
+  @Post('sync-supplier-org')
+  @ApiOperation({
+    summary:
+      'Đồng bộ phòng ban / chức danh từ Supplier profile → user_org local',
+  })
+  syncSupplierOrg(
+    @CurrentUser() user: JwtUser,
+    @Body() dto: SyncSupplierOrgDto,
+  ) {
+    return this.authService.syncSupplierOrg(user, dto);
   }
 
   @ApiBearerAuth()

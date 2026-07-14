@@ -60,15 +60,15 @@ export class WorkflowStepMailService {
       const colon = t.indexOf(':');
       if (colon <= 0) continue;
       const kind = t.slice(0, colon).trim().toLowerCase();
-      const id = Number(t.slice(colon + 1).trim());
-      if (Number.isNaN(id)) continue;
+      const rawValue = t.slice(colon + 1).trim();
 
       switch (kind) {
         case 'user': {
+          if (!rawValue) continue;
           // Không khóa cứng branchId: tránh mất email khi user/ tài liệu lệch chi nhánh cấu hình;
           // vẫn chỉ lấy tài khoản đang active.
-          const u = await this.prisma.user.findFirst({
-            where: { id, status: 'active', deletedAt: null },
+          const u = await this.prisma.userOrg.findFirst({
+            where: { username: rawValue, status: 'active', deletedAt: null },
             select: { email: true, Role: { select: { code: true } } },
           });
           if (u && isValidInternalEmailRecipient(u)) {
@@ -76,14 +76,15 @@ export class WorkflowStepMailService {
           }
           else
             this.logger.warn(
-              `Không tìm thấy email cho token user:${id} (inactive hoặc không tồn tại)`,
+              `Không tìm thấy email cho token user:${rawValue} (inactive hoặc không tồn tại)`,
             );
           break;
         }
         case 'customer': {
-          const u = await this.prisma.user.findFirst({
+          if (!rawValue) continue;
+          const u = await this.prisma.userOrg.findFirst({
             where: {
-              id,
+              username: rawValue,
               status: 'active',
               deletedAt: null,
               Role: { code: 'ROLE_CUSTOMER' },
@@ -94,9 +95,11 @@ export class WorkflowStepMailService {
             out.add(normalizeRecipientEmail(u.email));
             break;
           }
+          const customerId = Number(rawValue);
+          if (Number.isNaN(customerId)) break;
           const c = await this.prisma.customer.findFirst({
             where: {
-              id,
+              id: customerId,
               deletedAt: null,
               OR: [{ branchId }, { branchId: null }],
             },
@@ -107,6 +110,8 @@ export class WorkflowStepMailService {
         }
         case 'crm':
         case 'crm_customer': {
+          const id = Number(rawValue);
+          if (Number.isNaN(id)) continue;
           const c = await this.prisma.customer.findFirst({
             where: {
               id,
@@ -119,7 +124,9 @@ export class WorkflowStepMailService {
           break;
         }
         case 'department': {
-          const users = await this.prisma.user.findMany({
+          const id = Number(rawValue);
+          if (Number.isNaN(id)) continue;
+          const users = await this.prisma.userOrg.findMany({
             where: {
               departmentId: id,
               status: 'active',
@@ -146,7 +153,7 @@ export class WorkflowStepMailService {
   private async resolveRecipientNames(
     emails: string[],
   ): Promise<Map<string, string>> {
-    const users = await this.prisma.user.findMany({
+    const users = await this.prisma.userOrg.findMany({
       where: {
         email: inIns(emails),
         deletedAt: null,

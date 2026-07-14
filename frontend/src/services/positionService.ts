@@ -1,5 +1,6 @@
 /**
- * Positions Service — /api/v1/positions
+ * Positions Service — CRUD chức danh trực tiếp trên Bravo B20HrmOther (Type=CVU)
+ * API: /api/v1/positions
  */
 import apiClient from "./apiClient";
 
@@ -7,16 +8,18 @@ export interface Position {
   id: number;
   code: string;
   name: string;
-  description?: string;
+  description?: string | null;
   bravoId?: number | null;
   bravoRowId?: string | null;
+  /** Local `positions.id` when mirrored for UserOrg / workflow. */
+  localId?: number | null;
   sortOrder?: number;
   level?: number;
   quota?: number;
   status: string;
   branchId?: number;
-  createdAt: string;
-  updatedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
   _count?: { Users: number };
 }
 
@@ -48,6 +51,7 @@ const positionService = {
   deletePosition: (id: number) =>
     apiClient.delete(`/api/v1/positions/${id}`).then((r) => r.data),
 
+  /** Mirror Bravo → local positions (UserOrg / workflow). */
   syncBravoPositions: () =>
     apiClient.post("/api/v1/positions/sync-bravo").then((r) => r.data),
 };

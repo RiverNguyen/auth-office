@@ -27,7 +27,9 @@ export interface Document {
   title: string;
   documentTypeId: number;
   workflowId?: number;
-  createdBy: number;
+  /** Username of creator (UserOrg PK). Legacy alias of createdByUsername. */
+  createdBy?: string;
+  createdByUsername?: string;
   urgency: "thuong" | "khan" | "hoa_toc";
   confidentiality: "cong_khai" | "mat" | "toi_mat";
   content?: string;
@@ -44,7 +46,7 @@ export interface Document {
   specificAssignees?: any;
   stepInitialSignOverrides?: Record<string, boolean>;
   DocumentType?: { id: number; name: string; code: string; template?: string };
-  Creator?: { id: number; fullName: string };
+  Creator?: { id?: string; username?: string; fullName: string };
 }
 
 export interface DocumentListResponse {

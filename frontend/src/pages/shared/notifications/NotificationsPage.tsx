@@ -115,7 +115,8 @@ const NotificationsPage: React.FC = () => {
                     const approval = Array.isArray(doc?.DocApprovals)
                         ? doc.DocApprovals.find(
                             (a: any) =>
-                                Number(a.approverId) === Number(currentUser.id) &&
+                                String(a.approverUsername ?? a.approverId ?? '') ===
+                                  String(currentUser.id) &&
                                 a.status === 'waiting',
                         )
                         : null;

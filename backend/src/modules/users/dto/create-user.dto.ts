@@ -34,13 +34,15 @@ export class CreateUserDto {
   @IsEmail({}, { message: 'Email không hợp lệ' })
   email: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'Password@123',
-    description: 'Mật khẩu mặc định (tối thiểu 6 ký tự)',
+    description:
+      'Bỏ qua — mật khẩu do Supplier Auth quản lý. Giữ field để tương thích client cũ.',
   })
+  @IsOptional()
   @IsString()
   @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự' })
-  password: string;
+  password?: string;
 
   @ApiPropertyOptional({ description: 'Danh sách Bravo B20Dept Id', type: [Number] })
   @IsOptional()

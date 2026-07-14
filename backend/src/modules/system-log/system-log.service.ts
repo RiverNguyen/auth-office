@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface CreateLogDto {
-  userId?: number;
+  username?: string;
   branchId?: number;
   action: string;
   module: string;
@@ -23,7 +23,7 @@ export class SystemLogService {
   async createLog(data: CreateLogDto) {
     return this.prisma.systemLog.create({
       data: {
-        userId: data.userId,
+        username: data.username,
         branchId: data.branchId,
         action: data.action,
         module: data.module,

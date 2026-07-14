@@ -20,7 +20,7 @@ export class RolesService {
     const roles = await this.prisma.role.findMany({
       where,
       include: {
-        _count: { select: { Users: true, RolePermissions: true } },
+        _count: { select: { UserOrgs: true, RolePermissions: true } },
       },
       orderBy: { name: 'asc' },
     });
@@ -34,7 +34,7 @@ export class RolesService {
         RolePermissions: {
           include: { Permission: true },
         },
-        _count: { select: { Users: true } },
+        _count: { select: { UserOrgs: true } },
       },
     });
     if (!role) throw new NotFoundException('Vai trò không tồn tại');
@@ -78,14 +78,14 @@ export class RolesService {
   async remove(id: number) {
     const role = await this.prisma.role.findUnique({
       where: { id },
-      include: { _count: { select: { Users: true } } },
+      include: { _count: { select: { UserOrgs: true } } },
     });
     if (!role) throw new NotFoundException('Vai trò không tồn tại');
     if (role.isSystem)
       throw new BadRequestException('Không thể xóa vai trò hệ thống');
-    if (role._count.Users > 0) {
+    if (role._count.UserOrgs > 0) {
       throw new BadRequestException(
-        `Vẫn còn ${role._count.Users} người dùng đang dùng vai trò này`,
+        `Vẫn còn ${role._count.UserOrgs} người dùng đang dùng vai trò này`,
       );
     }
 

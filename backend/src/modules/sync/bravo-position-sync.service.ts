@@ -80,15 +80,7 @@ export class BravoPositionSyncService {
 
     const existingPositions = await this.prisma.position.findMany({
       where: { branchId: targetBranch.id },
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        status: true,
-        bravoId: true,
-        bravoRowId: true,
-        sortOrder: true,
-      },
+      select: { id: true, code: true, name: true, status: true, bravoId: true, bravoRowId: true, sortOrder: true },
     });
     const byBravoId = new Map(
       existingPositions

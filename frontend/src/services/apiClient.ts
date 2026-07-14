@@ -2,12 +2,30 @@
  * API Client — Axios instance with JWT Bearer token interceptor
  */
 import axios from 'axios';
+import { getEofficeAccessToken } from '@/utils/authTokenStorage';
 
 const apiClient = axios.create({
     baseURL: (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_API_URL || '/api',
     timeout: 15000,
     headers: { 'Content-Type': 'application/json' },
 });
+
+function readAuthFromStorage(): { token?: string; branchId?: number } {
+    const fromCookie = getEofficeAccessToken();
+    const raw = localStorage.getItem('dms-auth');
+    if (!raw) return { token: fromCookie || undefined };
+    try {
+        const state = JSON.parse(raw) as {
+            state?: { token?: string; user?: { branchId?: number } };
+        };
+        return {
+            token: state?.state?.token || fromCookie || undefined,
+            branchId: state?.state?.user?.branchId,
+        };
+    } catch {
+        return { token: fromCookie || undefined };
+    }
+}
 
 // ─── Request interceptor: attach JWT Bearer token + branchId ─────────────────
 apiClient.interceptors.request.use(
@@ -17,20 +35,13 @@ apiClient.interceptors.request.use(
         }
         const url = String(config.url ?? '');
         const isPublicSsoExchange = /\/auth\/sso\/exchange$/i.test(url);
-        const raw = localStorage.getItem('dms-auth');
-        if (raw && !isPublicSsoExchange) {
-            try {
-                const state = JSON.parse(raw) as { state?: { token?: string; user?: { branchId?: number } } };
-                const token = state?.state?.token;
-                if (token) {
-                    config.headers.Authorization = `Bearer ${token}`;
-                }
-                const branchId = state?.state?.user?.branchId;
-                if (branchId) {
-                    config.headers['X-Branch-Id'] = String(branchId);
-                }
-            } catch {
-                // ignore parse errors
+        if (!isPublicSsoExchange) {
+            const { token, branchId } = readAuthFromStorage();
+            if (token) {
+                config.headers.Authorization = `Bearer ${token}`;
+            }
+            if (branchId) {
+                config.headers['X-Branch-Id'] = String(branchId);
             }
         }
         return config;
@@ -43,11 +54,10 @@ apiClient.interceptors.response.use(
     (response) => response,
     (error) => {
         if (error.response?.status === 401) {
-            localStorage.removeItem('dms-auth');
-            if (
-                window.location.pathname !== '/login' &&
-                window.location.pathname !== '/sso/callback'
-            ) {
+            const path = window.location.pathname;
+            // Không xóa session khi đang exchange SSO — token mới có thể chưa kịp ghi
+            if (path !== '/login' && path !== '/sso/callback') {
+                localStorage.removeItem('dms-auth');
                 window.location.href = '/login';
             }
         }

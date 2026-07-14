@@ -463,7 +463,7 @@ export class UsersController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết người dùng' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
+  findOne(@Param('id') id: string) {
     return this.usersService.findOne(id);
   }
 
@@ -479,7 +479,7 @@ export class UsersController {
   @RequirePermissions('USER_UPDATE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Cập nhật thông tin người dùng' })
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateUserDto) {
+  update(@Param('id') id: string, @Body() dto: UpdateUserDto) {
     return this.usersService.update(id, dto);
   }
 
@@ -487,7 +487,7 @@ export class UsersController {
   @RequirePermissions('USER_UPDATE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Khóa tài khoản' })
-  lock(@Param('id', ParseIntPipe) id: number) {
+  lock(@Param('id') id: string) {
     return this.usersService.toggleLock(id, true);
   }
 
@@ -495,7 +495,7 @@ export class UsersController {
   @RequirePermissions('USER_UPDATE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Mở khóa tài khoản' })
-  unlock(@Param('id', ParseIntPipe) id: number) {
+  unlock(@Param('id') id: string) {
     return this.usersService.toggleLock(id, false);
   }
 
@@ -511,7 +511,7 @@ export class UsersController {
     },
   })
   resetPassword(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id') id: string,
     @Body('newPassword') newPassword: string,
   ) {
     return this.usersService.resetPassword(id, newPassword);
@@ -521,7 +521,7 @@ export class UsersController {
   @RequirePermissions('USER_DELETE')
   @Roles('ROLE_ADMIN')
   @ApiOperation({ summary: 'Xóa người dùng (soft delete)' })
-  remove(@Param('id', ParseIntPipe) id: number) {
+  remove(@Param('id') id: string) {
     return this.usersService.remove(id);
   }
 }

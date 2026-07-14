@@ -1,6 +1,4 @@
 import { PrismaClient } from '@prisma/client';
-// @ts-ignore
-import * as bcrypt from 'bcrypt';
 import { purgeNonAdminUsers } from '../scripts/purge-non-admin-users';
 
 const prisma = new PrismaClient();
@@ -53,11 +51,6 @@ async function main() {
       description: 'Ký và ban hành văn bản',
     },
     {
-      code: 'ROLE_SECRETARY',
-      name: 'Văn thư',
-      description: 'Hành chính, sơ duyệt và ban hành',
-    },
-    {
       code: 'ROLE_CUSTOMER',
       name: 'Người dùng ngoài',
       description: 'Người dùng bên ngoài gửi đơn',
@@ -82,8 +75,36 @@ async function main() {
   const roleEmployee = roleMap['ROLE_EMPLOYEE'];
   const roleManager = roleMap['ROLE_MANAGER'];
   const roleDirector = roleMap['ROLE_DIRECTOR'];
-  const roleSecretary = roleMap['ROLE_SECRETARY'];
   const roleCustomer = roleMap['ROLE_CUSTOMER'];
+
+  // Ngừng ROLE_SECRETARY nếu còn tồn tại từ bản seed cũ
+  const legacySecretary = await prisma.role.findFirst({
+    where: { branchId: branch.id, code: 'ROLE_SECRETARY' },
+  });
+  if (legacySecretary) {
+    await prisma.userOrg.updateMany({
+      where: { roleId: legacySecretary.id },
+      data: { roleId: roleEmployee.id },
+    });
+    await prisma.workflowStep.updateMany({
+      where: {
+        assigneeType: 'role',
+        assigneeId: String(legacySecretary.id),
+      },
+      data: { assigneeId: String(roleDirector.id) },
+    });
+    await prisma.rolePermission.deleteMany({
+      where: { roleId: legacySecretary.id },
+    });
+    await prisma.role.update({
+      where: { id: legacySecretary.id },
+      data: {
+        status: 'inactive',
+        description: 'Đã ngừng sử dụng — không còn vai trò Văn thư',
+      },
+    });
+    console.log('✅ Legacy ROLE_SECRETARY deactivated');
+  }
 
   console.log('✅ Roles synchronized:', Object.keys(roleMap).join(', '));
 
@@ -716,24 +737,27 @@ async function main() {
       gd.sortOrder ?? 0,
     );
 
-    const usersInLegacy = await prisma.user.findMany({
+    const usersInLegacy = await prisma.userOrg.findMany({
       where: {
         branchId: branch.id,
         departmentId: gd.id,
         status: 'active',
         deletedAt: null,
       },
-      select: { id: true },
+      select: { username: true },
     });
 
     // reset user.departmentId -> parent department
     if (usersInLegacy.length) {
-      await prisma.user.updateMany({
-        where: { id: { in: usersInLegacy.map((u) => u.id) } },
+      await prisma.userOrg.updateMany({
+        where: { username: { in: usersInLegacy.map((u) => u.username) } },
         data: { departmentId: gd.parentId },
       });
       await prisma.departmentGroupMember.createMany({
-        data: usersInLegacy.map((u) => ({ groupId: grp.id, userId: u.id })),
+        data: usersInLegacy.map((u) => ({
+          groupId: grp.id,
+          username: u.username,
+        })),
         skipDuplicates: true,
       });
     }
@@ -879,25 +903,6 @@ async function main() {
       permissionId: p.id,
     })),
   });
-  // Secretary: view + publish + approve (Văn thư duyệt văn bản)
-  const secretaryPermCodes = [
-    'DOC_VIEW',
-    'DOC_PUBLISH',
-    'DOC_CREATE',
-    'DOC_APPROVE',
-  ];
-  const secretaryPerms = allPerms.filter((p) =>
-    secretaryPermCodes.includes(p.code),
-  );
-  await prisma.rolePermission.deleteMany({
-    where: { roleId: roleSecretary.id },
-  });
-  await prisma.rolePermission.createMany({
-    data: secretaryPerms.map((p) => ({
-      roleId: roleSecretary.id,
-      permissionId: p.id,
-    })),
-  });
   console.log('✅ Role-Permission assignments done');
   console.log(
     '   MANAGER perms explicitly assigned:',
@@ -907,15 +912,8 @@ async function main() {
     '   DIRECTOR perms explicitly assigned:',
     directorPerms.map((p) => p.code).sort(),
   );
-  console.log(
-    '   SECRETARY perms explicitly assigned:',
-    secretaryPerms.map((p) => p.code).sort(),
-  );
 
-  // 6. Users
-  const salt = 10;
-  const defaultPassword = await bcrypt.hash('Admin@123', salt);
-
+  // 6. Users (UserOrg — username PK, no local password)
   const usersData = [
     {
       employeeCode: 'ADM001',
@@ -931,7 +929,7 @@ async function main() {
   ];
 
   for (const u of usersData) {
-    await prisma.user.upsert({
+    await prisma.userOrg.upsert({
       where: { username: u.username },
       update: {
         departmentId: u.departmentId,
@@ -939,12 +937,14 @@ async function main() {
         roleId: u.roleId,
         fullName: u.fullName,
         employeeCode: u.employeeCode,
+        email: u.email,
+        phone: u.phone,
+        status: 'active',
+        certActivated: u.certActivated,
       },
       create: {
         branchId: branch.id,
-        passwordHash: defaultPassword,
         status: 'active',
-        mustChangePassword: false,
         ...u,
       },
     });
@@ -953,14 +953,13 @@ async function main() {
   console.log(
     `✅ Users: admin only (removed ${purgeResult.deletedUsers} demo accounts)`,
   );
-  console.log('   Default password: Admin@123');
   console.log('   Employee list: Bravo ERP (vB20Employee_HrmExplore)');
 
   await prisma.departmentGroupMember.deleteMany({});
-  await prisma.department.updateMany({ data: { managerId: null } });
+  await prisma.department.updateMany({ data: { managerUsername: null } });
   console.log('✅ Department group members & managers cleared');
 
-  const adminUser = await prisma.user.findFirstOrThrow({
+  const adminUser = await prisma.userOrg.findFirstOrThrow({
     where: { username: 'admin' },
   });
 
@@ -1050,7 +1049,7 @@ async function main() {
           documentTypeId: dtCV.id,
           status: 'active',
           version: 1,
-          createdBy: adminUser!.id,
+          createdByUsername: adminUser.username,
         },
       }),
   );
@@ -1069,7 +1068,7 @@ async function main() {
           documentTypeId: dtQD.id,
           status: 'active',
           version: 1,
-          createdBy: adminUser!.id,
+          createdByUsername: adminUser.username,
         },
       }),
   );
@@ -1088,7 +1087,7 @@ async function main() {
           documentTypeId: dtTT.id,
           status: 'active',
           version: 1,
-          createdBy: adminUser!.id,
+          createdByUsername: adminUser.username,
         },
       }),
   );
@@ -1108,7 +1107,7 @@ async function main() {
           documentTypeId: dtDON.id,
           status: 'active',
           version: 1,
-          createdBy: adminUser!.id,
+          createdByUsername: adminUser.username,
         },
       }),
   );
@@ -1129,7 +1128,7 @@ async function main() {
       documentTypeId: dtCV.id,
       status: 'active',
       version: 1,
-      createdBy: adminUser!.id,
+      createdByUsername: adminUser.username,
       DomainId: domains['DOMAIN_KD'].id,
     },
   });
@@ -1145,7 +1144,7 @@ async function main() {
       documentTypeId: dtCV.id,
       status: 'active',
       version: 1,
-      createdBy: adminUser!.id,
+      createdByUsername: adminUser.username,
       DomainId: domains['DOMAIN_NS'].id,
     },
   });
@@ -1161,7 +1160,7 @@ async function main() {
       documentTypeId: dtCV.id,
       status: 'active',
       version: 1,
-      createdBy: adminUser!.id,
+      createdByUsername: adminUser.username,
       DomainId: domains['DOMAIN_MARCOM'].id,
     },
   });
@@ -1177,7 +1176,7 @@ async function main() {
       documentTypeId: dtCV.id,
       status: 'active',
       version: 1,
-      createdBy: adminUser!.id,
+      createdByUsername: adminUser.username,
       DomainId: domains['DOMAIN_IT'].id,
     },
   });
@@ -1193,7 +1192,7 @@ async function main() {
       documentTypeId: dtCV.id,
       status: 'active',
       version: 1,
-      createdBy: adminUser!.id,
+      createdByUsername: adminUser.username,
       DomainId: null,
     },
   });
@@ -1235,7 +1234,7 @@ async function main() {
         documentTypeId: dtCV.id,
         status: 'active',
         version: 1,
-        createdBy: adminUser!.id,
+        createdByUsername: adminUser.username,
         DomainId: domain.id,
       },
     });
@@ -1245,7 +1244,7 @@ async function main() {
         stepName: 'Nộp văn bản',
         actionType: 'submit',
         assigneeType: 'role',
-        assigneeId: roleEmployee.id,
+        assigneeId: String(roleEmployee.id),
         deadlineHours: 24,
         allowDelegate: false,
       }),
@@ -1253,7 +1252,7 @@ async function main() {
         stepName: 'Trưởng phòng phê duyệt',
         actionType: 'approve',
         assigneeType: 'department_head',
-        assigneeId: targetDeptId,
+        assigneeId: String(targetDeptId),
         deadlineHours: 48,
         allowDelegate: true,
         sendBackToStep: 1,
@@ -1262,7 +1261,7 @@ async function main() {
         stepName: 'Lãnh đạo ký duyệt',
         actionType: 'sign',
         assigneeType: 'role',
-        assigneeId: roleDirector.id,
+        assigneeId: String(roleDirector.id),
         deadlineHours: 48,
         allowDelegate: true,
         sendBackToStep: 1,
@@ -1271,7 +1270,7 @@ async function main() {
         stepName: 'Lãnh đạo ban hành',
         actionType: 'publish',
         assigneeType: 'role',
-        assigneeId: roleDirector.id,
+        assigneeId: String(roleDirector.id),
         deadlineHours: 24,
         allowDelegate: false,
         sendBackToStep: 1,
@@ -1292,7 +1291,7 @@ async function main() {
         documentTypeId: dtCV.id,
         status: 'active',
         version: 1,
-        createdBy: adminUser!.id,
+        createdByUsername: adminUser.username,
         DomainId: domain.id,
       },
     });
@@ -1302,7 +1301,7 @@ async function main() {
         stepName: 'Trình văn bản',
         actionType: 'submit',
         assigneeType: 'role',
-        assigneeId: roleManager.id,
+        assigneeId: String(roleManager.id),
         deadlineHours: 24,
         allowDelegate: false,
       }),
@@ -1443,7 +1442,7 @@ async function main() {
         documentTypeId: dtCV.id,
         status: 'active',
         version: 1,
-        createdBy: adminUser!.id,
+        createdByUsername: adminUser.username,
         DomainId: null,
       },
     });
@@ -1453,7 +1452,7 @@ async function main() {
         stepName: 'Trình văn bản',
         actionType: 'submit',
         assigneeType: 'block_head',
-        assigneeId: group.block.id,
+        assigneeId: String(group.block.id),
         deadlineHours: 24,
         allowDelegate: false,
       }),
@@ -1485,8 +1484,7 @@ async function main() {
   }
   console.log('✅ 3 block-level workflows synchronized (Step 1 = TK)');
 
-  // 9. Workflow Steps
-  // WF_CV: Nộp → Trưởng phòng duyệt → Lãnh đạo ký → Văn thư ban hành
+  // WF_CV: Nộp → Trưởng phòng duyệt → Lãnh đạo ký → Lãnh đạo ban hành
   async function upsertStep(
     workflowId: number,
     stepOrder: number,
@@ -1511,7 +1509,7 @@ async function main() {
       stepName: 'Nộp văn bản',
       actionType: 'submit',
       assigneeType: 'role',
-      assigneeId: roleEmployee.id,
+      assigneeId: String(roleEmployee.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
@@ -1519,7 +1517,7 @@ async function main() {
       stepName: 'Trưởng phòng phê duyệt',
       actionType: 'approve',
       assigneeType: 'role',
-      assigneeId: roleManager.id,
+      assigneeId: String(roleManager.id),
       deadlineHours: 48,
       allowDelegate: true,
     }),
@@ -1527,7 +1525,7 @@ async function main() {
       stepName: 'Lãnh đạo ký duyệt',
       actionType: 'sign',
       assigneeType: 'role',
-      assigneeId: roleDirector.id,
+      assigneeId: String(roleDirector.id),
       deadlineHours: 48,
       allowDelegate: true,
     }),
@@ -1535,7 +1533,7 @@ async function main() {
       stepName: 'Ban hành văn bản',
       actionType: 'publish',
       assigneeType: 'role',
-      assigneeId: roleSecretary.id,
+      assigneeId: String(roleDirector.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
@@ -1547,7 +1545,7 @@ async function main() {
       stepName: 'Nộp quyết định',
       actionType: 'submit',
       assigneeType: 'role',
-      assigneeId: roleEmployee.id,
+      assigneeId: String(roleEmployee.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
@@ -1555,7 +1553,7 @@ async function main() {
       stepName: 'Lãnh đạo ký',
       actionType: 'sign',
       assigneeType: 'role',
-      assigneeId: roleDirector.id,
+      assigneeId: String(roleDirector.id),
       deadlineHours: 48,
       allowDelegate: true,
     }),
@@ -1563,7 +1561,7 @@ async function main() {
       stepName: 'Ban hành văn bản',
       actionType: 'publish',
       assigneeType: 'role',
-      assigneeId: roleDirector.id,
+      assigneeId: String(roleDirector.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
@@ -1575,15 +1573,15 @@ async function main() {
       stepName: 'Nộp tờ trình',
       actionType: 'submit',
       assigneeType: 'role',
-      assigneeId: roleEmployee.id,
+      assigneeId: String(roleEmployee.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
     upsertStep(wfTT.id, 2, {
-      stepName: 'Văn thư xem xét',
+      stepName: 'Trưởng phòng xem xét',
       actionType: 'review',
       assigneeType: 'role',
-      assigneeId: roleSecretary.id,
+      assigneeId: String(roleManager.id),
       deadlineHours: 48,
       allowDelegate: false,
     }),
@@ -1591,7 +1589,7 @@ async function main() {
       stepName: 'Lãnh đạo phê duyệt',
       actionType: 'approve',
       assigneeType: 'role',
-      assigneeId: roleDirector.id,
+      assigneeId: String(roleDirector.id),
       deadlineHours: 48,
       allowDelegate: true,
     }),
@@ -1599,7 +1597,7 @@ async function main() {
       stepName: 'Ban hành văn bản',
       actionType: 'publish',
       assigneeType: 'role',
-      assigneeId: roleManager.id,
+      assigneeId: String(roleManager.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
@@ -1610,15 +1608,15 @@ async function main() {
       stepName: 'Người dùng nộp đơn',
       actionType: 'submit',
       assigneeType: 'role',
-      assigneeId: roleCustomer.id,
+      assigneeId: String(roleCustomer.id),
       deadlineHours: 24,
       allowDelegate: false,
     }),
     upsertStep(wfDON.id, 2, {
-      stepName: 'Văn thư tiếp nhận đơn',
+      stepName: 'Nhân viên tiếp nhận đơn',
       actionType: 'review',
       assigneeType: 'role',
-      assigneeId: roleSecretary.id,
+      assigneeId: String(roleEmployee.id),
       deadlineHours: 48,
       allowDelegate: false,
     }),
@@ -1626,7 +1624,7 @@ async function main() {
       stepName: 'Trưởng phòng xem xét',
       actionType: 'approve',
       assigneeType: 'role',
-      assigneeId: roleManager.id,
+      assigneeId: String(roleManager.id),
       deadlineHours: 48,
       allowDelegate: true,
     }),
@@ -1634,7 +1632,7 @@ async function main() {
       stepName: 'Lãnh đạo ký',
       actionType: 'sign',
       assigneeType: 'role',
-      assigneeId: roleDirector.id,
+      assigneeId: String(roleDirector.id),
       deadlineHours: 48,
       allowDelegate: true,
     }),
@@ -1647,7 +1645,7 @@ async function main() {
       stepName: 'Nộp văn bản thử nghiệm',
       actionType: 'submit',
       assigneeType: 'role',
-      assigneeId: roleEmployee.id,
+      assigneeId: String(roleEmployee.id),
       deadlineHours: 24,
       allowDelegate: false,
     });
@@ -1710,8 +1708,8 @@ async function main() {
   console.log('✅ System settings (company) seeded');
 
   console.log('\n🎉 Seed complete!');
-  console.log('\n📋 Login credential:');
-  console.log('   admin / Admin@123  → Quản trị hệ thống (ADM001)');
+  console.log('\n📋 Org identity:');
+  console.log('   admin (ADM001) → Quản trị hệ thống — đăng nhập qua SSO');
   console.log('   Danh sách nhân viên: lấy từ Bravo ERP');
 }
 

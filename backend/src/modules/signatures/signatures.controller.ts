@@ -61,7 +61,7 @@ export class SignaturesController {
   // ─── 2-Step Commit Endpoints ───
 
   @Post(':documentId/save-draft')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Lưu tạm tọa độ chữ ký (Draft)' })
   saveDraft(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -80,7 +80,7 @@ export class SignaturesController {
   }
 
   @Get(':documentId/coords')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Lấy danh sách tọa độ chữ ký và trạng thái file' })
   getCoords(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -90,7 +90,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/finalize')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({
     summary: 'Chốt ký số (Final Commit) và chuyển luồng trình ký',
   })
@@ -111,7 +111,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/send-otp')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Gửi mã OTP xác thực ký số qua email' })
   sendOtp(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -121,7 +121,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/finalize-otp')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Xác thực mã OTP và hoàn tất ký số văn bản' })
   finalizeWithOtp(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -188,7 +188,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/confirm/:attachmentId')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Xác nhận tọa độ chữ ký' })
   confirm(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -209,7 +209,7 @@ export class SignaturesController {
   // ─── Legacy Endpoints ───
 
   @Post(':documentId/sign')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Thực hiện ký số bằng CA / Token' })
   sign(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -228,7 +228,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/reject')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Từ chối ký số' })
   reject(
     @Param('documentId', ParseIntPipe) id: number,
@@ -239,7 +239,7 @@ export class SignaturesController {
   }
 
   @Get(':documentId/download-all')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_SECRETARY')
+  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
   @ApiOperation({ summary: 'Tải về toàn bộ tệp tin đã ký (ZIP)' })
   async downloadAll(
     @Param('documentId', ParseIntPipe) documentId: number,

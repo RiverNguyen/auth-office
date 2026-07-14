@@ -58,8 +58,9 @@ export class PositionsController {
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreatePositionDto,
+    @CurrentUser() user: JwtUser,
   ) {
-    return this.positionsService.update(id, dto);
+    return this.positionsService.update(id, dto, user);
   }
 
   @Delete(':id')

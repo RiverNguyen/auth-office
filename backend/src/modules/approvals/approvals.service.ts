@@ -107,13 +107,15 @@ export class ApprovalsService {
     );
   }
 
-  async findPending(approverId: number) {
+  async findPending(approverUsername: string) {
     const approvals = await this.prisma.docApproval.findMany({
       where: {
-        approverId,
+        approverUsername,
         status: 'waiting',
         Document: {
-          status: { notIn: ['overdue', 'initial_signing', 'signing', 'publishing'] },
+          status: {
+            notIn: ['overdue', 'initial_signing', 'signing', 'publishing'],
+          },
         },
       },
       include: {
@@ -126,14 +128,14 @@ export class ApprovalsService {
             status: true,
             currentStep: true,
             createdAt: true,
-            Creator: { select: { id: true, fullName: true } },
+            Creator: { select: { username: true, fullName: true } },
             DocumentType: { select: { id: true, name: true, code: true } },
             DocAttachments: {
               where: { fileType: 'pdf', deletedAt: null },
               select: { id: true },
             },
             DocSignatures: {
-              where: { signerId: approverId, isConfirmed: true },
+              where: { signerUsername: approverUsername, isConfirmed: true },
               select: { attachmentId: true },
             },
           },
@@ -180,7 +182,7 @@ export class ApprovalsService {
    * có thể thiếu `docApproval waiting` cho bước `publish`.
    * Endpoint này giúp tạo lại cho đúng approver hiện tại để UI bật nút Ban hành/Từ chối.
    */
-  async ensurePublishPending(documentId: number, approverId: number) {
+  async ensurePublishPending(documentId: number, approverUsername: string) {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -212,12 +214,12 @@ export class ApprovalsService {
         actionType: 'publish',
       },
       doc.branchId,
-      doc.createdBy,
+      doc.createdByUsername,
       doc.receiverDepartmentId,
       doc.specificAssignees,
     );
 
-    if (!expectedAssigneeId || expectedAssigneeId !== approverId) {
+    if (!expectedAssigneeId || expectedAssigneeId !== approverUsername) {
       return {
         ensured: false,
         reason: 'Approver does not match publish assignee',
@@ -229,7 +231,7 @@ export class ApprovalsService {
       where: {
         documentId,
         stepId: publishStep.id,
-        approverId,
+        approverUsername,
         status: 'waiting',
       },
     });
@@ -241,11 +243,11 @@ export class ApprovalsService {
 
     const [inAppEnabled, smsEnabled] = await Promise.all([
       this.notificationsService.isStepArrivalInAppEnabled(
-        approverId,
+        approverUsername,
         doc.branchId,
       ),
       this.notificationsService.isStepArrivalSmsEnabled(
-        approverId,
+        approverUsername,
         doc.branchId,
       ),
     ]);
@@ -256,7 +258,7 @@ export class ApprovalsService {
           branchId: doc.branchId,
           documentId,
           stepId: publishStep.id,
-          approverId,
+          approverUsername,
           action: 'pending',
           status: 'waiting',
           deadline,
@@ -269,7 +271,7 @@ export class ApprovalsService {
         this.prisma.notification.create({
           data: {
             branchId: doc.branchId,
-            userId: approverId,
+            username: approverUsername,
             title: `Văn bản cần ${publishStep.stepName}`,
             message: `Văn bản "${doc.title}" đang chờ bạn ${'ban hành'}`,
             type: NOTIF_TYPE_MAP[publishStep.actionType] ?? 'info',
@@ -282,26 +284,26 @@ export class ApprovalsService {
 
     await this.prisma.$transaction(txOps);
     if (inAppEnabled) {
-      void this.notificationsService.dispatchPushForUsers([approverId]);
+      void this.notificationsService.dispatchPushForUsers([approverUsername]);
     }
     if (smsEnabled) {
       void this.notificationsService.dispatchSmsForUsers(
-        [approverId],
+        [approverUsername],
         `Văn bản cần ${publishStep.stepName}`,
         `Văn bản "${doc.title}" đang chờ bạn ban hành`,
       );
     }
-    void this.notifyAssigneeStepArrival(approverId, doc, publishStep);
+    void this.notifyAssigneeStepArrival(approverUsername, doc, publishStep);
 
     return { ensured: true, created: true };
   }
 
   async approve(
     documentId: number,
-    approverId: number,
+    approverUsername: string,
     dto: ApproveDocumentDto,
   ) {
-    const approval = await this.findApproval(documentId, approverId);
+    const approval = await this.findApproval(documentId, approverUsername);
 
     // Prevent concurrent approve processing by atomic lock
     const { count } = await this.prisma.docApproval.updateMany({
@@ -328,7 +330,7 @@ export class ApprovalsService {
           Workflow: { include: { WorkflowSteps: STEP_INCLUDE } },
           DocApprovals: {
             select: {
-              approverId: true,
+              approverUsername: true,
               action: true,
               status: true,
             },
@@ -417,7 +419,7 @@ export class ApprovalsService {
           ? await this.resolveAssignee(
               nextTarget,
               doc.branchId,
-              doc.createdBy,
+              doc.createdByUsername,
               doc.receiverDepartmentId,
               // Apply override mapping for tgd/ptgd/block_head selections stored from UI
               doc.specificAssignees,
@@ -441,7 +443,7 @@ export class ApprovalsService {
             data: {
               branchId: doc.branchId,
               documentId,
-              userId: approverId,
+              username: approverUsername,
               action: currentStep?.actionType ?? 'approve',
               description: `Hoàn thành ký (${totalAfterApprove}/${totalSigners}) tại bước "${currentStep?.stepName}", chuyển tới người ký tiếp theo`,
             },
@@ -466,7 +468,7 @@ export class ApprovalsService {
                 branchId: doc.branchId,
                 documentId,
                 stepId: currentStep!.id,
-                approverId: nextAssigneeId,
+                approverUsername: nextAssigneeId,
                 action: 'pending',
                 status: 'waiting',
                 deadline,
@@ -491,7 +493,7 @@ export class ApprovalsService {
               this.prisma.notification.create({
                 data: {
                   branchId: doc.branchId,
-                  userId: nextAssigneeId,
+                  username: nextAssigneeId,
                   title: `Văn bản cần ${currentActionTitle} (${totalAfterApprove + 1}/${subAssignees.length})`,
                   message: `Văn bản "${doc.title}" đang chờ bạn ${currentActionLabel}`,
                   type: NOTIF_TYPE_MAP[currentNotificationTypeKey] ?? 'info',
@@ -553,7 +555,7 @@ export class ApprovalsService {
       const nextStepOrder = nextStep?.stepOrder ?? doc.currentStep;
       const isCompleted = !nextStep;
 
-      let stepArrivalAssigneeId: number | null = null;
+      let stepArrivalAssigneeId: string | null = null;
       const txOps: any[] = [
         ...initialTxOps,
         ...(initialTxOps.length === 0
@@ -581,7 +583,7 @@ export class ApprovalsService {
           data: {
             branchId: doc.branchId,
             documentId,
-            userId: approverId,
+            username: approverUsername,
             action: currentStep?.actionType ?? 'approve',
             description: (() => {
               const baseDesc = isCompleted
@@ -605,21 +607,21 @@ export class ApprovalsService {
           const nextAssigneeId = await this.resolveAssignee(
             nextStep,
             doc.branchId,
-            doc.createdBy,
+            doc.createdByUsername,
             doc.receiverDepartmentId,
             doc.specificAssignees,
           );
           // Validation 2: Prevent the same person from signing multiple times in the same workflow
           const alreadySigned = (doc as any).DocApprovals?.some(
             (a) =>
-              a.approverId === nextAssigneeId &&
+              a.approverUsername === nextAssigneeId &&
               a.status === 'done' &&
               ['approved', 'signed'].includes(a.action),
           );
 
           if (
             alreadySigned ||
-            (nextAssigneeId && nextAssigneeId === approverId)
+            (nextAssigneeId && nextAssigneeId === approverUsername)
           ) {
             // Revert the lock before throwing
             await this.prisma.docApproval.update({
@@ -643,7 +645,7 @@ export class ApprovalsService {
           this.prisma.notification.create({
             data: {
               branchId: doc.branchId,
-              userId: doc.createdBy,
+              username: doc.createdByUsername,
               title:
                 currentStep?.actionType === 'publish'
                   ? 'Văn bản đã hoàn tất phê duyệt'
@@ -660,18 +662,18 @@ export class ApprovalsService {
         );
 
         if (currentStep?.actionType === 'publish') {
-          const { userIds, scope, targetDeptIds } =
+          const { usernames, scope, targetDeptIds } =
             await this.publishingService.resolveAllPublishRecipients(
               documentId,
               doc.branchId,
-              approverId,
+              approverUsername,
             );
-          userIds.forEach((userId) => {
+          usernames.forEach((username) => {
             txOps.push(
               this.prisma.notification.create({
                 data: {
                   branchId: doc.branchId,
-                  userId,
+                  username,
                   title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
                   message: `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
                   type: 'publish',
@@ -691,7 +693,7 @@ export class ApprovalsService {
           this.prisma.notification.create({
             data: {
               branchId: doc.branchId,
-              userId: doc.createdBy,
+              username: doc.createdByUsername,
               title: 'Văn bản đã được duyệt',
               message: `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`,
               type: 'approval',
@@ -704,7 +706,7 @@ export class ApprovalsService {
 
       await this.prisma.$transaction(txOps);
       const pushUsers = await this.collectPushUsers(documentId, [
-        doc.createdBy,
+        doc.createdByUsername,
       ]);
       void this.notificationsService.dispatchPushForUsers(pushUsers);
 
@@ -720,7 +722,7 @@ export class ApprovalsService {
           : `Văn bản "${doc.title}" đã hoàn tất luồng xử lý và được ban hành tự động.`
         : `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`;
       void this.notificationsService.dispatchSmsForUsers(
-        [doc.createdBy],
+        [doc.createdByUsername],
         creatorTitle,
         creatorMsg,
       );
@@ -765,7 +767,7 @@ export class ApprovalsService {
       ) {
         void this.publishingService.autoPublishOnWorkflowComplete(
           documentId,
-          approverId,
+          approverUsername,
           doc.branchId,
         );
       }
@@ -793,21 +795,21 @@ export class ApprovalsService {
             hint: 'Không tìm thấy bước Ban hành đang hiệu lực (stepOrder > 0) trên quy trình — kiểm tra cấu hình luồng.',
           };
         } else {
-          const { userIds, scope, targetDeptIds } =
+          const { usernames, scope, targetDeptIds } =
             await this.publishingService.resolveAllPublishRecipients(
               documentId,
               doc.branchId,
-              approverId,
+              approverUsername,
             );
           const recipients =
-            await this.publishingService.getPublishEmailRecipients(userIds);
+            await this.publishingService.getPublishEmailRecipients(usernames);
 
           await this.prisma.docPublish.upsert({
             where: { documentId },
             create: {
               branchId: doc.branchId,
               documentId,
-              publishedBy: approverId,
+              publishedByUsername: approverUsername,
               publishDate: new Date(),
               publishNumber: doc.documentNumber,
               distributionScope: scope,
@@ -817,7 +819,7 @@ export class ApprovalsService {
               emailSentAt: null,
             },
             update: {
-              publishedBy: approverId,
+              publishedByUsername: approverUsername,
               distributionScope: scope,
               distributionList: targetDeptIds as any,
               emailSent: false,
@@ -841,13 +843,15 @@ export class ApprovalsService {
               documentNumber: doc.documentNumber,
               title: doc.title,
               branchId: doc.branchId,
-              userIds,
+              usernames,
             });
             await this.prisma.docPublish.update({
               where: { documentId },
               data: {
                 emailSent: emailResult.sent,
-                emailRecipients: jsonInput(emailResult.recipients ?? recipients),
+                emailRecipients: jsonInput(
+                  emailResult.recipients ?? recipients,
+                ),
                 emailSentAt: emailResult.sent ? new Date() : null,
               },
             });
@@ -874,10 +878,10 @@ export class ApprovalsService {
    */
   async sendBack(
     documentId: number,
-    senderId: number,
+    senderUsername: string,
     dto: SendBackDocumentDto,
   ) {
-    const approval = await this.findApproval(documentId, senderId);
+    const approval = await this.findApproval(documentId, senderUsername);
 
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -903,8 +907,8 @@ export class ApprovalsService {
       );
     }
 
-    const sender = await this.prisma.user.findUnique({
-      where: { id: senderId },
+    const sender = await this.prisma.userOrg.findUnique({
+      where: { username: senderUsername },
       select: { fullName: true },
     });
 
@@ -924,10 +928,11 @@ export class ApprovalsService {
     const latestTargetDone = await this.prisma.docApproval.findFirst({
       where: { documentId, stepId: targetStep.id, status: 'done' },
       orderBy: { actedAt: 'desc' },
-      select: { approverId: true, deadline: true },
+      select: { approverUsername: true, deadline: true },
     });
 
-    const returnApproverId = latestTargetDone?.approverId ?? doc.createdBy;
+    const returnApproverId =
+      latestTargetDone?.approverUsername ?? doc.createdByUsername;
 
     const allSteps = doc.Workflow?.WorkflowSteps ?? [];
     const targetStepOrder = targetStep.stepOrder;
@@ -943,7 +948,7 @@ export class ApprovalsService {
           where: {
             documentId,
             attachmentId: dto.attachmentId,
-            signerId: returnApproverId,
+            signerUsername: returnApproverId,
           },
           data: { isConfirmed: false, isDraft: true },
         }),
@@ -952,7 +957,7 @@ export class ApprovalsService {
       // Full reject: reset ALL signatures by the target signer across all attachments
       txOps.push(
         this.prisma.docSignature.updateMany({
-          where: { documentId, signerId: returnApproverId },
+          where: { documentId, signerUsername: returnApproverId },
           data: { isConfirmed: false, isDraft: true },
         }),
       );
@@ -1034,7 +1039,7 @@ export class ApprovalsService {
           this.prisma.docAttachment.update({
             where: { id: attachment.id },
             data: {
-              uploadedBy: senderId,
+              uploadedByUsername: senderUsername,
               fileName: found.filePath.split('/').pop()!,
               filePath: found.filePath,
               fileSize: BigInt(st.size),
@@ -1055,18 +1060,18 @@ export class ApprovalsService {
     if (futureStepIds.length > 0) {
       const futureApprovals = await this.prisma.docApproval.findMany({
         where: { documentId, stepId: { in: futureStepIds } },
-        select: { approverId: true },
+        select: { approverUsername: true },
       });
-      const futureSignerIds = [
-        ...new Set(futureApprovals.map((a) => a.approverId)),
+      const futureSignerUsernames = [
+        ...new Set(futureApprovals.map((a) => a.approverUsername)),
       ];
 
-      if (futureSignerIds.length > 0) {
+      if (futureSignerUsernames.length > 0) {
         txOps.push(
           this.prisma.docSignature.deleteMany({
             where: {
               documentId,
-              signerId: { in: futureSignerIds },
+              signerUsername: { in: futureSignerUsernames },
               ...(dto.attachmentId ? { attachmentId: dto.attachmentId } : {}),
             },
           }),
@@ -1106,7 +1111,7 @@ export class ApprovalsService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId: senderId,
+          username: senderUsername,
           action: 'send_back',
           description: `Văn bản bị từ chối: Gửi lại từ bước "${currentStep.stepName}" về bước "${targetStep.stepName}"${dto.comment ? ': ' + dto.comment : ''}`,
         },
@@ -1128,7 +1133,7 @@ export class ApprovalsService {
     await this.prisma.$transaction(txOps);
     void this.notificationsService.dispatchPushForUsers([
       returnApproverId,
-      doc.createdBy,
+      doc.createdByUsername,
     ]);
     if (returnAssigneeId) {
       void this.notifyAssigneeStepArrival(returnAssigneeId, doc, targetStep, {
@@ -1142,8 +1147,12 @@ export class ApprovalsService {
   /**
    * Ký hộ: chuyển văn bản cho GĐ/TP khác ký thay. Chỉ áp dụng bước có action approve hoặc sign.
    */
-  async delegate(documentId: number, userId: number, dto: DelegateDocumentDto) {
-    const approval = await this.findApproval(documentId, userId);
+  async delegate(
+    documentId: number,
+    username: string,
+    dto: DelegateDocumentDto,
+  ) {
+    const approval = await this.findApproval(documentId, username);
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -1167,11 +1176,11 @@ export class ApprovalsService {
       );
     }
 
-    if (dto.toUserId === userId)
+    if (dto.toUsername === username)
       throw new BadRequestException('Không thể chuyển ký hộ cho chính mình');
 
-    const toUser = await this.prisma.user.findUnique({
-      where: { id: dto.toUserId },
+    const toUser = await this.prisma.userOrg.findUnique({
+      where: { username: dto.toUsername },
       include: { Role: { select: { code: true } } },
     });
     if (!toUser)
@@ -1179,8 +1188,8 @@ export class ApprovalsService {
     if (toUser.branchId !== doc.branchId)
       throw new BadRequestException('Chỉ được chuyển cho người cùng đơn vị');
 
-    const delegator = await this.prisma.user.findUnique({
-      where: { id: userId },
+    const delegator = await this.prisma.userOrg.findUnique({
+      where: { username: username },
       include: { Role: { select: { code: true } } },
     });
 
@@ -1204,7 +1213,7 @@ export class ApprovalsService {
     // Validation: Prevent delegating to someone who has already acted on the document
     const alreadySigned = (doc as any).DocApprovals?.some(
       (a) =>
-        a.approverId === dto.toUserId &&
+        a.approverUsername === dto.toUsername &&
         ['approved', 'signed'].includes(a.status),
     );
     if (alreadySigned) {
@@ -1221,7 +1230,7 @@ export class ApprovalsService {
           action: 'delegated',
           status: 'done',
           actedAt: new Date(),
-          delegatedToUserId: dto.toUserId,
+          delegatedToUsername: dto.toUsername,
         },
       }),
       this.prisma.docApproval.create({
@@ -1229,7 +1238,7 @@ export class ApprovalsService {
           branchId: doc.branchId,
           documentId,
           stepId: approval.stepId,
-          approverId: dto.toUserId,
+          approverUsername: dto.toUsername,
           action: 'pending',
           status: 'waiting',
           deadline,
@@ -1240,7 +1249,7 @@ export class ApprovalsService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId,
+          username,
           action: 'delegate',
           description: `Chuyển cho ${toUser.fullName} ký hộ`,
         },
@@ -1248,7 +1257,7 @@ export class ApprovalsService {
       this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
-          userId: dto.toUserId,
+          username: dto.toUsername,
           title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
           message: `Văn bản "${doc.title}" được chuyển cho bạn ký hộ`,
           type: NOTIF_TYPE_MAP[currentStep.actionType] ?? 'approval',
@@ -1258,8 +1267,8 @@ export class ApprovalsService {
       }),
     ];
     await this.prisma.$transaction(txOps);
-    void this.notificationsService.dispatchPushForUsers([dto.toUserId]);
-    void this.notifyAssigneeStepArrival(dto.toUserId, doc, currentStep, {
+    void this.notificationsService.dispatchPushForUsers([dto.toUsername]);
+    void this.notifyAssigneeStepArrival(dto.toUsername, doc, currentStep, {
       title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
       message: `Văn bản "${doc.title}" (${doc.documentNumber}) được chuyển cho bạn ký hộ.`,
     });
@@ -1271,7 +1280,7 @@ export class ApprovalsService {
     steps: any[],
     afterStepOrder: number,
     doc: {
-      createdBy: number;
+      createdByUsername: string;
       branchId: number;
       receiverDepartmentId?: number | null;
       specificAssignees?: unknown;
@@ -1279,22 +1288,22 @@ export class ApprovalsService {
   ) {
     const roleCtx = await loadSubmitterStepFilterContext(
       this.prisma,
-      doc.createdBy,
+      doc.createdByUsername,
     );
     return findNextWorkflowStepForSubmitter(
       steps,
       afterStepOrder,
       {
-        createdBy: doc.createdBy,
+        createdByUsername: doc.createdByUsername,
         specificAssignees:
-          (doc.specificAssignees as Record<string, number> | null) ?? undefined,
+          (doc.specificAssignees as Record<string, string> | null) ?? undefined,
         roleCtx,
       },
       (step) =>
         this.resolveAssignee(
           step,
           doc.branchId,
-          doc.createdBy,
+          doc.createdByUsername,
           doc.receiverDepartmentId,
           doc.specificAssignees,
         ),
@@ -1309,12 +1318,12 @@ export class ApprovalsService {
     txOps: any[],
     step: any,
     doc: any,
-    forcedApproverId?: number | null,
+    forcedApproverId?: string | null,
     forcedDeadline?: Date | null,
     notifOverride?: { title: string; message: string } | null,
-  ): Promise<number | null> {
+  ): Promise<string | null> {
     const subAssignees = step.Assignees ?? [];
-    let assigneeId: number | null = forcedApproverId ?? null;
+    let assigneeId: string | null = forcedApproverId ?? null;
     let deadlineHours: number | null = null;
     let subLabel = '';
     let deadline: Date | null = forcedDeadline ?? null;
@@ -1330,7 +1339,7 @@ export class ApprovalsService {
             actionType: step.actionType,
           },
           doc.branchId,
-          doc.createdBy,
+          doc.createdByUsername,
           doc.receiverDepartmentId,
           doc.specificAssignees,
         );
@@ -1340,7 +1349,7 @@ export class ApprovalsService {
         assigneeId = await this.resolveAssignee(
           step,
           doc.branchId,
-          doc.createdBy,
+          doc.createdByUsername,
           doc.receiverDepartmentId,
           doc.specificAssignees,
         );
@@ -1364,7 +1373,7 @@ export class ApprovalsService {
         branchId: doc.branchId,
         documentId: doc.id,
         stepId: step.id,
-        approverId: assigneeId,
+        approverUsername: assigneeId,
         status: 'waiting',
       },
       select: { id: true },
@@ -1413,7 +1422,7 @@ export class ApprovalsService {
           branchId: doc.branchId,
           documentId: doc.id,
           stepId: step.id,
-          approverId: assigneeId,
+          approverUsername: assigneeId,
           action: 'pending',
           status: 'waiting',
           deadline,
@@ -1426,7 +1435,7 @@ export class ApprovalsService {
         this.prisma.notification.create({
           data: {
             branchId: doc.branchId,
-            userId: assigneeId,
+            username: assigneeId,
             title: notifTitle,
             message: notifMessage,
             type: NOTIF_TYPE_MAP[notificationTypeKey] ?? 'info',
@@ -1442,24 +1451,24 @@ export class ApprovalsService {
 
   async completeWithAutoPublish(
     documentId: number,
-    publishedBy: number,
+    publishedByUsername: string,
     branchId: number,
   ) {
     return this.publishingService.autoPublishOnWorkflowComplete(
       documentId,
-      publishedBy,
+      publishedByUsername,
       branchId,
     );
   }
 
   notifyAssigneeStepArrival(
-    assigneeId: number,
+    assigneeUsername: string,
     doc: {
       id: number;
       documentNumber: string;
       title: string;
       branchId: number;
-      createdBy?: number;
+      createdByUsername?: string;
     },
     step: {
       id?: number;
@@ -1479,7 +1488,7 @@ export class ApprovalsService {
 
     if (override?.title && override?.message) {
       void this.notificationsService.dispatchSigningEmailForUsers(
-        [assigneeId],
+        [assigneeUsername],
         doc.branchId,
         {
           variant: 'custom',
@@ -1499,25 +1508,25 @@ export class ApprovalsService {
     }
 
     void (async () => {
-      const submitter = doc.createdBy
-        ? await this.prisma.user.findUnique({
-            where: { id: doc.createdBy },
+      const submitter = doc.createdByUsername
+        ? await this.prisma.userOrg.findUnique({
+            where: { username: doc.createdByUsername },
             select: { fullName: true },
           })
         : null;
       await this.notificationsService.dispatchSigningEmailForUsers(
-      [assigneeId],
-      doc.branchId,
-      {
-        variant: 'action_required',
-        documentId: doc.id,
-        documentNumber: doc.documentNumber,
-        documentTitle: doc.title,
-        stepName: step.stepName ?? actionLabel,
-        actionLabel,
-        politeTone: needLeaderSign,
-        submitterName: submitter?.fullName || undefined,
-      },
+        [assigneeUsername],
+        doc.branchId,
+        {
+          variant: 'action_required',
+          documentId: doc.id,
+          documentNumber: doc.documentNumber,
+          documentTitle: doc.title,
+          stepName: step.stepName ?? actionLabel,
+          actionLabel,
+          politeTone: needLeaderSign,
+          submitterName: submitter?.fullName || undefined,
+        },
       );
     })();
   }
@@ -1529,12 +1538,12 @@ export class ApprovalsService {
       documentNumber: string;
       title: string;
       branchId: number;
-      createdBy: number;
+      createdByUsername: string;
     };
     steps: any[];
-    specificAssignees?: Record<string, number> | null;
+    specificAssignees?: Record<string, string> | null;
     receiverDepartmentId?: number | null;
-    currentAssigneeId: number;
+    currentAssigneeId: string;
     currentStep: { stepName?: string | null; actionType: string };
   }) {
     void this.notifyAssigneeStepArrival(
@@ -1548,14 +1557,14 @@ export class ApprovalsService {
     step: {
       id?: number;
       assigneeType: string;
-      assigneeId: number | null;
+      assigneeId: string | null;
       actionType?: string;
     },
     branchId: number,
-    creatorId?: number,
+    creatorUsername?: string,
     receiverDepartmentId?: number | null,
     specificAssignees?: any,
-  ): Promise<number | null> {
+  ): Promise<string | null> {
     // Check specific assignee override (stepId mapping)
     if (
       step.id &&
@@ -1563,14 +1572,14 @@ export class ApprovalsService {
       typeof specificAssignees === 'object' &&
       specificAssignees[step.id]
     ) {
-      const overrideUserId = Number(specificAssignees[step.id]);
+      const overrideUserId = String(specificAssignees[step.id]);
       const requiredPerm = step.actionType
         ? STEP_ACTION_PERMISSION_MAP[step.actionType]
         : null;
       if (!requiredPerm) return overrideUserId;
-      const eligible = await this.prisma.user.findFirst({
+      const eligible = await this.prisma.userOrg.findFirst({
         where: {
-          id: overrideUserId,
+          username: overrideUserId,
           branchId,
           status: 'active',
           deletedAt: null,
@@ -1580,9 +1589,9 @@ export class ApprovalsService {
             },
           },
         },
-        select: { id: true },
+        select: { username: true },
       });
-      return eligible?.id ?? null;
+      return eligible?.username ?? null;
     }
 
     if (
@@ -1611,52 +1620,52 @@ export class ApprovalsService {
         : {};
       const targetDepartmentId =
         receiverDepartmentId ??
-        (creatorId
-          ? await resolveUserDepartmentId(this.prisma, creatorId)
+        (creatorUsername
+          ? await resolveUserDepartmentId(this.prisma, creatorUsername)
           : null);
 
       if (targetDepartmentId) {
-        const sameDeptUser = await this.prisma.user.findFirst({
+        const sameDeptUser = await this.prisma.userOrg.findFirst({
           where: {
-            positionId: step.assigneeId!,
+            positionId: Number(step.assigneeId),
             branchId,
             departmentId: targetDepartmentId,
             status: 'active',
             deletedAt: null,
             ...permissionWhere,
           },
-          orderBy: { id: 'asc' },
-          select: { id: true },
+          orderBy: { username: 'asc' },
+          select: { username: true },
         });
-        if (sameDeptUser) return sameDeptUser.id;
+        if (sameDeptUser) return sameDeptUser.username;
       }
 
-      const anyBranchPositionUser = await this.prisma.user.findFirst({
+      const anyBranchPositionUser = await this.prisma.userOrg.findFirst({
         where: {
-          positionId: step.assigneeId!,
+          positionId: Number(step.assigneeId),
           branchId,
           status: 'active',
           deletedAt: null,
           ...permissionWhere,
         },
-        orderBy: { id: 'asc' },
-        select: { id: true },
+        orderBy: { username: 'asc' },
+        select: { username: true },
       });
-      return anyBranchPositionUser?.id ?? null;
+      return anyBranchPositionUser?.username ?? null;
     }
 
     if (step.assigneeType === 'role') {
       // Use receiverDepartmentId if provided, otherwise use creator's department
       const targetDepartmentId =
         receiverDepartmentId ??
-        (creatorId
-          ? await resolveUserDepartmentId(this.prisma, creatorId)
+        (creatorUsername
+          ? await resolveUserDepartmentId(this.prisma, creatorUsername)
           : null);
 
       if (targetDepartmentId) {
         const sameDeptUser = await findUserInDepartmentByRole(this.prisma, {
           branchId,
-          roleId: step.assigneeId!,
+          roleId: Number(step.assigneeId),
           departmentId: targetDepartmentId,
         });
         if (sameDeptUser) return sameDeptUser;
@@ -1667,37 +1676,48 @@ export class ApprovalsService {
       // Nếu không tìm thấy theo phòng ban thì fallback theo role "global" trong chi nhánh.
       // (Chỉ áp dụng fallback khi step là publish để tránh thay đổi hành vi các bước khác.)
       if (step?.actionType === 'publish') {
-        const anyBranchRoleUser = await this.prisma.user.findFirst({
-          where: { roleId: step.assigneeId!, branchId, status: 'active' },
-          select: { id: true },
+        const anyBranchRoleUser = await this.prisma.userOrg.findFirst({
+          where: {
+            roleId: Number(step.assigneeId),
+            branchId,
+            status: 'active',
+          },
+          select: { username: true },
         });
-        if (anyBranchRoleUser) return anyBranchRoleUser.id;
+        if (anyBranchRoleUser) return anyBranchRoleUser.username;
       }
       // Some roles (e.g., director) should be resolved globally within a branch,
       // not tied to receiverDepartmentId/creator.departmentId.
       const role = await this.prisma.role.findUnique({
-        where: { id: step.assigneeId! },
+        where: { id: Number(step.assigneeId) },
         select: { code: true },
       });
       const isGlobalRole = role?.code === 'ROLE_DIRECTOR';
       if (isGlobalRole) {
-        const anyBranchRoleUser = await this.prisma.user.findFirst({
-          where: { roleId: step.assigneeId!, branchId, status: 'active' },
-          select: { id: true },
+        const anyBranchRoleUser = await this.prisma.userOrg.findFirst({
+          where: {
+            roleId: Number(step.assigneeId),
+            branchId,
+            status: 'active',
+          },
+          select: { username: true },
         });
-        return anyBranchRoleUser?.id ?? null;
+        return anyBranchRoleUser?.username ?? null;
       }
 
       return null;
     }
 
     if (step.assigneeType === 'department_head') {
-      const creatorDeptId = creatorId
-        ? await resolveUserDepartmentId(this.prisma, creatorId)
+      const creatorDeptId = creatorUsername
+        ? await resolveUserDepartmentId(this.prisma, creatorUsername)
         : null;
       // Ưu tiên "Trưởng phòng cụ thể" được cấu hình trên step (assigneeId = departmentId).
       const deptId =
-        step.assigneeId ?? receiverDepartmentId ?? creatorDeptId ?? null;
+        (step.assigneeId ? Number(step.assigneeId) : null) ??
+        receiverDepartmentId ??
+        creatorDeptId ??
+        null;
       if (!deptId) return null;
       return resolveDepartmentHeadUserId(this.prisma, {
         branchId,
@@ -1706,14 +1726,16 @@ export class ApprovalsService {
     }
 
     if (step.assigneeType === 'block_head') {
-      const creatorDeptId = creatorId
-        ? await resolveUserDepartmentId(this.prisma, creatorId)
+      const creatorDeptId = creatorUsername
+        ? await resolveUserDepartmentId(this.prisma, creatorUsername)
         : null;
 
       // If admin configured a specific block head department (step.assigneeId),
       // prioritize it; otherwise fallback to receiver department, then creator's department.
       const startDeptId =
-        receiverDepartmentId ?? step.assigneeId ?? creatorDeptId;
+        receiverDepartmentId ??
+        (step.assigneeId ? Number(step.assigneeId) : null) ??
+        creatorDeptId;
 
       if (!startDeptId) return null;
 
@@ -1721,10 +1743,15 @@ export class ApprovalsService {
       while (currentDeptId) {
         const dept = await this.prisma.department.findUnique({
           where: { id: currentDeptId },
-          select: { id: true, type: true, managerId: true, parentId: true },
+          select: {
+            id: true,
+            type: true,
+            managerUsername: true,
+            parentId: true,
+          },
         });
         if (!dept) break;
-        if (dept.type === 'block') return dept.managerId;
+        if (dept.type === 'block') return dept.managerUsername;
         currentDeptId = dept.parentId;
       }
       return null;
@@ -1733,32 +1760,36 @@ export class ApprovalsService {
     if (step.assigneeType === 'tgd') {
       const dept = await this.prisma.department.findFirst({
         where: { branchId, code: 'DEPT_TGD' },
-        select: { managerId: true },
+        select: { managerUsername: true },
       });
-      return dept?.managerId ?? null;
+      return dept?.managerUsername ?? null;
     }
 
     if (step.assigneeType === 'ptgd') {
-      const deptId = step.assigneeId;
+      const deptId = step.assigneeId ? Number(step.assigneeId) : null;
       if (deptId) {
         const dept = await this.prisma.department.findUnique({
           where: { id: deptId },
-          select: { managerId: true },
+          select: { managerUsername: true },
         });
-        return dept?.managerId ?? null;
+        return dept?.managerUsername ?? null;
       }
       const dept = await this.prisma.department.findFirst({
         where: { branchId, code: { startsWith: 'DEPT_PTGD' } },
-        select: { managerId: true },
+        select: { managerUsername: true },
       });
-      return dept?.managerId ?? null;
+      return dept?.managerUsername ?? null;
     }
 
     return null;
   }
 
-  async reject(documentId: number, approverId: number, dto: RejectDocumentDto) {
-    const approval = await this.findApproval(documentId, approverId);
+  async reject(
+    documentId: number,
+    approverUsername: string,
+    dto: RejectDocumentDto,
+  ) {
+    const approval = await this.findApproval(documentId, approverUsername);
 
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -1770,8 +1801,8 @@ export class ApprovalsService {
     });
     if (!doc) throw new NotFoundException('Document not found');
 
-    const approver = await this.prisma.user.findUnique({
-      where: { id: approverId },
+    const approver = await this.prisma.userOrg.findUnique({
+      where: { username: approverUsername },
       select: { fullName: true },
     });
 
@@ -1784,14 +1815,14 @@ export class ApprovalsService {
           .sort((a, b) => b.stepOrder - a.stepOrder)[0]
       : null;
 
-    let sendBackToUserId = doc.createdBy;
+    let sendBackToUserId = doc.createdByUsername;
     if (previousStep) {
       const prevApproval = await this.prisma.docApproval.findFirst({
         where: { documentId, stepId: previousStep.id, status: 'done' },
         orderBy: { actedAt: 'desc' },
-        select: { approverId: true },
+        select: { approverUsername: true },
       });
-      if (prevApproval) sendBackToUserId = prevApproval.approverId;
+      if (prevApproval) sendBackToUserId = prevApproval.approverUsername;
     }
 
     const txOps: any[] = [
@@ -1812,7 +1843,7 @@ export class ApprovalsService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId: approverId,
+          username: approverUsername,
           action: 'reject',
           description: `Từ chối văn bản tại bước "${currentStep?.stepName ?? ''}": ${dto.reason || 'Không có lý do'}`,
         },
@@ -1820,7 +1851,7 @@ export class ApprovalsService {
       this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
-          userId: sendBackToUserId,
+          username: sendBackToUserId,
           title: `Văn bản bị từ chối: ${doc.documentNumber}`,
           message: `Văn bản "${doc.title}" đã bị ${approver?.fullName ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
           type: 'rejection',
@@ -1830,12 +1861,12 @@ export class ApprovalsService {
       }),
     ];
 
-    if (sendBackToUserId !== doc.createdBy) {
+    if (sendBackToUserId !== doc.createdByUsername) {
       txOps.push(
         this.prisma.notification.create({
           data: {
             branchId: doc.branchId,
-            userId: doc.createdBy,
+            username: doc.createdByUsername,
             title: `Văn bản bị từ chối: ${doc.documentNumber}`,
             message: `Văn bản "${doc.title}" đã bị từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
             type: 'rejection',
@@ -1849,25 +1880,30 @@ export class ApprovalsService {
     await this.prisma.$transaction(txOps);
     void this.notificationsService.dispatchPushForUsers([
       sendBackToUserId,
-      doc.createdBy,
+      doc.createdByUsername,
     ]);
     return { message: 'Từ chối văn bản thành công' };
   }
 
   private async collectPushUsers(
     documentId: number,
-    extraUserIds: number[] = [],
+    extraUsernames: string[] = [],
   ) {
     const waiting = await this.prisma.docApproval.findMany({
       where: { documentId, status: 'waiting' },
-      select: { approverId: true },
+      select: { approverUsername: true },
     });
-    return [...new Set([...extraUserIds, ...waiting.map((w) => w.approverId)])];
+    return [
+      ...new Set([
+        ...extraUsernames,
+        ...waiting.map((w) => w.approverUsername),
+      ]),
+    ];
   }
 
-  private async findApproval(documentId: number, approverId: number) {
+  private async findApproval(documentId: number, approverUsername: string) {
     const approval = await this.prisma.docApproval.findFirst({
-      where: { documentId, approverId, status: 'waiting' },
+      where: { documentId, approverUsername, status: 'waiting' },
     });
     if (!approval)
       throw new NotFoundException('Không tìm thấy phiếu duyệt đang chờ xử lý');

@@ -1,11 +1,13 @@
 /**
  * Users Service
  * API: /api/v1/users
+ * Path id = username (UserOrg PK)
  */
 import apiClient from "./apiClient";
 
 export interface BackendUser {
-  id: number;
+  /** Username (UserOrg PK); backend may also echo as `username`. */
+  id: string;
   username: string;
   fullName: string;
   displayName?: string;
@@ -29,6 +31,8 @@ export interface BackendUser {
   bravoDepartmentIds?: number[];
   bravoDepartmentNames?: string[];
   bravoJobTitleName?: string;
+  /** Bravo B20HrmOther RowId (CVU…) — từ đồng bộ nhân sự. */
+  bravoJobPositionRowId?: string;
   DepartmentManaged?: { id: number; name: string }[];
   bravoId?: number;
   hasLocalAccount?: boolean;
@@ -41,12 +45,13 @@ export interface UserListResponse {
 }
 
 export interface CreateUserPayload {
-  employeeCode: string;
+  employeeCode?: string;
   fullName: string;
   displayName?: string;
   username: string;
   email: string;
-  password: string;
+  /** Optional — UserOrg has no local password; kept for API compat */
+  password?: string;
   phone?: string;
   departmentId?: number | null;
   bravoDepartmentIds?: number[];
@@ -79,6 +84,10 @@ export interface UpdateUserPayload {
   usbTokenCode?: string;
   caPhone?: string;
   certActivated?: boolean;
+}
+
+function userPathId(id: string | number): string {
+  return encodeURIComponent(String(id));
 }
 
 const userService = {
@@ -116,10 +125,9 @@ const userService = {
       } as UserListResponse;
     }),
 
-  /** Chi tiết người dùng */
-  getUser: (id: number) =>
-    apiClient.get(`/api/v1/users/${id}`).then((r) => {
-      // Backend trả shape: { message, data: safeUser }
+  /** Chi tiết người dùng (id = username) */
+  getUser: (id: string | number) =>
+    apiClient.get(`/api/v1/users/${userPathId(id)}`).then((r) => {
       const body = r.data;
       return body?.data ?? body;
     }),
@@ -128,23 +136,27 @@ const userService = {
   createUser: (data: CreateUserPayload) =>
     apiClient.post("/api/v1/users", data).then((r) => r.data),
 
-  /** Cập nhật thông tin người dùng */
-  updateUser: (id: number, data: UpdateUserPayload) =>
-    apiClient.put(`/api/v1/users/${id}`, data).then((r) => r.data),
+  /** Cập nhật thông tin người dùng (id = username) */
+  updateUser: (id: string | number, data: UpdateUserPayload) =>
+    apiClient.put(`/api/v1/users/${userPathId(id)}`, data).then((r) => r.data),
 
   /** Xóa người dùng (soft delete) */
-  deleteUser: (id: number) =>
-    apiClient.delete(`/api/v1/users/${id}`).then((r) => r.data),
+  deleteUser: (id: string | number) =>
+    apiClient.delete(`/api/v1/users/${userPathId(id)}`).then((r) => r.data),
 
   /** Khóa tài khoản */
-  lockUser: (id: number) => apiClient.put(`/api/v1/users/${id}/lock`),
+  lockUser: (id: string | number) =>
+    apiClient.put(`/api/v1/users/${userPathId(id)}/lock`),
 
   /** Mở khóa tài khoản */
-  unlockUser: (id: number) => apiClient.put(`/api/v1/users/${id}/unlock`),
+  unlockUser: (id: string | number) =>
+    apiClient.put(`/api/v1/users/${userPathId(id)}/unlock`),
 
-  /** Đặt lại mật khẩu */
-  resetPassword: (id: number, newPassword: string) =>
-    apiClient.put(`/api/v1/users/${id}/reset-password`, { newPassword }),
+  /** Đặt lại mật khẩu (legacy endpoint; may be no-op on UserOrg) */
+  resetPassword: (id: string | number, newPassword: string) =>
+    apiClient.put(`/api/v1/users/${userPathId(id)}/reset-password`, {
+      newPassword,
+    }),
 
   /** Xuất Excel */
   exportUsers: () =>

@@ -2,11 +2,12 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { AuthState, User } from '@/types';
 import { isTokenValid } from '@/services/jwtService';
+import { clearAuthTokens } from '@/utils/authTokenStorage';
 
 // Demo users for each role
 export const DEMO_USERS: Record<string, User> = {
     admin: {
-        id: '1',
+        id: 'admin',
         employeeId: 'NV-0001',
         fullName: 'Nguyễn Quản Trị',
         email: 'admin@dms.vn',
@@ -18,7 +19,7 @@ export const DEMO_USERS: Record<string, User> = {
         isActive: true,
     },
     director: {
-        id: '2',
+        id: 'director',
         employeeId: 'NV-0002',
         fullName: 'Trần Văn Giám Đốc',
         email: 'giamdoc@dms.vn',
@@ -30,7 +31,7 @@ export const DEMO_USERS: Record<string, User> = {
         isActive: true,
     },
     manager: {
-        id: '3',
+        id: 'manager',
         employeeId: 'NV-0003',
         fullName: 'Lê Thị Trưởng Phòng',
         email: 'truongphong@dms.vn',
@@ -41,20 +42,8 @@ export const DEMO_USERS: Record<string, User> = {
         positionName: 'Trưởng phòng',
         isActive: true,
     },
-    secretary: {
-        id: '4',
-        employeeId: 'NV-0004',
-        fullName: 'Phạm Thị Văn Thư',
-        email: 'vanthu@dms.vn',
-        phone: '0904567890',
-        role: 'SECRETARY',
-        roleName: 'Văn thư',
-        departmentName: 'Phòng Hành chính',
-        positionName: 'Văn thư',
-        isActive: true,
-    },
     employee: {
-        id: '5',
+        id: 'employee',
         employeeId: 'NV-0005',
         fullName: 'Hoàng Văn Nhân Viên',
         email: 'nhanvien@dms.vn',
@@ -66,7 +55,7 @@ export const DEMO_USERS: Record<string, User> = {
         isActive: true,
     },
     external: {
-        id: '6',
+        id: 'external',
         employeeId: 'EXT-0001',
         fullName: 'Người dùng ngoài',
         email: 'external@dms.vn',
@@ -88,8 +77,10 @@ export const useAuthStore = create<AuthState>()(
             login: (user: User, token?: string) => {
                 set({ user, token: token ?? null, isAuthenticated: true });
             },
-            logout: () =>
-                set({ user: null, token: null, isAuthenticated: false }),
+            logout: () => {
+                clearAuthTokens();
+                set({ user: null, token: null, isAuthenticated: false });
+            },
             setUser: (user: User | null) => set({ user }),
             checkAuth: (): boolean => {
                 const { token, isAuthenticated } = get();
@@ -101,6 +92,6 @@ export const useAuthStore = create<AuthState>()(
                 return true;
             },
         }),
-        { name: 'dms-auth', version: 2 }
+        { name: 'dms-auth', version: 3 }
     )
 );

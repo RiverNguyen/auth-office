@@ -73,9 +73,13 @@ export class WorkflowsService {
     bravoDepartmentIds?: unknown;
     Domain?: { bravoDepartmentIds?: unknown } | null;
   }): number[] {
-    const direct = this.normalizeBravoDepartmentIds(workflow.bravoDepartmentIds);
+    const direct = this.normalizeBravoDepartmentIds(
+      workflow.bravoDepartmentIds,
+    );
     if (direct.length > 0) return direct;
-    return this.normalizeBravoDepartmentIds(workflow.Domain?.bravoDepartmentIds);
+    return this.normalizeBravoDepartmentIds(
+      workflow.Domain?.bravoDepartmentIds,
+    );
   }
 
   private async resolveBravoDepartmentNames(ids: number[]): Promise<string[]> {
@@ -83,7 +87,9 @@ export class WorkflowsService {
     const names = await Promise.all(
       ids.map((id) => this.departments.resolveBravoDepartmentName(id)),
     );
-    return names.map((name, index) => name?.trim() || `Phòng ban #${ids[index]}`);
+    return names.map(
+      (name, index) => name?.trim() || `Phòng ban #${ids[index]}`,
+    );
   }
 
   private async enrichWorkflow<T extends Record<string, unknown>>(workflow: T) {
@@ -107,9 +113,9 @@ export class WorkflowsService {
     };
   }
 
-  private async getUserBravoDepartmentIds(userId: number): Promise<number[]> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+  private async getUserBravoDepartmentIds(username: string): Promise<number[]> {
+    const user = await this.prisma.userOrg.findUnique({
+      where: { username: username },
       select: { bravoDepartmentIds: true },
     });
     return this.normalizeBravoDepartmentIds(user?.bravoDepartmentIds);
@@ -199,10 +205,10 @@ export class WorkflowsService {
   }
 
   private assertWorkflowOwner(
-    workflow: { createdBy: number | null },
+    workflow: { createdByUsername: string | null },
     currentUser: JwtUser,
   ) {
-    if (workflow.createdBy !== currentUser.sub) {
+    if (workflow.createdByUsername !== currentUser.sub) {
       throw new ForbiddenException(
         'Chỉ người tạo luồng trình ký mới được phép chỉnh sửa hoặc xóa',
       );
@@ -211,13 +217,14 @@ export class WorkflowsService {
 
   private async buildWorkflowBravoPayload(
     dto: CreateWorkflowDto,
-    fallbackUserId?: number,
+    fallbackUsername?: string,
   ) {
     let bravoDepartmentIds = this.normalizeBravoDepartmentIds(
       dto.bravoDepartmentIds,
     );
-    if (bravoDepartmentIds.length === 0 && fallbackUserId) {
-      bravoDepartmentIds = await this.getUserBravoDepartmentIds(fallbackUserId);
+    if (bravoDepartmentIds.length === 0 && fallbackUsername) {
+      bravoDepartmentIds =
+        await this.getUserBravoDepartmentIds(fallbackUsername);
     }
     const bravoDepartmentNames =
       await this.resolveBravoDepartmentNames(bravoDepartmentIds);
@@ -232,27 +239,33 @@ export class WorkflowsService {
     steps: CreateWorkflowDto['steps'],
     branchId?: number | null,
   ) {
-    const roleIds = new Set<number>();
-    const userIds = new Set<number>();
-    const positionIds = new Set<number>();
+    const roleIds = new Set<string>();
+    const usernames = new Set<string>();
+    const positionIds = new Set<string>();
     for (const step of steps) {
       if (step.assigneeType === 'role' && step.assigneeId)
         roleIds.add(step.assigneeId);
       if (step.assigneeType === 'user' && step.assigneeId)
-        userIds.add(step.assigneeId);
+        usernames.add(step.assigneeId);
       if (step.assigneeType === 'position' && step.assigneeId)
         positionIds.add(step.assigneeId);
       for (const a of step.assignees ?? []) {
         if (a.assigneeType === 'role' && a.assigneeId)
           roleIds.add(a.assigneeId);
-        if (a.assigneeType === 'user' && a.assigneeId) userIds.add(a.assigneeId);
+        if (a.assigneeType === 'user' && a.assigneeId)
+          usernames.add(a.assigneeId);
         if (a.assigneeType === 'position' && a.assigneeId)
           positionIds.add(a.assigneeId);
       }
     }
 
     // Protection: Basic check for presence of required IDs
-    const requireIdFor = new Set(['role', 'user', 'position', 'department_head']);
+    const requireIdFor = new Set([
+      'role',
+      'user',
+      'position',
+      'department_head',
+    ]);
     for (const step of steps) {
       if (requireIdFor.has(step.assigneeType) && !step.assigneeId) {
         throw new BadRequestException(
@@ -273,7 +286,7 @@ export class WorkflowsService {
     const roleNamesMap = new Map<number, string>();
     if (roleIds.size > 0) {
       const dbRoles = await this.prisma.role.findMany({
-        where: { id: { in: [...roleIds] } },
+        where: { id: { in: [...roleIds].map(Number) } },
         select: {
           id: true,
           name: true,
@@ -291,13 +304,13 @@ export class WorkflowsService {
       });
     }
 
-    const userPermsMap = new Map<number, Set<string>>();
-    const userNamesMap = new Map<number, string>();
-    if (userIds.size > 0) {
-      const dbUsers = await this.prisma.user.findMany({
-        where: { id: { in: [...userIds] }, status: 'active' },
+    const userPermsMap = new Map<string, Set<string>>();
+    const userNamesMap = new Map<string, string>();
+    if (usernames.size > 0) {
+      const dbUsers = await this.prisma.userOrg.findMany({
+        where: { username: { in: [...usernames] }, status: 'active' },
         select: {
-          id: true,
+          username: true,
           fullName: true,
           Role: {
             select: {
@@ -309,10 +322,12 @@ export class WorkflowsService {
         },
       });
       dbUsers.forEach((u) => {
-        userNamesMap.set(u.id, u.fullName);
+        userNamesMap.set(u.username, u.fullName);
         userPermsMap.set(
-          u.id,
-          new Set(u.Role.RolePermissions.map((rp) => rp.Permission.code)),
+          u.username,
+          new Set(
+            u.Role?.RolePermissions.map((rp) => rp.Permission.code) ?? [],
+          ),
         );
       });
     }
@@ -320,23 +335,24 @@ export class WorkflowsService {
     const positionNamesMap = new Map<number, string>();
     const positionUsersMap = new Map<
       number,
-      Array<{ id: number; fullName: string; permissions: Set<string> }>
+      Array<{ username: string; fullName: string; permissions: Set<string> }>
     >();
     if (positionIds.size > 0) {
+      const numericPositionIds = [...positionIds].map(Number);
       const [dbPositions, dbPositionUsers] = await Promise.all([
         this.prisma.position.findMany({
-          where: { id: { in: [...positionIds] } },
+          where: { id: { in: numericPositionIds } },
           select: { id: true, name: true, code: true },
         }),
-        this.prisma.user.findMany({
+        this.prisma.userOrg.findMany({
           where: {
-            positionId: { in: [...positionIds] },
+            positionId: { in: numericPositionIds },
             status: 'active',
             deletedAt: null,
             ...(branchId ? { branchId } : {}),
           },
           select: {
-            id: true,
+            username: true,
             fullName: true,
             positionId: true,
             Role: {
@@ -357,42 +373,47 @@ export class WorkflowsService {
         if (!u.positionId) return;
         const arr = positionUsersMap.get(u.positionId) ?? [];
         arr.push({
-          id: u.id,
+          username: u.username,
           fullName: u.fullName,
           permissions: new Set(
-            u.Role.RolePermissions.map((rp) => rp.Permission.code),
+            u.Role?.RolePermissions.map((rp) => rp.Permission.code) ?? [],
           ),
         });
         positionUsersMap.set(u.positionId, arr);
       });
     }
 
-    const check = (action: string, aType: string, aId?: number | null) => {
+    const check = (action: string, aType: string, aId?: string | null) => {
       const requiredPerm = PERMISSION_ACTION_MAP[action];
       if (!requiredPerm || !aId) return null;
       const permLabel = PERMISSION_LABEL[requiredPerm] ?? requiredPerm;
 
       if (aType === 'role') {
-        const perms = rolePermsMap.get(aId);
+        const roleId = Number(aId);
+        const perms = rolePermsMap.get(roleId);
         if (!perms || perms.has(requiredPerm)) return null;
-        const roleName = roleNamesMap.get(aId) || `#${aId}`;
+        const roleName = roleNamesMap.get(roleId) || `#${aId}`;
         return `Vai trò "${roleName}" chưa được cấp quyền ${permLabel}. Vui lòng kiểm tra lại Ma trận quyền.`;
       }
 
       if (aType === 'user') {
         const perms = userPermsMap.get(aId);
-        if (!perms) return `Người dùng #${aId} không tồn tại hoặc không hoạt động.`;
+        if (!perms)
+          return `Người dùng "${aId}" không tồn tại hoặc không hoạt động.`;
         if (perms.has(requiredPerm)) return null;
-        const userName = userNamesMap.get(aId) || `#${aId}`;
+        const userName = userNamesMap.get(aId) || aId;
         return `Người dùng "${userName}" chưa được cấp quyền ${permLabel}. Vui lòng kiểm tra lại Ma trận quyền.`;
       }
 
       if (aType === 'position') {
-        const users = positionUsersMap.get(aId) ?? [];
+        const positionId = Number(aId);
+        const users = positionUsersMap.get(positionId) ?? [];
         if (users.length === 0) return null;
-        const hasEligibleUser = users.some((u) => u.permissions.has(requiredPerm));
+        const hasEligibleUser = users.some((u) =>
+          u.permissions.has(requiredPerm),
+        );
         if (hasEligibleUser) return null;
-        const positionName = positionNamesMap.get(aId) || `#${aId}`;
+        const positionName = positionNamesMap.get(positionId) || `#${aId}`;
         return `Chức danh "${positionName}" chưa có người dùng nào được cấp quyền ${permLabel}. Vui lòng kiểm tra lại Ma trận quyền hoặc chọn chức danh khác.`;
       }
 
@@ -442,10 +463,7 @@ export class WorkflowsService {
 
     if (search) {
       const searchWhere = {
-        OR: [
-          { name: containsIns(search) },
-          { code: containsIns(search) },
-        ],
+        OR: [{ name: containsIns(search) }, { code: containsIns(search) }],
       };
       if (where.OR) {
         where.AND = [{ OR: where.OR }, searchWhere];
@@ -466,7 +484,9 @@ export class WorkflowsService {
     }
 
     if (query?.scoped !== false) {
-      const userBravoIds = await this.getUserBravoDepartmentIds(currentUser.sub);
+      const userBravoIds = await this.getUserBravoDepartmentIds(
+        currentUser.sub,
+      );
       const scopedIds = await this.findScopedWorkflowIds(userBravoIds);
       this.applyScopedWorkflowIdsToWhere(where, scopedIds);
     }
@@ -478,7 +498,7 @@ export class WorkflowsService {
           WorkflowSteps: { where: { stepOrder: { gt: 0 } }, ...STEP_INCLUDE },
           _count: { select: { Documents: true } },
           Domain: true,
-          Creator: { select: { id: true, fullName: true, username: true } },
+          Creator: { select: { fullName: true, username: true } },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
@@ -508,7 +528,7 @@ export class WorkflowsService {
       where: { id },
       include: {
         WorkflowSteps: { where: { stepOrder: { gt: 0 } }, ...STEP_INCLUDE },
-        Creator: { select: { id: true, fullName: true } },
+        Creator: { select: { username: true, fullName: true } },
         Domain: true,
       },
     });
@@ -546,7 +566,10 @@ export class WorkflowsService {
 
     await this.validateStepAssignees(dto.steps, branchId);
 
-    const bravoPayload = await this.buildWorkflowBravoPayload(dto, currentUser.sub);
+    const bravoPayload = await this.buildWorkflowBravoPayload(
+      dto,
+      currentUser.sub,
+    );
 
     const workflow = await this.prisma.workflow.create({
       data: {
@@ -557,7 +580,7 @@ export class WorkflowsService {
         documentTypeId: dto.documentTypeId,
         ...bravoPayload,
         status: (dto.status as any) ?? 'draft',
-        createdBy: currentUser.sub,
+        createdByUsername: currentUser.sub,
         WorkflowSteps: {
           create: dto.steps.map((step) => ({
             stepOrder: step.stepOrder,
@@ -769,7 +792,7 @@ export class WorkflowsService {
         bravoDepartmentIds: jsonInput(source.bravoDepartmentIds ?? []),
         bravoDepartmentNames: jsonInput(source.bravoDepartmentNames ?? []),
         status: 'inactive',
-        createdBy: currentUser.sub,
+        createdByUsername: currentUser.sub,
         WorkflowSteps: {
           create: steps.map((step) => ({
             stepOrder: step.stepOrder,

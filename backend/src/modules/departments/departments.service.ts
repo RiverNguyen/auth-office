@@ -58,7 +58,7 @@ export class DepartmentsService {
     deptId?: number;
     deptName: string;
     deptType: string;
-    managerId?: number;
+    managerUsername?: string;
     allowDepartmentSwap?: boolean;
   }) {
     const {
@@ -66,13 +66,13 @@ export class DepartmentsService {
       deptId,
       deptName,
       deptType,
-      managerId,
+      managerUsername,
       allowDepartmentSwap = false,
     } = params;
-    if (!managerId) return null;
+    if (!managerUsername) return null;
 
-    const user = await this.prisma.user.findFirst({
-      where: { id: managerId, branchId, deletedAt: null, status: 'active' },
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username: managerUsername, branchId, deletedAt: null, status: 'active' },
       include: {
         Role: { select: { code: true } },
         Position: { select: { code: true } },
@@ -112,7 +112,7 @@ export class DepartmentsService {
     const departments = await this.prisma.department.findMany({
       where,
       include: {
-        Manager: { select: { id: true, fullName: true, avatarUrl: true } },
+        Manager: { select: { username: true, fullName: true, avatarUrl: true} },
         Parent: { select: { id: true, name: true, code: true } },
         Children: {
           where: { status: 'active' },
@@ -125,7 +125,7 @@ export class DepartmentsService {
           },
         },
         _count: {
-          select: { Users: { where: { status: 'active', deletedAt: null } } },
+          select: { UserOrgs: { where: { status: 'active', deletedAt: null } } },
         },
       },
       orderBy: [{ parentId: 'asc' }, { sortOrder: 'asc' }],
@@ -180,7 +180,7 @@ export class DepartmentsService {
     const dept = await this.prisma.department.findUnique({
       where: { id },
       include: {
-        Manager: { select: { id: true, fullName: true } },
+        Manager: { select: { username: true, fullName: true} },
         Parent: { select: { id: true, name: true } },
         Children: {
           where: { status: 'active' },
@@ -191,10 +191,9 @@ export class DepartmentsService {
             Domain: true,
           },
         },
-        Users: {
+        UserOrgs: {
           where: { status: 'active', deletedAt: null },
           select: {
-            id: true,
             fullName: true,
             username: true,
             positionId: true,
@@ -222,7 +221,7 @@ export class DepartmentsService {
       branchId,
       deptName: dto.name,
       deptType,
-      managerId: dto.managerId,
+      managerUsername: dto.managerUsername,
       allowDepartmentSwap: false,
     });
 
@@ -233,7 +232,7 @@ export class DepartmentsService {
           name: dto.name,
           code: dto.code,
           parentId: dto.parentId,
-          managerId: dto.managerId,
+          managerUsername: dto.managerUsername,
           description: dto.description,
           type: deptType,
           sortOrder: dto.sortOrder ?? 0,
@@ -252,9 +251,9 @@ export class DepartmentsService {
       }
 
       // Khi đã set manager cho department/block/board, đồng bộ account về đúng phòng ban đó.
-      if (dto.managerId) {
-        await tx.user.update({
-          where: { id: dto.managerId },
+      if (dto.managerUsername) {
+        await tx.userOrg.update({
+          where: { username: dto.managerUsername },
           data: { departmentId: created.id },
         });
       }
@@ -269,14 +268,14 @@ export class DepartmentsService {
 
     const nextType = dto.type ?? dept.type ?? 'department';
     const nextName = dto.name ?? dept.name;
-    const nextManagerId = dto.managerId;
+    const nextManagerId = dto.managerUsername;
 
     const selectedManager = await this.validateManagerCandidate({
       branchId: dept.branchId,
       deptId: dept.id,
       deptName: nextName,
       deptType: nextType,
-      managerId: nextManagerId,
+      managerUsername: nextManagerId,
       // Cho phép chuyển người đại diện/trưởng phòng từ đơn vị khác khi cập nhật.
       // Với "department" sẽ áp dụng swap (rule #5); board/block sẽ chuyển một chiều.
       allowDepartmentSwap: true,
@@ -286,7 +285,7 @@ export class DepartmentsService {
       // Rule mới cho đổi trưởng phòng:
       // - Trưởng phòng mới chuyển về phòng hiện tại
       // - Trưởng phòng cũ chuyển trạng thái "chưa chọn phòng ban" (departmentId = null)
-      // - Nếu trưởng phòng mới đang đại diện phòng ban khác thì phòng ban cũ đó bỏ trống managerId
+      // - Nếu trưởng phòng mới đang đại diện phòng ban khác thì phòng ban cũ đó bỏ trống managerUsername
       if (
         nextType === 'department' &&
         typeof nextManagerId === 'number' &&
@@ -294,37 +293,37 @@ export class DepartmentsService {
         selectedManager.departmentId &&
         selectedManager.departmentId !== dept.id
       ) {
-        const oldManagerId = dept.managerId ?? null;
+        const oldManagerId = dept.managerUsername ?? null;
         const incomingFromDeptId = selectedManager.departmentId;
 
-        await tx.user.update({
-          where: { id: nextManagerId },
+        await tx.userOrg.update({
+          where: { username: nextManagerId },
           data: { departmentId: dept.id },
         });
 
         if (oldManagerId) {
-          await tx.user.update({
-            where: { id: oldManagerId },
+          await tx.userOrg.update({
+            where: { username: oldManagerId },
             data: { departmentId: null },
           });
         }
 
         await tx.department.updateMany({
-          where: { id: incomingFromDeptId, managerId: nextManagerId },
-          data: { managerId: null },
+          where: { id: incomingFromDeptId, managerUsername: nextManagerId },
+          data: { managerUsername: null },
         });
       } else if (typeof nextManagerId === 'number') {
         // Case thường: đồng bộ manager vào chính phòng ban đang quản lý
-        await tx.user.update({
-          where: { id: nextManagerId },
+        await tx.userOrg.update({
+          where: { username: nextManagerId },
           data: { departmentId: dept.id },
         });
 
         // Nếu có thay trưởng phòng (cùng phòng hoặc manager mới chưa thuộc phòng),
         // đưa trưởng phòng cũ về trạng thái chưa chọn phòng ban.
-        if (dept.managerId && dept.managerId !== nextManagerId) {
-          await tx.user.update({
-            where: { id: dept.managerId },
+        if (dept.managerUsername && dept.managerUsername !== nextManagerId) {
+          await tx.userOrg.update({
+            where: { username: dept.managerUsername },
             data: { departmentId: null },
           });
         }
@@ -336,7 +335,7 @@ export class DepartmentsService {
           name: dto.name,
           code: dto.code,
           parentId: dto.parentId,
-          managerId: dto.managerId,
+          managerUsername: dto.managerUsername,
           description: dto.description,
           ...(dto.type && { type: dto.type }),
           sortOrder: dto.sortOrder,
@@ -373,7 +372,7 @@ export class DepartmentsService {
       include: {
         _count: {
           select: {
-            Users: { where: { deletedAt: null } },
+            UserOrgs: { where: { deletedAt: null } },
             Children: true,
             ReceivedDocuments: true,
           },
@@ -395,9 +394,9 @@ export class DepartmentsService {
       );
     }
 
-    if ((dept._count?.Users ?? 0) > 0) {
+    if ((dept._count?.UserOrgs ?? 0) > 0) {
       throw new BadRequestException(
-        `Phòng ban còn ${dept._count?.Users ?? 0} nhân viên, không thể xóa. Vui lòng chuyển hết nhân viên sang đơn vị khác trước.`,
+        `Phòng ban còn ${dept._count?.UserOrgs ?? 0} nhân viên, không thể xóa. Vui lòng chuyển hết nhân viên sang đơn vị khác trước.`,
       );
     }
     if ((dept._count?.Children ?? 0) > 0) {
@@ -471,9 +470,9 @@ export class DepartmentsService {
   }
 
   /** Mã đơn vị phòng ban của user — dùng sinh số hiệu văn bản. */
-  async resolveUserUnitCode(userId: number): Promise<string | null> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+  async resolveUserUnitCode(username: string): Promise<string | null> {
+    const user = await this.prisma.userOrg.findUnique({
+      where: { username: username },
       select: {
         departmentId: true,
         bravoDepartmentIds: true,
@@ -488,7 +487,7 @@ export class DepartmentsService {
       this.deriveUnitCodeFromDeptName(user.Department?.name ?? ''),
     ];
 
-    const deptId = await resolveUserDepartmentId(this.prisma, userId);
+    const deptId = await resolveUserDepartmentId(this.prisma, username);
     if (deptId) {
       const dept = await this.prisma.department.findUnique({
         where: { id: deptId },

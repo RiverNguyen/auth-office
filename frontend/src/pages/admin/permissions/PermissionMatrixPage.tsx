@@ -106,20 +106,20 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
         const permCode = r.permissionCode;
         const roleCode = role?.roleCode || '';
 
-        // 1. Phân quyền chi tiết cho Ban hành (Lãnh đạo, TP, Văn thư)
+        // 1. Phân quyền chi tiết cho Ban hành (Lãnh đạo, TP)
         if (permCode === 'DOC_PUBLISH') {
-            const allowedRoles = ['ROLE_ADMIN', 'ROLE_DIRECTOR', 'ROLE_MANAGER', 'ROLE_SECRETARY'];
+            const allowedRoles = ['ROLE_ADMIN', 'ROLE_DIRECTOR', 'ROLE_MANAGER'];
             if (!allowedRoles.includes(roleCode)) {
-                message.error(`Quyền "Ban hành" chỉ dành cho Lãnh đạo, Trưởng phòng và Văn thư. Không thể gán cho vai trò này.`);
+                message.error(`Quyền "Ban hành" chỉ dành cho Lãnh đạo và Trưởng phòng. Không thể gán cho vai trò này.`);
                 return;
             }
         }
 
-        // 2. Phân quyền chi tiết cho Xét duyệt (Pháp chế / Lãnh đạo — không bắt buộc Văn thư)
+        // 2. Phân quyền chi tiết cho Xét duyệt (Pháp chế / Lãnh đạo)
         if (permCode === 'DOC_APPROVE') {
-            const allowedRoles = ['ROLE_ADMIN', 'ROLE_DIRECTOR', 'ROLE_MANAGER', 'ROLE_EMPLOYEE', 'ROLE_SECRETARY'];
+            const allowedRoles = ['ROLE_ADMIN', 'ROLE_DIRECTOR', 'ROLE_MANAGER', 'ROLE_EMPLOYEE'];
             if (!allowedRoles.includes(roleCode)) {
-                message.error(`Quyền "Xét duyệt" chỉ dành cho Lãnh đạo, Trưởng phòng, Nhân viên (Pháp chế) hoặc Văn thư. Không thể gán cho vai trò này.`);
+                message.error(`Quyền "Xét duyệt" chỉ dành cho Lãnh đạo, Trưởng phòng hoặc Nhân viên (Pháp chế). Không thể gán cho vai trò này.`);
                 return;
             }
         }

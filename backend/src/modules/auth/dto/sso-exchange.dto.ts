@@ -1,4 +1,11 @@
-import { IsNotEmpty, IsString, Matches } from 'class-validator';
+import {
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 export class SsoExchangeDto {
   @IsString()
@@ -7,4 +14,13 @@ export class SsoExchangeDto {
     message: 'Mã đăng nhập SSO không hợp lệ',
   })
   code: string;
+
+  @IsOptional()
+  @IsBoolean()
+  remember_me?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  device_label?: string;
 }

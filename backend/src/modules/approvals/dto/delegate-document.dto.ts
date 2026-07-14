@@ -7,5 +7,5 @@ export class DelegateDocumentDto {
   @IsInt()
   @Min(1)
   @Type(() => Number)
-  toUserId: number;
+  toUsername: string;
 }

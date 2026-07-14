@@ -6,12 +6,12 @@ export type WorkflowStepLike = {
   stepName?: string;
   actionType: string;
   assigneeType: string;
-  assigneeId: number | null;
+  assigneeId: string | null;
   conditions?: unknown;
   deadlineHours?: number | null;
   Assignees?: Array<{
     assigneeType: string;
-    assigneeId: number | null;
+    assigneeId: string | null;
     deadlineHours?: number | null;
     signOrder?: number;
   }>;
@@ -23,6 +23,12 @@ export type SubmitterStepFilterContext = {
   employeeRoleId?: number | null;
   creatorDepartmentId?: number | null;
 };
+
+function assigneeIdAsNumber(assigneeId: string | null | undefined): number | null {
+  if (assigneeId == null || assigneeId === '') return null;
+  const n = Number(assigneeId);
+  return Number.isFinite(n) ? n : null;
+}
 
 /** Bước trùng vai trò với người trình ký (vẫn giữ Ban hành / Trình ký). */
 export function isSubmitterRoleDuplicateStep(
@@ -55,19 +61,21 @@ export function isSubmitterRoleDuplicateStep(
     creatorDepartmentId,
   } = ctx;
 
+  const stepAssigneeNum = assigneeIdAsNumber(step.assigneeId);
+
   if (submitterRoleCode === 'ROLE_MANAGER' && managerRoleId != null) {
-    if (step.assigneeType === 'role' && step.assigneeId === managerRoleId) {
+    if (step.assigneeType === 'role' && stepAssigneeNum === managerRoleId) {
       return true;
     }
     if (step.assigneeType === 'department_head') {
-      if (!step.assigneeId || step.assigneeId === creatorDepartmentId) {
+      if (!step.assigneeId || stepAssigneeNum === creatorDepartmentId) {
         return true;
       }
     }
   }
 
   if (submitterRoleCode === 'ROLE_EMPLOYEE' && employeeRoleId != null) {
-    if (step.assigneeType === 'role' && step.assigneeId === employeeRoleId) {
+    if (step.assigneeType === 'role' && stepAssigneeNum === employeeRoleId) {
       return true;
     }
   }
@@ -77,9 +85,9 @@ export function isSubmitterRoleDuplicateStep(
 
 export function shouldSkipWorkflowStepForSubmitter(
   step: WorkflowStepLike,
-  createdBy: number,
-  resolvedAssigneeId: number | null,
-  specificAssignees: Record<string, number> | null | undefined,
+  createdByUsername: string,
+  resolvedAssigneeUsername: string | null,
+  specificAssignees: Record<string, string> | null | undefined,
   roleCtx: SubmitterStepFilterContext,
 ): boolean {
   // Không auto-skip các bước ký (ký số/ký nháy). Người trình vẫn có thể là người ký.
@@ -101,18 +109,21 @@ export function shouldSkipWorkflowStepForSubmitter(
   }
   const picked =
     specificAssignees?.[step.id] ?? specificAssignees?.[String(step.id)];
-  if (picked != null && picked !== createdBy) {
+  if (picked != null && picked !== createdByUsername) {
     return false;
   }
-  return resolvedAssigneeId != null && resolvedAssigneeId === createdBy;
+  return (
+    resolvedAssigneeUsername != null &&
+    resolvedAssigneeUsername === createdByUsername
+  );
 }
 
 export async function loadSubmitterStepFilterContext(
   prisma: PrismaService,
-  createdBy: number,
+  createdByUsername: string,
 ): Promise<SubmitterStepFilterContext> {
-  const user = await prisma.user.findUnique({
-    where: { id: createdBy },
+  const user = await prisma.userOrg.findUnique({
+    where: { username: createdByUsername },
     select: {
       departmentId: true,
       Role: { select: { code: true } },
@@ -135,11 +146,11 @@ export async function findNextWorkflowStepForSubmitter(
   steps: WorkflowStepLike[],
   afterStepOrder: number,
   context: {
-    createdBy: number;
-    specificAssignees?: Record<string, number> | null;
+    createdByUsername: string;
+    specificAssignees?: Record<string, string> | null;
     roleCtx: SubmitterStepFilterContext;
   },
-  resolveAssignee: (step: WorkflowStepLike) => Promise<number | null>,
+  resolveAssignee: (step: WorkflowStepLike) => Promise<string | null>,
 ): Promise<WorkflowStepLike | null> {
   const sorted = steps
     .filter((s) => s.stepOrder > afterStepOrder && s.actionType !== 'submit')
@@ -149,11 +160,11 @@ export async function findNextWorkflowStepForSubmitter(
     if (step.actionType === 'publish') {
       continue;
     }
-    const assigneeId = await resolveAssignee(step);
+    const assigneeUsername = await resolveAssignee(step);
     const skip = shouldSkipWorkflowStepForSubmitter(
       step,
-      context.createdBy,
-      assigneeId,
+      context.createdByUsername,
+      assigneeUsername,
       context.specificAssignees ?? undefined,
       context.roleCtx,
     );

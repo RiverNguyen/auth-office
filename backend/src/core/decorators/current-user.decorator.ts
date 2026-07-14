@@ -1,7 +1,7 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
 export interface JwtUser {
-  sub: number;
+  sub: string;
   username: string;
   branchId: number | null;
   roleCode: string;

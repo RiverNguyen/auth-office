@@ -35,15 +35,15 @@ export class UsersService {
   private async validateDepartmentRoleSlot(params: {
     departmentId?: number;
     roleId?: number;
-    currentUserId?: number;
+    currentUsername?: string;
   }) {
-    const { departmentId, roleId, currentUserId } = params;
+    const { departmentId, roleId, currentUsername } = params;
     if (!departmentId || !roleId) return;
 
     const [dept, role] = await Promise.all([
       this.prisma.department.findUnique({
         where: { id: departmentId },
-        select: { id: true, name: true, type: true, managerId: true },
+        select: { id: true, name: true, type: true, managerUsername: true },
       }),
       this.prisma.role.findUnique({
         where: { id: roleId },
@@ -53,7 +53,8 @@ export class UsersService {
 
     if (!dept || !role) return;
     if (dept.name.toUpperCase() === 'HỘI ĐỒNG QUẢN TRỊ') return;
-    if (!dept.managerId || dept.managerId === currentUserId) return;
+    if (!dept.managerUsername || dept.managerUsername === currentUsername)
+      return;
 
     // Department: chỉ 1 người đại diện (ROLE_MANAGER hoặc ROLE_DIRECTOR)
     if (
@@ -77,7 +78,7 @@ export class UsersService {
   }
 
   private async syncDepartmentManager(
-    userId: number,
+    username: string,
     departmentId?: number,
     roleId?: number,
   ) {
@@ -107,7 +108,7 @@ export class UsersService {
     if (isManager || isDirector) {
       await this.prisma.department.update({
         where: { id: departmentId },
-        data: { managerId: userId },
+        data: { managerUsername: username },
       });
     }
   }
@@ -152,10 +153,10 @@ export class UsersService {
     query: UserQueryDto,
     currentUser: JwtUser,
     bravoCodes: string[],
-  ): Prisma.UserWhereInput {
+  ): Prisma.UserOrgWhereInput {
     const { search, departmentId, roleId, positionId, status } = query;
 
-    const where: Prisma.UserWhereInput = {
+    const where: Prisma.UserOrgWhereInput = {
       deletedAt: null,
       employeeCode: {
         notIn: bravoCodes.length ? bravoCodes : ['__no_bravo_match__'],
@@ -187,11 +188,14 @@ export class UsersService {
   }
 
   private formatLocalUserForList(user: Record<string, unknown>) {
+    if (typeof user.username === 'string' && user.id == null) {
+      user = { ...user, id: user.username };
+    }
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash, ...safeLocal } = user as {
-      passwordHash?: string;
-      [key: string]: unknown;
-    };
+    const { passwordHash: _removed, ...safeLocal } = user as Record<
+      string,
+      unknown
+    > & { passwordHash?: string };
     const role = safeLocal.Role as
       | {
           id?: number;
@@ -229,7 +233,11 @@ export class UsersService {
   private normalizeBravoDepartmentIds(value: unknown): number[] {
     if (Array.isArray(value)) {
       return Array.from(
-        new Set(value.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+        new Set(
+          value
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0),
+        ),
       );
     }
     if (typeof value === 'number' && value > 0) return [value];
@@ -331,7 +339,9 @@ export class UsersService {
 
     const allIds = new Set<number>();
     for (const user of users) {
-      for (const id of this.normalizeBravoDepartmentIds(user.bravoDepartmentIds)) {
+      for (const id of this.normalizeBravoDepartmentIds(
+        user.bravoDepartmentIds,
+      )) {
         allIds.add(id);
       }
     }
@@ -370,7 +380,8 @@ export class UsersService {
         ? (user.bravoDepartmentNames as string[]).filter(Boolean)
         : [];
       const finalNames = names.length > 0 ? names : existingNames;
-      if (finalNames.length === 0) return { ...user, bravoDepartmentIds: deptIds };
+      if (finalNames.length === 0)
+        return { ...user, bravoDepartmentIds: deptIds };
 
       return {
         ...user,
@@ -383,7 +394,12 @@ export class UsersService {
 
   private resolveBravoPositionDisplay(
     row: BravoEmployeeRow,
-    localPosition?: { id?: number; name?: string; code?: string; level?: number },
+    localPosition?: {
+      id?: number;
+      name?: string;
+      code?: string;
+      level?: number;
+    },
   ) {
     const bravoName =
       row.JobTitleName0?.trim() || row.Name2?.trim() || undefined;
@@ -448,7 +464,9 @@ export class UsersService {
     try {
       return await Promise.race([
         promise,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+        new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), timeoutMs),
+        ),
       ]);
     } catch {
       return null;
@@ -587,7 +605,7 @@ export class UsersService {
     const globalStart = (page - 1) * limit;
     const globalEnd = globalStart + limit;
 
-    const localOnlyTotal = await this.prisma.user.count({
+    const localOnlyTotal = await this.prisma.userOrg.count({
       where: localOnlyWhere,
     });
 
@@ -597,7 +615,7 @@ export class UsersService {
 
     const localOnlyUsers =
       localTake > 0
-        ? await this.prisma.user.findMany({
+        ? await this.prisma.userOrg.findMany({
             where: localOnlyWhere,
             skip: localSliceStart,
             take: localTake,
@@ -623,7 +641,7 @@ export class UsersService {
       .map((row) => row.Code?.trim())
       .filter(Boolean) as string[];
 
-    const localWhere: Prisma.UserWhereInput = {
+    const localWhere: Prisma.UserOrgWhereInput = {
       deletedAt: null,
       employeeCode: { in: codes },
     };
@@ -634,17 +652,19 @@ export class UsersService {
     if (status) localWhere.status = status;
 
     const localUsers = codes.length
-      ? await this.prisma.user.findMany({
+      ? await this.prisma.userOrg.findMany({
           where: localWhere,
           include: this.userListInclude,
         })
       : [];
 
-    const localByCode = new Map(
-      localUsers.map((user) => [
-        user.employeeCode?.trim(),
-        user as unknown as Record<string, unknown>,
-      ]),
+    const localByCode = new Map<string, Record<string, unknown>>(
+      localUsers
+        .filter((user) => !!user.employeeCode?.trim())
+        .map((user) => [
+          user.employeeCode!.trim(),
+          user as unknown as Record<string, unknown>,
+        ]),
     );
 
     let merged = [
@@ -689,9 +709,8 @@ export class UsersService {
     }
 
     const result = await this.bravoAccountSync.syncAccounts(branchId);
-    const backfill = await this.bravoAccountSync.backfillExistingUserOrgFields(
-      branchId,
-    );
+    const backfill =
+      await this.bravoAccountSync.backfillExistingUserOrgFields(branchId);
     return {
       message: `Đồng bộ tài khoản Bravo hoàn tất: tạo ${result.created}, bỏ qua ${result.skipped}, cập nhật PB/CD ${backfill.updated}`,
       data: { ...result, backfill },
@@ -720,7 +739,7 @@ export class UsersService {
     } = query;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.UserWhereInput = { deletedAt: null };
+    const where: Prisma.UserOrgWhereInput = { deletedAt: null };
     // Branch-level admin/manager only sees their branch's users
     if (currentUser.branchId) {
       where.branchId = currentUser.branchId;
@@ -741,8 +760,8 @@ export class UsersService {
     if (status) where.status = status;
 
     const [total, users] = await Promise.all([
-      this.prisma.user.count({ where }),
-      this.prisma.user.findMany({
+      this.prisma.userOrg.count({ where }),
+      this.prisma.userOrg.findMany({
         where,
         skip,
         take: limit,
@@ -752,7 +771,7 @@ export class UsersService {
     ]);
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const safeUsers = users.map(({ passwordHash, ...u }) =>
+    const safeUsers = users.map((u) =>
       this.attachStoredOrgDisplay(
         this.formatLocalUserForList(
           this.normalizeUserJson(u) as Record<string, unknown>,
@@ -774,9 +793,9 @@ export class UsersService {
     };
   }
 
-  async findOne(id: number) {
-    const user = await this.prisma.user.findUnique({
-      where: { id, deletedAt: null },
+  async findOne(username: string) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
       include: {
         Role: true,
         Department: true,
@@ -791,7 +810,7 @@ export class UsersService {
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash, ...safe } = user;
+    const safe = user;
     let enriched = this.normalizeUserJson(
       safe as unknown as Record<string, unknown>,
     ) as Record<string, unknown>;
@@ -840,7 +859,7 @@ export class UsersService {
     }
 
     // Check for existing username / email / employeeCode
-    const conflict = await this.prisma.user.findFirst({
+    const conflict = await this.prisma.userOrg.findFirst({
       where: {
         OR: [
           { username: dto.username },
@@ -858,7 +877,6 @@ export class UsersService {
 
     await this.assertUsernameNotReservedInBravo(dto.username);
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
     const roleId =
       dto.roleId ?? (await this.resolveDefaultEmployeeRoleId(branchId));
 
@@ -876,14 +894,13 @@ export class UsersService {
       dto.positionId,
     );
 
-    const user = await this.prisma.user.create({
+    const user = await this.prisma.userOrg.create({
       data: {
         branchId,
         employeeCode: dto.employeeCode,
         fullName: dto.fullName,
         username: dto.username,
         email: dto.email,
-        passwordHash,
         departmentId: dto.departmentId,
         bravoDepartmentIds: jsonInput(bravoDepartmentIds),
         bravoDepartmentNames: jsonInput(bravoDepartmentNames),
@@ -900,7 +917,6 @@ export class UsersService {
         usbTokenCode: dto.usbTokenCode,
         caPhone: dto.caPhone,
         certActivated: dto.certActivated,
-        mustChangePassword: true, // Force password change on first login
       },
       include: {
         Role: { select: { id: true, name: true, code: true } },
@@ -909,15 +925,15 @@ export class UsersService {
     });
 
     // Auto-sync manager
-    await this.syncDepartmentManager(user.id, dto.departmentId, roleId);
+    await this.syncDepartmentManager(user.username, dto.departmentId, roleId);
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash: _ph, ...safe } = user;
+    const safe = { ...user, id: user.username };
 
     // Log create user
     void this.systemLog
       .createLog({
-        userId: currentUser.sub,
+        username: currentUser.sub,
         branchId,
         action: 'USER_CREATE',
         module: 'users',
@@ -931,16 +947,30 @@ export class UsersService {
     return { message: 'Tạo người dùng thành công', data: safe };
   }
 
-  async update(id: number, dto: UpdateUserDto) {
-    const user = await this.prisma.user.findUnique({
-      where: { id, deletedAt: null },
+  async update(username: string, dto: UpdateUserDto) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
+    // Username là khóa identity Supplier — không cho đổi qua API B-Office
+    if (
+      (dto as { username?: string }).username &&
+      (dto as { username?: string }).username !== username
+    ) {
+      throw new BadRequestException(
+        'Không được đổi username — identity gắn với tài khoản Supplier',
+      );
+    }
+
     // Check email uniqueness if changed
     if (dto.email && dto.email !== user.email) {
-      const emailConflict = await this.prisma.user.findFirst({
-        where: { email: dto.email, deletedAt: null, id: { not: id } },
+      const emailConflict = await this.prisma.userOrg.findFirst({
+        where: {
+          email: dto.email,
+          deletedAt: null,
+          username: { not: username },
+        },
       });
       if (emailConflict) {
         throw new BadRequestException(
@@ -957,7 +987,7 @@ export class UsersService {
     await this.validateDepartmentRoleSlot({
       departmentId: nextDepartmentId ?? undefined,
       roleId: nextRoleId ?? undefined,
-      currentUserId: id,
+      currentUsername: username,
     });
 
     const bravoDepartmentIds =
@@ -975,8 +1005,8 @@ export class UsersService {
           )
         : undefined;
 
-    const updated = await this.prisma.user.update({
-      where: { id },
+    const updated = await this.prisma.userOrg.update({
+      where: { username },
       data: {
         fullName: dto.fullName,
         email: dto.email,
@@ -1000,8 +1030,7 @@ export class UsersService {
           : {}),
         ...(dto.positionId !== undefined
           ? {
-              positionId:
-                dto.positionId === null ? null : dto.positionId,
+              positionId: dto.positionId === null ? null : dto.positionId,
               bravoJobTitleName,
             }
           : {}),
@@ -1015,118 +1044,84 @@ export class UsersService {
     });
 
     // Auto-sync manager
-    await this.syncDepartmentManager(id, dto.departmentId, dto.roleId);
+    await this.syncDepartmentManager(username, dto.departmentId, dto.roleId);
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash, ...safe } = updated;
+    const safe = updated;
 
     void this.systemLog
       .createLog({
-        userId: undefined,
+        username: undefined,
         branchId: updated.branchId ?? undefined,
         action: 'USER_UPDATE',
         module: 'users',
-        description: `Cập nhật người dùng #${id} (${updated.username})`,
+        description: `Cập nhật người dùng ${username} (${updated.username})`,
         severity: 'info',
         requestMethod: 'PUT',
-        requestUrl: `/api/v1/users/${id}`,
+        requestUrl: `/api/v1/users/${username}`,
       })
       .catch(() => undefined);
 
     return { message: 'Cập nhật người dùng thành công', data: safe };
   }
 
-  async toggleLock(id: number, lock: boolean) {
-    const user = await this.prisma.user.findUnique({
-      where: { id, deletedAt: null },
+  async toggleLock(username: string, lock: boolean) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
-    await this.prisma.user.update({
-      where: { id },
+    await this.prisma.userOrg.update({
+      where: { username },
       data: {
         status: lock ? 'inactive' : 'active',
-        lockedUntil: lock ? null : null,
-        failedLoginCount: lock ? user.failedLoginCount : 0,
       },
     });
 
     void this.systemLog
       .createLog({
-        userId: undefined,
+        username: undefined,
         branchId: user.branchId ?? undefined,
         action: lock ? 'USER_LOCK' : 'USER_UNLOCK',
         module: 'users',
         description: `${lock ? 'Khóa' : 'Mở khóa'} tài khoản ${user.username}`,
         severity: 'warning',
         requestMethod: 'PUT',
-        requestUrl: `/api/v1/users/${id}/${lock ? 'lock' : 'unlock'}`,
+        requestUrl: `/api/v1/users/${username}/${lock ? 'lock' : 'unlock'}`,
       })
       .catch(() => undefined);
 
     return {
       message: lock ? 'Đã khóa tài khoản' : 'Đã mở khóa tài khoản',
-      data: { id, status: lock ? 'inactive' : 'active' },
+      data: { id: username, status: lock ? 'inactive' : 'active' },
     };
   }
 
-  async resetPassword(id: number, newPassword: string) {
-    if (!newPassword || newPassword.length < 6) {
-      throw new BadRequestException('Mật khẩu mới phải có ít nhất 6 ký tự');
-    }
-    const user = await this.prisma.user.findUnique({
-      where: { id, deletedAt: null },
+  async resetPassword(username: string, _newPassword: string) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
-
-    // Save old password to history before reset
-    await this.prisma.passwordHistory.create({
-      data: {
-        branchId: user.branchId,
-        userId: user.id,
-        passwordHash: user.passwordHash,
-      },
-    });
-
-    const passwordHash = await bcrypt.hash(newPassword, 10);
-    await this.prisma.user.update({
-      where: { id },
-      data: {
-        passwordHash,
-        mustChangePassword: true,
-        failedLoginCount: 0,
-        lockedUntil: null,
-        status: 'active',
-      },
-    });
-
-    void this.systemLog
-      .createLog({
-        userId: user.id,
-        branchId: user.branchId ?? undefined,
-        action: 'USER_RESET_PASSWORD',
-        module: 'users',
-        description: `Admin đặt lại mật khẩu cho user ${user.username}`,
-        severity: 'warning',
-        requestMethod: 'PUT',
-        requestUrl: `/api/v1/users/${id}/reset-password`,
-      })
-      .catch(() => undefined);
-
-    return { message: 'Đặt lại mật khẩu thành công', data: null };
+    throw new BadRequestException(
+      'Mật khẩu được quản lý bởi Supplier SSO. Không thể đặt lại mật khẩu cục bộ.',
+    );
   }
 
-  async remove(id: number) {
-    const user = await this.prisma.user.findUnique({
-      where: { id, deletedAt: null },
+  async remove(username: string) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
     // Hard delete with constraints (avoid deleting users that are referenced by documents/approvals, etc.)
     const [docCreated, approvals, signatures, publishes] = await Promise.all([
-      this.prisma.document.count({ where: { createdBy: id, deletedAt: null } }),
-      this.prisma.docApproval.count({ where: { approverId: id } }),
-      this.prisma.docSignature.count({ where: { signerId: id } }),
-      this.prisma.docPublish.count({ where: { publishedBy: id } }),
+      this.prisma.document.count({
+        where: { createdByUsername: username, deletedAt: null },
+      }),
+      this.prisma.docApproval.count({ where: { approverUsername: username } }),
+      this.prisma.docSignature.count({ where: { signerUsername: username } }),
+      this.prisma.docPublish.count({
+        where: { publishedByUsername: username },
+      }),
     ]);
     const referenced = docCreated + approvals + signatures + publishes;
     if (referenced > 0) {
@@ -1142,18 +1137,18 @@ export class UsersService {
       );
     }
 
-    await this.prisma.user.delete({ where: { id } });
+    await this.prisma.userOrg.delete({ where: { username } });
 
     void this.systemLog
       .createLog({
-        userId: undefined,
+        username: undefined,
         branchId: user.branchId ?? undefined,
         action: 'USER_DELETE',
         module: 'users',
         description: `Xóa (hard) người dùng ${user.username}`,
         severity: 'warning',
         requestMethod: 'DELETE',
-        requestUrl: `/api/v1/users/${id}`,
+        requestUrl: `/api/v1/users/${username}`,
       })
       .catch(() => undefined);
 
@@ -1246,7 +1241,6 @@ export class UsersService {
     if (!branchId)
       throw new BadRequestException('Tài khoản không thuộc chi nhánh nào');
 
-    const passwordHash = await bcrypt.hash('123456', 10);
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const usernameRegex = /^[a-zA-Z0-9._-]+$/;
 
@@ -1305,7 +1299,7 @@ export class UsersService {
       }
 
       // 3. Kiểm tra trùng lặp
-      const conflict = await this.prisma.user.findFirst({
+      const conflict = await this.prisma.userOrg.findFirst({
         where: {
           OR: [{ username }, { email }, { employeeCode }],
           deletedAt: null,
@@ -1383,26 +1377,24 @@ export class UsersService {
 
       // 6. Tạo người dùng
       try {
-        const newUser = await this.prisma.user.create({
+        const newUser = await this.prisma.userOrg.create({
           data: {
             employeeCode,
             fullName,
             username,
             email,
-            passwordHash,
             phone,
             departmentId,
             positionId,
             roleId,
             branchId,
             status: 'active',
-            mustChangePassword: true,
           },
         });
 
         // Auto-sync manager
         await this.syncDepartmentManager(
-          newUser.id,
+          newUser.username,
           departmentId || undefined,
           roleId,
         );
@@ -1429,17 +1421,17 @@ export class UsersService {
    * Stores the file path in the `signature_image` column of the `users` table.
    */
   async uploadSignature(
-    userId: number,
+    username: string,
     filePath: string,
     type: 'main' | 'initial' = 'main',
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
-    await this.prisma.user.update({
-      where: { id: userId },
+    await this.prisma.userOrg.update({
+      where: { username: username },
       data:
         type === 'initial'
           ? { signatureImage: filePath }
@@ -1486,9 +1478,9 @@ export class UsersService {
     return signatureImage;
   }
 
-  async getMySignature(userId: number) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+  async getMySignature(username: string) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
       select: {
         signatureImage: true,
         initialSignatureImage: true,
@@ -1547,27 +1539,27 @@ export class UsersService {
   }
 
   async updateSignatureConfig(
-    userId: number,
-    provider: string,
     username: string,
+    provider: string,
+    dsUsername: string,
     password?: string,
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
     const dataToUpdate: any = {
       digitalSignatureProvider: provider,
-      digitalSignatureUsername: username,
+      digitalSignatureUsername: dsUsername,
     };
 
     if (password) {
       dataToUpdate.digitalSignaturePassword = this.encrypt(password);
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
+    await this.prisma.userOrg.update({
+      where: { username: username },
       data: dataToUpdate,
     });
 
@@ -1626,9 +1618,9 @@ export class UsersService {
     return null;
   }
 
-  async listMisaSignatureImages(userId: number, certAlias?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+  async listMisaSignatureImages(username: string, certAlias?: string) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
       select: { misaSignatureImages: true },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
@@ -1660,13 +1652,13 @@ export class UsersService {
   }
 
   async addMisaSignatureImage(
-    userId: number,
+    username: string,
     filePath: string,
     name?: string,
     certAlias?: string,
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
       select: { misaSignatureImages: true },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
@@ -1680,8 +1672,8 @@ export class UsersService {
     };
     list.push(entry);
 
-    await this.prisma.user.update({
-      where: { id: userId },
+    await this.prisma.userOrg.update({
+      where: { username: username },
       data: { misaSignatureImages: list as any },
     });
 
@@ -1691,9 +1683,9 @@ export class UsersService {
     };
   }
 
-  async deleteMisaSignatureImage(userId: number, imageId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+  async deleteMisaSignatureImage(username: string, imageId: string) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
       select: { misaSignatureImages: true },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
@@ -1704,17 +1696,17 @@ export class UsersService {
       throw new NotFoundException('Không tìm thấy ảnh chữ ký MISA');
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
+    await this.prisma.userOrg.update({
+      where: { username: username },
       data: { misaSignatureImages: next as any },
     });
 
     return { message: 'Đã xóa ảnh chữ ký MISA' };
   }
 
-  async getSignatureConfig(userId: number, decryptPassword = false) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId, deletedAt: null },
+  async getSignatureConfig(username: string, decryptPassword = false) {
+    const user = await this.prisma.userOrg.findFirst({
+      where: { username, deletedAt: null },
       select: {
         digitalSignatureProvider: true,
         digitalSignatureUsername: true,

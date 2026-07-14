@@ -379,7 +379,7 @@ export class DocumentsController {
   ) {
     return this.service.ensureHtmlPdfAttachment({
       documentId: id,
-      userId: user.sub,
+      username: user.sub,
       branchId: user.branchId ?? 0,
       htmlOverride: body?.html,
     });
@@ -398,7 +398,7 @@ export class DocumentsController {
   ) {
     return this.service.ensureOfficeDraftPdfAttachment({
       documentId: id,
-      userId: user.sub,
+      username: user.sub,
       branchId: user.branchId ?? 0,
       officeDraftKey: body?.officeDraftKey ?? '',
       documentKey: body?.documentKey,
@@ -417,7 +417,7 @@ export class DocumentsController {
     return this.service.updateAttachmentSignatureZones({
       documentId: id,
       attachmentId,
-      userId: user.sub,
+      username: user.sub,
       zones: Array.isArray(body?.zones) ? body.zones : [],
     });
   }

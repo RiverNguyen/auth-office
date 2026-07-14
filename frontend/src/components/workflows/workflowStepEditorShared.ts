@@ -20,7 +20,7 @@ export type StepAssigneeType =
 export interface FlowSubAssignee {
   signOrder: number;
   assigneeType: StepAssigneeType;
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadline: number;
   allowDelegate: boolean;
 }
@@ -31,7 +31,7 @@ export interface FlowStep {
   name: string;
   action: string;
   assigneeType: StepAssigneeType;
-  assigneeId?: number;
+  assigneeId?: string | number;
   deadline: number;
   allowDelegate: boolean;
   condition?: string;
@@ -42,7 +42,10 @@ export interface FlowStep {
   notificationRecipients?: string[];
 }
 
-export const encodeAssignee = (type: StepAssigneeType, id?: number) => {
+export const encodeAssignee = (
+  type: StepAssigneeType,
+  id?: string | number,
+) => {
   if (type === "tgd") return "tgd";
   if (type === "block_head") return id ? `block_head:${id}` : "block_head";
   if (type === "ptgd" && !id) return "ptgd";
@@ -135,7 +138,7 @@ export function mapWfStepsToFlowSteps(wfSteps: WorkflowStep[]): FlowStep[] {
 }
 
 /** Sau khi lưu mẫu luồng, id bước DB đổi — map lại override theo thứ tự bước. */
-export function remapStepKeyedOverrides<T extends number | boolean>(
+export function remapStepKeyedOverrides<T extends string | number | boolean>(
   previousFlowSteps: FlowStep[],
   previousOverrides: Record<string, T>,
   savedWorkflowSteps: WorkflowStep[],
@@ -191,34 +194,111 @@ export function buildWorkflowStepsPayload(steps: FlowStep[]) {
   });
 }
 
-export function normalizeAssigneeId(id?: number | string | null): number | undefined {
+export function normalizeAssigneeId(
+  id?: number | string | null,
+): number | undefined {
   if (id == null || id === "") return undefined;
   const n = Number(id);
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 export function formatPositionLabel(
-  position?: Pick<Position, "code" | "name"> | null,
-  fallbackId?: number,
+  position?: Pick<Position, "code" | "name" | "bravoRowId"> | null,
+  fallbackId?: number | string,
 ): string {
   if (!position?.name) {
-    return fallbackId ? `Chức danh #${fallbackId}` : "Chức danh";
+    return fallbackId != null && fallbackId !== ""
+      ? `Chức danh #${fallbackId}`
+      : "Chức danh";
   }
-  return position.code ? `${position.code} — ${position.name}` : position.name;
+  // Giống form user: "Tên (CVU0…)" — fallback sang mã nội bộ nếu chưa có RowId
+  const rowId = String(position.bravoRowId ?? "").trim();
+  if (rowId && rowId !== position.name) {
+    return `${position.name} (${rowId})`;
+  }
+  const code = String(position.code ?? "").trim();
+  if (code && code !== position.name) {
+    return `${position.name} (${code})`;
+  }
+  return position.name;
+}
+
+/**
+ * Resolve a position when workflow may store Bravo Id, local positions.id, or bravoRowId.
+ * Positions API (`GET /api/v1/positions`) uses Bravo Id as `id` and optionally `localId`.
+ */
+export function findPositionByAssigneeId(
+  positions: Position[],
+  positionId?: number | string | null,
+): Position | undefined {
+  const id = normalizeAssigneeId(positionId);
+  const raw = positionId != null && positionId !== "" ? String(positionId).trim() : "";
+  if (!id && !raw) return undefined;
+  return positions.find((p) => {
+    if (id) {
+      if (normalizeAssigneeId(p.id) === id) return true;
+      if (normalizeAssigneeId(p.localId) === id) return true;
+      if (normalizeAssigneeId(p.bravoId) === id) return true;
+    }
+    if (raw && String(p.bravoRowId ?? "").trim() === raw) return true;
+    return false;
+  });
+}
+
+/** IDs that should match `user_org.positionId` / `user.Position.id`. */
+export function resolvePositionMatchIds(
+  positionId?: number | string | null,
+  positions: Position[] = [],
+): Set<number> {
+  const ids = new Set<number>();
+  const id = normalizeAssigneeId(positionId);
+  if (id) ids.add(id);
+  const position = findPositionByAssigneeId(positions, positionId);
+  if (position) {
+    const pid = normalizeAssigneeId(position.id);
+    const localId = normalizeAssigneeId(position.localId);
+    const bravoId = normalizeAssigneeId(position.bravoId);
+    if (pid) ids.add(pid);
+    if (localId) ids.add(localId);
+    if (bravoId) ids.add(bravoId);
+  }
+  return ids;
 }
 
 export function findUsersByPositionId(
   users: BackendUser[],
   positionId?: number | string | null,
+  positions: Position[] = [],
 ): BackendUser[] {
-  const id = normalizeAssigneeId(positionId);
-  if (!id) return [];
-  return users.filter(
-    (u) => u.status === "active" && normalizeAssigneeId(u.Position?.id) === id,
-  );
+  const matchIds = resolvePositionMatchIds(positionId, positions);
+  const position = findPositionByAssigneeId(positions, positionId);
+  const code = position?.code?.trim().toLowerCase() || "";
+  const name = position?.name?.trim().toLowerCase() || "";
+  const rowId = position?.bravoRowId?.trim().toLowerCase() || "";
+  if (matchIds.size === 0 && !code && !name && !rowId) return [];
+  return users.filter((u) => {
+    if (u.status !== "active") return false;
+    const userPosId = normalizeAssigneeId(u.Position?.id);
+    if (userPosId != null && matchIds.has(userPosId)) return true;
+    // Fallback when workflow stores Bravo Id but UserOrg still has local positions.id
+    if (code && u.Position?.code?.trim().toLowerCase() === code) return true;
+    if (name && u.Position?.name?.trim().toLowerCase() === name) return true;
+    if (rowId) {
+      const userRowId = u.bravoJobPositionRowId?.trim().toLowerCase() || "";
+      if (userRowId && userRowId === rowId) return true;
+    }
+    if (name) {
+      const userTitle = u.bravoJobTitleName?.trim().toLowerCase() || "";
+      if (userTitle && userTitle === name) return true;
+    }
+    return false;
+  });
 }
 
-export const WORKFLOW_ACTION_REQUIRED_PERMISSION: Record<string, string | null> = {
+export const WORKFLOW_ACTION_REQUIRED_PERMISSION: Record<
+  string,
+  string | null
+> = {
   submit: null,
   review: "DOC_APPROVE",
   approve: "DOC_SIGN",
@@ -242,8 +322,9 @@ export function findUsersByPositionIdForAction(
   users: BackendUser[],
   positionId?: number | string | null,
   actionType?: string | null,
+  positions: Position[] = [],
 ): BackendUser[] {
-  return findUsersByPositionId(users, positionId).filter((u) =>
+  return findUsersByPositionId(users, positionId, positions).filter((u) =>
     userHasWorkflowActionPermission(u, actionType),
   );
 }
@@ -276,13 +357,16 @@ export function createAssigneeLabelResolver(
       const r = roles.find((x) => x.id === assigneeId);
       return r?.name ?? `Vai trò #${assigneeId}`;
     }
-    if (aType === "position" && assigneeId) {
-      const p = positions.find((x) => x.id === assigneeId);
-      return `Chức danh: ${formatPositionLabel(p, assigneeId)}`;
+    if (aType === "position" && (assigneeId || aId)) {
+      const p = findPositionByAssigneeId(positions, aId);
+      return `Chức danh: ${formatPositionLabel(p, aId ?? assigneeId)}`;
     }
     if (aType === "user" && assigneeId) {
-      const u = users.find((x) => x.id === assigneeId);
-      return u?.fullName ?? `User #${assigneeId}`;
+      const key = String(aId ?? assigneeId);
+      const u = users.find(
+        (x) => String(x.id) === key || String(x.username) === key,
+      );
+      return u?.fullName ?? `User #${key}`;
     }
     return assigneeId ? `#${assigneeId}` : "—";
   };

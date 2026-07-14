@@ -49,7 +49,7 @@ export class ArchiveService {
         orderBy: { completedAt: 'desc' },
         include: {
           DocumentType: { select: { name: true, code: true } },
-          Creator: { select: { fullName: true } },
+          Creator: { select: { fullName: true} },
           DocPublish: { select: { publishNumber: true, publishDate: true } },
         },
       }),
@@ -71,8 +71,8 @@ export class ArchiveService {
     const branchId = user.branchId;
 
     // Fetch full user for role/position/department details
-    const currentUser = await this.prisma.user.findUnique({
-      where: { id: user.sub },
+    const currentUser = await this.prisma.userOrg.findUnique({
+      where: { username: user.sub },
       include: { Role: true, Position: true, Department: true },
     });
 
@@ -96,7 +96,7 @@ export class ArchiveService {
       // Find all departments where this user is the manager
       const managedDepts = await this.prisma.department.findMany({
         where: {
-          managerId: currentUser.id,
+          managerUsername: currentUser.username,
           branchId: branchId ?? undefined,
           status: 'active',
         },
@@ -162,14 +162,14 @@ export class ArchiveService {
       where: docWhere,
       select: {
         id: true,
-        createdBy: true,
+        createdByUsername: true,
         documentNumber: true,
         title: true,
         status: true,
         createdAt: true,
         completedAt: true,
         Creator: {
-          select: { id: true, fullName: true, departmentId: true, bravoDepartmentNames: true },
+          select: { username: true, fullName: true, departmentId: true, bravoDepartmentNames: true},
         },
         DocumentType: { select: { id: true, name: true } },
       },
@@ -262,14 +262,14 @@ export class ArchiveService {
     const [incomingApprovalRows, incomingNotificationRows] = await Promise.all([
       this.prisma.docApproval.findMany({
         where: {
-          approverId: user.sub,
+          approverUsername: user.sub,
           Document: docWhere,
         },
         select: { documentId: true },
       }),
       this.prisma.notification.findMany({
         where: {
-          userId: user.sub,
+          username: user.sub,
           referenceType: 'document',
           referenceId: { not: null },
           createdAt: {
@@ -286,9 +286,9 @@ export class ArchiveService {
         .map((row) => Number(row.referenceId))
         .filter((id) => Number.isFinite(id) && id > 0),
     ]);
-    const outgoingDocs = yearDocs.filter((doc) => doc.createdBy === user.sub);
+    const outgoingDocs = yearDocs.filter((doc) => doc.createdByUsername === user.sub);
     const incomingDocs = yearDocs.filter(
-      (doc) => doc.createdBy !== user.sub && incomingDocIds.has(doc.id),
+      (doc) => doc.createdByUsername !== user.sub && incomingDocIds.has(doc.id),
     );
     const userDocsById = new Map<number, (typeof yearDocs)[number]>();
     [...outgoingDocs, ...incomingDocs].forEach((doc) => userDocsById.set(doc.id, doc));
@@ -383,7 +383,7 @@ export class ArchiveService {
   }
 
   private async getSignedDocumentsForUser(
-    signerId: number,
+    signerUsername: string,
     start: Date,
     end: Date,
     branchId?: number,
@@ -391,7 +391,7 @@ export class ArchiveService {
   ) {
     const rows = await this.prisma.docSignature.findMany({
       where: {
-        signerId,
+        signerUsername,
         branchId: branchId ?? undefined,
         isConfirmed: true,
         isDraft: false,
@@ -408,7 +408,7 @@ export class ArchiveService {
             title: true,
             status: true,
             createdAt: true,
-            Creator: { select: { id: true, fullName: true } },
+            Creator: { select: { username: true, fullName: true} },
             DocumentType: { select: { id: true, name: true, code: true } },
           },
         },
@@ -438,20 +438,20 @@ export class ArchiveService {
     const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999));
     const monthLabel = `${String(start.getUTCMonth() + 1).padStart(2, '0')}/${start.getUTCFullYear()}`;
 
-    const users = await this.prisma.user.findMany({
+    const users = await this.prisma.userOrg.findMany({
       where: { status: 'active', deletedAt: null },
       include: { Role: true },
-      orderBy: { id: 'asc' },
+      orderBy: { username: 'asc' },
     });
 
     for (const user of users) {
       if (!isValidInternalEmailRecipient(user)) continue;
 
       const [signedDocuments, submittedDocuments] = await Promise.all([
-        this.getSignedDocumentsForUser(user.id, start, end, user.branchId, 50),
+        this.getSignedDocumentsForUser(user.username, start, end, user.branchId, 50),
         this.prisma.document.findMany({
           where: {
-            createdBy: user.id,
+            createdByUsername: user.username,
             branchId: user.branchId,
             deletedAt: null,
             submittedAt: { gte: start, lte: end },
@@ -491,7 +491,7 @@ export class ArchiveService {
       );
 
       if (!ok) {
-        this.logger.warn(`Không gửi được email thống kê tháng ${monthLabel} cho user #${user.id}`);
+        this.logger.warn(`Không gửi được email thống kê tháng ${monthLabel} cho user #${user.username}`);
       }
     }
   }

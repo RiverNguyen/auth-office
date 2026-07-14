@@ -79,7 +79,7 @@ describe('SignaturesService', () => {
   describe('getCoords', () => {
     it('should return signature coordinates and attachment statuses', async () => {
       const documentId = 123;
-      const currentUserId = 1;
+      const currentUsername = 1;
 
       // Mock document for getCoords
       prisma.document.findUnique.mockResolvedValue({
@@ -98,15 +98,15 @@ describe('SignaturesService', () => {
           xPercent: 0.5,
           yPercent: 0.5,
           signatureType: 'INTERNAL',
-          signerId: 1,
+          signerUsername: 1,
           isDraft: false,
           signedAt: new Date(),
-          User: { fullName: 'User 1' },
+          UserOrg: { fullName: 'User 1' },
           isCurrentUser: true,
         },
       ]);
 
-      const result = await service.getCoords(documentId, currentUserId);
+      const result = await service.getCoords(documentId, currentUsername);
 
       expect(result).toBeDefined();
       expect(result.totalPdfCount).toBe(2);
@@ -127,7 +127,7 @@ describe('SignaturesService', () => {
 
     it('should save drafts if permitted', async () => {
       const documentId = 123;
-      const userId = 1;
+      const username = 1;
 
       prisma.document.findUnique.mockResolvedValue({
         id: documentId,
@@ -135,7 +135,7 @@ describe('SignaturesService', () => {
         Workflow: {
           WorkflowSteps: [{ id: 50, stepOrder: 1, actionType: 'sign' }],
         },
-        DocApprovals: [{ stepId: 50, approverId: userId, status: 'waiting' }],
+        DocApprovals: [{ stepId: 50, approverUsername: username, status: 'waiting' }],
         DocAttachments: [{ id: 10, fileType: 'pdf', deletedAt: null }],
       });
 
@@ -154,7 +154,7 @@ describe('SignaturesService', () => {
         ],
       };
 
-      await service.saveDraft(documentId, userId, 1, dto, '127.0.0.1');
+      await service.saveDraft(documentId, username, 1, dto, '127.0.0.1');
 
       expect(prisma.docSignature.create).toHaveBeenCalled();
     });

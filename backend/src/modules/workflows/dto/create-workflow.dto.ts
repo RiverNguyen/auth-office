@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -24,6 +24,11 @@ export const WORKFLOW_STEP_ASSIGNEE_TYPES = [
   'ptgd',
 ] as const;
 
+function toOptionalAssigneeId({ value }: { value: unknown }): string | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  return String(value);
+}
+
 export class WorkflowStepAssigneeDto {
   @ApiProperty({ description: 'Thứ tự ký trong bước (1, 2, 3...)' })
   @IsInt()
@@ -35,8 +40,9 @@ export class WorkflowStepAssigneeDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsInt()
-  assigneeId?: number;
+  @Transform(toOptionalAssigneeId)
+  @IsString()
+  assigneeId?: string;
 
   @ApiPropertyOptional({ description: 'Thời hạn xử lý (giờ)' })
   @IsOptional()
@@ -74,11 +80,12 @@ export class WorkflowStepDto {
 
   @ApiPropertyOptional({
     description:
-      'ID người dùng / vai trò / chức danh / phòng ban (nếu assigneeType = user/role/position/department_head)',
+      'Username (user) hoặc ID vai trò / chức danh / phòng ban dạng string (role/position/department_head)',
   })
   @IsOptional()
-  @IsInt()
-  assigneeId?: number;
+  @Transform(toOptionalAssigneeId)
+  @IsString()
+  assigneeId?: string;
 
   @ApiPropertyOptional({ description: 'Thời hạn xử lý (giờ)' })
   @IsOptional()

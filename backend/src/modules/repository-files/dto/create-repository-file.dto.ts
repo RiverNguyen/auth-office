@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsArray, IsEnum, IsInt, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEnum, IsOptional, IsString } from 'class-validator';
 
 export class CreateRepositoryFileDto {
   @IsString()
@@ -14,18 +14,25 @@ export class CreateRepositoryFileDto {
 
   @IsOptional()
   @Transform(({ value }) => {
-    if (Array.isArray(value)) return value.map(Number);
+    if (Array.isArray(value)) {
+      return value.map((item) => String(item).trim()).filter(Boolean);
+    }
     if (typeof value === 'string' && value.trim()) {
       try {
         const parsed = JSON.parse(value);
-        return Array.isArray(parsed) ? parsed.map(Number) : [];
+        return Array.isArray(parsed)
+          ? parsed.map((item) => String(item).trim()).filter(Boolean)
+          : [];
       } catch {
-        return value.split(',').map((item) => Number(item.trim()));
+        return value
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
       }
     }
     return [];
   })
   @IsArray()
-  @IsInt({ each: true })
-  viewerUserIds?: number[];
+  @IsString({ each: true })
+  viewerUsernames?: string[];
 }

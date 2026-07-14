@@ -51,13 +51,13 @@ export class PublishingService {
     return `<img src="${safeUrl}" alt="BATECO GROUP" width="180" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;max-width:200px;height:auto" />`;
   }
 
-  async getPublishEmailRecipients(userIds: number[]) {
-    const uniqueUserIds = Array.from(new Set(userIds));
+  async getPublishEmailRecipients(usernames: string[]) {
+    const uniqueUserIds = Array.from(new Set(usernames));
     if (uniqueUserIds.length === 0) return [];
 
-    const users = await this.prisma.user.findMany({
+    const users = await this.prisma.userOrg.findMany({
       where: {
-        id: { in: uniqueUserIds },
+        username: { in: uniqueUserIds },
         status: 'active',
         deletedAt: null,
       },
@@ -78,7 +78,7 @@ export class PublishingService {
     documentNumber: string | null;
     title: string;
     branchId: number;
-    userIds: number[];
+    usernames: string[];
   }): Promise<{
     attempted: boolean;
     sent: boolean;
@@ -86,7 +86,7 @@ export class PublishingService {
     sentRecipients?: string[];
     hint?: string;
   }> {
-    const uniqueUserIds = Array.from(new Set(params.userIds));
+    const uniqueUserIds = Array.from(new Set(params.usernames));
     if (uniqueUserIds.length === 0) {
       return {
         attempted: false,
@@ -220,11 +220,11 @@ export class PublishingService {
     };
   }
 
-  async findPending(userId: number, branchId: number) {
+  async findPending(username: string, branchId: number) {
     // Lọc văn bản đang chờ người dùng hiện tại ban hành (có DocApproval waiting)
     const pendingApprovals = await this.prisma.docApproval.findMany({
       where: {
-        approverId: userId,
+        approverUsername: username,
         branchId,
         status: 'waiting',
         WorkflowStep: { actionType: 'publish' },
@@ -243,7 +243,7 @@ export class PublishingService {
             documentNumber: true,
             urgency: true,
             createdAt: true,
-            Creator: { select: { id: true, fullName: true } },
+            Creator: { select: { username: true, fullName: true} },
             DocumentType: { select: { id: true, name: true } },
           },
         },
@@ -256,7 +256,7 @@ export class PublishingService {
 
   async publish(
     documentId: number,
-    publishedBy: number,
+    publishedByUsername: string,
     branchId: number,
     dto: PublishDocumentDto,
   ) {
@@ -266,7 +266,7 @@ export class PublishingService {
         Workflow: {
           include: { WorkflowSteps: { orderBy: { stepOrder: 'asc' } } },
         },
-        Creator: { select: { id: true, departmentId: true } },
+        Creator: { select: { username: true, departmentId: true} },
       },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
@@ -285,7 +285,7 @@ export class PublishingService {
       where: {
         documentId,
         stepId: publishStep.id,
-        approverId: publishedBy,
+        approverUsername: publishedByUsername,
         status: 'waiting',
       },
       select: { id: true },
@@ -302,11 +302,11 @@ export class PublishingService {
     const effectiveBranchId = doc.branchId ?? branchId;
 
     // Lấy danh sách người nhận thông báo trong app hoàn chỉnh (bao gồm phân cấp và người tham gia)
-    const { userIds, scope, targetDeptIds } =
+    const { usernames, scope, targetDeptIds } =
       await this.resolveAllPublishRecipients(
         documentId,
         effectiveBranchId,
-        publishedBy,
+        publishedByUsername,
       );
 
     await this.prisma.$transaction([
@@ -314,7 +314,7 @@ export class PublishingService {
         data: {
           branchId: effectiveBranchId,
           documentId,
-          publishedBy,
+          publishedByUsername,
           publishDate: new Date(dto.publishDate),
           publishNumber: dto.publishNumber,
           distributionScope: scope,
@@ -336,7 +336,7 @@ export class PublishingService {
         data: {
           branchId: doc.branchId,
           documentId,
-          userId: publishedBy,
+          username: publishedByUsername,
           action: 'publish',
           description: 'Ban hành văn bản thành công',
         },
@@ -350,9 +350,9 @@ export class PublishingService {
         },
       }),
       this.prisma.notification.createMany({
-        data: userIds.map((userId) => ({
+        data: usernames.map((username) => ({
             branchId: effectiveBranchId,
-            userId,
+            username,
             title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
             message: `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
             type: 'publish',
@@ -362,9 +362,9 @@ export class PublishingService {
         skipDuplicates: true,
       } as any),
     ]);
-    void this.notificationsService.dispatchPushForUsers(userIds);
+    void this.notificationsService.dispatchPushForUsers(usernames);
     void this.notificationsService.dispatchSmsForUsers(
-      userIds,
+      usernames,
       `Văn bản đã ban hành: ${doc.documentNumber}`,
       `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
     );
@@ -374,7 +374,7 @@ export class PublishingService {
       documentNumber: doc.documentNumber,
       title: doc.title,
       branchId: effectiveBranchId,
-      userIds,
+      usernames,
     });
 
     await this.prisma.docPublish.update({
@@ -397,7 +397,7 @@ export class PublishingService {
    */
   async autoPublishOnWorkflowComplete(
     documentId: number,
-    publishedBy: number,
+    publishedByUsername: string,
     branchId: number,
   ): Promise<{ published: boolean; reason?: string }> {
     const doc = await this.prisma.document.findUnique({
@@ -417,13 +417,13 @@ export class PublishingService {
     }
 
     const effectiveBranchId = doc.branchId ?? branchId;
-    const { userIds, scope, targetDeptIds } =
+    const { usernames, scope, targetDeptIds } =
       await this.resolveAllPublishRecipients(
         documentId,
         effectiveBranchId,
-        publishedBy,
+        publishedByUsername,
       );
-    const recipients = await this.getPublishEmailRecipients(userIds);
+    const recipients = await this.getPublishEmailRecipients(usernames);
 
     await this.prisma.$transaction([
       this.prisma.docPublish.upsert({
@@ -431,7 +431,7 @@ export class PublishingService {
         create: {
           branchId: effectiveBranchId,
           documentId,
-          publishedBy,
+          publishedByUsername,
           publishDate: new Date(),
           publishNumber: doc.documentNumber,
           distributionScope: scope,
@@ -442,7 +442,7 @@ export class PublishingService {
           emailSentAt: null,
         },
         update: {
-          publishedBy,
+          publishedByUsername,
           publishDate: new Date(),
           publishNumber: doc.documentNumber,
           distributionScope: scope,
@@ -463,15 +463,15 @@ export class PublishingService {
         data: {
           branchId: effectiveBranchId,
           documentId,
-          userId: publishedBy,
+          username: publishedByUsername,
           action: 'publish',
           description: 'Tự động ban hành sau khi hoàn tất luồng xử lý',
         },
       }),
       this.prisma.notification.createMany({
-        data: userIds.map((userId) => ({
+        data: usernames.map((username) => ({
             branchId: effectiveBranchId,
-            userId,
+            username,
             title: `Văn bản mới đã ban hành: ${doc.documentNumber}`,
             message: `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
             type: 'publish',
@@ -482,9 +482,9 @@ export class PublishingService {
       } as any),
     ]);
 
-    void this.notificationsService.dispatchPushForUsers(userIds);
+    void this.notificationsService.dispatchPushForUsers(usernames);
     void this.notificationsService.dispatchSmsForUsers(
-      userIds,
+      usernames,
       `Văn bản đã ban hành: ${doc.documentNumber}`,
       `Văn bản "${doc.title}" đã được ban hành và gửi đến bạn.`,
     );
@@ -495,7 +495,7 @@ export class PublishingService {
         documentNumber: doc.documentNumber,
         title: doc.title,
         branchId: effectiveBranchId,
-        userIds,
+        usernames,
       });
       await this.prisma.docPublish.update({
         where: { documentId },
@@ -512,7 +512,7 @@ export class PublishingService {
 
   async updatePublishInfo(
     documentId: number,
-    userId: number,
+    username: string,
     dto: UpdatePublishInfoDto,
   ) {
     const doc = await this.prisma.document.findUnique({
@@ -550,7 +550,7 @@ export class PublishingService {
       data: {
         branchId: doc.branchId,
         documentId,
-        userId,
+        username,
         action: 'update_publish_info',
         description: 'Cập nhật thông tin ban hành văn bản',
         oldData: jsonInput(oldData),
@@ -574,28 +574,28 @@ export class PublishingService {
   async resolveAllPublishRecipients(
     documentId: number,
     branchId: number,
-    publishedById: number,
-  ): Promise<{ userIds: number[]; scope: string; targetDeptIds: number[] }> {
+    publishedByUsername: string,
+  ): Promise<{ usernames: string[]; scope: string; targetDeptIds: number[] }> {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
-        Creator: { select: { id: true, departmentId: true } },
+        Creator: { select: { username: true, departmentId: true} },
       },
     });
-    if (!doc) return { userIds: [], scope: 'department', targetDeptIds: [] };
+    if (!doc) return { usernames: [], scope: 'department', targetDeptIds: [] };
 
     const storedAudience = (doc.specificAssignees as any)?.__uploadAudience;
-    const selectedRecipientIds = Array.isArray(
+    const selectedRecipientIds: string[] = Array.isArray(
       (doc.specificAssignees as any)?.__uploadRecipientUserIds,
     )
       ? (doc.specificAssignees as any).__uploadRecipientUserIds
-          .map((id: unknown) => Number(id))
-          .filter((id: number) => Number.isFinite(id) && id > 0)
+          .map((id: unknown) => String(id ?? '').trim())
+          .filter((id: string) => id.length > 0)
       : [];
 
     // 1. Xác định cấp bậc của NGƯỜI TẠO (Người trình ký)
-    const creator = await this.prisma.user.findUnique({
-      where: { id: doc.createdBy },
+    const creator = await this.prisma.userOrg.findUnique({
+      where: { username: doc.createdByUsername },
       include: {
         Role: true,
         Position: true,
@@ -697,8 +697,8 @@ export class PublishingService {
     // 3. Xây dựng điều kiện lọc User
     const recipientConditions: any[] =
       scope === 'private'
-        ? selectedRecipientIds.map((id) => ({ id }))
-        : [{ id: doc.createdBy }];
+        ? selectedRecipientIds.map((username) => ({ username }))
+        : [{ username: doc.createdByUsername }];
 
     if (scope === 'branch') {
       recipientConditions.push({ branchId, status: 'active', deletedAt: null });
@@ -719,33 +719,33 @@ export class PublishingService {
     }
 
     const [users, approvalUsers, signatureUsers] = await Promise.all([
-      this.prisma.user.findMany({
+      this.prisma.userOrg.findMany({
         where: {
           branchId,
           status: 'active',
           deletedAt: null,
           OR: recipientConditions,
         },
-        select: { id: true },
+        select: { username: true },
       }),
       this.prisma.docApproval.findMany({
         where: { documentId },
-        select: { approverId: true },
+        select: { approverUsername: true },
       }),
       this.prisma.docSignature.findMany({
         where: { documentId },
-        select: { signerId: true },
+        select: { signerUsername: true },
       }),
     ]);
 
     return {
-      userIds: Array.from(
+      usernames: Array.from(
         new Set([
-          ...users.map((u) => u.id),
-          ...approvalUsers.map((u) => u.approverId),
-          ...signatureUsers.map((u) => u.signerId),
-          publishedById,
-          doc.createdBy,
+          ...users.map((u) => u.username),
+          ...approvalUsers.map((u) => u.approverUsername),
+          ...signatureUsers.map((u) => u.signerUsername),
+          publishedByUsername,
+          doc.createdByUsername,
         ]),
       ),
       scope,

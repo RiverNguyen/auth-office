@@ -61,7 +61,7 @@ type HelpTopic =
 export class AiChatService {
   private openai: OpenAI;
   private readonly hasOpenRouterApiKey: boolean;
-  private recentDocumentCandidates: Map<number, { ts: number; docs: any[] }> =
+  private recentDocumentCandidates: Map<string, { ts: number; docs: any[] }> =
     new Map();
 
   private normalizeEnvValue(value?: string | null): string {
@@ -179,7 +179,7 @@ export class AiChatService {
 
   private async tryFindDocumentByExplicitCodes(
     codes: string[],
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<any | null> {
@@ -189,7 +189,7 @@ export class AiChatService {
       try {
         const res: any = await this.documentsService.findAll(
           { page: 1, limit: 20, keyword: code },
-          userId,
+          username,
           roleCode,
           branchId,
         );
@@ -476,21 +476,23 @@ export class AiChatService {
 
   private async lookupRecentOutgoingDocuments(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
     const queryResult: any = await this.documentsService.findAll(
       { page: 1, limit: 100, filterType: 'outgoing' },
-      userId,
+      username,
       roleCode,
       branchId,
     );
 
     const docs = Array.isArray(queryResult?.data) ? queryResult.data : [];
     const ownOutgoingDocs = docs.filter((doc: any) => {
-      const createdBy = Number(doc?.createdBy ?? doc?.Creator?.id);
-      return Number.isFinite(createdBy) && createdBy === userId;
+      const createdByUsername = doc?.createdByUsername ?? doc?.Creator?.username;
+      return (
+        typeof createdByUsername === 'string' && createdByUsername === username
+      );
     });
 
     const dtFilter = this.parseDateTimeFilter(question);
@@ -529,7 +531,7 @@ export class AiChatService {
     }
 
     try {
-      this.recentDocumentCandidates.set(userId, {
+      this.recentDocumentCandidates.set(username, {
         ts: Date.now(),
         docs: docsOut,
       });
@@ -1048,25 +1050,25 @@ export class AiChatService {
 
   private async lookupDocumentsByCandidates(params: {
     question: string;
-    userId?: number;
+    username?: string;
     roleCode?: string;
     branchId?: number | null;
   }) {
-    const { question, userId, roleCode, branchId } = params;
+    const { question, username, roleCode, branchId } = params;
     const candidates = this.buildDocumentSearchCandidates(question);
 
-    if (userId && candidates.length > 0) {
+    if (username && candidates.length > 0) {
       for (const candidate of candidates) {
         const res = await this.documentsService.findAll(
           { keyword: candidate, limit: 5, page: 1 },
-          userId,
+          username,
           roleCode,
           branchId,
         );
         if (Array.isArray(res.data) && res.data.length > 0) {
           // store recent candidates for follow-up reference (10 minutes)
           try {
-            this.recentDocumentCandidates.set(userId, {
+            this.recentDocumentCandidates.set(username, {
               ts: Date.now(),
               docs: res.data,
             });
@@ -1098,9 +1100,9 @@ export class AiChatService {
         DocumentType: { select: { name: true } },
       },
     });
-    if (userId && Array.isArray(docs) && docs.length > 0) {
+    if (username && Array.isArray(docs) && docs.length > 0) {
       try {
-        this.recentDocumentCandidates.set(userId, { ts: Date.now(), docs });
+        this.recentDocumentCandidates.set(username, { ts: Date.now(), docs });
       } catch {
         // ignore
       }
@@ -1612,7 +1614,7 @@ export class AiChatService {
   private async lookupFlowDocuments(
     question: string,
     flowFilter: FlowFilterType,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
@@ -1621,7 +1623,7 @@ export class AiChatService {
 
     const queryResult: any = await this.documentsService.findAll(
       { page: 1, limit: ownOutgoingOnly ? 1000 : 300, filterType: flowFilter },
-      userId,
+      username,
       roleCode,
       branchId,
     );
@@ -1630,8 +1632,12 @@ export class AiChatService {
 
     const scopedDocs = ownOutgoingOnly
       ? docs.filter((doc: any) => {
-          const createdBy = Number(doc?.createdBy ?? doc?.Creator?.id);
-          return Number.isFinite(createdBy) && createdBy === userId;
+          const createdByUsername =
+            doc?.createdByUsername ?? doc?.Creator?.username;
+          return (
+            typeof createdByUsername === 'string' &&
+            createdByUsername === username
+          );
         })
       : docs;
 
@@ -1754,13 +1760,13 @@ export class AiChatService {
   }
 
   private async lookupPendingDocuments(
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
     const pendingApprovals = await this.prisma.docApproval.findMany({
       where: {
-        approverId: userId,
+        approverUsername: username,
         status: 'waiting',
         Document: {
           deletedAt: null,
@@ -1790,7 +1796,7 @@ export class AiChatService {
 
     const queryResult: any = await this.documentsService.findAll(
       { page: 1, limit: 300, filterType: 'incoming' },
-      userId,
+      username,
       roleCode,
       branchId,
     );
@@ -1823,21 +1829,23 @@ export class AiChatService {
   }
 
   private async lookupMyProcessedOutgoingDocuments(
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
     const queryResult: any = await this.documentsService.findAll(
       { page: 1, limit: 300, filterType: 'outgoing' },
-      userId,
+      username,
       roleCode,
       branchId,
     );
 
     const docs = Array.isArray(queryResult?.data) ? queryResult.data : [];
     const ownOutgoingDocs = docs.filter((doc: any) => {
-      const createdBy = Number(doc?.createdBy ?? doc?.Creator?.id);
-      return Number.isFinite(createdBy) && createdBy === userId;
+      const createdByUsername = doc?.createdByUsername ?? doc?.Creator?.username;
+      return (
+        typeof createdByUsername === 'string' && createdByUsername === username
+      );
     });
 
     const processedDocs = ownOutgoingDocs.filter((doc: any) =>
@@ -1865,21 +1873,23 @@ export class AiChatService {
 
   private async lookupMyPublishedOutgoingDocuments(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
     const queryResult: any = await this.documentsService.findAll(
       { page: 1, limit: 400, filterType: 'outgoing' },
-      userId,
+      username,
       roleCode,
       branchId,
     );
 
     const docs = Array.isArray(queryResult?.data) ? queryResult.data : [];
     const ownOutgoingDocs = docs.filter((doc: any) => {
-      const createdBy = Number(doc?.createdBy ?? doc?.Creator?.id);
-      return Number.isFinite(createdBy) && createdBy === userId;
+      const createdByUsername = doc?.createdByUsername ?? doc?.Creator?.username;
+      return (
+        typeof createdByUsername === 'string' && createdByUsername === username
+      );
     });
 
     const publishedDocs = ownOutgoingDocs.filter((doc: any) => {
@@ -1932,23 +1942,23 @@ export class AiChatService {
 
   private async lookupPublishedByMeDocuments(
     question: string,
-    userId: number,
+    username: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
     const dtFilter = this.parseDateTimeFilter(question);
     const rows = await this.prisma.docPublish.findMany({
       where: {
-        publishedBy: userId,
+        publishedByUsername: username,
         branchId: branchId ?? undefined,
       },
       include: {
-        Publisher: { select: { fullName: true } },
+        Publisher: { select: { fullName: true} },
         Document: {
           include: {
             DocumentType: true,
             Creator: {
               select: {
-                id: true,
+                username: true,
                 fullName: true,
                 Department: { select: { name: true } },
               },
@@ -2023,7 +2033,7 @@ export class AiChatService {
 
   private async lookupPublishedDateForDocument(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
@@ -2034,13 +2044,13 @@ export class AiChatService {
     const codes = this.extractExplicitDocumentCodes(question);
     if (codes.length) {
       try {
-        this.recentDocumentCandidates.delete(userId);
+        this.recentDocumentCandidates.delete(username);
       } catch {
         // ignore
       }
       const direct = await this.tryFindDocumentByExplicitCodes(
         codes,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2052,7 +2062,7 @@ export class AiChatService {
     if (!detail?.id) {
       const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
         question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2154,7 +2164,7 @@ export class AiChatService {
 
   private async resolveDocumentDetailForQuestion(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ detail: any | null; answer?: string }> {
@@ -2165,13 +2175,13 @@ export class AiChatService {
     const codes = this.extractExplicitDocumentCodes(question);
     if (codes.length) {
       try {
-        this.recentDocumentCandidates.delete(userId);
+        this.recentDocumentCandidates.delete(username);
       } catch {
         // ignore
       }
       const direct = await this.tryFindDocumentByExplicitCodes(
         codes,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2183,7 +2193,7 @@ export class AiChatService {
     if (!detail?.id) {
       const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
         question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2234,7 +2244,7 @@ export class AiChatService {
 
   private async collectVisibleDocumentsForWorkflowLookup(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<any[]> {
@@ -2264,7 +2274,7 @@ export class AiChatService {
               filterType,
               ...(keyword ? { keyword } : {}),
             },
-            userId,
+            username,
             roleCode,
             branchId,
           );
@@ -2289,15 +2299,15 @@ export class AiChatService {
   }
 
   private async lookupApprovedBySuperiorDocuments(
-    userId: number,
+    username: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
     const approvalRows = await this.prisma.docApproval.findMany({
       where: {
         status: 'done',
-        approverId: { not: userId },
+        approverUsername: { not: username },
         Document: {
-          createdBy: userId,
+          createdByUsername: username,
           deletedAt: null,
           branchId: branchId ?? undefined,
         },
@@ -2308,9 +2318,7 @@ export class AiChatService {
         createdAt: true,
         Approver: {
           select: {
-            id: true,
-            fullName: true,
-          },
+            username: true, fullName: true},
         },
         WorkflowStep: {
           select: {
@@ -2322,7 +2330,7 @@ export class AiChatService {
           select: {
             id: true,
             title: true,
-            createdBy: true,
+            createdByUsername: true,
             documentNumber: true,
             status: true,
             createdAt: true,
@@ -2403,7 +2411,7 @@ export class AiChatService {
 
   private async lookupWorkflowProgress(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
@@ -2414,13 +2422,13 @@ export class AiChatService {
     const codes = this.extractExplicitDocumentCodes(question);
     if (codes.length) {
       try {
-        this.recentDocumentCandidates.delete(userId);
+        this.recentDocumentCandidates.delete(username);
       } catch {
         // ignore
       }
       const direct = await this.tryFindDocumentByExplicitCodes(
         codes,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2430,7 +2438,7 @@ export class AiChatService {
     if (!bestDoc?.id) {
       const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
         question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2562,7 +2570,7 @@ export class AiChatService {
 
   private async lookupSignedStatus(
     question: string,
-    userId: number,
+    username: string,
     roleCode?: string,
     branchId?: number | null,
   ): Promise<{ answer: string; documents: any[] }> {
@@ -2573,13 +2581,13 @@ export class AiChatService {
     const codes = this.extractExplicitDocumentCodes(question);
     if (codes.length) {
       try {
-        this.recentDocumentCandidates.delete(userId);
+        this.recentDocumentCandidates.delete(username);
       } catch {
         // ignore
       }
       const direct = await this.tryFindDocumentByExplicitCodes(
         codes,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -2591,7 +2599,7 @@ export class AiChatService {
     if (!detail?.id) {
       const visibleDocs = await this.collectVisibleDocumentsForWorkflowLookup(
         question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -3420,11 +3428,11 @@ export class AiChatService {
     });
   }
 
-  async getChatHistory(userId?: number) {
-    if (!userId) return { sessions: [] };
+  async getChatHistory(username?: string) {
+    if (!username) return { sessions: [] };
 
     const history = await this.prisma.aiChatHistory.findUnique({
-      where: { userId },
+      where: { username },
       select: { sessionsPayload: true },
     });
 
@@ -3436,22 +3444,22 @@ export class AiChatService {
   }
 
   async saveChatHistory(
-    userId: number | undefined,
+    username: string | undefined,
     branchId: number | null | undefined,
     sessions: any[],
   ) {
-    if (!userId) return { sessions: [] };
+    if (!username) return { sessions: [] };
 
     const normalized = this.sanitizeChatSessions(sessions);
 
     await this.prisma.aiChatHistory.upsert({
-      where: { userId },
+      where: { username },
       update: {
         branchId: branchId ?? null,
         sessionsPayload: normalized as any,
       },
       create: {
-        userId,
+        username,
         branchId: branchId ?? null,
         sessionsPayload: normalized as any,
       },
@@ -3460,17 +3468,17 @@ export class AiChatService {
     return { sessions: normalized };
   }
 
-  async clearChatHistory(userId?: number, branchId?: number | null) {
-    if (!userId) return { sessions: [] };
+  async clearChatHistory(username?: string, branchId?: number | null) {
+    if (!username) return { sessions: [] };
 
     await this.prisma.aiChatHistory.upsert({
-      where: { userId },
+      where: { username },
       update: {
         branchId: branchId ?? null,
         sessionsPayload: [] as any,
       },
       create: {
-        userId,
+        username,
         branchId: branchId ?? null,
         sessionsPayload: [] as any,
       },
@@ -3481,15 +3489,15 @@ export class AiChatService {
 
   async chat(
     dto: ChatMessageDto,
-    userId?: number,
+    username?: string,
     roleCode?: string,
     branchId?: number | null,
   ) {
-    if (userId) {
+    if (username) {
       const explicitCodes = this.extractExplicitDocumentCodes(dto.question);
       if (explicitCodes.length > 0) {
         try {
-          this.recentDocumentCandidates.delete(userId);
+          this.recentDocumentCandidates.delete(username);
         } catch {
           // ignore
         }
@@ -3497,10 +3505,10 @@ export class AiChatService {
     }
 
     // Handle follow-up ordinal references like "văn bản thứ 2" mapped to recent candidates
-    if (userId) {
+    if (username) {
       const ord = this.extractOrdinalReference(dto.question);
       if (typeof ord === 'number' && Number.isFinite(ord)) {
-        const entry = this.recentDocumentCandidates.get(userId);
+        const entry = this.recentDocumentCandidates.get(username);
         if (entry && Date.now() - entry.ts < 1000 * 60 * 10) {
           const idx = ord - 1;
           const chosen = entry.docs[idx];
@@ -3604,10 +3612,10 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isDelegateSignerIntent(dto.question)) {
+    if (username && this.isDelegateSignerIntent(dto.question)) {
       const resolved = await this.resolveDocumentDetailForQuestion(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -3634,7 +3642,7 @@ export class AiChatService {
         /Chuy\w*n\s+cho\s+(.+?)\s+ky\s+ho/i,
       );
       let delegateToName = delegateMatch?.[1]?.trim() ?? null;
-      let delegatedByName = delegateHistory?.User?.fullName ?? null;
+      let delegatedByName = delegateHistory?.UserOrg?.fullName ?? null;
       let delegatedAt = delegateHistory?.createdAt ?? null;
 
       if (!delegateToName) {
@@ -3642,7 +3650,7 @@ export class AiChatService {
           ? detail.DocApprovals
           : [];
         const delegatedApprovals = approvals.filter(
-          (a: any) => a?.delegatedToUserId,
+          (a: any) => a?.delegatedToUsername,
         );
         if (delegatedApprovals.length > 0) {
           const latest = delegatedApprovals.sort((a: any, b: any) => {
@@ -3674,10 +3682,10 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isRejectedByIntent(dto.question)) {
+    if (username && this.isRejectedByIntent(dto.question)) {
       const resolved = await this.resolveDocumentDetailForQuestion(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -3715,7 +3723,7 @@ export class AiChatService {
         };
       }
 
-      const rejectedBy = rejectHistory?.User?.fullName ?? 'không thấy nêu';
+      const rejectedBy = rejectHistory?.UserOrg?.fullName ?? 'không thấy nêu';
       const rejectStep =
         this.findStepNameFromDescription(rejectHistory?.description) ??
         (detail?.Workflow?.WorkflowSteps || []).find(
@@ -3746,10 +3754,10 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isPublisherPersonIntent(dto.question)) {
+    if (username && this.isPublisherPersonIntent(dto.question)) {
       const resolved = await this.resolveDocumentDetailForQuestion(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -3773,7 +3781,7 @@ export class AiChatService {
       );
       const publisherName =
         publishInfo?.Publisher?.fullName ??
-        publishHistory?.User?.fullName ??
+        publishHistory?.UserOrg?.fullName ??
         null;
       const publishedAt =
         publishInfo?.publishedAt ??
@@ -3803,10 +3811,10 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isSignerPersonIntent(dto.question)) {
+    if (username && this.isSignerPersonIntent(dto.question)) {
       const resolved = await this.resolveDocumentDetailForQuestion(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -3878,7 +3886,7 @@ export class AiChatService {
           ].includes(String(h?.action ?? '')),
         );
         signHistory.forEach((h: any) => {
-          const name = h?.User?.fullName;
+          const name = h?.UserOrg?.fullName;
           if (!name) return;
           const kind = ['sign', 'confirm_coords', 'delegate_confirm'].includes(
             String(h?.action ?? ''),
@@ -3918,10 +3926,10 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isCreatorPersonIntent(dto.question)) {
+    if (username && this.isCreatorPersonIntent(dto.question)) {
       const resolved = await this.resolveDocumentDetailForQuestion(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -3953,25 +3961,25 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isPublishDateIntent(dto.question)) {
+    if (username && this.isPublishDateIntent(dto.question)) {
       return this.lookupPublishedDateForDocument(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
     }
 
-    if (userId && this.isMyPublishedOutgoingIntent(dto.question)) {
+    if (username && this.isMyPublishedOutgoingIntent(dto.question)) {
       return this.lookupMyPublishedOutgoingDocuments(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
     }
 
-    if (userId && this.isPublishedByMeIntent(dto.question)) {
+    if (username && this.isPublishedByMeIntent(dto.question)) {
       const caps = this.getRoleCapabilities(roleCode);
       if (!caps.canPublish) {
         return {
@@ -3980,7 +3988,7 @@ export class AiChatService {
           documents: [],
         };
       }
-      return this.lookupPublishedByMeDocuments(dto.question, userId, branchId);
+      return this.lookupPublishedByMeDocuments(dto.question, username, branchId);
     }
 
     const helpTopic = this.detectRoleFeatureHelpTopic(dto.question);
@@ -3991,52 +3999,52 @@ export class AiChatService {
       };
     }
 
-    if (userId && this.isMyProcessedOutgoingIntent(dto.question)) {
+    if (username && this.isMyProcessedOutgoingIntent(dto.question)) {
       return this.lookupMyProcessedOutgoingDocuments(
-        userId,
+        username,
         roleCode,
         branchId,
       );
     }
 
-    if (userId && this.isApprovedBySuperiorIntent(dto.question)) {
-      return this.lookupApprovedBySuperiorDocuments(userId, branchId);
+    if (username && this.isApprovedBySuperiorIntent(dto.question)) {
+      return this.lookupApprovedBySuperiorDocuments(username, branchId);
     }
 
     // Ưu tiên "chờ tôi / chờ xử lý" trước "văn bản hôm nay tôi vừa gửi" — tránh câu kiểu
     // "hôm nay có văn bản nào chờ tôi xử lý" bị khớp nhầm recent-outgoing (hom nay … van ban).
-    if (userId && this.isPendingIntent(dto.question)) {
-      return this.lookupPendingDocuments(userId, roleCode, branchId);
+    if (username && this.isPendingIntent(dto.question)) {
+      return this.lookupPendingDocuments(username, roleCode, branchId);
     }
 
-    if (userId && this.isRecentOutgoingDocumentsIntent(dto.question)) {
+    if (username && this.isRecentOutgoingDocumentsIntent(dto.question)) {
       return this.lookupRecentOutgoingDocuments(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
     }
 
-    if (userId && this.isSignedStatusIntent(dto.question)) {
-      return this.lookupSignedStatus(dto.question, userId, roleCode, branchId);
+    if (username && this.isSignedStatusIntent(dto.question)) {
+      return this.lookupSignedStatus(dto.question, username, roleCode, branchId);
     }
 
-    if (userId && this.isWorkflowProgressIntent(dto.question)) {
+    if (username && this.isWorkflowProgressIntent(dto.question)) {
       return this.lookupWorkflowProgress(
         dto.question,
-        userId,
+        username,
         roleCode,
         branchId,
       );
     }
 
     const flowFilter = this.detectFlowFilter(dto.question);
-    if (flowFilter && userId) {
+    if (flowFilter && username) {
       return this.lookupFlowDocuments(
         dto.question,
         flowFilter,
-        userId,
+        username,
         roleCode,
         branchId,
       );
@@ -4045,7 +4053,7 @@ export class AiChatService {
     // 1. Tìm kiếm văn bản liên quan dựa trên các từ khóa tách ra từ câu hỏi
     const lookup = await this.lookupDocumentsByCandidates({
       question: dto.question,
-      userId,
+      username,
       roleCode,
       branchId,
     });

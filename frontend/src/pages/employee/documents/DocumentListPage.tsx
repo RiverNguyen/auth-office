@@ -303,7 +303,9 @@ const DocumentListPage: React.FC = () => {
     }
   };
   const renderRowActions = (r: Doc) => {
-    const isOwner = Number(r.createdBy) === Number(currentUser?.id);
+    const isOwner =
+      String(r.createdByUsername ?? r.createdBy ?? "") ===
+      String(currentUser?.id ?? "");
     const isLookupTab = activeTab === "lookup";
     return (
       <Space size={2} wrap>

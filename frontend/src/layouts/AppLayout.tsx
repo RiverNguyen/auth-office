@@ -35,6 +35,7 @@ import {
 } from "@/utils/systemNotifications";
 import logoImg from "@/assets/logo.png";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import MustChangePasswordModal from "@/components/auth/MustChangePasswordModal";
 
 const { Sider, Content } = Layout;
 
@@ -136,56 +137,78 @@ const AppLayout: React.FC = () => {
       });
   }, [user, companyLogoUrl, setCompanyLogo]);
 
-  // Sync displayName on mount / identity change
+  // Sync hồ sơ từ Supplier /me (tên, avatar, phòng ban, chức danh)
   useEffect(() => {
     if (!user) return;
-    if (String(user.displayName ?? "").trim()) return;
 
-    authService
-      .getProfile()
-      .then((p: any) => {
+    void (async () => {
+      try {
+        const p = await authService.getProfile();
         if (!p) return;
+        const latest = useAuthStore.getState().user;
+        if (!latest) return;
+
         const supplierProfile =
           p?.profile && typeof p.profile === "object" ? p.profile : {};
+
+        // Gắn phòng ban / chức danh Supplier → user_org (position_id, Số NV…)
+        void authService
+          .syncSupplierOrg(supplierProfile as Record<string, unknown>)
+          .catch(() => {});
+
+        const departmentName =
+          (typeof p.departmentName === "string" && p.departmentName.trim()) ||
+          (typeof (supplierProfile as any).dept_name === "string" &&
+            (supplierProfile as any).dept_name.trim()) ||
+          latest.departmentName;
+
+        const positionName =
+          (typeof p.positionName === "string" && p.positionName.trim()) ||
+          (typeof (supplierProfile as any).job_position_name === "string" &&
+            (supplierProfile as any).job_position_name.trim()) ||
+          latest.positionName;
+
         setUser({
-          ...user,
+          ...latest,
+          fullName:
+            p?.fullName ??
+            (supplierProfile as any).name ??
+            latest.fullName,
           displayName:
             p?.displayName ??
-            supplierProfile.displayName ??
-            supplierProfile.display_name ??
-            user.displayName,
+            (supplierProfile as any).displayName ??
+            (supplierProfile as any).display_name ??
+            (supplierProfile as any).name ??
+            p?.fullName ??
+            latest.displayName,
+          email: p?.email ?? (supplierProfile as any).email ?? latest.email,
           phone:
             p?.phone ??
-            supplierProfile.phone ??
-            supplierProfile.mobile ??
-            user.phone,
+            (supplierProfile as any).phone ??
+            (supplierProfile as any).tel ??
+            (supplierProfile as any).mobile ??
+            latest.phone,
           avatar:
             p?.avatarUrl ??
-            supplierProfile.avatarUrl ??
-            supplierProfile.avatar_url ??
-            supplierProfile.avatar ??
-            user.avatar,
-          departmentName:
-            p?.departmentName ??
-            p?.Department?.name ??
-            supplierProfile.departmentName ??
-            supplierProfile.department_name ??
-            supplierProfile.deptName ??
-            user.departmentName,
-          positionName:
-            p?.positionName ??
-            p?.Position?.name ??
-            supplierProfile.positionName ??
-            supplierProfile.position_name ??
-            supplierProfile.jobTitleName ??
-            user.positionName,
-          roleName: p?.Role?.name ?? user.roleName,
-          profile: p?.profile ?? user.profile,
+            (supplierProfile as any).avatarUrl ??
+            (supplierProfile as any).avatar_url ??
+            (supplierProfile as any).avatar ??
+            (supplierProfile as any).image ??
+            latest.avatar,
+          departmentName,
+          positionName,
+          roleName: p?.roleName ?? (p as any)?.Role?.name ?? latest.roleName,
+          profile: p?.profile ?? latest.profile,
+          mustChangePassword: Boolean(
+            p?.mustChangePassword ??
+              (p as any)?.must_change_password ??
+              latest.mustChangePassword,
+          ),
         });
-      })
-      .catch(() => {
-        /* ignore */
-      });
+      } catch {
+        /* ignore — có thể chưa có supplier token */
+      }
+    })();
   }, [user?.id]);
 
   // Keep permissions fresh so sidebar/routes reflect admin changes without requiring re-login.
@@ -305,7 +328,12 @@ const AppLayout: React.FC = () => {
       icon: <LogoutOutlined />,
       label: "Đăng xuất",
       danger: true,
-      onClick: () => {
+      onClick: async () => {
+        try {
+          await authService.logout();
+        } catch {
+          /* ignore */
+        }
         logout();
         navigate("/login");
       },
@@ -460,8 +488,11 @@ const AppLayout: React.FC = () => {
               <Avatar
                 src={user.avatar}
                 icon={!user.avatar ? <UserOutlined /> : undefined}
-                size={sidebarLogoCollapsed ? "default" : "large"}
-                style={{ backgroundColor: user.avatar ? undefined : "#1677ff" }}
+                size={sidebarLogoCollapsed ? 32 : 40}
+                style={{
+                  backgroundColor: user.avatar ? undefined : "#1677ff",
+                  flexShrink: 0,
+                }}
               />
               {!sidebarLogoCollapsed && (
                 <div className="sidebar-user-info">
@@ -577,6 +608,7 @@ const AppLayout: React.FC = () => {
           <Outlet />
         </Content>
       </Layout>
+      <MustChangePasswordModal />
     </Layout>
   );
 };

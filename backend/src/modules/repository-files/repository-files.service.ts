@@ -28,9 +28,9 @@ export class RepositoryFilesService {
     private readonly mailer: MailerService,
   ) {}
 
-  async create(dto: CreateRepositoryFileDto, file: any, userId: number, branchId: number) {
+  async create(dto: CreateRepositoryFileDto, file: any, username: string, branchId: number) {
     if (!file) throw new NotFoundException('Không tìm thấy file upload');
-    const viewerUserIds = this.normalizeViewerIds(dto.viewerUserIds, userId);
+    const viewerUsernames = this.normalizeViewerIds(dto.viewerUsernames, username);
 
     const created = await this.prisma.documentRepositoryFile.create({
       data: {
@@ -43,16 +43,16 @@ export class RepositoryFilesService {
         mimeType: file.mimetype,
         fileSize: file.size,
         visibility: dto.visibility,
-        uploadedBy: userId,
+        uploadedByUsername: username,
         Viewers:
-          dto.visibility === 'private' && viewerUserIds.length
-            ? { createMany: { data: viewerUserIds.map((id) => ({ userId: id })) } }
+          dto.visibility === 'private' && viewerUsernames.length
+            ? { createMany: { data: viewerUsernames.map((id) => ({ username: id })) } }
             : undefined,
       },
       include: this.includeRelations(),
     });
 
-    void this.notifyRepositoryUpload(created.id, userId, branchId, viewerUserIds).catch(
+    void this.notifyRepositoryUpload(created.id, username, branchId, viewerUsernames).catch(
       (error) => {
         this.logger.warn(
           `Không gửi được thông báo upload kho văn bản file #${created.id}: ${error?.message ?? error}`,
@@ -63,13 +63,13 @@ export class RepositoryFilesService {
     return created;
   }
 
-  async findAll(query: QueryRepositoryFilesDto, userId: number, branchId: number) {
+  async findAll(query: QueryRepositoryFilesDto, username: string, branchId: number) {
     const page = Math.max(1, Number(query.page ?? 1));
     const limit = Math.min(100, Math.max(1, Number(query.limit ?? 20)));
     const where: Prisma.DocumentRepositoryFileWhereInput = {
       branchId,
       deletedAt: null,
-      AND: [this.accessWhere(userId)],
+      AND: [this.accessWhere(username)],
     };
 
     if (query.keyword?.trim()) {
@@ -88,7 +88,7 @@ export class RepositoryFilesService {
 
     if (query.visibility === 'public') where.visibility = 'public';
     if (query.visibility === 'private') where.visibility = 'private';
-    if (query.visibility === 'mine') where.uploadedBy = userId;
+    if (query.visibility === 'mine') where.uploadedByUsername = username;
 
     const [data, total] = await this.prisma.$transaction([
       this.prisma.documentRepositoryFile.findMany({
@@ -107,25 +107,25 @@ export class RepositoryFilesService {
     };
   }
 
-  async findOne(id: number, userId: number, branchId: number) {
+  async findOne(id: number, username: string, branchId: number) {
     const file = await this.prisma.documentRepositoryFile.findFirst({
-      where: { id, branchId, deletedAt: null, AND: [this.accessWhere(userId)] },
+      where: { id, branchId, deletedAt: null, AND: [this.accessWhere(username)] },
       include: this.includeRelations(),
     });
     if (!file) throw new NotFoundException('Không tìm thấy file hoặc bạn không có quyền xem');
     return file;
   }
 
-  async download(id: number, userId: number, branchId: number) {
-    const file = await this.findAccessibleFile(id, userId, branchId);
+  async download(id: number, username: string, branchId: number) {
+    const file = await this.findAccessibleFile(id, username, branchId);
     const absPath = join(process.cwd(), file.filePath.replace(/^\//, ''));
     if (!existsSync(absPath)) throw new NotFoundException('File không tồn tại trên máy chủ');
 
     return { file, stream: createReadStream(absPath) };
   }
 
-  async getOnlyOfficeConfig(id: number, userId: number, branchId: number) {
-    const file = await this.findAccessibleFile(id, userId, branchId);
+  async getOnlyOfficeConfig(id: number, username: string, branchId: number) {
+    const file = await this.findAccessibleFile(id, username, branchId);
     const ext = extname(file.originalName || file.fileName).replace(/^\./, '').toLowerCase();
     const documentType = this.onlyOfficeDocumentType(ext);
     if (!documentType) {
@@ -158,7 +158,7 @@ export class RepositoryFilesService {
         mode: 'view',
         lang: 'vi',
         user: {
-          id: String(userId),
+          id: String(username),
           name: 'E-Office',
         },
         customization: {
@@ -173,23 +173,23 @@ export class RepositoryFilesService {
     };
   }
 
-  async update(id: number, dto: UpdateRepositoryFileDto, userId: number, branchId: number) {
+  async update(id: number, dto: UpdateRepositoryFileDto, username: string, branchId: number) {
     const file = await this.prisma.documentRepositoryFile.findFirst({
       where: { id, branchId, deletedAt: null },
     });
     if (!file) throw new NotFoundException('Không tìm thấy file');
-    if (file.uploadedBy !== userId) {
+    if (file.uploadedByUsername !== username) {
       throw new ForbiddenException('Bạn chỉ được chỉnh sửa file do mình upload');
     }
 
     const visibility = dto.visibility ?? file.visibility;
-    const viewerUserIds = this.normalizeViewerIds(dto.viewerUserIds, userId);
+    const viewerUsernames = this.normalizeViewerIds(dto.viewerUsernames, username);
 
     return this.prisma.$transaction(async (tx) => {
       await tx.documentRepositoryFileViewer.deleteMany({ where: { fileId: id } });
-      if (visibility === 'private' && viewerUserIds.length) {
+      if (visibility === 'private' && viewerUsernames.length) {
         await tx.documentRepositoryFileViewer.createMany({
-          data: viewerUserIds.map((viewerId) => ({ fileId: id, userId: viewerId })),
+          data: viewerUsernames.map((viewerId) => ({ fileId: id, username: viewerId })),
           ...createManySkipDuplicates(),
         } as any);
       }
@@ -206,12 +206,12 @@ export class RepositoryFilesService {
     });
   }
 
-  async remove(id: number, userId: number, branchId: number) {
+  async remove(id: number, username: string, branchId: number) {
     const file = await this.prisma.documentRepositoryFile.findFirst({
       where: { id, branchId, deletedAt: null },
     });
     if (!file) throw new NotFoundException('Không tìm thấy file');
-    if (file.uploadedBy !== userId) {
+    if (file.uploadedByUsername !== username) {
       throw new ForbiddenException('Bạn chỉ được xóa file do mình upload');
     }
     await this.prisma.documentRepositoryFile.update({
@@ -221,40 +221,40 @@ export class RepositoryFilesService {
     return { message: 'Đã xóa file khỏi kho văn bản' };
   }
 
-  private async findAccessibleFile(id: number, userId: number, branchId: number) {
+  private async findAccessibleFile(id: number, username: string, branchId: number) {
     const file = await this.prisma.documentRepositoryFile.findFirst({
-      where: { id, branchId, deletedAt: null, AND: [this.accessWhere(userId)] },
+      where: { id, branchId, deletedAt: null, AND: [this.accessWhere(username)] },
     });
     if (!file) throw new NotFoundException('Không tìm thấy file hoặc bạn không có quyền xem');
     return file;
   }
 
-  private accessWhere(userId: number): Prisma.DocumentRepositoryFileWhereInput {
+  private accessWhere(username: string): Prisma.DocumentRepositoryFileWhereInput {
     return {
       OR: [
         { visibility: 'public' },
-        { uploadedBy: userId },
-        { Viewers: { some: { userId } } },
+        { uploadedByUsername: username },
+        { Viewers: { some: { username } } },
       ],
     };
   }
 
-  private normalizeViewerIds(value: unknown, ownerId: number) {
+  private normalizeViewerIds(value: unknown, ownerUsername: string) {
     if (!Array.isArray(value)) return [];
     return [
       ...new Set(
         value
-          .map((id) => Number(id))
-          .filter((id) => Number.isFinite(id) && id > 0 && id !== ownerId),
+          .map((id) => String(id).trim())
+          .filter((id) => id && id !== ownerUsername),
       ),
     ];
   }
 
   private includeRelations() {
     return {
-      Uploader: { select: { id: true, fullName: true, username: true } },
+      Uploader: { select: { fullName: true, username: true} },
       Viewers: {
-        include: { User: { select: { id: true, fullName: true, username: true } } },
+        include: { UserOrg: { select: { fullName: true, username: true} } },
       },
     } as const;
   }
@@ -348,23 +348,23 @@ export class RepositoryFilesService {
 
   private async notifyRepositoryUpload(
     fileId: number,
-    uploaderId: number,
+    uploaderUsername: string,
     branchId: number,
-    viewerUserIds: number[],
+    viewerUsernames: string[],
   ) {
     const file = await this.prisma.documentRepositoryFile.findUnique({
       where: { id: fileId },
-      include: { Uploader: { select: { fullName: true, username: true } } },
+      include: { Uploader: { select: { fullName: true, username: true} } },
     });
     if (!file) return;
 
-    const users = await this.prisma.user.findMany({
+    const users = await this.prisma.userOrg.findMany({
       where:
         file.visibility === 'public'
-          ? { status: 'active', deletedAt: null, id: { not: uploaderId } }
-          : { id: { in: viewerUserIds }, status: 'active', deletedAt: null },
+          ? { status: 'active', deletedAt: null, username: { not: uploaderUsername } }
+          : { username: { in: viewerUsernames }, status: 'active', deletedAt: null },
       select: {
-        id: true,
+        username: true,
         email: true,
         fullName: true,
         branchId: true,
@@ -379,7 +379,7 @@ export class RepositoryFilesService {
     await this.prisma.notification.createMany({
       data: users.map((user) => ({
         branchId: user.branchId ?? branchId,
-        userId: user.id,
+        username: user.username,
         title,
         message,
         type: 'info',

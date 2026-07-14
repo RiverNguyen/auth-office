@@ -408,7 +408,7 @@ export class DigitalSignatureAppsService {
 
     const vars: Record<string, string> = {
       documentId: '1',
-      userId: '1',
+      username: '1',
       provider: app.code,
       callbackUrl:
         'eoffice-bateco://signature-success?documentId=1&provider=' + app.code,
@@ -458,7 +458,7 @@ export class DigitalSignatureAppsService {
         ? (cfg.initApiBody as Record<string, unknown>)
         : {
             documentId: '{documentId}',
-            userId: '{userId}',
+            username: '{username}',
             provider: '{provider}',
             callbackUrl: '{callbackUrl}',
           };

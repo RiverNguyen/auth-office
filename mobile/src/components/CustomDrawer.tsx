@@ -210,7 +210,7 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
               {user?.fullName ?? 'Người dùng'}
             </Text>
             <Text style={[s.userRole, { color: 'rgba(255,255,255,0.6)' }]} numberOfLines={1}>
-              {user?.positionName ?? (user?.role === 'SECRETARY' ? 'VT' : (user?.roleName ?? ''))}
+              {user?.positionName ?? user?.roleName ?? ''}
             </Text>
           </View>
         </View>
