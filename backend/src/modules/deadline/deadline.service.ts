@@ -1,4 +1,3 @@
-import { containsIns } from '../../utils/prisma-db.util';
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -11,16 +10,13 @@ import {
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
 import { formatDateTimeVi } from '../../utils/datetime-vi.util';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
-const USER_SELECT = {
-  username: true,
-  fullName: true,
-  email: true,
-  phone: true,
-  notificationPhone: true,
-  Department: { select: { id: true, name: true } },
-  Role: { select: { code: true, name: true } },
-  Position: { select: { name: true } },
+type RoleSelect = { code: string; name: string } | null;
+
+type UserRoleActor = {
+  username: string;
+  Role: RoleSelect;
 };
 
 @Injectable()
@@ -33,7 +29,34 @@ export class DeadlineService {
     private readonly prisma: PrismaService,
     private readonly mailer: MailerService,
     private readonly sms: SmsService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
+
+  private async loadUserRolesByUsernames(
+    usernames: Array<string | null | undefined>,
+  ): Promise<Map<string, UserRoleActor>> {
+    const unique = Array.from(
+      new Set(
+        usernames
+          .map((u) => String(u ?? '').trim())
+          .filter((u) => u.length > 0),
+      ),
+    );
+    if (unique.length === 0) return new Map();
+    const rows = await this.prisma.userRole.findMany({
+      where: { username: { in: unique }, deletedAt: null },
+      select: {
+        username: true,
+        Role: { select: { code: true, name: true } },
+      },
+    });
+    return new Map(
+      rows.map((r) => [
+        r.username.toLowerCase(),
+        { username: r.username, Role: r.Role },
+      ]),
+    );
+  }
 
   @Cron(CronExpression.EVERY_30_MINUTES)
   async handleDeadlineCheck() {
@@ -53,7 +76,8 @@ export class DeadlineService {
   private getPhone(user: {
     phone?: string | null;
     notificationPhone?: string | null;
-  }): string | null {
+  } | null | undefined): string | null {
+    if (!user) return null;
     return user.notificationPhone || user.phone || null;
   }
 
@@ -106,111 +130,23 @@ export class DeadlineService {
     approverRoleCode?: string | null;
     approverPositionName?: string | null;
   }) {
-    // 1. Tải thông tin người duyệt hiện tại bao gồm vai trò, chức vụ, phòng ban
-    const approver = await this.prisma.userOrg.findUnique({
-      where: { username: params.approverUsername },
-      select: {
-        username: true,
-        departmentId: true,
-        Department: {
-          select: {
-            id: true,
-            parentId: true,
-            managerUsername: true,
-          },
-        },
-        Position: { select: { code: true, name: true } },
-        Role: { select: { code: true } },
-      },
-    });
-
-    const positionCode = approver?.Position?.code ?? '';
-    const positionName = approver?.Position?.name ?? params.approverPositionName ?? '';
-
-    // Kiểm tra xem người duyệt có phải PTGD hoặc Trưởng khối không
-    const isPtgdOrTk =
-      positionCode === 'POS_PTGD' ||
-      positionCode === 'POS_TK' ||
-      positionName.toLowerCase().includes('phó tổng giám đốc') ||
-      positionName.toLowerCase().includes('trưởng khối');
-
-    if (isPtgdOrTk) {
-      // PTGD hoặc Trưởng khối: chỉ báo cho Tổng Giám đốc (TGD)
-      return this.prisma.userOrg.findMany({
-        where: {
-          branchId: params.branchId,
-          deletedAt: null,
-          status: 'active',
-          username: { not: params.approverUsername },
-          OR: [
-            { Position: { code: 'POS_TGD' } },
-            {
-              Position: {
-                name: containsIns('Tổng Giám đốc'),
-              },
-            },
-          ],
-        },
-        select: { username: true, fullName: true },
-      });
+    // Position/Department no longer on UserProfile — escalate by role only.
+    void params.approverPositionName;
+    if (params.approverRoleCode === 'ROLE_DIRECTOR') {
+      return [];
     }
-
-    // Các vai trò thấp hơn (Trưởng phòng, Nhân viên, Thư ký...): Dò ngược cây sơ đồ tổ chức
-    const managerIds = new Set<string>();
-
-    // Trưởng phòng của chính phòng ban của mình (nếu approver không phải trưởng phòng đó)
-    if (approver?.Department?.managerUsername && approver.Department.managerUsername !== params.approverUsername) {
-      managerIds.add(approver.Department.managerUsername);
-    }
-
-    // Dò tiếp lên các cấp trên quản lý (Block manager, PTGD...)
-    let currentDeptId = approver?.Department?.parentId ?? null;
-    while (currentDeptId) {
-      const dept = await this.prisma.department.findUnique({
-        where: { id: currentDeptId },
-        select: { id: true, parentId: true, managerUsername: true },
-      });
-      if (!dept) break;
-      if (dept.managerUsername && dept.managerUsername !== params.approverUsername) {
-        managerIds.add(dept.managerUsername);
-      }
-      currentDeptId = dept.parentId;
-    }
-
-    const managerIdsArr = Array.from(managerIds);
-
-    const superiorUsers = await this.prisma.userOrg.findMany({
+    return this.prisma.userRole.findMany({
       where: {
-        username: { in: managerIdsArr },
-        branchId: params.branchId,
         deletedAt: null,
         status: 'active',
-      },
-      select: { username: true, fullName: true },
-    });
-
-    // Nếu không tìm thấy quản lý cấp trên trực tiếp nào, fallback báo cho TGD để tránh mất văn bản
-    if (superiorUsers.length === 0) {
-      return this.prisma.userOrg.findMany({
-        where: {
-          branchId: params.branchId,
-          deletedAt: null,
-          status: 'active',
-          username: { not: params.approverUsername },
-          OR: [
-            { Position: { code: 'POS_TGD' } },
-            {
-              Position: {
-                name: containsIns('Tổng Giám đốc'),
-              },
-            },
-          ],
+        username: { not: params.approverUsername },
+        Role: {
+          code: 'ROLE_DIRECTOR',
+          OR: [{ branchId: params.branchId }, { branchId: null }],
         },
-        select: { username: true, fullName: true },
-      });
-    }
-
-    return superiorUsers;
+      },
+      select: { username: true },
+    });
   }
 
   private resolveApproverLevel(params: {
@@ -302,11 +238,10 @@ export class DeadlineService {
   }> {
     const userDb =
       userDbInput ??
-      (await this.prisma.userOrg.findUnique({
+      (await this.prisma.userRole.findUnique({
         where: { username: user.sub },
         include: {
           Role: { select: { code: true } },
-          Position: { select: { name: true } },
         },
       }));
 
@@ -320,7 +255,8 @@ export class DeadlineService {
       };
     }
 
-    if (roleCode === 'ROLE_DIRECTOR' && this.isTgdPosition(userDb?.Position?.name)) {
+    // Position no longer on UserProfile — treat directors as full access
+    if (roleCode === 'ROLE_DIRECTOR') {
       return {
         roleCode,
         fullAccess: true,
@@ -329,7 +265,7 @@ export class DeadlineService {
       };
     }
 
-    const isLeadership = roleCode === 'ROLE_DIRECTOR' || roleCode === 'ROLE_MANAGER';
+    const isLeadership = roleCode === 'ROLE_MANAGER';
     if (!isLeadership) {
       return {
         roleCode,
@@ -350,10 +286,6 @@ export class DeadlineService {
     });
 
     const rootSet = new Set<number>(managedDepartments.map((d) => d.id));
-    const ownDeptId = Number(userDb?.departmentId ?? 0);
-    if (Number.isFinite(ownDeptId) && ownDeptId > 0) {
-      rootSet.add(ownDeptId);
-    }
 
     const departmentIds = await this.getDescendantDepartmentIds(
       Array.from(rootSet),
@@ -417,10 +349,8 @@ export class DeadlineService {
             documentNumber: true,
             branchId: true,
             createdByUsername: true,
-            Creator: { select: USER_SELECT },
           },
         },
-        Approver: { select: USER_SELECT },
         WorkflowStep: { select: { stepName: true } },
       },
     });
@@ -430,8 +360,14 @@ export class DeadlineService {
       return;
     }
 
+    const roleMap = await this.loadUserRolesByUsernames([
+      ...approaching.map((a) => a.approverUsername),
+      ...approaching.map((a) => a.Document.createdByUsername),
+    ]);
+
     for (const approval of approaching) {
       const doc = approval.Document;
+      const approver = roleMap.get(approval.approverUsername.toLowerCase());
       const deadlineStr = formatDateTimeVi(approval.deadline!);
       const stepName = approval.WorkflowStep.stepName;
       const hoursLeft = Math.max(
@@ -453,7 +389,7 @@ export class DeadlineService {
           branchId: doc.branchId,
           username: doc.createdByUsername,
           title: `Văn bản sắp hết hạn xử lý: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đang chờ ${approval.Approver.fullName} ${stepName}, hạn: ${deadlineStr}.`,
+          message: `Văn bản "${doc.title}" đang chờ ${approval.approverUsername} ${stepName}, hạn: ${deadlineStr}.`,
           referenceId: approval.id,
         });
       }
@@ -461,8 +397,8 @@ export class DeadlineService {
       const escalationRecipients = await this.getEscalationRecipients({
         branchId: doc.branchId,
         approverUsername: approval.approverUsername,
-        approverRoleCode: (approval.Approver as any)?.Role?.code,
-        approverPositionName: (approval.Approver as any)?.Position?.name,
+        approverRoleCode: approver?.Role?.code,
+        approverPositionName: null,
       });
 
       for (const recipient of escalationRecipients) {
@@ -473,20 +409,32 @@ export class DeadlineService {
           branchId: doc.branchId,
           username: recipient.username,
           title: `Nhắc cấp trên: VB sắp quá hạn (${doc.documentNumber})`,
-          message: `Văn bản "${doc.title}" gần hết hạn tại bước ${stepName} do ${approval.Approver.fullName} phụ trách. Hạn: ${deadlineStr}.`,
+          message: `Văn bản "${doc.title}" gần hết hạn tại bước ${stepName} do ${approval.approverUsername} phụ trách. Hạn: ${deadlineStr}.`,
           referenceId: approval.id,
           type: 'warning',
         });
       }
 
-      // ── Email ─────────────────────────────────────────────────────
-      if (approval.Approver.email) {
+      // ── Email (từ Bravo employee email) ─────────────────────────
+      const contactMap = await this.bravoEmployees.findContactsByUsernames([
+        approval.approverUsername,
+        doc.createdByUsername,
+      ]);
+      const approverContact = contactMap.get(
+        approval.approverUsername.toLowerCase(),
+      );
+      const creatorContact = contactMap.get(
+        doc.createdByUsername.toLowerCase(),
+      );
+      const approverEmail = approverContact?.email?.trim() || null;
+      if (approverEmail) {
         this.sendDeadlineEmail(
-          approval.Approver,
+          { email: approverEmail, Role: approver?.Role },
           doc.branchId,
           {
             variant: 'approaching_approver',
-            recipientName: approval.Approver.fullName,
+            recipientName:
+              approverContact?.fullName?.trim() || approval.approverUsername,
             documentId: doc.id,
             documentNumber: doc.documentNumber,
             documentTitle: doc.title,
@@ -496,25 +444,27 @@ export class DeadlineService {
           },
         );
       }
-      if (doc.Creator?.email && doc.createdByUsername !== approval.approverUsername) {
+      const creatorEmail = creatorContact?.email?.trim() || null;
+      if (creatorEmail && doc.createdByUsername !== approval.approverUsername) {
         this.sendDeadlineEmail(
-          doc.Creator,
+          { email: creatorEmail },
           doc.branchId,
           {
             variant: 'approaching_creator',
-            recipientName: doc.Creator.fullName,
+            recipientName:
+              creatorContact?.fullName?.trim() || doc.createdByUsername,
             documentId: doc.id,
             documentNumber: doc.documentNumber,
             documentTitle: doc.title,
             stepName,
             deadline: deadlineStr,
-            approverName: approval.Approver.fullName,
+            approverName: approval.approverUsername,
           },
         );
       }
 
       // ── SMS ───────────────────────────────────────────────────────
-      const approverPhone = this.getPhone(approval.Approver);
+      const approverPhone = null;
       if (approverPhone) {
         void this.sms.sendSms(
           approverPhone,
@@ -522,11 +472,11 @@ export class DeadlineService {
           doc.branchId,
         );
       }
-      const creatorPhone = doc.Creator ? this.getPhone(doc.Creator) : null;
+      const creatorPhone = null;
       if (creatorPhone && doc.createdByUsername !== approval.approverUsername) {
         void this.sms.sendSms(
           creatorPhone,
-          `[DMS] VB ${doc.documentNumber} sap het han. Dang cho ${approval.Approver.fullName} ${stepName}. Han: ${deadlineStr}.`,
+          `[DMS] VB ${doc.documentNumber} sap het han. Dang cho ${approval.approverUsername} ${stepName}. Han: ${deadlineStr}.`,
           doc.branchId,
         );
       }
@@ -546,11 +496,10 @@ export class DeadlineService {
     const take =
       Number.isFinite(limit) && limit && limit > 0 ? Math.min(limit, 200) : 50;
 
-    const userDb = await this.prisma.userOrg.findUnique({
+    const userDb = await this.prisma.userRole.findUnique({
       where: { username: user.sub },
       include: {
         Role: { select: { code: true } },
-        Position: { select: { name: true } },
       },
     });
 
@@ -571,15 +520,8 @@ export class DeadlineService {
 
     const roleCode = visibilityScope.roleCode;
     if (!visibilityScope.fullAccess) {
-      if (visibilityScope.selfOnly) {
-        where.approverUsername = user.sub;
-      } else if (visibilityScope.departmentIds.length > 0) {
-        where.Approver = {
-          departmentId: { in: visibilityScope.departmentIds },
-        };
-      } else {
-        where.approverUsername = user.sub;
-      }
+      // departmentId filter on Approver removed — self-only or managed-dept falls back to self
+      where.approverUsername = user.sub;
     }
 
     const rows = await this.prisma.docApproval.findMany({
@@ -605,21 +547,17 @@ export class DeadlineService {
           },
         },
         WorkflowStep: { select: { stepName: true } },
-        Approver: {
-          select: {
-            username: true,
-            fullName: true,
-            Department: { select: { id: true, name: true } },
-            Role: { select: { code: true, name: true } },
-            Position: { select: { name: true } },
-          },
-        },
       },
     });
 
+    const nearRoleMap = await this.loadUserRolesByUsernames(
+      rows.map((r) => r.approverUsername),
+    );
+
     const enriched = await Promise.all(rows.map(async (r) => {
-      const role = r.Approver?.Role?.code ?? '';
-      const pos = r.Approver?.Position?.name ?? '';
+      const approver = nearRoleMap.get(r.approverUsername.toLowerCase());
+      const role = approver?.Role?.code ?? '';
+      const pos = '';
       const level = this.resolveApproverLevel({
         roleCode: role,
         positionName: pos,
@@ -663,12 +601,12 @@ export class DeadlineService {
         stepName: effectiveStepName,
         deadline: r.deadline,
         hoursLeft,
-        approverName: r.Approver?.fullName,
-        approverRoleCode: r.Approver?.Role?.code,
-        approverRoleName: r.Approver?.Role?.name,
-        approverPositionName: r.Approver?.Position?.name,
-        approverDepartmentId: r.Approver?.Department?.id,
-        approverDepartmentName: r.Approver?.Department?.name,
+        approverName: r.approverUsername,
+        approverRoleCode: approver?.Role?.code,
+        approverRoleName: approver?.Role?.name,
+        approverPositionName: null as string | null,
+        approverDepartmentId: null as number | null,
+        approverDepartmentName: null as string | null,
         approverLevelCode: level.code,
         approverLevelName: level.name,
         escalationTargets,
@@ -689,11 +627,10 @@ export class DeadlineService {
   }
 
   async remindNearOverdue(approvalId: number, user: JwtUser) {
-    const userDb = await this.prisma.userOrg.findUnique({
+    const userDb = await this.prisma.userRole.findUnique({
       where: { username: user.sub },
       include: {
         Role: { select: { code: true } },
-        Position: { select: { name: true } },
       },
     });
 
@@ -703,7 +640,6 @@ export class DeadlineService {
       where: { id: approvalId },
       include: {
         WorkflowStep: { select: { stepName: true } },
-        Approver: { select: USER_SELECT },
         Document: {
           select: {
             id: true,
@@ -729,19 +665,8 @@ export class DeadlineService {
     }
 
     if (!visibilityScope.fullAccess) {
-      if (visibilityScope.selfOnly) {
-        if (approval.approverUsername !== user.sub) {
-          throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
-        }
-      } else {
-        const approverDeptId = Number(approval.Approver?.Department?.id ?? 0);
-        if (
-          !Number.isFinite(approverDeptId) ||
-          approverDeptId <= 0 ||
-          !visibilityScope.departmentIds.includes(approverDeptId)
-        ) {
-          throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
-        }
+      if (approval.approverUsername !== user.sub) {
+        throw new ForbiddenException('Bạn không có quyền nhắc nhở ở mục này');
       }
     }
 
@@ -749,13 +674,17 @@ export class DeadlineService {
       throw new ForbiddenException('Mục xử lý không còn ở trạng thái chờ');
     }
 
+    const approverRole = (
+      await this.loadUserRolesByUsernames([approval.approverUsername])
+    ).get(approval.approverUsername.toLowerCase());
+
     const canRemind = await this.canCurrentUserRemind({
       currentUsername: user.sub,
       currentUserRoleCode: userDb?.Role?.code,
       branchId: approval.Document.branchId,
       approverUsername: approval.approverUsername,
-      approverRoleCode: (approval.Approver as any)?.Role?.code,
-      approverPositionName: (approval.Approver as any)?.Position?.name,
+      approverRoleCode: approverRole?.Role?.code,
+      approverPositionName: null,
     });
 
     if (!canRemind) {
@@ -772,13 +701,15 @@ export class DeadlineService {
       select: { id: true },
     });
 
+    const actorName = user.username ?? user.sub;
+
     if (!recent) {
       await this.prisma.notification.create({
         data: {
           branchId: approval.Document.branchId,
           username: approval.approverUsername,
           title: `Nhắc nhở xử lý: ${approval.Document.documentNumber}`,
-          message: `${user.fullName} đã nhắc bạn xử lý văn bản "${approval.Document.title}" tại bước ${approval.WorkflowStep.stepName}.`,
+          message: `${actorName} đã nhắc bạn xử lý văn bản "${approval.Document.title}" tại bước ${approval.WorkflowStep.stepName}.`,
           type: 'warning',
           referenceType: 'deadline_reminder_manual',
           referenceId: approval.id,
@@ -792,32 +723,38 @@ export class DeadlineService {
         documentId: approval.Document.id,
         username: user.sub,
         action: 'remind',
-        description: `${user.fullName} nhắc nhở ${approval.Approver.fullName} xử lý bước ${approval.WorkflowStep.stepName}.`,
+        description: `${actorName} nhắc nhở ${approval.approverUsername} xử lý bước ${approval.WorkflowStep.stepName}.`,
       },
     });
 
-    const email = approval.Approver.email;
+    const contact = (
+      await this.bravoEmployees.findContactsByUsernames([
+        approval.approverUsername,
+      ])
+    ).get(approval.approverUsername.toLowerCase());
+    const email = contact?.email?.trim() || null;
     if (email) {
       this.sendDeadlineEmail(
-        approval.Approver,
+        { email, Role: approverRole?.Role },
         approval.Document.branchId,
         {
           variant: 'manual_reminder',
-          recipientName: approval.Approver.fullName,
+          recipientName:
+            contact?.fullName?.trim() || approval.approverUsername,
           documentId: approval.Document.id,
           documentNumber: approval.Document.documentNumber,
           documentTitle: approval.Document.title,
           stepName: approval.WorkflowStep.stepName,
-          remindedByName: user.fullName,
+          remindedByName: actorName,
         },
       );
     }
 
-    const phone = this.getPhone(approval.Approver);
+    const phone = null;
     if (phone) {
       void this.sms.sendSms(
         phone,
-        `[DMS] NHAC NHO: ${user.fullName} vua nhac ban xu ly VB ${approval.Document.documentNumber} (buoc ${approval.WorkflowStep.stepName}).`,
+        `[DMS] NHAC NHO: ${actorName} vua nhac ban xu ly VB ${approval.Document.documentNumber} (buoc ${approval.WorkflowStep.stepName}).`,
         approval.Document.branchId,
       );
     }
@@ -825,7 +762,7 @@ export class DeadlineService {
     return {
       approvalId: approval.id,
       remindedApproverId: approval.approverUsername,
-      remindedApproverName: approval.Approver.fullName,
+      remindedApproverName: approval.approverUsername,
       channels: ['app', 'email', 'sms'],
       message: 'Đã gửi nhắc nhở qua app, email và SMS',
     };
@@ -848,10 +785,8 @@ export class DeadlineService {
             branchId: true,
             status: true,
             createdByUsername: true,
-            Creator: { select: USER_SELECT },
           },
         },
-        Approver: { select: USER_SELECT },
         WorkflowStep: { select: { stepName: true } },
       },
     });
@@ -871,7 +806,7 @@ export class DeadlineService {
             documentId: doc.id,
             username: approval.approverUsername,
             action: 'overdue',
-            description: `Văn bản quá hạn xử lý tại bước "${approval.WorkflowStep.stepName}" (${approval.Approver.fullName})`,
+            description: `Văn bản quá hạn xử lý tại bước "${approval.WorkflowStep.stepName}" (${approval.approverUsername})`,
           },
         }),
         this.prisma.notification.create({
@@ -890,7 +825,7 @@ export class DeadlineService {
             branchId: doc.branchId,
             username: doc.createdByUsername,
             title: `Văn bản quá hạn: ${doc.documentNumber}`,
-            message: `Văn bản "${doc.title}" đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approval.Approver.fullName}).`,
+            message: `Văn bản "${doc.title}" đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approval.approverUsername}).`,
             type: 'error',
             referenceType: 'document',
             referenceId: doc.id,
@@ -902,14 +837,28 @@ export class DeadlineService {
         ? formatDateTimeVi(approval.deadline)
         : '—';
 
-      // ── Email ─────────────────────────────────────────────────────
-      if (approval.Approver.email) {
+      // ── Email (từ Bravo employee email) ─────────────────────────
+      const overdueContactMap = await this.bravoEmployees.findContactsByUsernames([
+        approval.approverUsername,
+        doc.createdByUsername,
+      ]);
+      const overdueApproverContact = overdueContactMap.get(
+        approval.approverUsername.toLowerCase(),
+      );
+      const overdueCreatorContact = overdueContactMap.get(
+        doc.createdByUsername.toLowerCase(),
+      );
+      const overdueApproverEmail =
+        overdueApproverContact?.email?.trim() || null;
+      if (overdueApproverEmail) {
         this.sendDeadlineEmail(
-          approval.Approver,
+          { email: overdueApproverEmail },
           doc.branchId,
           {
             variant: 'overdue_approver',
-            recipientName: approval.Approver.fullName,
+            recipientName:
+              overdueApproverContact?.fullName?.trim() ||
+              approval.approverUsername,
             documentId: doc.id,
             documentNumber: doc.documentNumber,
             documentTitle: doc.title,
@@ -918,25 +867,31 @@ export class DeadlineService {
           },
         );
       }
-      if (doc.Creator?.email && doc.createdByUsername !== approval.approverUsername) {
+      const overdueCreatorEmail =
+        overdueCreatorContact?.email?.trim() || null;
+      if (
+        overdueCreatorEmail &&
+        doc.createdByUsername !== approval.approverUsername
+      ) {
         this.sendDeadlineEmail(
-          doc.Creator,
+          { email: overdueCreatorEmail },
           doc.branchId,
           {
             variant: 'overdue_creator',
-            recipientName: doc.Creator.fullName,
+            recipientName:
+              overdueCreatorContact?.fullName?.trim() || doc.createdByUsername,
             documentId: doc.id,
             documentNumber: doc.documentNumber,
             documentTitle: doc.title,
             stepName: approval.WorkflowStep.stepName,
             deadline: deadlineStr,
-            approverName: approval.Approver.fullName,
+            approverName: approval.approverUsername,
           },
         );
       }
 
       // ── SMS ───────────────────────────────────────────────────────
-      const approverPhone = this.getPhone(approval.Approver);
+      const approverPhone = null;
       if (approverPhone) {
         void this.sms.sendSms(
           approverPhone,
@@ -944,11 +899,11 @@ export class DeadlineService {
           doc.branchId,
         );
       }
-      const creatorPhone = doc.Creator ? this.getPhone(doc.Creator) : null;
+      const creatorPhone = null;
       if (creatorPhone && doc.createdByUsername !== approval.approverUsername) {
         void this.sms.sendSms(
           creatorPhone,
-          `[DMS] VB ${doc.documentNumber} da qua han tai buoc ${approval.WorkflowStep.stepName} (${approval.Approver.fullName}).`,
+          `[DMS] VB ${doc.documentNumber} da qua han tai buoc ${approval.WorkflowStep.stepName} (${approval.approverUsername}).`,
           doc.branchId,
         );
       }

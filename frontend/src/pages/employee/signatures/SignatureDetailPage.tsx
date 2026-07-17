@@ -782,6 +782,57 @@ export default function SignatureDetailPage() {
 
   // ─── Aggregate active and historical signatures for history card ───
   const allSignatures = useMemo(() => {
+    const resolveSignerLabel = (
+      username?: string | null,
+      fallbackName?: string | null,
+    ) => {
+      const key = String(username ?? "").trim();
+      if (key) {
+        const matched = users.find(
+          (u) =>
+            String(u.id) === key ||
+            String(u.username).toLowerCase() === key.toLowerCase(),
+        );
+        const fromUsers = matched?.fullName?.trim();
+        if (
+          fromUsers &&
+          fromUsers.toLowerCase() !== key.toLowerCase()
+        ) {
+          return fromUsers;
+        }
+      }
+      const fallback = String(fallbackName ?? "").trim();
+      if (
+        fallback &&
+        (!key || fallback.toLowerCase() !== key.toLowerCase())
+      ) {
+        return fallback;
+      }
+      return fallback || key || "Hệ thống";
+    };
+
+    const placementKey = (s: {
+      attachmentId?: number | null;
+      page?: number | null;
+      xPercent?: number | null;
+      yPercent?: number | null;
+      signerUsername?: string | null;
+      signerId?: string | number | null;
+    }) => {
+      const signerKey = String(
+        s.signerUsername ?? s.signerId ?? "",
+      )
+        .trim()
+        .toLowerCase();
+      return [
+        s.attachmentId ?? "",
+        s.page ?? "",
+        Number(s.xPercent || 0).toFixed(4),
+        Number(s.yPercent || 0).toFixed(4),
+        signerKey,
+      ].join("|");
+    };
+
     const histSigs: any[] = [];
     (doc?.DocHistories ?? []).forEach((h: any) => {
       if (
@@ -790,12 +841,16 @@ export default function SignatureDetailPage() {
         ) &&
         h.newData
       ) {
+        const historyName = historyActorFullName(h, "");
         if (h.newData.signatures) {
-          // Finalize event
           h.newData.signatures.forEach((s: any) => {
             histSigs.push({
               ...s,
-              signerName: historyActorFullName(h, "Hệ thống"),
+              signerUsername: s.signerUsername ?? h.username,
+              signerName: resolveSignerLabel(
+                s.signerUsername ?? h.username,
+                historyName || s.signerName,
+              ),
               signedAt: s.signTime || h.createdAt,
               isHistorical: true,
               isConfirmed: true,
@@ -805,7 +860,11 @@ export default function SignatureDetailPage() {
             h.newData.delegatorSignatures.forEach((ds: any) => {
               histSigs.push({
                 ...ds,
-                signerName: historyActorFullName(h, "Hệ thống"),
+                signerUsername: ds.signerUsername ?? h.username,
+                signerName: resolveSignerLabel(
+                  ds.signerUsername ?? h.username,
+                  historyName || ds.signerName,
+                ),
                 signedAt: ds.signTime || h.createdAt,
                 isHistorical: true,
                 isConfirmed: true,
@@ -813,10 +872,13 @@ export default function SignatureDetailPage() {
             });
           }
         } else if (h.newData.id) {
-          // Single confirm event
           histSigs.push({
             ...h.newData,
-            signerName: historyActorFullName(h, "Hệ thống"),
+            signerUsername: h.newData.signerUsername ?? h.username,
+            signerName: resolveSignerLabel(
+              h.newData.signerUsername ?? h.username,
+              historyName || h.newData.signerName,
+            ),
             signedAt: h.newData.signTime || h.createdAt,
             isHistorical: true,
           });
@@ -824,42 +886,48 @@ export default function SignatureDetailPage() {
       }
     });
 
-    // Current active signatures
     const activeSigs = (coordsData?.signatures ?? [])
       .filter((s) => s.isConfirmed || s.isDraft || s.signedAt)
       .map((s) => ({
         ...s,
+        signerUsername: s.signerUsername,
+        signerName: resolveSignerLabel(s.signerUsername, s.signerName),
         isHistorical: false,
         isConfirmed: s.isConfirmed || Boolean(s.signedAt),
         signedAt: s.signedAt || (s as any).signTime,
       }));
 
-    // De-duplicate:
-    // 1. Create a map of active signatures (to hide identical historical ones)
-    const activeMap = new Map();
-    activeSigs.forEach((s) => {
-      const key = `${s.signerName}-${s.attachmentId}-${s.page}-${s.xPercent.toFixed(4)}-${s.yPercent.toFixed(4)}`;
-      activeMap.set(key, s);
-    });
-
-    // 2. Filter historical signatures that are identical to active ones
-    // Also de-duplicate historical ones among themselves to show only unique placements
-    const uniqueHistSigs: any[] = [];
-    const histSeen = new Set();
-
-    histSigs.sort((a, b) => dayjs(b.signedAt).diff(dayjs(a.signedAt)));
-
-    histSigs.forEach((h) => {
-      const key = `${h.signerName}-${h.attachmentId}-${h.page}-${(h.xPercent || 0).toFixed(4)}-${(h.yPercent || 0).toFixed(4)}`;
-      if (!activeMap.has(key) && !histSeen.has(key)) {
-        uniqueHistSigs.push(h);
-        histSeen.add(key);
+    // Dedup theo vị trí + người ký (không theo display name — tránh trùng tên/username).
+    // Bản active ghi đè snapshot lịch sử cùng chỗ.
+    const byPlacement = new Map<string, any>();
+    [...histSigs, ...activeSigs].forEach((s) => {
+      const key = placementKey(s);
+      const prev = byPlacement.get(key);
+      if (!prev) {
+        byPlacement.set(key, s);
+        return;
       }
+      if (!s.isHistorical || prev.isHistorical) {
+        byPlacement.set(key, {
+          ...s,
+          signerName:
+            resolveSignerLabel(s.signerUsername, s.signerName) ||
+            resolveSignerLabel(prev.signerUsername, prev.signerName),
+        });
+        return;
+      }
+      byPlacement.set(key, {
+        ...prev,
+        signerName:
+          resolveSignerLabel(prev.signerUsername, prev.signerName) ||
+          resolveSignerLabel(s.signerUsername, s.signerName),
+      });
     });
 
-    const combined = [...activeSigs, ...uniqueHistSigs];
-    return combined.sort((a, b) => dayjs(b.signedAt).diff(dayjs(a.signedAt)));
-  }, [doc?.DocHistories, coordsData?.signatures]);
+    return Array.from(byPlacement.values()).sort((a, b) =>
+      dayjs(b.signedAt).diff(dayjs(a.signedAt)),
+    );
+  }, [doc?.DocHistories, coordsData?.signatures, users]);
 
   const signerName = user?.fullName || "Người ký";
 
@@ -901,6 +969,47 @@ export default function SignatureDetailPage() {
   );
 
   // ─── finalize ───
+  const resolveSignatureSrc = (url?: string | null): string => {
+    const value = String(url ?? "").trim();
+    if (!value) return "";
+    if (
+      value.startsWith("http") ||
+      value.startsWith("blob:") ||
+      value.startsWith("data:")
+    ) {
+      return value;
+    }
+    const apiBase =
+      (import.meta as any).env?.VITE_API_URL ||
+      (import.meta as any).env?.VITE_BACKEND_URL ||
+      "";
+    const uploadBase = apiBase
+      ? String(apiBase).replace(/\/$/, "")
+      : "";
+    return `${uploadBase}${value.startsWith("/") ? value : `/${value}`}`;
+  };
+
+  const signatureUrlToBase64 = async (
+    url?: string | null,
+  ): Promise<string | null> => {
+    const src = resolveSignatureSrc(url);
+    if (!src) return null;
+    try {
+      if (src.startsWith("data:")) return src;
+      const res = await fetch(src, { credentials: "include" });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || "") || null);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const handleFinalize = async () => {
     if (isInitialSign || isApprovalSign || activeSigTab === "image") {
       await handleFinalizeInternal();
@@ -924,11 +1033,44 @@ export default function SignatureDetailPage() {
     finalizingRef.current = true;
     setFinalizing(true);
     try {
-      const res: any = mData
-        ? await signatureService.finalizeWithSession(docId, undefined, mData)
-        : providerSessionId
-          ? await signatureService.finalizeWithSession(docId, providerSessionId)
-          : await signatureService.finalize(docId);
+      let res: any;
+      if (mData) {
+        res = await signatureService.finalizeWithSession(
+          docId,
+          undefined,
+          mData,
+        );
+      } else if (providerSessionId) {
+        res = await signatureService.finalizeWithSession(
+          docId,
+          providerSessionId,
+        );
+      } else {
+        // Ký nháy / ký duyệt bằng ảnh: gửi base64 hoặc path local cho backend đóng dấu.
+        const imageUrl = isApprovalSign
+          ? personalSignatureUrl || mySignatureUrl
+          : initialSignatureUrl || personalSignatureUrl || mySignatureUrl;
+        let signatureImageBase64 =
+          (await signatureUrlToBase64(imageUrl)) || undefined;
+        if (!signatureImageBase64 && imageUrl) {
+          // CORS/CDN fail → gửi path để backend đọc file local dưới /uploads
+          const pathOnly = String(imageUrl)
+            .replace(/^https?:\/\/[^/]+/i, '')
+            .trim();
+          if (pathOnly.includes('/uploads/') || pathOnly.startsWith('/uploads')) {
+            signatureImageBase64 = pathOnly;
+          }
+        }
+        if (!signatureImageBase64) {
+          showErrorNotification(
+            "Bạn chưa có ảnh chữ ký trên hệ thống. Vui lòng cấu hình chữ ký số (MISA) hoặc tải ảnh chữ ký trong Hồ sơ.",
+          );
+          return;
+        }
+        res = await signatureService.finalize(docId, {
+          signatureImageBase64,
+        });
+      }
       const signingMode = (res as { signingMode?: string })?.signingMode;
       const wasInitial = isInitialSign || signingMode === "initial";
       const wasApproval = isApprovalSign || signingMode === "approval";

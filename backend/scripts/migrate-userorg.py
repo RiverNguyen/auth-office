@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Careful User → UserOrg migration for backend/src."""
+"""Careful User → UserProfile migration for backend/src."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -26,26 +26,26 @@ FIELD_KEYS = [
 ACTOR_USERID_KEY = re.compile(r"(?<=[\{,])(\s*)userId(\s*:)")
 
 PRISMA_TYPES = [
-    (r"\bPrisma\.UserWhereInput\b", "Prisma.UserOrgWhereInput"),
-    (r"\bPrisma\.UserWhereUniqueInput\b", "Prisma.UserOrgWhereUniqueInput"),
-    (r"\bPrisma\.UserCreateInput\b", "Prisma.UserOrgCreateInput"),
-    (r"\bPrisma\.UserUpdateInput\b", "Prisma.UserOrgUpdateInput"),
-    (r"\bPrisma\.UserUncheckedCreateInput\b", "Prisma.UserOrgUncheckedCreateInput"),
-    (r"\bPrisma\.UserUncheckedUpdateInput\b", "Prisma.UserOrgUncheckedUpdateInput"),
-    (r"\bPrisma\.UserOrderByWithRelationInput\b", "Prisma.UserOrgOrderByWithRelationInput"),
-    (r"\bPrisma\.UserSelect\b", "Prisma.UserOrgSelect"),
-    (r"\bPrisma\.UserInclude\b", "Prisma.UserOrgInclude"),
-    (r"\bPrisma\.UserGetPayload\b", "Prisma.UserOrgGetPayload"),
+    (r"\bPrisma\.UserWhereInput\b", "Prisma.UserProfileWhereInput"),
+    (r"\bPrisma\.UserWhereUniqueInput\b", "Prisma.UserProfileWhereUniqueInput"),
+    (r"\bPrisma\.UserCreateInput\b", "Prisma.UserProfileCreateInput"),
+    (r"\bPrisma\.UserUpdateInput\b", "Prisma.UserProfileUpdateInput"),
+    (r"\bPrisma\.UserUncheckedCreateInput\b", "Prisma.UserProfileUncheckedCreateInput"),
+    (r"\bPrisma\.UserUncheckedUpdateInput\b", "Prisma.UserProfileUncheckedUpdateInput"),
+    (r"\bPrisma\.UserOrderByWithRelationInput\b", "Prisma.UserProfileOrderByWithRelationInput"),
+    (r"\bPrisma\.UserSelect\b", "Prisma.UserProfileSelect"),
+    (r"\bPrisma\.UserInclude\b", "Prisma.UserProfileInclude"),
+    (r"\bPrisma\.UserGetPayload\b", "Prisma.UserProfileGetPayload"),
 ]
 
 REL_USER_TO_USERORG = [
-    # include/select relation named User → UserOrg
+    # include/select relation named User → UserProfile
     (re.compile(r"([\{,]\s*)User(\s*:\s*\{)"), r"\1UserOrg\2"),
     (re.compile(r"([\{,]\s*)User(\s*:\s*true\b)"), r"\1UserOrg\2"),
     (re.compile(r"([\{,]\s*)User(\s*:\s*\{)"), r"\1UserOrg\2"),
-    # Position/Department/Branch Users[] → UserOrgs[]
+    # Position/Department/Branch Users[] → UserProfiles[]
     (re.compile(r"([\{,]\s*)Users(\s*:)"), r"\1UserOrgs\2"),
-    (re.compile(r"\._count\.Users\b"), "._count.UserOrgs"),
+    (re.compile(r"\._count\.Users\b"), "._count.UserProfiles"),
 ]
 
 
@@ -60,7 +60,7 @@ def rename_field_keys(text: str) -> str:
 
 
 def fix_userorg_select_id(text: str) -> str:
-    """In UserOrg-related select objects, change id: true to username: true without duplicating."""
+    """In UserProfile-related select objects, change id: true to username: true without duplicating."""
 
     def fix_select(m: re.Match) -> str:
         prefix, body, suffix = m.group(1), m.group(2), m.group(3)
@@ -69,12 +69,12 @@ def fix_userorg_select_id(text: str) -> str:
             k in body
             for k in ("fullName", "username", "avatarUrl", "email", "roleId", "employeeCode")
         )
-        if not userish and "UserOrg" not in prefix and "Creator" not in prefix and "Approver" not in prefix:
+        if not userish and "UserProfile" not in prefix and "Creator" not in prefix and "Approver" not in prefix:
             # still rewrite when relation prefix is user-like
             rel_ok = any(
                 r in prefix
                 for r in (
-                    "UserOrg",
+                    "UserProfile",
                     "Creator",
                     "Approver",
                     "Signer",
@@ -108,7 +108,7 @@ def fix_userorg_select_id(text: str) -> str:
 
     # Match Relation: { select: { ... } }
     text = re.sub(
-        r"((?:UserOrg|Creator|Approver|Signer|Publisher|Uploader|Changer|Manager|DelegatedToUser|Delegator|Delegatee)\s*:\s*\{\s*select\s*:\s*\{\s*)([^{}]+)(\s*\})",
+        r"((?:UserProfile|Creator|Approver|Signer|Publisher|Uploader|Changer|Manager|DelegatedToUser|Delegator|Delegatee)\s*:\s*\{\s*select\s*:\s*\{\s*)([^{}]+)(\s*\})",
         fix_select,
         text,
     )
@@ -116,19 +116,19 @@ def fix_userorg_select_id(text: str) -> str:
 
 
 def fix_userorg_where_id(text: str) -> str:
-    # prisma.userOrg.findX({ where: { id: → username:
+    # prisma.userProfile.findX({ where: { id: → username:
     text = re.sub(
-        r"(userOrg\.find(?:Unique|First|Many)\(\s*\{\s*where:\s*\{\s*)id(\s*:)",
+        r"(userProfile\.find(?:Unique|First|Many)\(\s*\{\s*where:\s*\{\s*)id(\s*:)",
         r"\1username\2",
         text,
     )
     text = re.sub(
-        r"(userOrg\.update\(\s*\{\s*where:\s*\{\s*)id(\s*:)",
+        r"(userProfile\.update\(\s*\{\s*where:\s*\{\s*)id(\s*:)",
         r"\1username\2",
         text,
     )
     text = re.sub(
-        r"(userOrg\.delete\(\s*\{\s*where:\s*\{\s*)id(\s*:)",
+        r"(userProfile\.delete\(\s*\{\s*where:\s*\{\s*)id(\s*:)",
         r"\1username\2",
         text,
     )
@@ -143,9 +143,9 @@ def fix_userorg_where_id(text: str) -> str:
 
 def transform(text: str) -> str:
     # delegates
-    text = text.replace("this.prisma.user.", "this.prisma.userOrg.")
-    text = text.replace("prisma.user.", "prisma.userOrg.")
-    text = text.replace("tx.user.", "tx.userOrg.")
+    text = text.replace("this.prisma.user.", "this.prisma.userProfile.")
+    text = text.replace("prisma.user.", "prisma.userProfile.")
+    text = text.replace("tx.user.", "tx.userProfile.")
 
     for pat, rep in PRISMA_TYPES:
         text = re.sub(pat, rep, text)
@@ -162,7 +162,7 @@ def transform(text: str) -> str:
     text = re.sub(r"Number\(\s*user\.sub\s*\)", "user.sub", text)
     text = re.sub(r"Number\(\s*currentUser\.sub\s*\)", "currentUser.sub", text)
 
-    # Common UserOrg result .id → .username when selecting users mapped to ids
+    # Common UserProfile result .id → .username when selecting users mapped to ids
     text = re.sub(r"\.map\(\((u|user)\)\s*=>\s*\1\.id\)", r".map((\1) => \1.username)", text)
 
     return text

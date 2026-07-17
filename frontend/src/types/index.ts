@@ -9,6 +9,8 @@ export type Role =
 
 export interface User {
   id: string;
+  /** Username đăng nhập (thường trùng `id` sau UserOrg). */
+  username?: string;
   employeeId: string;
   fullName: string;
   displayName?: string;

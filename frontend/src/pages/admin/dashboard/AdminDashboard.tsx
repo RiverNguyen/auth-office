@@ -29,7 +29,8 @@ interface ActivityLog {
     module: string;
     description?: string;
     createdAt: string;
-    User?: { id: number; fullName: string } | null;
+    User?: { id?: number | string; fullName?: string } | null;
+    UserOrg?: { username?: string; fullName?: string } | null;
 }
 
 const AdminDashboard: React.FC = () => {

@@ -12,6 +12,9 @@ import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
 import { DepartmentsService } from '../departments/departments.service';
 import { Prisma } from '@prisma/client';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { SupplierUsersRepository } from '../sync/supplier-users.repository';
+import { findUsersByPositionId } from '../../utils/user-org.util';
 
 const STEP_INCLUDE = {
   orderBy: { stepOrder: 'asc' } as const,
@@ -49,6 +52,8 @@ export class WorkflowsService {
   constructor(
     private prisma: PrismaService,
     private readonly departments: DepartmentsService,
+    private readonly bravoEmployees: BravoEmployeeService,
+    private readonly supplierUsers: SupplierUsersRepository,
   ) {}
 
   private normalizeBravoDepartmentIds(value: unknown): number[] {
@@ -106,19 +111,52 @@ export class WorkflowsService {
       bravoDepartmentNames =
         await this.resolveBravoDepartmentNames(bravoDepartmentIds);
     }
+
+    const createdByUsername =
+      typeof (workflow as Record<string, unknown>).createdByUsername ===
+      'string'
+        ? String(
+            (workflow as Record<string, unknown>).createdByUsername,
+          ).trim()
+        : '';
+    let Creator: { username: string; fullName: string } | null = null;
+    if (createdByUsername) {
+      const supplier =
+        await this.supplierUsers.findByUsername(createdByUsername);
+      Creator = {
+        username: createdByUsername,
+        fullName: supplier?.fullName?.trim() || createdByUsername,
+      };
+    }
+
     return {
       ...workflow,
       bravoDepartmentIds,
       bravoDepartmentNames,
+      Creator,
     };
   }
 
   private async getUserBravoDepartmentIds(username: string): Promise<number[]> {
-    const user = await this.prisma.userOrg.findUnique({
-      where: { username: username },
-      select: { bravoDepartmentIds: true },
-    });
-    return this.normalizeBravoDepartmentIds(user?.bravoDepartmentIds);
+    const normalized = username?.trim();
+    if (!normalized) return [];
+
+    const supplier = await this.supplierUsers.findByUsername(normalized);
+    if (supplier?.deptId != null && Number(supplier.deptId) > 0) {
+      return [Number(supplier.deptId)];
+    }
+
+    if (this.bravoEmployees.isConfigured()) {
+      const org = await this.bravoEmployees.findOrgByUsernameOrEmail(
+        normalized,
+        supplier?.email,
+      );
+      if (org?.departmentId != null && Number(org.departmentId) > 0) {
+        return [Number(org.departmentId)];
+      }
+    }
+
+    return [];
   }
 
   /** Luồng áp dụng cho user theo phòng ban Bravo (rỗng = dùng chung; cha bao gồm con). */
@@ -307,11 +345,10 @@ export class WorkflowsService {
     const userPermsMap = new Map<string, Set<string>>();
     const userNamesMap = new Map<string, string>();
     if (usernames.size > 0) {
-      const dbUsers = await this.prisma.userOrg.findMany({
+      const dbUsers = await this.prisma.userRole.findMany({
         where: { username: { in: [...usernames] }, status: 'active' },
         select: {
           username: true,
-          fullName: true,
           Role: {
             select: {
               RolePermissions: {
@@ -322,7 +359,7 @@ export class WorkflowsService {
         },
       });
       dbUsers.forEach((u) => {
-        userNamesMap.set(u.username, u.fullName);
+        userNamesMap.set(u.username, u.username);
         userPermsMap.set(
           u.username,
           new Set(
@@ -339,48 +376,23 @@ export class WorkflowsService {
     >();
     if (positionIds.size > 0) {
       const numericPositionIds = [...positionIds].map(Number);
-      const [dbPositions, dbPositionUsers] = await Promise.all([
-        this.prisma.position.findMany({
-          where: { id: { in: numericPositionIds } },
-          select: { id: true, name: true, code: true },
-        }),
-        this.prisma.userOrg.findMany({
-          where: {
-            positionId: { in: numericPositionIds },
-            status: 'active',
-            deletedAt: null,
-            ...(branchId ? { branchId } : {}),
-          },
-          select: {
-            username: true,
-            fullName: true,
-            positionId: true,
-            Role: {
-              select: {
-                RolePermissions: {
-                  select: { Permission: { select: { code: true } } },
-                },
-              },
-            },
-          },
-        }),
-      ]);
+      const dbPositions = await this.prisma.position.findMany({
+        where: { id: { in: numericPositionIds } },
+        select: { id: true, name: true, code: true },
+      });
 
       dbPositions.forEach((p) => {
         positionNamesMap.set(p.id, p.code ? `${p.code} - ${p.name}` : p.name);
       });
-      dbPositionUsers.forEach((u) => {
-        if (!u.positionId) return;
-        const arr = positionUsersMap.get(u.positionId) ?? [];
-        arr.push({
-          username: u.username,
-          fullName: u.fullName,
-          permissions: new Set(
-            u.Role?.RolePermissions.map((rp) => rp.Permission.code) ?? [],
-          ),
-        });
-        positionUsersMap.set(u.positionId, arr);
-      });
+
+      const byPosition = await findUsersByPositionId(
+        this.prisma,
+        this.bravoEmployees,
+        { positionIds: numericPositionIds },
+      );
+      for (const [id, users] of byPosition) {
+        positionUsersMap.set(id, users);
+      }
     }
 
     const check = (action: string, aType: string, aId?: string | null) => {
@@ -498,7 +510,6 @@ export class WorkflowsService {
           WorkflowSteps: { where: { stepOrder: { gt: 0 } }, ...STEP_INCLUDE },
           _count: { select: { Documents: true } },
           Domain: true,
-          Creator: { select: { fullName: true, username: true } },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
@@ -528,7 +539,6 @@ export class WorkflowsService {
       where: { id },
       include: {
         WorkflowSteps: { where: { stepOrder: { gt: 0 } }, ...STEP_INCLUDE },
-        Creator: { select: { username: true, fullName: true } },
         Domain: true,
       },
     });

@@ -82,7 +82,7 @@ async function main() {
     where: { branchId: branch.id, code: 'ROLE_SECRETARY' },
   });
   if (legacySecretary) {
-    await prisma.userOrg.updateMany({
+    await prisma.userRole.updateMany({
       where: { roleId: legacySecretary.id },
       data: { roleId: roleEmployee.id },
     });
@@ -711,8 +711,7 @@ async function main() {
 
   // Nếu DB cũ đang có Department.type='group' thì migrate sang bảng mới để tránh nhầm lẫn.
   // - tạo DepartmentGroup từ department group cũ (parentId = phòng ban)
-  // - chuyển member: user.departmentId == oldGroupDept.id → department_group_members
-  // - trả user.departmentId về parent department để dữ liệu phòng ban không bị “lẫn”
+  // Member migration via userProfile.departmentId removed (profile is role-only).
   const legacyGroupDepts = await prisma.department.findMany({
     where: { branchId: branch.id, type: 'group', status: 'active' },
     select: {
@@ -729,38 +728,13 @@ async function main() {
     const tone =
       (gd.description?.match(/tone=(teal|mustard|purple)/)?.[1] as any) ??
       'mustard';
-    const grp = await upsertGroup(
+    await upsertGroup(
       { id: gd.parentId, branchId: branch.id },
       gd.code,
       gd.name,
       tone,
       gd.sortOrder ?? 0,
     );
-
-    const usersInLegacy = await prisma.userOrg.findMany({
-      where: {
-        branchId: branch.id,
-        departmentId: gd.id,
-        status: 'active',
-        deletedAt: null,
-      },
-      select: { username: true },
-    });
-
-    // reset user.departmentId -> parent department
-    if (usersInLegacy.length) {
-      await prisma.userOrg.updateMany({
-        where: { username: { in: usersInLegacy.map((u) => u.username) } },
-        data: { departmentId: gd.parentId },
-      });
-      await prisma.departmentGroupMember.createMany({
-        data: usersInLegacy.map((u) => ({
-          groupId: grp.id,
-          username: u.username,
-        })),
-        skipDuplicates: true,
-      });
-    }
   }
 
   // Sau khi migrate, khóa các record group cũ để tránh lẫn dữ liệu (không còn dùng Department.type='group')
@@ -913,45 +887,29 @@ async function main() {
     directorPerms.map((p) => p.code).sort(),
   );
 
-  // 6. Users (UserOrg — username PK, no local password)
+  // 6. User profiles — seed E-Office admins (identity on Supplier)
   const usersData = [
-    {
-      employeeCode: 'ADM001',
-      fullName: 'Nguyễn Văn Admin',
-      username: 'admin',
-      email: 'admin@bateco.vn',
-      phone: '0912345678',
-      departmentId: deptCNTT.id,
-      positionId: null,
-      roleId: roleAdmin.id,
-      certActivated: true,
-    },
+    { username: 'admin', roleId: roleAdmin.id },
   ];
 
   for (const u of usersData) {
-    await prisma.userOrg.upsert({
+    await prisma.userRole.upsert({
       where: { username: u.username },
       update: {
-        departmentId: u.departmentId,
-        positionId: u.positionId,
         roleId: u.roleId,
-        fullName: u.fullName,
-        employeeCode: u.employeeCode,
-        email: u.email,
-        phone: u.phone,
         status: 'active',
-        certActivated: u.certActivated,
+        deletedAt: null,
       },
       create: {
-        branchId: branch.id,
+        username: u.username,
+        roleId: u.roleId,
         status: 'active',
-        ...u,
       },
     });
   }
   const purgeResult = await purgeNonAdminUsers(prisma);
   console.log(
-    `✅ Users: admin only (removed ${purgeResult.deletedUsers} demo accounts)`,
+    `✅ Users: admin (ROLE_ADMIN); removed ${purgeResult.deletedUsers} other accounts`,
   );
   console.log('   Employee list: Bravo ERP (vB20Employee_HrmExplore)');
 
@@ -959,7 +917,7 @@ async function main() {
   await prisma.department.updateMany({ data: { managerUsername: null } });
   console.log('✅ Department group members & managers cleared');
 
-  const adminUser = await prisma.userOrg.findFirstOrThrow({
+  const adminUser = await prisma.userRole.findFirstOrThrow({
     where: { username: 'admin' },
   });
 

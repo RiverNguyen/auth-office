@@ -4,9 +4,10 @@ import { ArchiveService } from './archive.service';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { DepartmentsModule } from '../departments/departments.module';
 import { MailerModule } from '../mailer/mailer.module';
+import { SyncModule } from '../sync/sync.module';
 
 @Module({
-  imports: [PrismaModule, DepartmentsModule, MailerModule],
+  imports: [PrismaModule, DepartmentsModule, MailerModule, SyncModule],
   controllers: [ArchiveController],
   providers: [ArchiveService],
   exports: [ArchiveService],

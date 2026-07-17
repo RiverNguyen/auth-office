@@ -103,13 +103,13 @@ export class CreateDocumentDto {
   uploadAudience?: 'public' | 'department' | 'private';
 
   @ApiPropertyOptional({
-    description: 'Danh sách ID người nhận cụ thể cho văn bản upload private',
-    type: [Number],
+    description:
+      'Danh sách người nhận cụ thể (username hoặc id số Supplier legacy) cho upload private',
+    type: [String],
   })
   @IsOptional()
   @IsArray()
-  @IsInt({ each: true })
-  uploadRecipientUserIds?: number[];
+  uploadRecipientUserIds?: Array<string | number>;
 
   @ApiPropertyOptional({
     description: 'Giá trị hợp đồng (VNĐ), dùng cho điều kiện bước luồng',

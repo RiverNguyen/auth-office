@@ -479,24 +479,28 @@ export class UsersController {
   @RequirePermissions('USER_UPDATE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Cập nhật thông tin người dùng' })
-  update(@Param('id') id: string, @Body() dto: UpdateUserDto) {
-    return this.usersService.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.usersService.update(id, dto, user);
   }
 
   @Put(':id/lock')
   @RequirePermissions('USER_UPDATE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Khóa tài khoản' })
-  lock(@Param('id') id: string) {
-    return this.usersService.toggleLock(id, true);
+  lock(@Param('id') id: string, @CurrentUser() user: JwtUser) {
+    return this.usersService.toggleLock(id, true, user);
   }
 
   @Put(':id/unlock')
   @RequirePermissions('USER_UPDATE')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
   @ApiOperation({ summary: 'Mở khóa tài khoản' })
-  unlock(@Param('id') id: string) {
-    return this.usersService.toggleLock(id, false);
+  unlock(@Param('id') id: string, @CurrentUser() user: JwtUser) {
+    return this.usersService.toggleLock(id, false, user);
   }
 
   @Put(':id/reset-password')
@@ -521,7 +525,7 @@ export class UsersController {
   @RequirePermissions('USER_DELETE')
   @Roles('ROLE_ADMIN')
   @ApiOperation({ summary: 'Xóa người dùng (soft delete)' })
-  remove(@Param('id') id: string) {
-    return this.usersService.remove(id);
+  remove(@Param('id') id: string, @CurrentUser() user: JwtUser) {
+    return this.usersService.remove(id, user);
   }
 }

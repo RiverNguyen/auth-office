@@ -11,6 +11,14 @@ export class FinalizeSigningDto {
   sessionId?: string;
 
   @ApiPropertyOptional({
+    description:
+      'Ảnh chữ ký (base64 hoặc data URL) dùng đóng dấu PDF cho ký nháy / ký duyệt ảnh',
+  })
+  @IsOptional()
+  @IsString()
+  signatureImageBase64?: string;
+
+  @ApiPropertyOptional({
     description: 'Thông tin chứng thư từ MISA sau khi ký thành công',
   })
   @IsOptional()

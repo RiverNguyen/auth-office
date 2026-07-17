@@ -79,7 +79,7 @@ export class AuthController {
   @Post('sync-supplier-org')
   @ApiOperation({
     summary:
-      'Đồng bộ phòng ban / chức danh từ Supplier profile → user_org local',
+      'Đồng bộ phòng ban / chức danh từ Supplier profile → user_profile local',
   })
   syncSupplierOrg(
     @CurrentUser() user: JwtUser,

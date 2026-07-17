@@ -1,13 +1,9 @@
-import { inIns } from '../../utils/prisma-db.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailerService } from './mailer.service';
 import { buildSigningEmail } from './signing-email.template';
 import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
-import {
-  isValidInternalEmailRecipient,
-  normalizeRecipientEmail,
-} from '../../utils/email-recipient.util';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 const EMAIL_LINE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -30,6 +26,9 @@ function normalizeConditionsJson(raw: unknown): Record<string, unknown> | null {
 /**
  * Gửi email theo `workflow_steps.conditions.notifications.email.recipients`
  * khi hoàn thành bước (ban hành / phê duyệt / ký — bước cuối).
+ *
+ * UserRole is role-only (no email/fullName). Token `user:` resolves via Bravo.
+ * `department:` still skipped (no batch dept→email map without more schema).
  */
 @Injectable()
 export class WorkflowStepMailService {
@@ -38,6 +37,7 @@ export class WorkflowStepMailService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mailer: MailerService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
 
   private async resolveRecipientEmails(
@@ -65,38 +65,30 @@ export class WorkflowStepMailService {
       switch (kind) {
         case 'user': {
           if (!rawValue) continue;
-          // Không khóa cứng branchId: tránh mất email khi user/ tài liệu lệch chi nhánh cấu hình;
-          // vẫn chỉ lấy tài khoản đang active.
-          const u = await this.prisma.userOrg.findFirst({
-            where: { username: rawValue, status: 'active', deletedAt: null },
-            select: { email: true, Role: { select: { code: true } } },
-          });
-          if (u && isValidInternalEmailRecipient(u)) {
-            out.add(normalizeRecipientEmail(u.email));
-          }
-          else
-            this.logger.warn(
-              `Không tìm thấy email cho token user:${rawValue} (inactive hoặc không tồn tại)`,
-            );
+          const contact = (
+            await this.bravoEmployees.findContactsByUsernames([rawValue])
+          ).get(rawValue.toLowerCase());
+          const email = contact?.email?.trim()?.toLowerCase();
+          if (email && !email.endsWith('@bravo.local')) out.add(email);
           break;
         }
+        case 'department':
+          this.logger.warn(
+            `Token department:${rawValue} bỏ qua (chưa resolve email theo phòng ban)`,
+          );
+          break;
         case 'customer': {
           if (!rawValue) continue;
-          const u = await this.prisma.userOrg.findFirst({
-            where: {
-              username: rawValue,
-              status: 'active',
-              deletedAt: null,
-              Role: { code: 'ROLE_CUSTOMER' },
-            },
-            select: { email: true, Role: { select: { code: true } } },
-          });
-          if (u && isValidInternalEmailRecipient(u)) {
-            out.add(normalizeRecipientEmail(u.email));
+          // Prefer customer table when token is numeric customer id
+          const customerId = Number(rawValue);
+          if (Number.isNaN(customerId)) {
+            const contact = (
+              await this.bravoEmployees.findContactsByUsernames([rawValue])
+            ).get(rawValue.toLowerCase());
+            const email = contact?.email?.trim()?.toLowerCase();
+            if (email && !email.endsWith('@bravo.local')) out.add(email);
             break;
           }
-          const customerId = Number(rawValue);
-          if (Number.isNaN(customerId)) break;
           const c = await this.prisma.customer.findFirst({
             where: {
               id: customerId,
@@ -123,54 +115,12 @@ export class WorkflowStepMailService {
           if (c?.email) out.add(c.email.toLowerCase());
           break;
         }
-        case 'department': {
-          const id = Number(rawValue);
-          if (Number.isNaN(id)) continue;
-          const users = await this.prisma.userOrg.findMany({
-            where: {
-              departmentId: id,
-              status: 'active',
-              deletedAt: null,
-              branchId,
-            },
-            select: { email: true, Role: { select: { code: true } } },
-          });
-          for (const u of users) {
-            if (isValidInternalEmailRecipient(u)) {
-              out.add(normalizeRecipientEmail(u.email));
-            }
-          }
-          break;
-        }
         default:
           this.logger.warn(`Token nhận email không hỗ trợ: ${t}`);
       }
     }
 
     return [...out];
-  }
-
-  private async resolveRecipientNames(
-    emails: string[],
-  ): Promise<Map<string, string>> {
-    const users = await this.prisma.userOrg.findMany({
-      where: {
-        email: inIns(emails),
-        deletedAt: null,
-        status: 'active',
-      },
-        select: { email: true, fullName: true, Role: { select: { code: true } } },
-    });
-
-    const names = new Map<string, string>();
-    for (const user of users) {
-      if (!isValidInternalEmailRecipient(user)) continue;
-      names.set(
-        user.email.toLowerCase(),
-        user.fullName?.trim() || 'Anh/Chị',
-      );
-    }
-    return names;
   }
 
   /**
@@ -206,10 +156,10 @@ export class WorkflowStepMailService {
     }
 
     const isPublish = params.template === 'publish';
-    const recipientNames = await this.resolveRecipientNames(addresses);
     const sent: string[] = [];
 
     for (const to of addresses) {
+      if (!to) continue;
       const subject = isPublish
         ? buildDocumentEmailSubject(
             'PHVB',
@@ -223,7 +173,7 @@ export class WorkflowStepMailService {
           );
       const { html } = buildSigningEmail({
         variant: 'custom',
-        recipientName: recipientNames.get(to) ?? 'Anh/Chị',
+        recipientName: 'Anh/Chị',
         documentId: params.documentId,
         documentNumber: params.documentNumber,
         documentTitle: params.title,

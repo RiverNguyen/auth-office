@@ -1,24 +1,52 @@
 import { PrismaClient } from '@prisma/client';
 
+/** Seeded / protected E-Office admin usernames (case-insensitive). */
+const KEEP_ADMIN_USERNAMES = ['admin', 'GIANGDG'];
+
 export async function purgeNonAdminUsers(prisma: PrismaClient) {
-  const admin = await prisma.userOrg.findFirst({
-    where: { username: 'admin', deletedAt: null },
+  const keepLower = new Set(
+    KEEP_ADMIN_USERNAMES.map((u) => u.trim().toLowerCase()),
+  );
+
+  const keepAdmins = await prisma.userRole.findMany({
+    where: {
+      deletedAt: null,
+      OR: KEEP_ADMIN_USERNAMES.map((username) => ({
+        username: { equals: username, mode: 'insensitive' as const },
+      })),
+    },
     select: { username: true },
   });
 
-  if (!admin) {
-    throw new Error('Admin user (username=admin) not found');
+  if (!keepAdmins.length) {
+    throw new Error(
+      `No protected admin profiles found (expected one of: ${KEEP_ADMIN_USERNAMES.join(', ')})`,
+    );
   }
 
+  const keepUsernames = keepAdmins.map((u) => u.username);
+  const primaryAdmin =
+    keepUsernames.find((u) => u.toLowerCase() === 'admin') ||
+    keepUsernames[0];
+
   const nonAdminUsernames = (
-    await prisma.userOrg.findMany({
-      where: { username: { not: admin.username }, deletedAt: null },
+    await prisma.userRole.findMany({
+      where: {
+        deletedAt: null,
+        NOT: {
+          OR: KEEP_ADMIN_USERNAMES.map((username) => ({
+            username: { equals: username, mode: 'insensitive' as const },
+          })),
+        },
+      },
       select: { username: true },
     })
-  ).map((u) => u.username);
+  )
+    .map((u) => u.username)
+    .filter((u) => !keepLower.has(u.toLowerCase()));
 
   if (!nonAdminUsernames.length) {
-    return { deletedUsers: 0, adminUsername: admin.username };
+    return { deletedUsers: 0, adminUsername: primaryAdmin };
   }
 
   await prisma.$transaction(async (tx) => {
@@ -85,17 +113,17 @@ export async function purgeNonAdminUsers(prisma: PrismaClient) {
 
     await tx.workflow.updateMany({
       where: { createdByUsername: { in: nonAdminUsernames } },
-      data: { createdByUsername: admin.username },
+      data: { createdByUsername: primaryAdmin },
     });
 
-    await tx.userOrg.deleteMany({
+    await tx.userRole.deleteMany({
       where: { username: { in: nonAdminUsernames } },
     });
   });
 
   return {
     deletedUsers: nonAdminUsernames.length,
-    adminUsername: admin.username,
+    adminUsername: primaryAdmin,
   };
 }
 

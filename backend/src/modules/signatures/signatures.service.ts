@@ -25,8 +25,6 @@ import {
 } from '../workflows/workflow-step-signing.util';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
-import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
-import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
 import { appendSigningTimeToSignaturePng } from '../../utils/signature-signing-time.util';
 import {
   resolveRequiredAttachmentIds,
@@ -646,7 +644,7 @@ export class SignaturesService {
             currentStep: true,
             createdAt: true,
             stepInitialSignOverrides: true,
-            Creator: { select: { username: true, fullName: true} },
+            createdByUsername: true,
             DocumentType: { select: { id: true, name: true } },
             DocAttachments: {
               where: { fileType: 'pdf', deletedAt: null },
@@ -756,7 +754,7 @@ export class SignaturesService {
             status: true,
             currentStep: true,
             createdAt: true,
-            Creator: { select: { username: true, fullName: true} },
+            createdByUsername: true,
             DocumentType: { select: { id: true, name: true, code: true } },
           },
         },
@@ -774,7 +772,7 @@ export class SignaturesService {
         status: string;
         currentStep: number | null;
         createdAt: Date;
-        Creator: { username: string; fullName: string } | null;
+        createdByUsername: string;
         DocumentType: { id: number; name: string; code: string } | null;
       } | null;
     }>;
@@ -789,6 +787,7 @@ export class SignaturesService {
         status: string;
         currentStep: number | null;
         createdAt: Date;
+        createdByUsername: string;
         Creator: { username: string; fullName: string } | null;
         DocumentType: { id: number; name: string; code: string } | null;
         signedAt: Date | null;
@@ -799,6 +798,9 @@ export class SignaturesService {
       if (!doc || map.has(doc.id)) continue;
       map.set(doc.id, {
         ...doc,
+        Creator: doc.createdByUsername
+          ? { username: doc.createdByUsername, fullName: doc.createdByUsername }
+          : null,
         signedAt: row.signTime ?? row.createdAt,
       });
     }
@@ -984,11 +986,6 @@ export class SignaturesService {
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
 
-    const signer = await this.prisma.userOrg.findUnique({
-      where: { username: signerUsername },
-      select: { fullName: true },
-    });
-
     const steps = doc.Workflow?.WorkflowSteps ?? [];
     const activeActions = ['sign', 'approve', 'review'];
     const currentStep = steps.find(
@@ -1083,7 +1080,7 @@ export class SignaturesService {
           branchId: doc.branchId,
           username: sendBackToUserId,
           title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã bị ${signer?.fullName ?? ''} từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+          message: `Văn bản "${doc.title}" đã bị ${signerUsername} từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
           type: 'rejection',
           referenceType: 'document',
           referenceId: documentId,
@@ -1610,86 +1607,66 @@ export class SignaturesService {
     };
   }
 
-  /** Ảnh chữ ký MISA đã lưu trên hồ sơ (JSON). */
-  private parseMisaSignatureImagePaths(
-    raw: unknown,
-  ): Array<{ filePath: string }> {
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .map((item: any) => {
-        const filePath = String(item?.filePath || '').trim();
-        return filePath ? { filePath } : null;
-      })
-      .filter((x): x is { filePath: string } => !!x);
-  }
-
   /**
-   * Lấy bytes ảnh chữ ký: profile upload → ảnh MISA đã đồng bộ → override base64 (CA/MISA).
+   * Signature bytes: client base64/data-URL, or local upload path under /uploads.
+   * UserRole is role-only — images live on Supplier / payload when signing.
    */
   private async resolveSignerSignatureBytes(
-    signerUsername: string,
+    _signerUsername: string,
     overrideImageBase64?: string,
-    preferredSignatureType?: string,
+    _preferredSignatureType?: string,
   ): Promise<Buffer | null> {
-    if (overrideImageBase64?.trim()) {
+    const raw = overrideImageBase64?.trim();
+    if (!raw) return null;
+
+    // Path từ Hồ sơ / Supplier (vd. /uploads/signatures/sig_xxx.png)
+    const looksLikePath =
+      (raw.startsWith('/') ||
+        raw.startsWith('uploads/') ||
+        raw.includes('/uploads/')) &&
+      !raw.startsWith('data:') &&
+      raw.length < 800 &&
+      !/^[A-Za-z0-9+/=\r\n]+$/.test(raw.replace(/^data:image\/[a-z+]+;base64,/i, ''));
+
+    if (looksLikePath || /\.(png|jpe?g|webp)(\?|$)/i.test(raw)) {
+      const fromFile = this.readSignatureFileBytes(raw);
+      if (fromFile?.length) return fromFile;
+    }
+
+    try {
+      const b64 = raw
+        .replace(/^data:image\/[a-z+]+;base64,/i, '')
+        .trim();
+      if (b64) return Buffer.from(b64, 'base64');
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private readSignatureFileBytes(filePath: string): Buffer | null {
+    const normalized = String(filePath || '')
+      .replace(/^https?:\/\/[^/]+/i, '')
+      .replace(/^\/+/, '')
+      .trim();
+    if (!normalized) return null;
+    const candidates = normalized.startsWith('uploads/')
+      ? [normalized]
+      : [
+          normalized,
+          `uploads/signatures/${normalized}`,
+          `uploads/misa-signatures/${normalized}`,
+          `uploads/${normalized}`,
+        ];
+    for (const rel of candidates) {
+      const full = join(process.cwd(), rel);
+      if (!existsSync(full)) continue;
       try {
-        const b64 = overrideImageBase64
-          .replace(/^data:image\/[a-z+]+;base64,/i, '')
-          .trim();
-        if (b64) return Buffer.from(b64, 'base64');
+        return readFileSync(full);
       } catch {
         return null;
       }
     }
-
-    const signer = await this.prisma.userOrg.findUnique({
-      where: { username: signerUsername },
-      select: {
-        signatureImage: true,
-        initialSignatureImage: true,
-        approvalSignatureImage: true,
-        misaSignatureImages: true,
-      },
-    });
-    if (!signer) return null;
-
-    const profileSignaturePath =
-      preferredSignatureType === 'INITIAL'
-        ? signer.signatureImage || signer.initialSignatureImage
-        : preferredSignatureType === 'APPROVAL'
-          ? signer.approvalSignatureImage
-          : signer.approvalSignatureImage ||
-            signer.initialSignatureImage ||
-            signer.signatureImage;
-
-    if (profileSignaturePath) {
-      const profilePath = join(
-        process.cwd(),
-        String(profileSignaturePath).replace(/^\/+/, ''),
-      );
-      if (existsSync(profilePath)) {
-        return readFileSync(profilePath);
-      }
-    }
-
-    const misaImages = this.parseMisaSignatureImagePaths(
-      signer.misaSignatureImages,
-    );
-    for (const img of misaImages) {
-      const rel = img.filePath.replace(/^\/+/, '');
-      const candidates = rel.startsWith('uploads/')
-        ? [join(process.cwd(), rel)]
-        : [
-            join(process.cwd(), 'uploads/misa-signatures', rel),
-            join(process.cwd(), 'uploads/signatures', rel),
-          ];
-      for (const full of candidates) {
-        if (existsSync(full)) {
-          return readFileSync(full);
-        }
-      }
-    }
-
     return null;
   }
 
@@ -1713,7 +1690,7 @@ export class SignaturesService {
     );
     if (!sigImageBytes) {
       throw new BadRequestException(
-        'Bạn chưa có ảnh chữ ký trên hệ thống. Vui lòng cấu hình chữ ký số (MISA) hoặc tải ảnh chữ ký trong Hồ sơ.',
+        'Chưa có ảnh chữ ký. Ảnh chữ ký lấy từ Supplier / payload khi ký — UserRole không còn lưu signatureImage.',
       );
     }
 
@@ -2015,7 +1992,6 @@ export class SignaturesService {
 
     const signatures: any[] = await this.prisma.docSignature.findMany({
       where: { documentId, attachmentId: { not: null } },
-      include: { Signer: { select: { username: true, fullName: true} } },
       orderBy: { signTime: 'asc' },
     });
 
@@ -2135,7 +2111,7 @@ export class SignaturesService {
         isDraft: s.isDraft,
         isConfirmed: s.isConfirmed || Boolean(s.signTime),
         signerUsername: s.signerUsername,
-        signerName: s.Signer?.fullName ?? '',
+        signerName: s.signerUsername ?? '',
         isCurrentUser: s.signerUsername === currentUsername,
         signedAt: s.signTime,
       })),
@@ -2738,7 +2714,7 @@ export class SignaturesService {
 
       const sigImageBytes = await this.resolveSignerSignatureBytes(
         signerUsername,
-        dto?.misaData?.signatureImageBase64,
+        dto?.signatureImageBase64 ?? dto?.misaData?.signatureImageBase64,
         effectiveSignKind === 'initial'
           ? 'INITIAL'
           : effectiveSignKind === 'approval'
@@ -3351,70 +3327,11 @@ export class SignaturesService {
   }
 
   async sendOtp(documentId: number, username: string) {
-    const doc = await this.checkSignPermission(documentId, username);
-    const user = await this.prisma.userOrg.findUnique({
-      where: { username: username },
-      select: { email: true, fullName: true, Role: { select: { code: true } } },
-    });
-
-    if (!user || !isValidInternalEmailRecipient(user)) {
-      throw new BadRequestException(
-        'Tài khoản của bạn chưa cấu hình địa chỉ email nhận mã OTP.',
-      );
-    }
-
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    this.signOtps.set(`${documentId}_${username}`, {
-      otp,
-      expiresAt: Date.now() + 5 * 60 * 1000,
-    });
-
-    const subject = buildDocumentEmailSubject(
-      'OTP KÝ SỐ',
-      doc.documentNumber || doc.title,
-      'cần mã xác thực',
+    await this.checkSignPermission(documentId, username);
+    // Email/fullName live on Supplier identity, not role-only UserRole.
+    throw new BadRequestException(
+      'Email nhận OTP lấy từ Supplier SSO. UserRole cục bộ không còn lưu email — chưa gửi được OTP từ hồ sơ local.',
     );
-    const html = `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-        <h2 style="color: #4f46e5; text-align: center; margin-bottom: 24px;">Xác Thực Ký Số Văn Bản</h2>
-        <p>Kính chào <strong>${user.fullName}</strong>,</p>
-        <p>Bạn đã yêu cầu mã OTP để xác nhận ký số văn bản sau:</p>
-        <div style="background-color: #f8fafc; border-left: 4px solid #4f46e5; padding: 12px; margin: 16px 0; border-radius: 4px;">
-          <p style="margin: 4px 0;"><strong>Văn bản:</strong> ${doc.title}</p>
-          <p style="margin: 4px 0;"><strong>Số hiệu:</strong> ${doc.documentNumber || 'Chưa ban hành'}</p>
-        </div>
-        <p>Vui lòng sử dụng mã xác thực (OTP) dưới đây để hoàn tất giao dịch:</p>
-        <div style="background: #f1f5f9; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 16px; text-align: center; margin: 24px 0;">
-          <span style="font-size: 28px; font-weight: bold; letter-spacing: 8px; color: #4f46e5;">${otp}</span>
-        </div>
-        <p style="color: #64748b; font-size: 13px; text-align: center;">Mã xác thực có hiệu lực trong vòng <strong>5 phút</strong>. Tuyệt đối không chia sẻ mã này cho bất kỳ ai khác.</p>
-        <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-        <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">Đây là email tự động từ hệ thống Bateco E-Office. Vui lòng không trả lời email này.</p>
-      </div>
-    `;
-
-    const emailSent = await this.mailerService.sendMail(
-      user.email,
-      subject,
-      html,
-      doc.branchId ?? undefined,
-    );
-
-    if (!emailSent) {
-      this.logger.warn(
-        `Không gửi được email OTP ký số tới: ${user.email} (Có thể do SMTP chưa cấu hình). OTP hiện tại: ${otp}`,
-      );
-      return {
-        message: `Mã OTP đã được tạo (Gửi mail thất bại do cấu hình SMTP). Vui lòng kiểm tra log backend để lấy mã.`,
-        email: user.email,
-        _mockOtp: otp,
-      };
-    }
-
-    return {
-      message: 'Mã OTP xác thực đã được gửi về email của bạn thành công.',
-      email: user.email,
-    };
   }
 
   async finalizeWithOtp(

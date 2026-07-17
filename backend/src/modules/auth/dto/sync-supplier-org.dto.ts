@@ -2,7 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Min } from 'class-validator';
 
-/** Đồng bộ phòng ban / chức danh từ Supplier profile → user_org. */
+/** Đồng bộ phòng ban / chức danh từ Supplier profile → user_profile. */
 export class SyncSupplierOrgDto {
   @ApiPropertyOptional({ description: 'Bravo department id (dept_id từ /me)' })
   @IsOptional()

@@ -24,6 +24,7 @@ import { SyncSupplierOrgDto } from './dto/sync-supplier-org.dto';
 import { SystemLogService } from '../system-log/system-log.service';
 import { BravoDepartmentService } from '../sync/bravo-department.service';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { SupplierUsersRepository } from '../sync/supplier-users.repository';
 import { jsonInput } from '../../utils/prisma-json.util';
 
 interface SupplierSsoUser {
@@ -67,6 +68,7 @@ export class AuthService {
     private systemLog: SystemLogService,
     private bravoEmployees: BravoEmployeeService,
     private bravoDepartments: BravoDepartmentService,
+    private supplierUsers: SupplierUsersRepository,
     private config: ConfigService,
   ) {}
 
@@ -89,7 +91,7 @@ export class AuthService {
     return null;
   }
 
-  /** Clamp SSO profile strings to user_org column limits. */
+  /** Clamp SSO profile strings to user_profile column limits. */
   private clampDbString(
     value: string | null | undefined,
     max: number,
@@ -221,7 +223,7 @@ export class AuthService {
     return null;
   }
 
-  /** Map Supplier profile (dept_id, row_id_job_position…) → user_org local fields. */
+  /** Map Supplier profile (dept_id, row_id_job_position…) → user_profile local fields. */
   private async resolveSupplierOrgSyncData(
     profile: Record<string, unknown>,
     branchId: number,
@@ -352,12 +354,15 @@ export class AuthService {
     return firstBranch?.id ?? 1;
   }
 
-  private async upsertUserOrgFromSso(params: {
+  /**
+   * Ensure E-Office user_roles row exists (username + role only).
+   * Identity / dept / signatures stay on Supplier.
+   */
+  private async ensureUserRole(params: {
     username: string;
     supplierUser: SupplierSsoUser;
-    supplierEmail: string | null;
   }) {
-    const { username: rawUsername, supplierUser, supplierEmail } = params;
+    const { username: rawUsername, supplierUser } = params;
     const username = rawUsername.trim();
     if (!username || username.length > 50) {
       throw new BadRequestException(
@@ -365,78 +370,12 @@ export class AuthService {
       );
     }
 
-    const profile = supplierUser.profile ?? {};
-    const fullName =
-      this.clampDbString(
-        this.getProfileString(profile, [
-          'fullName',
-          'full_name',
-          'name',
-          'displayName',
-          'display_name',
-        ]) ||
-          supplierUser.username?.trim() ||
-          supplierEmail ||
-          username,
-        100,
-      ) || username;
-    const email =
-      this.clampDbString(
-        supplierEmail ||
-          `${username.replace(/[^a-zA-Z0-9._-]/g, '_')}@sso.local`,
-        100,
-      ) || `${username.slice(0, 64)}@sso.local`;
-    const phone = this.clampDbString(
-      this.getProfileString(profile, [
-        'phone',
-        'phoneNumber',
-        'mobile',
-        'tel',
-      ]),
-      30,
-    );
-    const displayName = this.clampDbString(
-      this.getProfileString(profile, ['displayName', 'display_name']),
-      100,
-    );
-    const avatarUrl = this.normalizeSsoAvatarUrl(
-      this.getProfileString(profile, [
-        'avatarUrl',
-        'avatar_url',
-        'avatar',
-        'image',
-      ]),
-    );
-    const supplierUserId = Number(supplierUser.id);
-    const supplierUserIdValue =
-      Number.isInteger(supplierUserId) && supplierUserId > 0
-        ? supplierUserId
-        : null;
+    const roleInclude = { Role: true } as const;
 
-    const userOrgInclude = {
-      Role: true,
-      Department: true,
-      Position: true,
-    } as const;
-
-    // Prefer existing org row (case-insensitive username, then Supplier id, then email)
-    // so SSO does not try to create a duplicate when Bravo usernames differ only by case
-    // or the same person already exists under the migrated email.
-    let existing =
-      (await this.prisma.userOrg.findFirst({
-        where: { username: equalsIns(username) },
-        include: userOrgInclude,
-      })) ||
-      (supplierUserIdValue != null
-        ? await this.prisma.userOrg.findUnique({
-            where: { supplierUserId: supplierUserIdValue },
-            include: userOrgInclude,
-          })
-        : null) ||
-      (await this.prisma.userOrg.findFirst({
-        where: { email: equalsIns(email) },
-        include: userOrgInclude,
-      }));
+    const existing = await this.prisma.userRole.findFirst({
+      where: { username: equalsIns(username) },
+      include: roleInclude,
+    });
 
     if (existing) {
       if (existing.status !== 'active') {
@@ -448,131 +387,53 @@ export class AuthService {
           HttpStatus.FORBIDDEN,
         );
       }
-
-      const otherWithEmail = email
-        ? await this.prisma.userOrg.findFirst({
-            where: {
-              email: equalsIns(email),
-              NOT: { username: equalsIns(existing.username) },
-            },
-            select: { username: true },
-          })
-        : null;
-
-      const otherWithSupplierId =
-        supplierUserIdValue != null
-          ? await this.prisma.userOrg.findFirst({
-              where: {
-                supplierUserId: supplierUserIdValue,
-                NOT: { username: equalsIns(existing.username) },
-              },
-              select: { username: true },
-            })
-          : null;
-
-      const orgSync = await this.resolveSupplierOrgSyncData(
-        profile,
-        existing.branchId,
-      );
-
-      return this.prisma.userOrg.update({
-        where: { username: existing.username },
-        data: {
-          lastLoginAt: new Date(),
-          ...(supplierUserIdValue != null && !otherWithSupplierId
-            ? { supplierUserId: supplierUserIdValue }
-            : {}),
-          ...(fullName ? { fullName } : {}),
-          ...(email && !otherWithEmail ? { email } : {}),
-          ...(phone ? { phone } : {}),
-          ...(displayName !== null ? { displayName } : {}),
-          ...(avatarUrl ? { avatarUrl } : {}),
-          ...orgSync,
-        },
-        include: userOrgInclude,
-      });
+      return existing;
     }
 
+    const supplierIdNum = Number(supplierUser.id);
+    const supplierDb =
+      (Number.isInteger(supplierIdNum) && supplierIdNum > 0
+        ? await this.supplierUsers.findById(supplierIdNum)
+        : null) || (await this.supplierUsers.findByUsername(username));
+
+    const canonicalUsername = supplierDb?.username?.trim() || username;
     const branchId = await this.resolveDefaultBranchId();
     const role = await this.resolveDefaultEmployeeRole(branchId);
-    const orgSync = await this.resolveSupplierOrgSyncData(profile, branchId);
 
-    // Guarantee unique email on create (email is unique in user_org)
-    let createEmail = email;
-    const emailConflict = await this.prisma.userOrg.findFirst({
-      where: { email: equalsIns(createEmail) },
-      select: { username: true },
-    });
-    if (emailConflict) {
-      createEmail =
-        this.clampDbString(
-          `${username.replace(/[^a-zA-Z0-9._-]/g, '_')}@sso.local`,
-          100,
-        ) || `${username.slice(0, 40)}.${Date.now()}@sso.local`;
-    }
-
-    return this.prisma.userOrg.create({
+    return this.prisma.userRole.create({
       data: {
-        username,
-        supplierUserId: supplierUserIdValue,
-        branchId,
-        fullName,
-        email: createEmail,
-        phone,
-        displayName,
-        avatarUrl,
+        username: canonicalUsername,
         roleId: role.id,
         status: 'active',
-        lastLoginAt: new Date(),
-        ...orgSync,
       },
-      include: userOrgInclude,
+      include: roleInclude,
     });
   }
 
-  /** Đồng bộ phòng ban / chức danh từ Supplier /me → user_org (phiên đang mở). */
+  /**
+   * Org fields live on Supplier — E-Office no longer persists them on user_profile.
+   * Kept for API compatibility; returns current local role profile + echo of DTO.
+   */
   async syncSupplierOrg(currentUser: JwtUser, dto: SyncSupplierOrgDto) {
     const username = currentUser.sub || currentUser.username;
-    const user = await this.prisma.userOrg.findUnique({
+    const user = await this.prisma.userRole.findUnique({
       where: { username },
-      select: { branchId: true },
+      include: { Role: true },
     });
     if (!user) {
       throw new BadRequestException('Người dùng không tồn tại');
     }
 
-    const profile: Record<string, unknown> = {};
-    if (dto.dept_id != null) profile.dept_id = dto.dept_id;
-    if (dto.dept_name?.trim()) profile.dept_name = dto.dept_name.trim();
-    if (dto.row_id_job_position?.trim()) {
-      profile.row_id_job_position = dto.row_id_job_position.trim();
-    }
-    if (dto.job_position_name?.trim()) {
-      profile.job_position_name = dto.job_position_name.trim();
-    }
-
-    const orgSync = await this.resolveSupplierOrgSyncData(
-      profile,
-      user.branchId,
-    );
-    if (Object.keys(orgSync).length === 0) {
-      return {
-        message: 'Không có dữ liệu phòng ban / chức danh để đồng bộ',
-        data: null,
-      };
-    }
-
-    const updated = await this.prisma.userOrg.update({
-      where: { username },
-      data: orgSync,
-      include: { Role: true, Department: true, Position: true },
-    });
-    const enriched = await this.enrichProfileUser(
-      updated as unknown as Record<string, unknown>,
-    );
     return {
-      message: 'Đã đồng bộ phòng ban / chức danh từ Supplier',
-      data: enriched,
+      message:
+        'Phòng ban / chức danh lấy từ Supplier `/me` — không ghi vào user_roles',
+      data: {
+        ...user,
+        dept_id: dto.dept_id ?? null,
+        dept_name: dto.dept_name ?? null,
+        row_id_job_position: dto.row_id_job_position ?? null,
+        job_position_name: dto.job_position_name ?? null,
+      },
     };
   }
 
@@ -669,40 +530,100 @@ export class AuthService {
         )
       : [];
 
-    const localUser = await this.upsertUserOrgFromSso({
+    const localUser = await this.ensureUserRole({
       username: supplierUsername,
       supplierUser,
-      supplierEmail,
     });
 
     if (permissions.length === 0) {
       permissions = await this.loadPermissionsByRoleCode(localUser.Role.code);
     }
 
-    const enrichedUser = await this.enrichProfileUser(
-      localUser as unknown as Record<string, unknown>,
+    const supplierDb =
+      (await this.supplierUsers.findByUsername(localUser.username)) ||
+      (Number.isInteger(Number(supplierUser.id))
+        ? await this.supplierUsers.findById(Number(supplierUser.id))
+        : null);
+
+    const fullName =
+      this.getProfileString(supplierUser.profile, [
+        'fullName',
+        'full_name',
+        'name',
+        'displayName',
+        'display_name',
+      ]) ||
+      supplierDb?.fullName ||
+      supplierUsername;
+    const email =
+      supplierEmail ||
+      supplierDb?.email ||
+      this.getProfileString(supplierUser.profile, ['email', 'mail']);
+    const phone = this.getProfileString(supplierUser.profile, [
+      'phone',
+      'phoneNumber',
+      'mobile',
+      'tel',
+    ]);
+    const displayName = this.getProfileString(supplierUser.profile, [
+      'displayName',
+      'display_name',
+    ]);
+    const avatarUrl = this.normalizeSsoAvatarUrl(
+      this.getProfileString(supplierUser.profile, [
+        'avatarUrl',
+        'avatar_url',
+        'avatar',
+        'image',
+      ]),
     );
+    const departmentName =
+      this.getProfileString(supplierUser.profile, [
+        'dept_name',
+        'departmentName',
+        'department_name',
+      ]) || null;
+    const positionName =
+      this.getProfileString(supplierUser.profile, [
+        'job_position_name',
+        'jobPositionName',
+        'positionName',
+        'position_name',
+      ]) || null;
+
+    const enrichedUser = await this.enrichProfileUser({
+      ...(localUser as unknown as Record<string, unknown>),
+      fullName,
+      email,
+      phone,
+      displayName,
+      avatarUrl,
+      bravoDepartmentNames: departmentName ? [departmentName] : [],
+      bravoJobTitleName: positionName,
+    });
+    const defaultBranchId = await this.resolveDefaultBranchId();
     const user = {
       id: localUser.username,
       supplierUserId: supplierUser.id,
       username: localUser.username,
-      fullName: localUser.fullName,
-      email: localUser.email,
-      phone: localUser.phone || null,
-      displayName: localUser.displayName || null,
-      avatarUrl: localUser.avatarUrl || null,
+      fullName,
+      email: email || null,
+      phone: phone || null,
+      displayName: displayName || null,
+      avatarUrl: avatarUrl || null,
       address: null as string | null,
       birthday: null as string | null,
       gender: null as string | null,
-      branchId: localUser.branchId,
+      branchId: defaultBranchId,
       roleCode: localUser.Role.code,
       roleName: localUser.Role.name,
       roles: [localUser.Role.code],
       permissions,
-      departmentName: this.resolveDepartmentName(enrichedUser),
-      positionName: this.resolvePositionName(enrichedUser),
+      departmentName:
+        departmentName || this.resolveDepartmentName(enrichedUser),
+      positionName: positionName || this.resolvePositionName(enrichedUser),
       mustChangePassword: Boolean(supplierUser.must_change_password),
-      type: supplierUser.type ?? null,
+      type: supplierUser.type ?? supplierDb?.type ?? null,
       status: localUser.status,
       profile: supplierUser.profile ?? {},
     };
@@ -710,7 +631,7 @@ export class AuthService {
     const payload: JwtPayload = {
       sub: localUser.username,
       username: user.username,
-      branchId: user.branchId,
+      branchId: defaultBranchId,
       roleCode: user.roleCode,
       roleId: localUser.roleId,
       fullName: user.fullName,
@@ -947,6 +868,36 @@ export class AuthService {
       enriched.id = enriched.username;
     }
 
+    const username =
+      typeof enriched.username === 'string' ? enriched.username.trim() : '';
+    const currentFullName =
+      typeof enriched.fullName === 'string' ? enriched.fullName.trim() : '';
+    const fullNameIsUsername =
+      !currentFullName ||
+      (username &&
+        currentFullName.toLowerCase() === username.toLowerCase());
+    if (fullNameIsUsername && this.bravoEmployees.isConfigured() && username) {
+      try {
+        const account =
+          await this.bravoEmployees.findUserAccountByUsername(username);
+        const code = account?.Ma_CbNv?.trim();
+        let bravoName = account?.FullName?.trim() || '';
+        if (code) {
+          const rows = await this.bravoEmployees.findEmployeesByCodes([code]);
+          bravoName = rows[0]?.Name?.trim() || bravoName;
+        }
+        if (
+          bravoName &&
+          bravoName.toLowerCase() !== username.toLowerCase()
+        ) {
+          enriched.fullName = bravoName;
+          enriched.displayName = bravoName;
+        }
+      } catch {
+        // ignore Bravo name lookup errors
+      }
+    }
+
     return enriched;
   }
 
@@ -990,43 +941,32 @@ export class AuthService {
 
   async getProfile(currentUser: JwtPayload) {
     const username = currentUser.sub || currentUser.username;
-    const user = await this.prisma.userOrg.findUnique({
+    const user = await this.prisma.userRole.findUnique({
       where: { username },
-      include: {
-        Role: true,
-        Department: true,
-        Position: true,
-        Branch: { select: { id: true, name: true, code: true } },
-      },
+      include: { Role: true },
     });
     if (!user) throw new BadRequestException('Người dùng không tồn tại');
 
-    const enriched = await this.enrichProfileUser(
-      user as unknown as Record<string, unknown>,
-    );
+    const supplier = await this.supplierUsers.findByUsername(username);
+    const defaultBranchId =
+      currentUser.branchId ?? (await this.resolveDefaultBranchId());
+    const enriched = await this.enrichProfileUser({
+      ...(user as unknown as Record<string, unknown>),
+      branchId: defaultBranchId,
+      fullName: supplier?.fullName || currentUser.fullName || username,
+      email: supplier?.email || currentUser.email || null,
+      phone: currentUser.phone || null,
+      displayName: currentUser.displayName || supplier?.fullName || null,
+      avatarUrl: currentUser.avatarUrl || null,
+      supplierUserId: supplier?.id ?? currentUser.supplierUserId ?? null,
+      departmentName: currentUser.departmentName || null,
+      positionName: currentUser.positionName || null,
+    });
     return { message: 'Lấy thông tin thành công', data: enriched };
   }
 
-  async updateProfile(currentUser: JwtPayload, dto: UpdateProfileDto) {
-    const username = currentUser.sub || currentUser.username;
-    const name = (dto.fullName ?? dto.displayName)?.trim();
-    const updated = await this.prisma.userOrg.update({
-      where: { username },
-      data: {
-        ...(name
-          ? {
-              fullName: name.slice(0, 100),
-              displayName: name.slice(0, 100),
-            }
-          : {}),
-        ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
-        ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
-      },
-      include: { Role: true, Department: true, Position: true },
-    });
-    const enriched = await this.enrichProfileUser(
-      updated as unknown as Record<string, unknown>,
-    );
-    return { message: 'Cập nhật thông tin thành công', data: enriched };
+  async updateProfile(currentUser: JwtPayload, _dto: UpdateProfileDto) {
+    // Profile identity/org edits belong on Supplier — local profile is role-only
+    return this.getProfile(currentUser);
   }
 }

@@ -1,5 +1,3 @@
-import { equalsIns } from '../../utils/prisma-db.util';
-import { parseNumberArray, parseStringArray } from '../../utils/json-array.util';
 import {
   BadRequestException,
   Injectable,
@@ -22,23 +20,19 @@ export class DepartmentsService {
   private validateManagerCompatibility(params: {
     deptType: string;
     roleCode?: string;
-    posCode?: string;
     deptName: string;
   }) {
-    const { deptType, roleCode, posCode, deptName } = params;
+    const { deptType, roleCode, deptName } = params;
     const rc = String(roleCode ?? '').toUpperCase();
-    const pc = String(posCode ?? '').toUpperCase();
 
-    // Yêu cầu:
-    // 1. Nếu là Ban lãnh đạo (board): Phải là Lãnh đạo (ROLE_DIRECTOR) + Vị trí TGD/PTGD
-    // 2. Nếu là Khối/Phòng ban: Chỉ cho phép role Lãnh đạo (ROLE_DIRECTOR) và Trưởng phòng (ROLE_MANAGER)
+    // Position is no longer on UserProfile (Supplier identity); role-only checks.
+    // 1. Ban lãnh đạo (board): Lãnh đạo (ROLE_DIRECTOR)
+    // 2. Khối/Phòng ban: Lãnh đạo (ROLE_DIRECTOR) hoặc Trưởng phòng (ROLE_MANAGER)
 
     if (deptType === 'board') {
-      const okRole = rc === 'ROLE_DIRECTOR';
-      const okPos = ['POS_TGD', 'POS_PTGD'].includes(pc);
-      if (!okRole || !okPos) {
+      if (rc !== 'ROLE_DIRECTOR') {
         throw new BadRequestException(
-          `Người đại diện của Ban lãnh đạo ("${deptName}") phải là Lãnh đạo và giữ vị trí TGD/PTGD.`,
+          `Người đại diện của Ban lãnh đạo ("${deptName}") phải là Lãnh đạo.`,
         );
       }
       return;
@@ -71,11 +65,10 @@ export class DepartmentsService {
     } = params;
     if (!managerUsername) return null;
 
-    const user = await this.prisma.userOrg.findFirst({
-      where: { username: managerUsername, branchId, deletedAt: null, status: 'active' },
+    const user = await this.prisma.userRole.findFirst({
+      where: { username: managerUsername, deletedAt: null, status: 'active' },
       include: {
         Role: { select: { code: true } },
-        Position: { select: { code: true } },
       },
     });
 
@@ -85,10 +78,14 @@ export class DepartmentsService {
       );
     }
 
-    // Rule #4: tài khoản được chọn làm đại diện/trưởng phòng nên là tài khoản chưa thuộc phòng ban
-    // (ngoại lệ: update nội bộ cùng phòng, hoặc trường hợp swap trưởng phòng giữa 2 phòng - rule #5)
+    // Rule #4: tài khoản được chọn làm đại diện/trưởng phòng nên chưa thuộc phòng ban khác
+    // (ngoại lệ: update nội bộ cùng phòng, hoặc swap trưởng phòng — rule #5)
+    const userDeptId = await resolveUserDepartmentId(
+      this.prisma,
+      managerUsername,
+    );
     const inOtherDepartment =
-      typeof user.departmentId === 'number' && user.departmentId !== deptId;
+      typeof userDeptId === 'number' && userDeptId !== deptId;
     if (inOtherDepartment && !allowDepartmentSwap) {
       throw new BadRequestException(
         'Tài khoản được chọn đang thuộc phòng ban khác. Vui lòng chọn tài khoản chưa thuộc phòng ban.',
@@ -98,11 +95,28 @@ export class DepartmentsService {
     this.validateManagerCompatibility({
       deptType,
       roleCode: user.Role?.code,
-      posCode: user.Position?.code,
       deptName,
     });
 
-    return user;
+    return { ...user, departmentId: userDeptId };
+  }
+
+  /** Distinct group members (+ optional manager) for a department. */
+  private async countDepartmentEmployees(departmentId: number): Promise<number> {
+    const usernames = new Set<string>();
+    const members = await this.prisma.departmentGroupMember.findMany({
+      where: { Group: { departmentId, status: 'active' } },
+      select: { username: true },
+    });
+    for (const m of members) usernames.add(m.username);
+
+    const dept = await this.prisma.department.findUnique({
+      where: { id: departmentId },
+      select: { managerUsername: true },
+    });
+    if (dept?.managerUsername) usernames.add(dept.managerUsername);
+
+    return usernames.size;
   }
 
   async findAll(currentUser: JwtUser) {
@@ -112,7 +126,6 @@ export class DepartmentsService {
     const departments = await this.prisma.department.findMany({
       where,
       include: {
-        Manager: { select: { username: true, fullName: true, avatarUrl: true} },
         Parent: { select: { id: true, name: true, code: true } },
         Children: {
           where: { status: 'active' },
@@ -124,14 +137,36 @@ export class DepartmentsService {
             Domain: true,
           },
         },
-        _count: {
-          select: { UserOrgs: { where: { status: 'active', deletedAt: null } } },
+        Groups: {
+          where: { status: 'active' },
+          select: {
+            _count: { select: { Members: true } },
+          },
         },
       },
       orderBy: [{ parentId: 'asc' }, { sortOrder: 'asc' }],
     });
 
-    return { message: 'Lấy danh sách phòng ban thành công', data: departments };
+    const data = departments.map((dept) => {
+      const { Groups, ...rest } = dept;
+      const memberCount = Groups.reduce(
+        (sum, g) => sum + (g._count?.Members ?? 0),
+        0,
+      );
+      return {
+        ...rest,
+        Manager: dept.managerUsername
+          ? {
+              username: dept.managerUsername,
+              fullName: dept.managerUsername,
+              avatarUrl: null as string | null,
+            }
+          : null,
+        _count: { UserRoles: memberCount },
+      };
+    });
+
+    return { message: 'Lấy danh sách phòng ban thành công', data };
   }
 
   async findBravoTree() {
@@ -180,7 +215,6 @@ export class DepartmentsService {
     const dept = await this.prisma.department.findUnique({
       where: { id },
       include: {
-        Manager: { select: { username: true, fullName: true} },
         Parent: { select: { id: true, name: true } },
         Children: {
           where: { status: 'active' },
@@ -191,18 +225,44 @@ export class DepartmentsService {
             Domain: true,
           },
         },
-        UserOrgs: {
-          where: { status: 'active', deletedAt: null },
-          select: {
-            fullName: true,
-            username: true,
-            positionId: true,
+        Groups: {
+          where: { status: 'active' },
+          include: {
+            Members: {
+              select: { username: true },
+              orderBy: { id: 'asc' },
+            },
           },
         },
       },
     });
     if (!dept) throw new NotFoundException('Phòng ban không tồn tại');
-    return { message: 'Lấy thông tin phòng ban thành công', data: dept };
+
+    const memberUsernames = new Map<string, true>();
+    for (const g of dept.Groups) {
+      for (const m of g.Members) memberUsernames.set(m.username, true);
+    }
+    if (dept.managerUsername) memberUsernames.set(dept.managerUsername, true);
+
+    const { Groups, ...rest } = dept;
+    const data = {
+      ...rest,
+      Manager: dept.managerUsername
+        ? {
+            username: dept.managerUsername,
+            fullName: dept.managerUsername,
+          }
+        : null,
+      // API compatibility: former UserRoles list (username only; no positionId)
+      UserRoles: Array.from(memberUsernames.keys()).map((username) => ({
+        username,
+        fullName: username,
+        positionId: null as number | null,
+      })),
+      Groups,
+    };
+
+    return { message: 'Lấy thông tin phòng ban thành công', data };
   }
 
   async create(dto: CreateDepartmentDto, currentUser: JwtUser) {
@@ -250,13 +310,6 @@ export class DepartmentsService {
         });
       }
 
-      // Khi đã set manager cho department/block/board, đồng bộ account về đúng phòng ban đó.
-      if (dto.managerUsername) {
-        await tx.userOrg.update({
-          where: { username: dto.managerUsername },
-          data: { departmentId: created.id },
-        });
-      }
       return created;
     });
     return { message: 'Tạo phòng ban thành công', data: dept };
@@ -277,56 +330,24 @@ export class DepartmentsService {
       deptType: nextType,
       managerUsername: nextManagerId,
       // Cho phép chuyển người đại diện/trưởng phòng từ đơn vị khác khi cập nhật.
-      // Với "department" sẽ áp dụng swap (rule #5); board/block sẽ chuyển một chiều.
       allowDepartmentSwap: true,
     });
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      // Rule mới cho đổi trưởng phòng:
-      // - Trưởng phòng mới chuyển về phòng hiện tại
-      // - Trưởng phòng cũ chuyển trạng thái "chưa chọn phòng ban" (departmentId = null)
-      // - Nếu trưởng phòng mới đang đại diện phòng ban khác thì phòng ban cũ đó bỏ trống managerUsername
+      // Manager swap: if incoming manager is already manager of another dept, clear that FK.
+      // Membership lives on DepartmentGroupMember / managerUsername — not UserProfile.departmentId.
       if (
         nextType === 'department' &&
-        typeof nextManagerId === 'number' &&
-        selectedManager &&
-        selectedManager.departmentId &&
+        nextManagerId &&
+        selectedManager?.departmentId &&
         selectedManager.departmentId !== dept.id
       ) {
-        const oldManagerId = dept.managerUsername ?? null;
         const incomingFromDeptId = selectedManager.departmentId;
-
-        await tx.userOrg.update({
-          where: { username: nextManagerId },
-          data: { departmentId: dept.id },
-        });
-
-        if (oldManagerId) {
-          await tx.userOrg.update({
-            where: { username: oldManagerId },
-            data: { departmentId: null },
-          });
-        }
 
         await tx.department.updateMany({
           where: { id: incomingFromDeptId, managerUsername: nextManagerId },
           data: { managerUsername: null },
         });
-      } else if (typeof nextManagerId === 'number') {
-        // Case thường: đồng bộ manager vào chính phòng ban đang quản lý
-        await tx.userOrg.update({
-          where: { username: nextManagerId },
-          data: { departmentId: dept.id },
-        });
-
-        // Nếu có thay trưởng phòng (cùng phòng hoặc manager mới chưa thuộc phòng),
-        // đưa trưởng phòng cũ về trạng thái chưa chọn phòng ban.
-        if (dept.managerUsername && dept.managerUsername !== nextManagerId) {
-          await tx.userOrg.update({
-            where: { username: dept.managerUsername },
-            data: { departmentId: null },
-          });
-        }
       }
 
       const updatedDept = await tx.department.update({
@@ -345,12 +366,10 @@ export class DepartmentsService {
 
       // Đồng bộ Lĩnh vực (Domains)
       if (dto.domainIds !== undefined) {
-        // Xóa các liên kết cũ
         await tx.departmentDomain.deleteMany({
           where: { departmentId: id },
         });
 
-        // Thêm liên kết mới
         if (dto.domainIds.length > 0) {
           await (tx as any).departmentDomain.createMany({
             data: dto.domainIds.map((domainId) => ({
@@ -372,7 +391,7 @@ export class DepartmentsService {
       include: {
         _count: {
           select: {
-            UserOrgs: { where: { deletedAt: null } },
+            Groups: true,
             Children: true,
             ReceivedDocuments: true,
           },
@@ -381,7 +400,6 @@ export class DepartmentsService {
     });
     if (!dept) throw new NotFoundException('Phòng ban không tồn tại');
 
-    // Mới: Kiểm tra trạng thái hoạt động
     if (dept.status === 'active') {
       const typeLabel =
         dept.type === 'board'
@@ -394,9 +412,10 @@ export class DepartmentsService {
       );
     }
 
-    if ((dept._count?.UserOrgs ?? 0) > 0) {
+    const employeeCount = await this.countDepartmentEmployees(id);
+    if (employeeCount > 0) {
       throw new BadRequestException(
-        `Phòng ban còn ${dept._count?.UserOrgs ?? 0} nhân viên, không thể xóa. Vui lòng chuyển hết nhân viên sang đơn vị khác trước.`,
+        `Phòng ban còn ${employeeCount} nhân viên, không thể xóa. Vui lòng chuyển hết nhân viên sang đơn vị khác trước.`,
       );
     }
     if ((dept._count?.Children ?? 0) > 0) {
@@ -412,14 +431,6 @@ export class DepartmentsService {
 
     await this.prisma.department.delete({ where: { id } });
     return { message: 'Xóa phòng ban thành công', data: null };
-  }
-
-  private normalizeBravoDepartmentIds(value: unknown): number[] {
-    return parseNumberArray(value);
-  }
-
-  private normalizeBravoDepartmentNames(value: unknown): string[] {
-    return parseStringArray(value);
   }
 
   private removeVietnameseDiacritics(input: string): string {
@@ -470,66 +481,119 @@ export class DepartmentsService {
   }
 
   /** Mã đơn vị phòng ban của user — dùng sinh số hiệu văn bản. */
-  async resolveUserUnitCode(username: string): Promise<string | null> {
-    const user = await this.prisma.userOrg.findUnique({
-      where: { username: username },
-      select: {
-        departmentId: true,
-        bravoDepartmentIds: true,
-        bravoDepartmentNames: true,
-        Department: { select: { code: true, name: true } },
-      },
+  async resolveUserUnitCode(
+    username: string,
+    hints?: {
+      departmentName?: string | null;
+      bravoDepartmentId?: number | null;
+    },
+  ): Promise<string | null> {
+    const user = await this.prisma.userRole.findUnique({
+      where: { username },
+      select: { username: true },
     });
     if (!user) return null;
 
-    const candidates: Array<string | null | undefined> = [
-      user.Department?.code,
-      this.deriveUnitCodeFromDeptName(user.Department?.name ?? ''),
-    ];
+    const candidates: Array<string | null | undefined> = [];
 
+    // 1) Local membership / managed dept (DepartmentGroup / manager)
     const deptId = await resolveUserDepartmentId(this.prisma, username);
     if (deptId) {
       const dept = await this.prisma.department.findUnique({
         where: { id: deptId },
         select: { code: true, name: true },
       });
-      candidates.push(dept?.code, this.deriveUnitCodeFromDeptName(dept?.name ?? ''));
-    }
-
-    const bravoNames = this.normalizeBravoDepartmentNames(
-      user.bravoDepartmentNames,
-    );
-    for (const name of bravoNames) {
-      candidates.push(this.deriveUnitCodeFromDeptName(name));
-      const matchedLocal = await this.prisma.department.findFirst({
-        where: {
-          status: 'active',
-          name: equalsIns(name),
-        },
-        select: { code: true, name: true },
-      });
       candidates.push(
-        matchedLocal?.code,
-        this.deriveUnitCodeFromDeptName(matchedLocal?.name ?? ''),
+        dept?.code,
+        this.deriveUnitCodeFromDeptName(dept?.name ?? ''),
       );
     }
 
-    const bravoIds = this.normalizeBravoDepartmentIds(user.bravoDepartmentIds);
-    if (bravoIds.length > 0 && this.bravoDepartments.isConfigured()) {
-      for (const id of bravoIds) {
-        try {
-          const row = await this.bravoDepartments.findById(id);
+    // 2) Supplier / JWT department name (role-only profile no longer stores dept)
+    const hintName = hints?.departmentName?.trim();
+    if (hintName) {
+      candidates.push(this.deriveUnitCodeFromDeptName(hintName));
+      const matched = await this.matchLocalDepartmentByName(hintName);
+      if (matched) {
+        candidates.push(
+          matched.code,
+          this.deriveUnitCodeFromDeptName(matched.name),
+        );
+      }
+    }
+
+    // 3) Bravo dept id from Supplier profile (if provided)
+    const bravoId = hints?.bravoDepartmentId;
+    if (
+      bravoId != null &&
+      Number.isInteger(bravoId) &&
+      bravoId > 0 &&
+      this.bravoDepartments.isConfigured()
+    ) {
+      try {
+        const bravo = await this.bravoDepartments.findById(bravoId);
+        if (bravo) {
           candidates.push(
-            row?.Code,
-            this.deriveUnitCodeFromDeptName(String(row?.Name ?? '')),
+            bravo.Code,
+            this.deriveUnitCodeFromDeptName(bravo.Name ?? ''),
           );
-        } catch {
-          // thử id tiếp theo
+          if (bravo.Name?.trim()) {
+            const matched = await this.matchLocalDepartmentByName(bravo.Name);
+            if (matched) {
+              candidates.push(
+                matched.code,
+                this.deriveUnitCodeFromDeptName(matched.name),
+              );
+            }
+          }
         }
+      } catch {
+        // ignore Bravo lookup failures
       }
     }
 
     return this.pickDocumentUnitCode(candidates);
+  }
+
+  /** Fuzzy match local department by Supplier / JWT display name. */
+  private async matchLocalDepartmentByName(
+    name: string,
+  ): Promise<{ id: number; code: string; name: string } | null> {
+    const needle = this.removeVietnameseDiacritics(name.trim().toLowerCase());
+    if (!needle) return null;
+
+    const depts = await this.prisma.department.findMany({
+      where: { status: 'active' },
+      select: { id: true, code: true, name: true },
+    });
+
+    let best: { id: number; code: string; name: string; score: number } | null =
+      null;
+    for (const dept of depts) {
+      const hay = this.removeVietnameseDiacritics(dept.name.toLowerCase());
+      if (!hay) continue;
+      let score = 0;
+      if (hay === needle) score = 100;
+      else if (hay.includes(needle) || needle.includes(hay)) score = 80;
+      else {
+        const needleTokens = needle
+          .split(/\s+/)
+          .filter((t) => t.length > 1 && !this.isDeptNamePrefixWord(t));
+        const hayTokens = new Set(
+          hay
+            .split(/\s+/)
+            .filter((t) => t.length > 1 && !this.isDeptNamePrefixWord(t)),
+        );
+        const overlap = needleTokens.filter((t) => hayTokens.has(t)).length;
+        if (overlap > 0) score = overlap * 20;
+      }
+      if (score > 0 && (!best || score > best.score)) {
+        best = { ...dept, score };
+      }
+    }
+    return best
+      ? { id: best.id, code: best.code, name: best.name }
+      : null;
   }
 
   /**

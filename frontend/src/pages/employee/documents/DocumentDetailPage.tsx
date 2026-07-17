@@ -325,7 +325,23 @@ const DocumentDetailPage: React.FC = () => {
     ): string => {
       // Bước Trình ký — hiển thị tên người tạo văn bản
       if (order === 1 && actionType === "submit") {
-        return doc?.Creator?.fullName ?? "Người tạo";
+        const creatorName = doc?.Creator?.fullName?.trim();
+        if (creatorName) return creatorName;
+        const creatorKey = String(
+          doc?.createdByUsername ??
+            doc?.createdBy ??
+            doc?.Creator?.username ??
+            "",
+        ).trim();
+        if (creatorKey) {
+          const matched = users.find(
+            (u) =>
+              String(u.id) === creatorKey ||
+              String(u.username) === creatorKey,
+          );
+          if (matched?.fullName?.trim()) return matched.fullName.trim();
+        }
+        return "Người tạo";
       }
       const pickedId =
         stepId != null
@@ -443,6 +459,30 @@ const DocumentDetailPage: React.FC = () => {
       doc.Creator?.id ??
       "",
   );
+  const creatorDisplayName = (() => {
+    const fromDoc = String(doc.Creator?.fullName ?? "").trim();
+    if (
+      fromDoc &&
+      (!creatorUsername ||
+        fromDoc.toLowerCase() !== creatorUsername.toLowerCase())
+    ) {
+      return fromDoc;
+    }
+    const matched = users.find(
+      (u) =>
+        String(u.id) === creatorUsername ||
+        String(u.username) === creatorUsername,
+    );
+    const fromUsers = String(matched?.fullName ?? "").trim();
+    if (
+      fromUsers &&
+      (!creatorUsername ||
+        fromUsers.toLowerCase() !== creatorUsername.toLowerCase())
+    ) {
+      return fromUsers;
+    }
+    return fromDoc || fromUsers || creatorUsername;
+  })();
   const currentUsername = String(currentUser?.id ?? "");
   const canRecall =
     [
@@ -1021,7 +1061,7 @@ const DocumentDetailPage: React.FC = () => {
         time: latestUploadNotify?.createdAt ?? doc.updatedAt ?? doc.createdAt,
         color: "blue",
         title: "Upload văn bản",
-        desc: `${doc.Creator?.fullName ?? ""} — Upload văn bản lên hệ thống`,
+        desc: `${doc.Creator?.fullName || creatorDisplayName} — Upload văn bản lên hệ thống`,
       });
     }
 
@@ -1031,7 +1071,7 @@ const DocumentDetailPage: React.FC = () => {
         time: doc.createdAt,
         color: "gray",
         title: "Tạo văn bản",
-        desc: `${doc.Creator?.fullName ?? ""} — Tạo bản nháp`,
+        desc: `${doc.Creator?.fullName || creatorDisplayName} — Tạo bản nháp`,
       });
     }
 
@@ -1737,7 +1777,7 @@ const DocumentDetailPage: React.FC = () => {
               <Descriptions.Item label={"Người tạo"}>
                 <span className="flex items-center gap-1">
                   <UserOutlined />
-                  {doc.Creator?.fullName ?? ""}
+                  {creatorDisplayName || "—"}
                 </span>
               </Descriptions.Item>
               <Descriptions.Item label={"Phòng ban gửi"}>

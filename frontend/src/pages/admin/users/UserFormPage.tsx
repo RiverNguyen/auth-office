@@ -399,7 +399,7 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
         const payload: UpdateInternalUserPayload = {
           name: values.name as string | undefined,
           email: values.email as string | undefined,
-          tel: values.tel as string | undefined,
+          tel: String(values.tel ?? "").trim(),
           language: values.language as "vi" | "en",
           status: values.isActive ? "active" : "inactive",
           gender: values.gender as string | undefined,
@@ -464,13 +464,18 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
       }
       navigate("/admin/users");
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error && !("response" in err)
+      const msg = internalUserService.errorMessage(
+        err,
+        err instanceof Error
           ? err.message
-          : internalUserService.errorMessage(
-              err,
-              isEdit ? "Cập nhật thất bại" : "Tạo người dùng thất bại",
-            );
+          : isEdit
+            ? "Cập nhật thất bại"
+            : "Tạo người dùng thất bại",
+      );
+      const field = internalUserService.errorField(err);
+      if (field) {
+        form.setFields([{ name: field, errors: [msg] }]);
+      }
       Modal.error({
         title: "Thao tác thất bại",
         content: msg,
@@ -688,8 +693,31 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                       </Form.Item>
                     </Col>
                     <Col xs={24} md={12}>
-                      <Form.Item name="tel" label="Số điện thoại">
-                        <Input placeholder="0901234567" />
+                      <Form.Item
+                        name="tel"
+                        label="Số điện thoại"
+                        rules={[
+                          ...(isEdit
+                            ? [
+                                {
+                                  required: true,
+                                  whitespace: true,
+                                  message: "Vui lòng nhập số điện thoại",
+                                } as const,
+                              ]
+                            : []),
+                          {
+                            validator: async (_, value) => {
+                              const v = String(value ?? "").trim();
+                              if (!v) return;
+                              if (!/^[0-9+\-\s()]{8,20}$/.test(v)) {
+                                throw new Error("Số điện thoại không hợp lệ");
+                              }
+                            },
+                          },
+                        ]}
+                      >
+                        <Input placeholder="0901234567" maxLength={20} />
                       </Form.Item>
                     </Col>
                     <Col xs={24} md={12}>

@@ -1149,30 +1149,8 @@ export class MisaEsignService {
     }
 
     if (images.length === 0) {
-      const user = await this.prisma.userOrg.findUnique({
-        where: { username: signerUsername, deletedAt: null },
-        select: { signatureImage: true, approvalSignatureImage: true },
-      });
-      const fallbackSignatureImage =
-        user?.approvalSignatureImage || user?.signatureImage;
-      if (fallbackSignatureImage) {
-        const imageBase64 = this.usersService.readSignatureFileBase64(
-          fallbackSignatureImage,
-        );
-        if (imageBase64) {
-          images.push({
-            id: 'eoffice-default',
-            name: 'Chữ ký E-Office',
-            imageBase64,
-            source: 'misa_profile' as any,
-          });
-        }
-      }
-    }
-
-    if (images.length === 0) {
       throw new BadRequestException(
-        'Chưa có ảnh chữ ký MISA hay chữ ký E-Office. Vui lòng vào Hồ sơ cá nhân để cấu hình ảnh chữ ký trước.',
+        'Chưa có ảnh chữ ký MISA. Ảnh chữ ký lấy từ chứng thư MISA / payload khi ký — UserRole không còn lưu signatureImage.',
       );
     }
 
@@ -1187,11 +1165,6 @@ export class MisaEsignService {
     signatureImageBase64?: string;
     logoImageBase64?: string;
   }) {
-    const signer = await this.prisma.userOrg.findUnique({
-      where: { username: params.signerUsername },
-      select: { fullName: true, email: true, phone: true },
-    });
-
     const drafts = await this.prisma.docSignature.findMany({
       where: {
         documentId: params.documentId,
@@ -1263,6 +1236,7 @@ export class MisaEsignService {
     );
     const logoImage =
       params.logoImageBase64 || this.resolveLogoImageBase64(config.apiConfig);
+    const signerDisplay = params.signerUsername || 'Nguoi ky';
 
     return {
       TextColor: 0,
@@ -1272,17 +1246,17 @@ export class MisaEsignService {
       Height: primary.height,
       FontSize: 12,
       Page: primary.page,
-      SignatureName: signer?.fullName || 'Nguoi ky',
+      SignatureName: signerDisplay,
       HashAlgorithm: 'SHA256',
       SignatureImage: signatureImage,
       LogoImage: logoImage,
       RenderingMode: 2,
       SignatureDescription: {
-        SignedBy: signer?.fullName || 'Nguoi ky',
+        SignedBy: signerDisplay,
         ShowSignedDate: true,
         Location: 'E-Office',
         Reason: 'Ky van ban E-Office',
-        Contact: signer?.email || signer?.phone || 'N/A',
+        Contact: 'N/A',
       },
       SignaturePosInfos: positions.slice(1).map((pos) => ({
         positionX: pos.positionX,

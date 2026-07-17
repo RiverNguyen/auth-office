@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SqlServerService } from './sqlserver.service';
+import { SupplierSqlService } from './supplier-sql.service';
+import { SupplierUsersRepository } from './supplier-users.repository';
 import { BravoEmployeeService } from './bravo-employee.service';
 import { BravoAccountSyncService } from './bravo-account-sync.service';
 import { BravoPositionSyncService } from './bravo-position-sync.service';
@@ -11,6 +13,8 @@ import { BravoHrmOtherService } from './bravo-hrm-other.service';
   imports: [PrismaModule],
   providers: [
     SqlServerService,
+    SupplierSqlService,
+    SupplierUsersRepository,
     BravoEmployeeService,
     BravoAccountSyncService,
     BravoPositionSyncService,
@@ -19,6 +23,8 @@ import { BravoHrmOtherService } from './bravo-hrm-other.service';
   ],
   exports: [
     SqlServerService,
+    SupplierSqlService,
+    SupplierUsersRepository,
     BravoEmployeeService,
     BravoAccountSyncService,
     BravoPositionSyncService,

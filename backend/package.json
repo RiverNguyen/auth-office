@@ -16,7 +16,7 @@
     "prisma:migrate:dev:local": "dotenv -e .env.local -- prisma migrate dev",
     "prisma:studio": "prisma studio",
     "prisma:studio:local": "dotenv -e .env.local -- prisma studio",
-    "build": "nest build && tsc prisma/seed-prod.ts --outDir prisma/dist --module commonjs --target es2023 --esModuleInterop --skipLibCheck --moduleResolution node",
+    "build": "nest build && tsc prisma/seed-prod.ts --outDir prisma/dist --rootDir . --module commonjs --target es2023 --esModuleInterop --skipLibCheck --moduleResolution node",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

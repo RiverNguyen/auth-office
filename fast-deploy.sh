@@ -6,13 +6,13 @@
 #   ./fast-deploy.sh
 #
 # Optional overrides:
-#   SERVER_IP=192.168.10.3 SERVER_USER=bateco REMOTE_PATH='~/E-Office-Bateco' ./fast-deploy.sh
+#   SERVER_IP=192.168.10.215 SERVER_USER=bateco_supplier REMOTE_PATH='~/E-Office-Bateco' ./fast-deploy.sh
 # =========================================================================
 set -euo pipefail
 
-SERVER_IP="${SERVER_IP:-192.168.10.3}"
-SERVER_USER="${SERVER_USER:-bateco}"
-REMOTE_PATH="${REMOTE_PATH:-~/v3}"
+SERVER_IP="${SERVER_IP:-192.168.10.215}"
+SERVER_USER="${SERVER_USER:-bateco_supplier}"
+REMOTE_PATH="${REMOTE_PATH:-~/E-Office-Bateco}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
@@ -68,7 +68,7 @@ rm -f backend.tar frontend.tar
 echo ""
 echo "======================================================="
 echo " DEPLOYMENT SUCCESSFUL!"
-echo " URL: http://${SERVER_IP}:8888"
+echo " URL: http://${SERVER_IP}:8688"
 echo "======================================================="
 echo ""
 echo "Sau deploy: admin đăng xuất → đăng nhập lại."

@@ -6,7 +6,7 @@
 import apiClient from "./apiClient";
 
 export interface BackendUser {
-  /** Username (UserOrg PK); backend may also echo as `username`. */
+  /** Username (UserProfile PK); backend may also echo as `username`. */
   id: string;
   username: string;
   fullName: string;
@@ -16,13 +16,7 @@ export interface BackendUser {
   employeeCode?: string;
   status: "active" | "inactive" | "locked";
   createdAt?: string;
-  birthDate?: string;
-  hometown?: string;
-  joinDate?: string;
   notificationPhone?: string;
-  usbTokenCode?: string;
-  caPhone?: string;
-  certActivated?: boolean;
   Role?: { id: number; name: string; code: string };
   permissions?: string[];
   Department?: { id: number; name: string; code?: string };
@@ -47,10 +41,9 @@ export interface UserListResponse {
 export interface CreateUserPayload {
   employeeCode?: string;
   fullName: string;
-  displayName?: string;
   username: string;
   email: string;
-  /** Optional — UserOrg has no local password; kept for API compat */
+  /** Optional — password managed by Supplier Auth; kept for API compat */
   password?: string;
   phone?: string;
   departmentId?: number | null;
@@ -58,18 +51,11 @@ export interface CreateUserPayload {
   positionId?: number | null;
   roleId?: number;
   status?: "active" | "inactive";
-  birthDate?: string;
-  hometown?: string;
-  joinDate?: string;
   notificationPhone?: string;
-  usbTokenCode?: string;
-  caPhone?: string;
-  certActivated?: boolean;
 }
 
 export interface UpdateUserPayload {
   fullName?: string;
-  displayName?: string;
   email?: string;
   phone?: string;
   departmentId?: number | null;
@@ -77,13 +63,7 @@ export interface UpdateUserPayload {
   positionId?: number | null;
   roleId?: number;
   status?: "active" | "inactive";
-  birthDate?: string;
-  hometown?: string;
-  joinDate?: string;
   notificationPhone?: string;
-  usbTokenCode?: string;
-  caPhone?: string;
-  certActivated?: boolean;
 }
 
 function userPathId(id: string | number): string {

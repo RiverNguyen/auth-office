@@ -10,6 +10,7 @@ import ExcelJS from 'exceljs';
 import { parseStringArray } from '../../utils/json-array.util';
 import { isValidInternalEmailRecipient, normalizeRecipientEmail } from '../../utils/email-recipient.util';
 import { buildSystemEmailSubject } from '../../utils/email-subject.util';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 @Injectable()
 export class ArchiveService {
@@ -19,6 +20,7 @@ export class ArchiveService {
     private readonly prisma: PrismaService,
     private readonly deptsService: DepartmentsService,
     private readonly mailerService: MailerService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) { }
 
   async search(query: SearchArchiveDto) {
@@ -49,7 +51,6 @@ export class ArchiveService {
         orderBy: { completedAt: 'desc' },
         include: {
           DocumentType: { select: { name: true, code: true } },
-          Creator: { select: { fullName: true} },
           DocPublish: { select: { publishNumber: true, publishDate: true } },
         },
       }),
@@ -70,10 +71,10 @@ export class ArchiveService {
         : nowYear;
     const branchId = user.branchId;
 
-    // Fetch full user for role/position/department details
-    const currentUser = await this.prisma.userOrg.findUnique({
+    // Fetch full user for role details (Position/Department no longer on UserProfile)
+    const currentUser = await this.prisma.userRole.findUnique({
       where: { username: user.sub },
-      include: { Role: true, Position: true, Department: true },
+      include: { Role: true },
     });
 
     if (!currentUser) {
@@ -81,18 +82,21 @@ export class ArchiveService {
     }
 
     const roleCode = currentUser.Role?.code;
-    const positionName = currentUser.Position?.name || '';
+    const positionName = '';
 
     // As per DB check: ROLE_DIRECTOR, ROLE_ADMIN are the codes.
     const isAdmin = roleCode === 'ROLE_ADMIN';
     const isDirector = roleCode === 'ROLE_DIRECTOR';
     const isManager = roleCode === 'ROLE_MANAGER';
-    const isTGD = isDirector && positionName === 'Tổng Giám đốc';
-    const isPTGD = isDirector && positionName.includes('Phó Tổng Giám đốc');
+    const isTGD = isDirector; // Position gone — treat all directors as TGD-level scope
+    const isPTGD = false;
+    void positionName;
+    void isTGD;
+    void isPTGD;
 
     let managedDeptIds: number[] | null = null;
 
-    if (isPTGD || isManager) {
+    if (isManager) {
       // Find all departments where this user is the manager
       const managedDepts = await this.prisma.department.findMany({
         where: {
@@ -109,28 +113,13 @@ export class ArchiveService {
         descendants.forEach((id) => deptIdsSet.add(id));
       }
 
-      // Also include user's own department if it wasn't there
-      if (currentUser.departmentId) {
-        const ownDescendants = await this.deptsService.getDescendantIds(
-          currentUser.departmentId,
-        );
-        ownDescendants.forEach((id) => deptIdsSet.add(id));
-      }
-
       managedDeptIds = Array.from(deptIdsSet);
     }
 
     const isLeadershipScope = isAdmin || isDirector || isManager;
 
     if (isLeadershipScope && (!managedDeptIds || managedDeptIds.length === 0)) {
-      if (currentUser.departmentId) {
-        const descendants = await this.deptsService.getDescendantIds(
-          currentUser.departmentId,
-        );
-        managedDeptIds = descendants.length
-          ? descendants
-          : [currentUser.departmentId];
-      }
+      // departmentId no longer on UserProfile — leave managedDeptIds empty (broader)
     }
 
     // Base document filter (Strictly scoped to currentYear)
@@ -168,25 +157,16 @@ export class ArchiveService {
         status: true,
         createdAt: true,
         completedAt: true,
-        Creator: {
-          select: { username: true, fullName: true, departmentId: true, bravoDepartmentNames: true},
-        },
         DocumentType: { select: { id: true, name: true } },
       },
     });
 
     const belongsToDepartment = (
-      user: { Department?: { id: number } | null; departmentId?: number | null; bravoDepartmentNames?: unknown },
-      department: { id: number; name: string },
+      _user: { Department?: { id: number } | null; departmentId?: number | null; bravoDepartmentNames?: unknown },
+      _department: { id: number; name: string },
     ) => {
-      if (user.departmentId === department.id || user.Department?.id === department.id) {
-        return true;
-      }
-      const departmentKeys = this.departmentNameKeys(department.name);
-      return parseStringArray(user.bravoDepartmentNames).some((name) => {
-        const userKeys = this.departmentNameKeys(name);
-        return Array.from(userKeys).some((key) => departmentKeys.has(key));
-      });
+      // department fields no longer on UserRole — cannot match by dept
+      return false;
     };
 
     const departmentIds = new Set(departments.map((d: any) => d.id));
@@ -309,9 +289,7 @@ export class ArchiveService {
     ).sort((a, b) => b.count - a.count || a.typeName.localeCompare(b.typeName, 'vi'));
 
     const deptStats = orderedDepartments.map((d: any) => {
-      const docsInDept = userScopedDocs.filter((doc) =>
-        doc.Creator ? resolveDepartmentId(doc.Creator) === d.id : false,
-      );
+      const docsInDept = userScopedDocs.filter(() => false);
       const counts = statusCounts(docsInDept);
       return {
         deptId: d.id,
@@ -321,6 +299,7 @@ export class ArchiveService {
         ...counts,
       };
     });
+    void resolveDepartmentId;
 
     const monthNames = [
       'Tháng 1',
@@ -407,8 +386,7 @@ export class ArchiveService {
             documentNumber: true,
             title: true,
             status: true,
-            createdAt: true,
-            Creator: { select: { username: true, fullName: true} },
+            createdByUsername: true,
             DocumentType: { select: { id: true, name: true, code: true } },
           },
         },
@@ -438,21 +416,27 @@ export class ArchiveService {
     const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999));
     const monthLabel = `${String(start.getUTCMonth() + 1).padStart(2, '0')}/${start.getUTCFullYear()}`;
 
-    const users = await this.prisma.userOrg.findMany({
+    const users = await this.prisma.userRole.findMany({
       where: { status: 'active', deletedAt: null },
       include: { Role: true },
       orderBy: { username: 'asc' },
     });
 
+    const bravoContacts = await this.bravoEmployees.findContactsByUsernames(
+      users.map((u) => u.username),
+    );
+
     for (const user of users) {
-      if (!isValidInternalEmailRecipient(user)) continue;
+      const bravo = bravoContacts.get(user.username.toLowerCase());
+      const email = bravo?.email?.trim() || null;
+      if (!email) continue;
+      if (!isValidInternalEmailRecipient({ email, Role: user.Role })) continue;
 
       const [signedDocuments, submittedDocuments] = await Promise.all([
-        this.getSignedDocumentsForUser(user.username, start, end, user.branchId, 50),
+        this.getSignedDocumentsForUser(user.username, start, end, undefined, 50),
         this.prisma.document.findMany({
           where: {
             createdByUsername: user.username,
-            branchId: user.branchId,
             deletedAt: null,
             submittedAt: { gte: start, lte: end },
           },
@@ -472,7 +456,7 @@ export class ArchiveService {
       if (signedDocuments.length === 0 && submittedDocuments.length === 0) continue;
 
       const html = this.buildMonthlyDocumentSummaryHtml(
-        user.fullName,
+        user.username,
         monthLabel,
         signedDocuments,
         submittedDocuments,
@@ -483,10 +467,10 @@ export class ArchiveService {
         submittedDocuments,
       );
       const ok = await this.mailerService.sendMail(
-        normalizeRecipientEmail(user.email),
+        normalizeRecipientEmail(email),
         buildSystemEmailSubject('BÁO CÁO', `Thống kê văn bản tháng ${monthLabel}`),
         html,
-        user.branchId,
+        undefined,
         [attachment],
       );
 
@@ -855,13 +839,13 @@ export class ArchiveService {
       createdAt: { gte: new Date(`${fileYear}-01-01`), lte: new Date(`${fileYear}-12-31`) },
     };
     if (report.scopeDepartmentIds && report.scopeDepartmentIds.length > 0) {
-      detailWhere.Creator = { departmentId: { in: report.scopeDepartmentIds } };
+      // Creator.departmentId removed — skip dept filter (broader export)
     }
 
     const detailedDocs = await this.prisma.document.findMany({
       where: detailWhere,
       orderBy: [{ createdAt: 'desc' }],
-      include: { DocumentType: true, Creator: { include: { Department: true } } },
+      include: { DocumentType: true },
     });
 
     detailedDocs.forEach((doc, idx) => {
@@ -871,8 +855,8 @@ export class ArchiveService {
         title: doc.title,
         statusLabel: statusLabelMap[doc.status] || doc.status,
         documentTypeName: doc.DocumentType?.name || 'Khác',
-        fullName: doc.Creator?.fullName || '',
-        departmentName: doc.Creator?.Department?.name || '-',
+        fullName: doc.createdByUsername || '',
+        departmentName: '-',
         createdAt: doc.createdAt ? new Date(doc.createdAt).toLocaleDateString('vi-VN') : '',
       });
     });

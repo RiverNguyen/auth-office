@@ -89,7 +89,7 @@ async function main() {
     where: { branchId: branch.id, code: 'ROLE_SECRETARY' },
   });
   if (legacySecretary) {
-    await prisma.userOrg.updateMany({
+    await prisma.userRole.updateMany({
       where: { roleId: legacySecretary.id },
       data: { roleId: roleEmployee.id },
     });
@@ -808,7 +808,7 @@ async function main() {
 
 
   console.log(
-    '✅ Role-Permission assignments done (Admin, Employee, Customer, Manager, Director, Secretary)',
+    '✅ Role-Permission assignments done (Admin, Employee, Customer, Manager, Director)',
   );
   console.log(
     '   MANAGER perms explicitly assigned:',
@@ -819,45 +819,29 @@ async function main() {
     directorPerms.map((p) => p.code).sort(),
   );
 
-  // 6. Users (UserOrg — username PK, no local password)
+  // 6. User profiles (E-Office local — identity on Supplier)
   const usersData = [
-    {
-      employeeCode: 'ADM001',
-      fullName: 'Nguyễn Văn Admin',
-      username: 'admin',
-      email: 'admin@bateco.vn',
-      phone: '0912345678',
-      departmentId: deptCNTT.id,
-      positionId: null,
-      roleId: roleAdmin.id,
-    },
+    { username: 'admin', roleId: roleAdmin.id },
   ];
 
   for (const u of usersData) {
-    await prisma.userOrg.upsert({
+    await prisma.userRole.upsert({
       where: { username: u.username },
       update: {
-        departmentId: u.departmentId,
-        positionId: u.positionId,
         roleId: u.roleId,
-        fullName: u.fullName,
-        employeeCode: u.employeeCode,
-        email: u.email,
-        phone: u.phone,
-        signatureImage: null,
-        certActivated: false,
         status: 'active',
+        deletedAt: null,
       },
       create: {
-        branchId: branch.id,
+        username: u.username,
+        roleId: u.roleId,
         status: 'active',
-        ...u,
       },
     });
   }
   console.log('✅ Users: admin upserted');
 
-  const adminUser = await prisma.userOrg.findFirstOrThrow({
+  const adminUser = await prisma.userRole.findFirstOrThrow({
     where: { username: 'admin' },
   });
 

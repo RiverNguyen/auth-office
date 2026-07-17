@@ -30,7 +30,9 @@ import {
   findUserInDepartmentByRole,
   resolveDepartmentHeadUserId,
   resolveUserDepartmentId,
+  resolveUsernameByPositionId,
 } from '../../utils/user-org.util';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -76,6 +78,7 @@ export class ApprovalsService {
     private readonly workflowStepMail: WorkflowStepMailService,
     private readonly publishingService: PublishingService,
     private readonly notificationsService: NotificationsService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
 
   private resolveStepActionLabel(
@@ -127,8 +130,7 @@ export class ApprovalsService {
             urgency: true,
             status: true,
             currentStep: true,
-            createdAt: true,
-            Creator: { select: { username: true, fullName: true } },
+            createdByUsername: true,
             DocumentType: { select: { id: true, name: true, code: true } },
             DocAttachments: {
               where: { fileType: 'pdf', deletedAt: null },
@@ -533,7 +535,7 @@ export class ApprovalsService {
         };
       }
 
-      // Normal flow: advance to next step (bỏ qua bước trùng người trình ký)
+      // Normal flow: advance to next step (không auto-skip khi trùng người trình)
       const nextStep = currentStep
         ? await this.findNextStepSkippingSubmitterDuplicates(
             steps,
@@ -598,41 +600,8 @@ export class ApprovalsService {
       ];
 
       if (nextStep) {
-        // Validate: consecutive approve→sign steps must not have the same person
-        if (
-          currentStep &&
-          ['approve', 'review'].includes(currentStep.actionType) &&
-          nextStep.actionType === 'sign'
-        ) {
-          const nextAssigneeId = await this.resolveAssignee(
-            nextStep,
-            doc.branchId,
-            doc.createdByUsername,
-            doc.receiverDepartmentId,
-            doc.specificAssignees,
-          );
-          // Validation 2: Prevent the same person from signing multiple times in the same workflow
-          const alreadySigned = (doc as any).DocApprovals?.some(
-            (a) =>
-              a.approverUsername === nextAssigneeId &&
-              a.status === 'done' &&
-              ['approved', 'signed'].includes(a.action),
-          );
-
-          if (
-            alreadySigned ||
-            (nextAssigneeId && nextAssigneeId === approverUsername)
-          ) {
-            // Revert the lock before throwing
-            await this.prisma.docApproval.update({
-              where: { id: approval.id },
-              data: { status: 'waiting' },
-            });
-            throw new BadRequestException(
-              `Người xử lý của bước tiếp theo ("${nextStep.stepName}") đã thực hiện phê duyệt/ký văn bản này ở bước trước đó. Vui lòng cấu hình lại luồng hoặc chọn người khác xử lý để đảm bảo tính khách quan.`,
-            );
-          }
-        }
+        // Cho phép cùng một người xử lý các bước liền nhau (duyệt rồi ký, v.v.) —
+        // mỗi bước vẫn yêu cầu thao tác tay, không auto-skip.
         stepArrivalAssigneeId = await this.createApprovalForStep(
           txOps,
           nextStep,
@@ -907,9 +876,9 @@ export class ApprovalsService {
       );
     }
 
-    const sender = await this.prisma.userOrg.findUnique({
+    const sender = await this.prisma.userRole.findUnique({
       where: { username: senderUsername },
-      select: { fullName: true },
+      select: { username: true },
     });
 
     const targetStatus =
@@ -1179,16 +1148,15 @@ export class ApprovalsService {
     if (dto.toUsername === username)
       throw new BadRequestException('Không thể chuyển ký hộ cho chính mình');
 
-    const toUser = await this.prisma.userOrg.findUnique({
+    const toUser = await this.prisma.userRole.findUnique({
       where: { username: dto.toUsername },
       include: { Role: { select: { code: true } } },
     });
     if (!toUser)
       throw new NotFoundException('Không tìm thấy người được chuyển');
-    if (toUser.branchId !== doc.branchId)
-      throw new BadRequestException('Chỉ được chuyển cho người cùng đơn vị');
+    // UserRole is global (no branchId); same-unit check is no longer applicable.
 
-    const delegator = await this.prisma.userOrg.findUnique({
+    const delegator = await this.prisma.userRole.findUnique({
       where: { username: username },
       include: { Role: { select: { code: true } } },
     });
@@ -1251,7 +1219,7 @@ export class ApprovalsService {
           documentId,
           username,
           action: 'delegate',
-          description: `Chuyển cho ${toUser.fullName} ký hộ`,
+          description: `Chuyển cho ${toUser.username} ký hộ`,
         },
       }),
       this.prisma.notification.create({
@@ -1272,10 +1240,10 @@ export class ApprovalsService {
       title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
       message: `Văn bản "${doc.title}" (${doc.documentNumber}) được chuyển cho bạn ký hộ.`,
     });
-    return { message: `Đã chuyển cho ${toUser.fullName} ký hộ` };
+    return { message: `Đã chuyển cho ${toUser.username} ký hộ` };
   }
 
-  /** Bước kế tiếp sau `afterStepOrder`, không gồm bước trùng người/vai trò trình ký. */
+  /** Bước kế tiếp sau `afterStepOrder` (giữ tên cũ; không còn auto-skip trùng người trình). */
   public async findNextStepSkippingSubmitterDuplicates(
     steps: any[],
     afterStepOrder: number,
@@ -1508,12 +1476,14 @@ export class ApprovalsService {
     }
 
     void (async () => {
-      const submitter = doc.createdByUsername
-        ? await this.prisma.userOrg.findUnique({
-            where: { username: doc.createdByUsername },
-            select: { fullName: true },
-          })
-        : null;
+      const createdBy = doc.createdByUsername?.trim() || null;
+      let submitterName: string | undefined;
+      if (createdBy) {
+        const names =
+          await this.bravoEmployees.findFullNamesByUsernames([createdBy]);
+        submitterName =
+          names.get(createdBy.toLowerCase())?.trim() || createdBy;
+      }
       await this.notificationsService.dispatchSigningEmailForUsers(
         [assigneeUsername],
         doc.branchId,
@@ -1525,7 +1495,7 @@ export class ApprovalsService {
           stepName: step.stepName ?? actionLabel,
           actionLabel,
           politeTone: needLeaderSign,
-          submitterName: submitter?.fullName || undefined,
+          submitterName,
         },
       );
     })();
@@ -1577,10 +1547,9 @@ export class ApprovalsService {
         ? STEP_ACTION_PERMISSION_MAP[step.actionType]
         : null;
       if (!requiredPerm) return overrideUserId;
-      const eligible = await this.prisma.userOrg.findFirst({
+      const eligible = await this.prisma.userRole.findFirst({
         where: {
           username: overrideUserId,
-          branchId,
           status: 'active',
           deletedAt: null,
           Role: {
@@ -1609,49 +1578,11 @@ export class ApprovalsService {
       const requiredPerm = step.actionType
         ? STEP_ACTION_PERMISSION_MAP[step.actionType]
         : null;
-      const permissionWhere = requiredPerm
-        ? {
-            Role: {
-              RolePermissions: {
-                some: { Permission: { code: requiredPerm } },
-              },
-            },
-          }
-        : {};
-      const targetDepartmentId =
-        receiverDepartmentId ??
-        (creatorUsername
-          ? await resolveUserDepartmentId(this.prisma, creatorUsername)
-          : null);
-
-      if (targetDepartmentId) {
-        const sameDeptUser = await this.prisma.userOrg.findFirst({
-          where: {
-            positionId: Number(step.assigneeId),
-            branchId,
-            departmentId: targetDepartmentId,
-            status: 'active',
-            deletedAt: null,
-            ...permissionWhere,
-          },
-          orderBy: { username: 'asc' },
-          select: { username: true },
-        });
-        if (sameDeptUser) return sameDeptUser.username;
-      }
-
-      const anyBranchPositionUser = await this.prisma.userOrg.findFirst({
-        where: {
-          positionId: Number(step.assigneeId),
-          branchId,
-          status: 'active',
-          deletedAt: null,
-          ...permissionWhere,
-        },
-        orderBy: { username: 'asc' },
-        select: { username: true },
+      return resolveUsernameByPositionId(this.prisma, this.bravoEmployees, {
+        positionId: Number(step.assigneeId),
+        branchId,
+        requiredPermission: requiredPerm,
       });
-      return anyBranchPositionUser?.username ?? null;
     }
 
     if (step.assigneeType === 'role') {
@@ -1676,11 +1607,12 @@ export class ApprovalsService {
       // Nếu không tìm thấy theo phòng ban thì fallback theo role "global" trong chi nhánh.
       // (Chỉ áp dụng fallback khi step là publish để tránh thay đổi hành vi các bước khác.)
       if (step?.actionType === 'publish') {
-        const anyBranchRoleUser = await this.prisma.userOrg.findFirst({
+        const anyBranchRoleUser = await this.prisma.userRole.findFirst({
           where: {
             roleId: Number(step.assigneeId),
-            branchId,
             status: 'active',
+            deletedAt: null,
+            Role: { OR: [{ branchId }, { branchId: null }] },
           },
           select: { username: true },
         });
@@ -1694,11 +1626,12 @@ export class ApprovalsService {
       });
       const isGlobalRole = role?.code === 'ROLE_DIRECTOR';
       if (isGlobalRole) {
-        const anyBranchRoleUser = await this.prisma.userOrg.findFirst({
+        const anyBranchRoleUser = await this.prisma.userRole.findFirst({
           where: {
             roleId: Number(step.assigneeId),
-            branchId,
             status: 'active',
+            deletedAt: null,
+            Role: { OR: [{ branchId }, { branchId: null }] },
           },
           select: { username: true },
         });
@@ -1801,9 +1734,9 @@ export class ApprovalsService {
     });
     if (!doc) throw new NotFoundException('Document not found');
 
-    const approver = await this.prisma.userOrg.findUnique({
+    const approver = await this.prisma.userRole.findUnique({
       where: { username: approverUsername },
-      select: { fullName: true },
+      select: { username: true },
     });
 
     const steps = doc.Workflow?.WorkflowSteps ?? [];
@@ -1853,7 +1786,7 @@ export class ApprovalsService {
           branchId: doc.branchId,
           username: sendBackToUserId,
           title: `Văn bản bị từ chối: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã bị ${approver?.fullName ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+          message: `Văn bản "${doc.title}" đã bị ${approver?.username ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
           type: 'rejection',
           referenceType: 'document',
           referenceId: documentId,

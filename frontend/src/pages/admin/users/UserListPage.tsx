@@ -36,37 +36,15 @@ import type {
   InternalUserDetail,
   InternalUserListItem,
 } from '@/services/internalUserService';
-import userService from '@/services/userService';
-import type { BackendUser } from '@/services/userService';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
-type RowUser = InternalUserListItem & {
-  local?: BackendUser | null;
-  supplierStatus?: string | null;
-  language?: string | null;
-  mustChangePassword?: boolean | null;
-};
+type RowUser = InternalUserListItem;
 
 function accountBadge(item: InternalUserListItem) {
   if (item.id == null) {
     return <span className="status-badge inactive">Chưa có TK</span>;
   }
   return <span className="status-badge active">Đã có TK</span>;
-}
-
-function renderUserStatus(status?: string | null) {
-  if (!status) return '—';
-  if (status === 'active') return 'Hoạt động';
-  if (status === 'locked') return 'Đã khóa';
-  if (status === 'inactive') return 'Ngừng hoạt động';
-  return status;
-}
-
-function statusBadgeClass(status?: string | null) {
-  if (status === 'active') return 'active';
-  if (status === 'locked') return 'locked';
-  if (status === 'inactive') return 'inactive';
-  return 'inactive';
 }
 
 function resolveEmployeeLabel(
@@ -94,7 +72,6 @@ const UserListPage: React.FC = () => {
   const [users, setUsers] = useState<RowUser[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [localByUsername, setLocalByUsername] = useState<Record<string, BackendUser>>({});
   const [resetOpen, setResetOpen] = useState(false);
   const [resetUser, setResetUser] = useState<InternalUserListItem | null>(null);
   const [resetForm] = Form.useForm();
@@ -103,22 +80,6 @@ const UserListPage: React.FC = () => {
   const [viewLoading, setViewLoading] = useState(false);
   const [searchInput, setSearchInput] = useState(search);
   const [isSearchComposing, setIsSearchComposing] = useState(false);
-
-  useEffect(() => {
-    userService
-      .getUsers({ page: 1, limit: 2000 })
-      .then((res) => {
-        const map: Record<string, BackendUser> = {};
-        for (const u of res.data) {
-          const key = String(u.username || '').trim().toLowerCase();
-          if (key) map[key] = u;
-        }
-        setLocalByUsername(map);
-      })
-      .catch(() => {
-        /* danh sách vẫn dùng được khi không tải được user B-Office */
-      });
-  }, []);
 
   const updateParams = (updates: Record<string, string | number | undefined>) => {
     const newParams = new URLSearchParams(searchParams);
@@ -138,7 +99,6 @@ const UserListPage: React.FC = () => {
     q = search,
     s = sort,
     o = order,
-    localMap = localByUsername,
   ) => {
     try {
       setLoading(true);
@@ -150,12 +110,7 @@ const UserListPage: React.FC = () => {
         order: o,
       });
 
-      setUsers(
-        res.items.map((item) => ({
-          ...item,
-          local: localMap[String(item.username || '').trim().toLowerCase()] ?? null,
-        })),
-      );
+      setUsers(res.items);
       setTotal(res.pagination?.total ?? res.items.length);
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
@@ -170,8 +125,8 @@ const UserListPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchUsers(page, pageSize, search, sort, order, localByUsername);
-  }, [page, pageSize, search, sort, order, localByUsername]);
+    fetchUsers(page, pageSize, search, sort, order);
+  }, [page, pageSize, search, sort, order]);
 
   useEffect(() => {
     if (!isSearchComposing) {
@@ -401,51 +356,6 @@ const UserListPage: React.FC = () => {
       ),
     },
     {
-      title: 'Chức danh',
-      width: 180,
-      ellipsis: true,
-      render: (_: unknown, r: RowUser) => {
-        const name = r.local?.Position?.name ?? r.local?.bravoJobTitleName;
-        return (
-          <span className="text-clamp-1" title={name || undefined}>
-            {name || '—'}
-          </span>
-        );
-      },
-    },
-    {
-      title: 'Vai trò',
-      width: 160,
-      ellipsis: true,
-      render: (_: unknown, r: RowUser) => (
-        <span className="text-clamp-1" title={r.local?.Role?.name || undefined}>
-          {r.local?.Role?.name || '—'}
-        </span>
-      ),
-    },
-    {
-      title: 'Mã NV',
-      width: 110,
-      render: (_: unknown, r: RowUser) => (
-        <span style={{ fontWeight: 600, color: 'var(--gray-700)' }}>
-          {r.local?.employeeCode || '—'}
-        </span>
-      ),
-    },
-    {
-      title: 'Trạng thái',
-      width: 140,
-      render: (_: unknown, r: RowUser) => {
-        const status = r.local?.status;
-        if (!status) return <span>—</span>;
-        return (
-          <span className={`status-badge ${statusBadgeClass(status)}`}>
-            {renderUserStatus(status)}
-          </span>
-        );
-      },
-    },
-    {
       title: 'Tài khoản',
       width: 120,
       render: (_: unknown, r: RowUser) => accountBadge(r),
@@ -550,9 +460,6 @@ const UserListPage: React.FC = () => {
                         <div style={{ marginTop: 6, color: 'var(--gray-500)', fontSize: 13 }}>
                           {u.dept_name || '—'} • {u.tel || '—'}
                         </div>
-                        <div style={{ marginTop: 6, color: 'var(--gray-500)', fontSize: 13 }}>
-                          {(u.local?.Role?.name || '—') + ' • ' + (u.local?.Position?.name || u.local?.bravoJobTitleName || '—')}
-                        </div>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
                         {accountBadge(u)}
@@ -594,7 +501,7 @@ const UserListPage: React.FC = () => {
               showTotal: (t) => `Tổng ${t} người dùng`,
             }}
             className="responsive-table"
-            scroll={{ x: 1600, y: 'calc(100vh - 280px)' }}
+            scroll={{ x: 1100, y: 'calc(100vh - 280px)' }}
           />
         )}
       </Spin>

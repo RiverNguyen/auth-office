@@ -42,79 +42,26 @@ model Branch {
   SignDelegations           SignDelegation[]
   SystemLogs                SystemLog[]
   UserCertificates          UserCertificate[]
-  UserOrgs                  UserOrg[]
   Workflows                 Workflow[]
 
   @@map("branches")
 }
 
-model UserOrg {
-  username                 String                         @id @db.VarChar(50)
-  supplierUserId           Int?                           @unique @map("supplier_user_id")
-  branchId                 Int                            @map("branch_id")
-  employeeCode             String?                        @unique @map("employee_code") @db.VarChar(20)
-  fullName                 String                         @map("full_name") @db.VarChar(100)
-  email                    String                         @unique @db.VarChar(100)
-  phone                    String?                        @db.VarChar(30)
-  birthDate                DateTime?                      @map("birth_date") @db.Date
-  hometown                 String?                        @db.VarChar(255)
-  departmentId             Int?                           @map("department_id")
-  bravoDepartmentIds       Json?                          @default("[]") @map("bravo_department_ids")
-  bravoDepartmentNames     Json?                          @default("[]") @map("bravo_department_names")
-  bravoJobTitleName        String?                        @map("bravo_job_title_name") @db.VarChar(100)
-  positionId               Int?                           @map("position_id")
-  roleId                   Int                            @map("role_id")
-  joinDate                 DateTime?                      @map("join_date") @db.Date
-  status                   String                         @default("active")
-  displayName              String?                        @map("display_name") @db.VarChar(100)
-  notificationPhone        String?                        @map("notification_phone") @db.VarChar(15)
-  usbTokenCode             String?                        @unique @map("usb_token_code") @db.VarChar(50)
-  caPhone                  String?                        @map("ca_phone") @db.VarChar(15)
-  certActivated            Boolean                        @default(false) @map("cert_activated")
-  avatarUrl                String?                        @map("avatar_url") @db.VarChar(2000)
-  lastLoginAt              DateTime?                      @map("last_login_at")
-  createdAt                DateTime                       @default(now()) @map("created_at")
-  updatedAt                DateTime                       @updatedAt @map("updated_at")
-  deletedAt                DateTime?                      @map("deleted_at")
-  signatureImage           String?                        @map("signature_image") @db.VarChar(500)
-  initialSignatureImage    String?                        @map("initial_signature_image") @db.VarChar(500)
-  approvalSignatureImage   String?                        @map("approval_signature_image") @db.VarChar(500)
-  digitalSignatureProvider String?                        @map("ds_provider") @db.VarChar(50)
-  digitalSignatureUsername String?                        @map("ds_username") @db.VarChar(100)
-  digitalSignaturePassword String?                        @map("ds_password") @db.VarChar(255)
-  /// Ảnh chữ ký mẫu đã thêm trong app MISA eSign (JSON array), không dùng chung signatureImage E-Office
-  misaSignatureImages      Json?                          @map("misa_signature_images")
-  AiChatHistory            AiChatHistory?
-  DepartmentGroupMembers   DepartmentGroupMember[]
-  DepartmentManaged        Department[]                   @relation("DepartmentManager")
-  DocApprovals             DocApproval[]
-  DelegatedApprovals       DocApproval[]                  @relation("DelegatedToUser")
-  DocAttachments           DocAttachment[]
-  DocHistories             DocHistory[]
-  DocPublishes             DocPublish[]
-  DocRevisions             DocRevision[]
-  DocSignatures            DocSignature[]
-  DocumentTypesCreated     DocumentType[]                 @relation("DocumentTypeCreator")
-  DocumentsCreated         Document[]                     @relation("DocumentCreator")
-  Notifications            Notification[]
-  SignDelegatee            SignDelegation[]               @relation("Delegatee")
-  SignDelegator            SignDelegation[]               @relation("Delegator")
-  SystemLogs               SystemLog[]
-  UserCertificates         UserCertificate[]
-  Branch                   Branch                         @relation(fields: [branchId], references: [id])
-  Department               Department?                    @relation(fields: [departmentId], references: [id])
-  Position                 Position?                      @relation(fields: [positionId], references: [id])
-  Role                     Role                           @relation(fields: [roleId], references: [id])
-  WorkflowsCreated         Workflow[]                     @relation("WorkflowCreator")
-  RepositoryFilesUploaded  DocumentRepositoryFile[]       @relation("RepositoryFileUploader")
-  RepositoryFoldersCreated DocumentRepositoryFolder[]     @relation("RepositoryFolderCreator")
-  RepositoryFileViewAccess DocumentRepositoryFileViewer[]
+/// E-Office role bridge only. Identity lives on Supplier users (username key).
+model UserRole {
+  username  String    @id @db.VarChar(50)
+  roleId    Int       @map("role_id")
+  status    String    @default("active")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  Role      Role      @relation(fields: [roleId], references: [id])
 
-  @@index([branchId, departmentId])
-  @@index([branchId, roleId])
-  @@index([branchId, status])
-  @@map("user_org")
+  @@index([roleId])
+  @@index([status])
+  @@map("user_roles")
 }
+
 
 model AiChatHistory {
   id              Int      @id @default(autoincrement())
@@ -124,7 +71,6 @@ model AiChatHistory {
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
   Branch          Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  UserOrg         UserOrg  @relation(fields: [username], references: [username], onDelete: Cascade)
 
   @@index([branchId])
   @@map("ai_chat_histories")
@@ -142,7 +88,7 @@ model Role {
   updatedAt       DateTime         @updatedAt @map("updated_at")
   RolePermissions RolePermission[]
   Branch          Branch?          @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  UserOrgs        UserOrg[]
+  UserRoles      UserRole[]
 
   @@unique([branchId, code])
   @@unique([branchId, name])
@@ -189,12 +135,10 @@ model Department {
   Domains           DepartmentDomain[]
   Groups            DepartmentGroup[]
   Branch            Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Manager           UserOrg?           @relation("DepartmentManager", fields: [managerUsername], references: [username])
   Parent            Department?        @relation("DepartmentToDepartment", fields: [parentId], references: [id])
   Children          Department[]       @relation("DepartmentToDepartment")
   DocumentTypes     DocumentType[]
   ReceivedDocuments Document[]         @relation("DocumentReceiverDepartment")
-  UserOrgs          UserOrg[]
 
   @@unique([branchId, code])
   @@unique([branchId, name])
@@ -228,7 +172,6 @@ model DepartmentGroupMember {
   username  String          @db.VarChar(50)
   createdAt DateTime        @default(now()) @map("created_at")
   Group     DepartmentGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  UserOrg   UserOrg         @relation(fields: [username], references: [username], onDelete: Cascade)
 
   @@unique([groupId, username])
   @@index([username])
@@ -250,7 +193,6 @@ model Position {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   quota       Int       @default(1)
   Branch      Branch?   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  UserOrgs    UserOrg[]
 
   @@unique([branchId, code])
   @@map("positions")
@@ -273,7 +215,6 @@ model DocumentType {
   prefix            String?     @db.VarChar(100)
   Branch            Branch?     @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Department        Department? @relation(fields: [departmentId], references: [id])
-  Creator           UserOrg?    @relation("DocumentTypeCreator", fields: [createdByUsername], references: [username])
   DefaultWorkflow   Workflow?   @relation("DefaultWorkflow", fields: [defaultWorkflowId], references: [id])
   Documents         Document[]
 
@@ -302,7 +243,6 @@ model Workflow {
   Documents            Document[]
   WorkflowSteps        WorkflowStep[]
   Branch               Branch?        @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Creator              UserOrg?       @relation("WorkflowCreator", fields: [createdByUsername], references: [username])
   Domain               Domain?        @relation(fields: [DomainId], references: [id])
 
   @@unique([branchId, code])
@@ -399,7 +339,6 @@ model Document {
   DocSignatures              DocSignature[]
   DocumentArchive            DocumentArchive[]
   Branch                     Branch            @relation(fields: [branchId], references: [id])
-  Creator                    UserOrg           @relation("DocumentCreator", fields: [createdByUsername], references: [username])
   DocumentType               DocumentType      @relation(fields: [documentTypeId], references: [id])
   ReceiverDepartment         Department?       @relation("DocumentReceiverDepartment", fields: [receiverDepartmentId], references: [id])
   Workflow                   Workflow?         @relation(fields: [workflowId], references: [id])
@@ -430,7 +369,6 @@ model DocAttachment {
   signatureZones Json?          @map("signature_zones")
   Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document       Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  Uploader       UserOrg        @relation(fields: [uploadedByUsername], references: [username])
   DocSignatures  DocSignature[]
 
   @@map("doc_attachments")
@@ -455,7 +393,6 @@ model DocumentRepositoryFile {
 
   Branch   Branch                         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Folder   DocumentRepositoryFolder?      @relation(fields: [folderId], references: [id])
-  Uploader UserOrg                        @relation("RepositoryFileUploader", fields: [uploadedByUsername], references: [username])
   Viewers  DocumentRepositoryFileViewer[]
 
   @@index([branchId, visibility, createdAt])
@@ -476,7 +413,6 @@ model DocumentRepositoryFolder {
   deletedAt         DateTime? @map("deleted_at")
 
   Branch  Branch                   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Creator UserOrg                  @relation("RepositoryFolderCreator", fields: [createdByUsername], references: [username])
   Files   DocumentRepositoryFile[]
 
   @@unique([branchId, name])
@@ -491,7 +427,6 @@ model DocumentRepositoryFileViewer {
   createdAt DateTime @default(now()) @map("created_at")
 
   File    DocumentRepositoryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
-  UserOrg UserOrg                @relation(fields: [username], references: [username], onDelete: Cascade)
 
   @@unique([fileId, username])
   @@index([username])
@@ -512,11 +447,9 @@ model DocApproval {
   createdAt               DateTime      @default(now()) @map("created_at")
   delegatedFromApprovalId Int?          @map("delegated_from_approval_id")
   delegatedToUsername     String?       @map("delegated_to_username") @db.VarChar(50)
-  Approver                UserOrg       @relation(fields: [approverUsername], references: [username])
   Branch                  Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
   DelegatedFromApproval   DocApproval?  @relation("Delegation", fields: [delegatedFromApprovalId], references: [id])
   SubsequentApprovals     DocApproval[] @relation("Delegation")
-  DelegatedToUser         UserOrg?      @relation("DelegatedToUser", fields: [delegatedToUsername], references: [username])
   Document                Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
   WorkflowStep            WorkflowStep  @relation(fields: [stepId], references: [id])
 
@@ -558,7 +491,6 @@ model DocSignature {
   Attachment     DocAttachment? @relation(fields: [attachmentId], references: [id])
   Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document       Document       @relation(fields: [documentId], references: [id])
-  Signer         UserOrg        @relation(fields: [signerUsername], references: [username])
 
   @@index([documentId])
   @@index([signerUsername])
@@ -582,7 +514,6 @@ model DocPublish {
   publishedAt         DateTime  @default(now()) @map("published_at")
   Branch              Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document            Document  @relation(fields: [documentId], references: [id])
-  Publisher           UserOrg   @relation(fields: [publishedByUsername], references: [username])
 
   @@map("doc_publish")
 }
@@ -601,7 +532,6 @@ model DocHistory {
   createdAt   DateTime @default(now()) @map("created_at")
   Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  UserOrg     UserOrg  @relation(fields: [username], references: [username])
 
   @@index([documentId])
   @@index([username])
@@ -621,7 +551,6 @@ model DocRevision {
   changeDescription String?  @map("change_description")
   createdAt         DateTime @default(now()) @map("created_at")
   Branch            Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Changer           UserOrg  @relation(fields: [changedByUsername], references: [username])
   Document          Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
   @@unique([documentId, version])
@@ -644,7 +573,6 @@ model SystemLog {
   severity      String   @default("info")
   createdAt     DateTime @default(now()) @map("created_at")
   Branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  UserOrg       UserOrg? @relation(fields: [username], references: [username])
 
   @@index([username])
   @@index([action])
@@ -670,7 +598,6 @@ model Notification {
   isSmsSent     Boolean   @default(false) @map("is_sms_sent")
   createdAt     DateTime  @default(now()) @map("created_at")
   Branch        Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  UserOrg       UserOrg   @relation(fields: [username], references: [username], onDelete: Cascade)
 
   @@index([username])
   @@index([username, isRead])
@@ -694,7 +621,6 @@ model UserCertificate {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
   Branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  UserOrg     UserOrg  @relation(fields: [username], references: [username], onDelete: Cascade)
 
   @@index([username])
   @@index([status])
@@ -715,8 +641,6 @@ model SignDelegation {
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @map("updated_at")
   Branch            Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  Delegatee         UserOrg  @relation("Delegatee", fields: [delegateUsername], references: [username], onDelete: Cascade)
-  Delegator         UserOrg  @relation("Delegator", fields: [delegatorUsername], references: [username], onDelete: Cascade)
 
   @@index([delegatorUsername])
   @@index([delegateUsername])

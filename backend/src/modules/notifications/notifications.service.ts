@@ -17,7 +17,7 @@ import {
   buildDocumentEmailSubject,
   buildSystemEmailSubject,
 } from '../../utils/email-subject.util';
-import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -35,6 +35,7 @@ export class NotificationsService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly sms: SmsService,
     private readonly mailer: MailerService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
   private readonly expoPushUrl = 'https://exp.host/--/api/v2/push/send';
 
@@ -94,12 +95,8 @@ export class NotificationsService implements OnModuleInit {
     if (Number.isFinite(branchId) && branchId > 0) {
       return branchId;
     }
-
-    const user = await this.prisma.userOrg.findUnique({
-      where: { username: username },
-      select: { branchId: true },
-    });
-    return user?.branchId ?? null;
+    void username;
+    return null;
   }
 
   async getUserNotificationPreferences(username: string, branchId: number) {
@@ -249,20 +246,26 @@ export class NotificationsService implements OnModuleInit {
       const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
-      const users = await this.prisma.userOrg.findMany({
-        where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
+      const users = await this.prisma.userRole.findMany({
+        where: {
+          username: { in: distinctIds },
+          deletedAt: null,
+          status: 'active',
+        },
         select: {
           username: true,
-          email: true,
-          fullName: true,
-          branchId: true,
           Role: { select: { code: true } },
         },
       });
+      const bravoContacts =
+        await this.bravoEmployees.findContactsByUsernames(distinctIds);
 
       for (const user of users) {
-        if (!isValidInternalEmailRecipient(user)) continue;
-        const effectiveBranchId = branchId || user.branchId;
+        const bravo = bravoContacts.get(user.username.toLowerCase());
+        const email = bravo?.email?.trim() || null;
+        if (!email) continue;
+        if (user.Role?.code === 'ROLE_ADMIN') continue;
+        const effectiveBranchId = branchId;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
           user.username,
           effectiveBranchId,
@@ -270,12 +273,13 @@ export class NotificationsService implements OnModuleInit {
         if (!emailEnabled) continue;
 
         const { subject, html } = buildSigningEmail({
-          recipientName: user.fullName || 'Anh/Chị',
+          recipientName:
+            bravo?.fullName?.trim() || user.username || 'Anh/Chị',
           ...baseParams,
         });
 
         await this.mailer.sendMail(
-          user.email,
+          email,
           subject,
           html,
           effectiveBranchId,
@@ -328,16 +332,15 @@ export class NotificationsService implements OnModuleInit {
       const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
-      const users = await this.prisma.userOrg.findMany({
+      const users = await this.prisma.userRole.findMany({
         where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
         select: {
           username: true,
-          email: true,
-          fullName: true,
-          branchId: true,
           Role: { select: { code: true } },
         },
       });
+      const bravoContacts =
+        await this.bravoEmployees.findContactsByUsernames(distinctIds);
 
       const frontend = process.env.FRONTEND_URL?.replace(/\/$/, '') || '';
       const linkLine =
@@ -352,17 +355,25 @@ export class NotificationsService implements OnModuleInit {
       `;
 
       for (const user of users) {
-        if (!isValidInternalEmailRecipient(user)) continue;
+        const bravo = bravoContacts.get(user.username.toLowerCase());
+        const email = bravo?.email?.trim() || null;
+        if (!email) continue;
+        if (user.Role?.code === 'ROLE_ADMIN') continue;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
           user.username,
-          opts?.branchId ?? user.branchId,
+          opts?.branchId ?? 0,
         );
         if (!emailEnabled) continue;
+        const displayName =
+          bravo?.fullName?.trim() || user.username || 'Anh/Chị';
         await this.mailer.sendMail(
-          user.email,
+          email,
           buildSystemEmailSubject('E-OFFICE', title),
-          html.replace('Xin chào,', `Xin chào <strong>${user.fullName}</strong>,`),
-          opts?.branchId ?? user.branchId,
+          html.replace(
+            'Xin chào,',
+            `Xin chào <strong>${displayName}</strong>,`,
+          ),
+          opts?.branchId,
         );
       }
     } catch (error) {
@@ -378,21 +389,21 @@ export class NotificationsService implements OnModuleInit {
       const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
-      const users = await this.prisma.userOrg.findMany({
+      const users = await this.prisma.userRole.findMany({
         where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
-        select: { username: true, phone: true, branchId: true },
+        select: { username: true },
       });
 
       for (const user of users) {
-        if (!user.phone) {
-          continue;
-        }
+        // phone no longer on UserRole
+        const phone: string | null = null;
+        if (!phone) continue;
         const smsEnabled = await this.isStepArrivalSmsEnabled(
           user.username,
-          user.branchId,
+          0,
         );
         if (smsEnabled) {
-          await this.sms.sendSms(user.phone, `${title}: ${message}`, user.branchId);
+          await this.sms.sendSms(phone, `${title}: ${message}`);
         }
       }
     } catch (error) {

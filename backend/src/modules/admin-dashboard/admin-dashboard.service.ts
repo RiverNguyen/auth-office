@@ -24,9 +24,9 @@ export class AdminDashboardService {
       totalRoles,
       totalWorkflows,
     ] = await Promise.all([
-      this.prisma.userOrg.count({ where: { ...branchWhere, deletedAt: null } }),
-      this.prisma.userOrg.count({
-        where: { ...branchWhere, status: 'active', deletedAt: null },
+      this.prisma.userRole.count({ where: { deletedAt: null } }),
+      this.prisma.userRole.count({
+        where: { status: 'active', deletedAt: null },
       }),
       this.prisma.department.count({
         where: { ...branchWhere, status: 'active' },
@@ -144,24 +144,20 @@ export class AdminDashboardService {
       count: r._count,
     }));
 
-    // Documents by department (sử dụng Prisma API để tránh lỗi SQL thô)
-    const docsWithCreator = await this.prisma.document.findMany({
+    // Documents by receiver department (creator profile no longer stores department)
+    const docsWithDept = await this.prisma.document.findMany({
       where: { ...branchWhere, deletedAt: null },
       select: {
         id: true,
-        Creator: {
-          select: {
-            Department: {
-              select: { id: true, name: true },
-            },
-          },
+        ReceiverDepartment: {
+          select: { id: true, name: true },
         },
       },
     });
 
     const deptCountMap = new Map<number, { name: string; count: number }>();
-    for (const doc of docsWithCreator) {
-      const dept = doc.Creator?.Department;
+    for (const doc of docsWithDept) {
+      const dept = doc.ReceiverDepartment;
       if (!dept) continue;
       const current = deptCountMap.get(dept.id) ?? {
         name: dept.name,
@@ -187,7 +183,6 @@ export class AdminDashboardService {
       : {};
     const logs = await this.prisma.systemLog.findMany({
       where: branchWhere,
-      include: { UserOrg: { select: { username: true, fullName: true} } },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
@@ -195,7 +190,7 @@ export class AdminDashboardService {
       message: 'Lấy hoạt động gần đây thành công',
       data: logs.map((log) => ({
         ...log,
-        User: log.UserOrg ?? null,
+        User: log.username ? { username: log.username } : null,
       })),
     };
   }
@@ -233,8 +228,7 @@ export class AdminDashboardService {
       where.OR = [
         { action: containsIns(query.search) },
         { description: containsIns(query.search) },
-        { UserOrg: { fullName: containsIns(query.search) } },
-        { UserOrg: { username: containsIns(query.search) } },
+        { username: containsIns(query.search) },
       ];
     }
 
@@ -256,16 +250,16 @@ export class AdminDashboardService {
         where,
         skip,
         take: lm,
-        include: {
-          UserOrg: { select: { fullName: true, username: true} },
-        },
         orderBy: { createdAt: 'desc' },
       }),
     ]);
 
     return {
       message: 'Lấy nhật ký hệ thống thành công',
-      data: logs,
+      data: logs.map((log) => ({
+        ...log,
+        User: log.username ? { username: log.username } : null,
+      })),
       metadata: {
         page: pg,
         limit: lm,

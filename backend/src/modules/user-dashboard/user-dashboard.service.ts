@@ -7,9 +7,9 @@ export class UserDashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getStatistics(user: JwtUser, year?: number) {
-    const currentUser = await this.prisma.userOrg.findUnique({
+    const currentUser = await this.prisma.userRole.findUnique({
       where: { username: user.sub },
-      include: { Role: true, Position: true, Department: true },
+      include: { Role: true },
     });
     if (!currentUser) {
       return {
@@ -34,7 +34,7 @@ export class UserDashboardService {
 
     const selectedYear = year || new Date().getFullYear();
     const documentWhere: any = {
-      branchId: currentUser.branchId,
+      ...(user.branchId ? { branchId: user.branchId } : {}),
       createdByUsername: currentUser.username,
       deletedAt: null,
       createdAt: {
@@ -106,7 +106,7 @@ export class UserDashboardService {
 
     const trendDocuments = await this.prisma.document.findMany({
       where: {
-        branchId: currentUser.branchId,
+        ...(user.branchId ? { branchId: user.branchId } : {}),
         createdByUsername: currentUser.username,
         deletedAt: null,
         createdAt: { gte: sixMonthsAgo },

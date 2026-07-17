@@ -159,6 +159,8 @@ export const WorkflowListPage: React.FC = () => {
           search: q.trim() || undefined,
           status: status !== "all" ? status : undefined,
           documentTypeId: docType > 0 ? docType : undefined,
+          // Quản trị: xem mọi luồng (kể cả theo phòng ban cụ thể)
+          scoped: false,
         }),
         documentTypeService.getDocTypes({ limit: 100 }),
       ]);

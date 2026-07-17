@@ -79,7 +79,7 @@ describe('SignaturesService', () => {
   describe('getCoords', () => {
     it('should return signature coordinates and attachment statuses', async () => {
       const documentId = 123;
-      const currentUsername = 1;
+      const currentUsername = 'user1';
 
       // Mock document for getCoords
       prisma.document.findUnique.mockResolvedValue({
@@ -98,10 +98,9 @@ describe('SignaturesService', () => {
           xPercent: 0.5,
           yPercent: 0.5,
           signatureType: 'INTERNAL',
-          signerUsername: 1,
+          signerUsername: 'user1',
           isDraft: false,
           signedAt: new Date(),
-          UserOrg: { fullName: 'User 1' },
           isCurrentUser: true,
         },
       ]);
@@ -121,13 +120,13 @@ describe('SignaturesService', () => {
       const dto = { signatures: [] };
 
       await expect(
-        service.saveDraft(999, 1, 1, dto, '127.0.0.1'),
+        service.saveDraft(999, 'user1', 1, dto, '127.0.0.1'),
       ).rejects.toThrow(NotFoundException);
     });
 
     it('should save drafts if permitted', async () => {
       const documentId = 123;
-      const username = 1;
+      const username = 'user1';
 
       prisma.document.findUnique.mockResolvedValue({
         id: documentId,

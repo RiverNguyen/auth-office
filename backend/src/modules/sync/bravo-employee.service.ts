@@ -143,6 +143,112 @@ export class BravoEmployeeService {
     return result.recordset;
   }
 
+  /** Map username → FullName từ Bravo vB00UserList (batch). */
+  async findFullNamesByUsernames(
+    usernames: string[],
+  ): Promise<Map<string, string>> {
+    const contacts = await this.findContactsByUsernames(usernames);
+    const map = new Map<string, string>();
+    for (const [username, contact] of contacts) {
+      if (contact.fullName) map.set(username, contact.fullName);
+    }
+    return map;
+  }
+
+  /**
+   * Map username → fullName/email từ Bravo:
+   * vB00UserList (tên) + vB20Employee_HrmExplore (email theo Ma_CbNv).
+   */
+  async findContactsByUsernames(
+    usernames: string[],
+  ): Promise<
+    Map<string, { fullName: string | null; email: string | null }>
+  > {
+    const map = new Map<
+      string,
+      { fullName: string | null; email: string | null }
+    >();
+    const normalized = Array.from(
+      new Set(
+        usernames.map((u) => u?.trim()).filter((u): u is string => !!u),
+      ),
+    );
+    if (normalized.length === 0 || !this.isConfigured()) return map;
+
+    const pool = await this.sqlServer.getPool();
+    const request = pool.request();
+    const params = normalized.map((username, index) => {
+      const name = `uname${index}`;
+      request.input(name, sql.NVarChar, username);
+      return `@${name}`;
+    });
+
+    const result = await request.query<{
+      UserName: string | null;
+      FullName: string | null;
+      email: string | null;
+    }>(`
+      SELECT
+        ul.UserName,
+        ul.FullName,
+        e.email
+      FROM ${this.userListViewName} ul
+      LEFT JOIN ${this.viewName} e
+        ON e.IsGroup = 0
+        AND e.Code IS NOT NULL
+        AND UPPER(LTRIM(RTRIM(e.Code))) = UPPER(LTRIM(RTRIM(ul.Ma_CbNv)))
+      WHERE UPPER(LTRIM(RTRIM(ul.UserName))) IN (${params
+        .map((param) => `UPPER(${param})`)
+        .join(', ')})
+    `);
+
+    for (const row of result.recordset) {
+      const username = row.UserName?.trim();
+      if (!username) continue;
+      const key = username.toLowerCase();
+      const fullName = row.FullName?.trim() || null;
+      const email = row.email?.trim() || null;
+      const existing = map.get(key);
+      map.set(key, {
+        fullName: fullName || existing?.fullName || null,
+        email: email || existing?.email || null,
+      });
+    }
+    return map;
+  }
+
+  /** Map Bravo vB00UserList.Id → UserName (token legacy dạng số). */
+  async findUsernamesByIds(ids: number[]): Promise<Map<number, string>> {
+    const map = new Map<number, string>();
+    const unique = [
+      ...new Set(ids.filter((id) => Number.isInteger(id) && id > 0)),
+    ];
+    if (unique.length === 0 || !this.isConfigured()) return map;
+
+    const pool = await this.sqlServer.getPool();
+    const request = pool.request();
+    const params = unique.map((id, index) => {
+      const name = `id${index}`;
+      request.input(name, sql.Int, id);
+      return `@${name}`;
+    });
+    const result = await request.query<{
+      Id: number;
+      UserName: string | null;
+    }>(`
+      SELECT Id, UserName
+      FROM ${this.userListViewName}
+      WHERE Id IN (${params.join(', ')})
+        AND UserName IS NOT NULL
+        AND LTRIM(RTRIM(UserName)) <> ''
+    `);
+    for (const row of result.recordset) {
+      const username = row.UserName?.trim();
+      if (username) map.set(Number(row.Id), username);
+    }
+    return map;
+  }
+
   /** Tra cứu tài khoản Bravo theo username (không lọc trước IsGroup/IsActive). */
   async findUserAccountByUsername(
     username: string,
@@ -277,6 +383,84 @@ export class BravoEmployeeService {
     `);
 
     return result.recordset;
+  }
+
+  /** Nhân viên Bravo theo chức danh (RowId_JobPosition0), chỉ active. */
+  async findEmployeeCodesByJobPositionRowId(
+    rowId: string,
+  ): Promise<string[]> {
+    const normalized = rowId?.trim();
+    if (!normalized || !this.isConfigured()) return [];
+
+    const pool = await this.sqlServer.getPool();
+    const result = await pool
+      .request()
+      .input('rowId', sql.NVarChar, normalized)
+      .query<{ Code: string }>(`
+        SELECT Code
+        FROM ${this.viewName}
+        WHERE IsGroup = 0
+          AND ISNULL(IsActive, 1) = 1
+          AND RowId_JobPosition0 IS NOT NULL
+          AND UPPER(LTRIM(RTRIM(RowId_JobPosition0))) = UPPER(@rowId)
+      `);
+
+    return result.recordset
+      .map((row) => row.Code?.trim())
+      .filter(Boolean) as string[];
+  }
+
+  /**
+   * UserName thuộc phòng Bravo (DeptId0 trên vB20Employee_HrmExplore),
+   * map Code → UserName qua vB00UserList.Ma_CbNv.
+   */
+  async findUsernamesByDeptIds(deptIds: number[]): Promise<string[]> {
+    const unique = [
+      ...new Set(
+        deptIds.filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ];
+    if (unique.length === 0 || !this.isConfigured()) return [];
+
+    const pool = await this.sqlServer.getPool();
+    const request = pool.request();
+    const params = unique.map((id, index) => {
+      const name = `dept${index}`;
+      request.input(name, sql.Int, id);
+      return `@${name}`;
+    });
+    const result = await request.query<{ Code: string }>(`
+      SELECT Code
+      FROM ${this.viewName}
+      WHERE IsGroup = 0
+        AND ISNULL(IsActive, 1) = 1
+        AND DeptId0 IN (${params.join(', ')})
+        AND Code IS NOT NULL
+        AND LTRIM(RTRIM(Code)) <> ''
+    `);
+    const codes = result.recordset
+      .map((row) => row.Code?.trim())
+      .filter(Boolean) as string[];
+    return this.findUsernamesByEmployeeCodes(codes);
+  }
+
+  /** UserName Bravo gắn với mã nhân viên (Ma_CbNv). */
+  async findUsernamesByEmployeeCodes(codes: string[]): Promise<string[]> {
+    const codeSet = new Set(
+      codes.map((code) => code.trim().toLowerCase()).filter(Boolean),
+    );
+    if (codeSet.size === 0 || !this.isConfigured()) return [];
+
+    const accounts = await this.getUserAccounts();
+    const usernames: string[] = [];
+    for (const account of accounts) {
+      const code = account.Ma_CbNv?.trim().toLowerCase();
+      const username = account.UserName?.trim();
+      if (code && username && codeSet.has(code)) {
+        usernames.push(username);
+      }
+    }
+    return Array.from(new Set(usernames));
   }
 
   /** Tra cứu phòng ban / chức danh Bravo theo username (B00UserList) hoặc email nhân viên. */

@@ -7,77 +7,31 @@ export type SubmitterStepFilterContext = {
   creatorDepartmentId?: number | null;
 };
 
-/** Bước trùng vai trò/người với người trình ký (không hiển thị; vẫn giữ Ban hành). */
+/**
+ * Trước đây ẩn bước trùng role người trình.
+ * Đã tắt: hiển thị đủ bước để người xử lý (kể cả trùng người trình) thao tác tay.
+ */
 export function isSubmitterRoleDuplicateStep(
-  step: Pick<WorkflowStep, "actionType" | "assigneeType" | "assigneeId">,
-  ctx: SubmitterStepFilterContext,
+  _step: Pick<WorkflowStep, "actionType" | "assigneeType" | "assigneeId">,
+  _ctx: SubmitterStepFilterContext,
 ): boolean {
-  if (step.actionType === "submit" || step.actionType === "publish") {
-    return false;
-  }
-  const {
-    submitterRoleCode,
-    managerRoleId,
-    employeeRoleId,
-    creatorDepartmentId,
-  } = ctx;
-
-  if (submitterRoleCode === "ROLE_MANAGER" && managerRoleId != null) {
-    if (
-      step.assigneeType === "role" &&
-      Number(step.assigneeId) === managerRoleId
-    ) {
-      return true;
-    }
-    if (step.assigneeType === "department_head") {
-      if (
-        !step.assigneeId ||
-        Number(step.assigneeId) === creatorDepartmentId
-      ) {
-        return true;
-      }
-    }
-  }
-
-  if (submitterRoleCode === "ROLE_EMPLOYEE" && employeeRoleId != null) {
-    if (
-      step.assigneeType === "role" &&
-      Number(step.assigneeId) === employeeRoleId
-    ) {
-      return true;
-    }
-  }
-
   return false;
 }
 
-/** Bước trùng người trình ký — không hiển thị khi soạn văn bản (trừ Trình ký và Ban hành). */
+/**
+ * Trước đây coi bước trùng người trình là duplicate (ẩn khi soạn VB).
+ * Đã tắt — vẫn hiện bước đó để gán người / theo dõi.
+ */
 export function isSubmitterDuplicateWorkflowStep(
-  step: Pick<WorkflowStep, "actionType" | "id" | "assigneeType" | "assigneeId">,
-  submitterUserId: string | number | null | undefined,
-  resolveStepUserId: (
+  _step: Pick<WorkflowStep, "actionType" | "id" | "assigneeType" | "assigneeId">,
+  _submitterUserId: string | number | null | undefined,
+  _resolveStepUserId: (
     step: WorkflowStep,
   ) => string | number | null | undefined,
-  specificAssignees: Record<string, string | number>,
-  roleCtx?: SubmitterStepFilterContext,
+  _specificAssignees: Record<string, string | number>,
+  _roleCtx?: SubmitterStepFilterContext,
 ): boolean {
-  if (roleCtx && isSubmitterRoleDuplicateStep(step, roleCtx)) {
-    return true;
-  }
-  if (step.actionType === "submit" || step.actionType === "publish") {
-    return false;
-  }
-  if (submitterUserId == null || submitterUserId === "") {
-    return false;
-  }
-  const submitterKey = String(submitterUserId);
-  const key = String(step.id);
-  const picked = specificAssignees[key];
-  if (picked != null && String(picked) !== submitterKey) {
-    return false;
-  }
-  const resolved = resolveStepUserId(step as WorkflowStep);
-  return resolved != null && String(resolved) === submitterKey;
+  return false;
 }
 
 export function filterVisibleWorkflowSteps<T extends WorkflowStep>(

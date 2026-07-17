@@ -55,7 +55,9 @@ export interface SignatureCoord {
   signatureType: string;
   isDraft: boolean;
   isConfirmed: boolean;
-  signerId: number;
+  /** @deprecated Prefer signerUsername after UserOrg migration */
+  signerId?: number | string;
+  signerUsername?: string | null;
   signerName: string;
   isCurrentUser: boolean;
   signedAt: string | null;
@@ -137,8 +139,13 @@ const signatureService = {
    * Chốt ký số cuối cùng (Finalize) — Backend dán ảnh chữ ký vào PDF vật lý,
    * chuyển Document Status sang bước tiếp theo trong quy trình.
    */
-  finalize: (documentId: number) =>
-    apiClient.post(`/api/v1/signatures/${documentId}/finalize`).then(r => r.data),
+  finalize: (
+    documentId: number,
+    payload?: { signatureImageBase64?: string },
+  ) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/finalize`, payload ?? {})
+      .then((r) => r.data),
 
   finalizeWithOtp: (documentId: number, otp: string) =>
     apiClient.post(`/api/v1/signatures/${documentId}/finalize-otp`, { otp }).then(r => r.data),

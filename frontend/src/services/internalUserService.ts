@@ -144,16 +144,63 @@ function unwrapData<T>(body: unknown): T {
 }
 
 function supplierErrorMessage(err: unknown, fallback: string): string {
-  const data = (err as { response?: { data?: { message?: string; data?: { code?: string } } } })
-    ?.response?.data;
-  if (data?.data?.code === 'cannot_delete_self') {
+  const data = (err as { response?: { data?: unknown } })?.response?.data;
+  if (!data || typeof data !== 'object') {
+    return fallback;
+  }
+
+  const body = data as {
+    message?: unknown;
+    error?: {
+      code?: unknown;
+      message?: unknown;
+      details?: {
+        field?: unknown;
+        message?: unknown;
+      };
+    };
+    data?: { code?: unknown };
+  };
+
+  if (body.data?.code === 'cannot_delete_self') {
     return 'Không thể xóa chính tài khoản đang đăng nhập.';
   }
-  if (typeof data?.message === 'string' && data.message.trim()) {
-    return data.message;
+
+  const details = body.error?.details;
+  const detailMessages = details?.message;
+  if (Array.isArray(detailMessages)) {
+    const joined = detailMessages
+      .filter((m): m is string => typeof m === 'string' && m.trim() !== '')
+      .join(' ');
+    if (joined) return joined;
   }
+  if (typeof detailMessages === 'string' && detailMessages.trim()) {
+    return detailMessages.trim();
+  }
+
+  if (typeof body.error?.message === 'string' && body.error.message.trim()) {
+    return body.error.message.trim();
+  }
+  if (typeof body.message === 'string' && body.message.trim()) {
+    return body.message.trim();
+  }
+
   return fallback;
 }
+
+/** Field name from Supplier validation envelope, if any. */
+export function supplierErrorField(err: unknown): string | null {
+  const details = (
+    err as {
+      response?: { data?: { error?: { details?: { field?: unknown } } } };
+    }
+  )?.response?.data?.error?.details;
+  if (typeof details?.field === 'string' && details.field.trim()) {
+    return details.field.trim();
+  }
+  return null;
+}
+
 
 const INTERNAL_USERS = '/api/system/internal-users';
 
@@ -284,6 +331,7 @@ const internalUserService = {
     }),
 
   errorMessage: supplierErrorMessage,
+  errorField: supplierErrorField,
 };
 
 export default internalUserService;

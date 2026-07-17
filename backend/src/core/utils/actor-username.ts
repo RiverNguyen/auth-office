@@ -3,7 +3,7 @@
  */
 import type { JwtUser } from '../decorators/current-user.decorator';
 
-/** Canonical actor key for business tables (UserOrg.username). */
+/** Canonical actor key for business tables (UserRole.username / Supplier username). */
 export function actorUsername(user: Pick<JwtUser, 'sub' | 'username'>): string {
   const name = String(user.sub || user.username || '').trim();
   if (!name) {

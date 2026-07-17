@@ -16,7 +16,7 @@ import { CreatePositionDto } from './dto/create-position.dto';
 type PositionApiItem = BravoJobTitleItem & {
   description?: string | null;
   sortOrder?: number;
-  /** Local `positions.id` mirror (UserOrg.positionId / workflow). */
+  /** Local `positions.id` mirror (workflow). */
   localId?: number | null;
   _count?: { Users: number };
 };
@@ -48,7 +48,7 @@ export class PositionsService {
       bravoItems = [];
     }
 
-    let withCounts = await this.attachLocalUserCounts(bravoItems);
+    let withCounts = await this.attachLocalMirrorIds(bravoItems);
 
     const needLocalCatalog =
       includeInactive || !bravoAvailable || bravoItems.length === 0;
@@ -82,7 +82,7 @@ export class PositionsService {
   async findOne(id: number) {
     const item = await this.bravoHrmOther.findJobTitleById(id);
     if (!item) throw new NotFoundException('Chức danh không tồn tại');
-    const [withCount] = await this.attachLocalUserCounts([item]);
+    const [withCount] = await this.attachLocalMirrorIds([item]);
     return { message: 'Lấy chi tiết chức danh thành công', data: withCount };
   }
 
@@ -92,7 +92,7 @@ export class PositionsService {
       name: dto.name,
     });
     await this.mirrorLocalPosition(created, currentUser.branchId);
-    const [withCount] = await this.attachLocalUserCounts([created]);
+    const [withCount] = await this.attachLocalMirrorIds([created]);
     return { message: 'Tạo chức danh thành công', data: withCount };
   }
 
@@ -102,7 +102,7 @@ export class PositionsService {
       name: dto.name,
     });
     await this.mirrorLocalPosition(updated, currentUser?.branchId);
-    const [withCount] = await this.attachLocalUserCounts([updated]);
+    const [withCount] = await this.attachLocalMirrorIds([updated]);
     return {
       message: 'Cập nhật chức danh thành công',
       data: withCount,
@@ -114,7 +114,6 @@ export class PositionsService {
 
     const local = await this.prisma.position.findFirst({
       where: { bravoId: id },
-      include: { _count: { select: { UserOrgs: true } } },
     });
     if (local) {
       await this.prisma.position.update({
@@ -133,7 +132,8 @@ export class PositionsService {
             name: local.name,
             bravoRowId: local.bravoRowId,
             status: 'inactive',
-            _count: { Users: local._count.UserOrgs },
+            // UserRole no longer has positionId — cannot count assignees
+            _count: { Users: 0 },
           }
         : null,
     };
@@ -161,7 +161,8 @@ export class PositionsService {
     };
   }
 
-  private async attachLocalUserCounts(
+  /** Attach local mirror ids; user counts always 0 (no UserRoles↔Position relation). */
+  private async attachLocalMirrorIds(
     items: BravoJobTitleItem[],
   ): Promise<PositionApiItem[]> {
     if (items.length === 0) return [];
@@ -182,23 +183,17 @@ export class PositionsService {
         id: true,
         bravoId: true,
         bravoRowId: true,
-        _count: { select: { UserOrgs: true } },
       },
     });
 
-    const countByBravoId = new Map<number, number>();
-    const countByRowId = new Map<string, number>();
     const localIdByBravoId = new Map<number, number>();
     const localIdByRowId = new Map<string, number>();
     for (const local of locals) {
-      const count = local._count.UserOrgs;
       if (local.bravoId != null) {
-        countByBravoId.set(local.bravoId, count);
         localIdByBravoId.set(local.bravoId, local.id);
       }
       const rowId = local.bravoRowId?.trim().toLowerCase();
       if (rowId) {
-        countByRowId.set(rowId, count);
         localIdByRowId.set(rowId, local.id);
       }
     }
@@ -211,17 +206,12 @@ export class PositionsService {
           localIdByBravoId.get(item.bravoId) ??
           localIdByRowId.get(rowKey) ??
           null,
-        _count: {
-          Users:
-            countByBravoId.get(item.bravoId) ??
-            countByRowId.get(rowKey) ??
-            0,
-        },
+        _count: { Users: 0 },
       };
     });
   }
 
-  /** Chức danh local chưa có trong list Bravo active (kèm count user). */
+  /** Chức danh local chưa có trong list Bravo active. */
   private async loadLocalPositionsMissingFromBravo(
     bravoItems: PositionApiItem[],
     branchId?: number | null,
@@ -242,7 +232,6 @@ export class PositionsService {
         ...(branchId ? { branchId } : {}),
         OR: [{ bravoId: { not: null } }, { bravoRowId: { not: null } }],
       },
-      include: { _count: { select: { UserOrgs: true } } },
       orderBy: [{ code: 'asc' }, { name: 'asc' }],
     });
 
@@ -261,16 +250,15 @@ export class PositionsService {
         code: local.code,
         name: local.name,
         bravoRowId: local.bravoRowId ?? local.code,
-        // Có NV gắn (≥ 1) → coi là đang hoạt động dù mirror local từng ngừng.
-        status: (local._count.UserOrgs >= 1 || local.status === 'active'
-          ? 'active'
-          : 'inactive') as 'active' | 'inactive',
+        status: (local.status === 'active' ? 'active' : 'inactive') as
+          | 'active'
+          | 'inactive',
         localId: local.id,
-        _count: { Users: local._count.UserOrgs },
+        _count: { Users: 0 },
       }));
   }
 
-  /** Giữ mirror local để UserOrg.positionId / workflow vẫn dùng được. */
+  /** Giữ mirror local cho workflow / catalog. */
   private async mirrorLocalPosition(
     item: BravoJobTitleItem,
     branchId?: number | null,

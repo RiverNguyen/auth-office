@@ -2,7 +2,7 @@
   "services": {
     "CoAuthoring": {
       "server": {
-        "externalUrl": "http://localhost:8081"
+        "externalUrl": "http://192.168.10.215:8688/onlyoffice"
       },
       "token": {
         "enable": {

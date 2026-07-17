@@ -3,9 +3,9 @@
 # Usage: .\fast-deploy.ps1
 # =========================================================================
 
-$SERVER_IP = "192.168.10.3"
-$SERVER_USER = "bateco"
-$REMOTE_PATH = "~/E-Office-Bateco"
+$SERVER_IP = "192.168.10.215"
+$SERVER_USER = "bateco_supplier"
+$REMOTE_PATH = "~/office-test"
 
 $ErrorActionPreference = "Stop"
 
@@ -57,5 +57,5 @@ Remove-Item backend.tar, frontend.tar -ErrorAction SilentlyContinue
 
 Write-Host "=======================================================" -ForegroundColor Green
 Write-Host " DEPLOYMENT SUCCESSFUL! " -ForegroundColor Green
-Write-Host " URL: http://$SERVER_IP:8888 " -ForegroundColor Green
+Write-Host " URL: http://$SERVER_IP:8688 " -ForegroundColor Green
 Write-Host "=======================================================" -ForegroundColor Green

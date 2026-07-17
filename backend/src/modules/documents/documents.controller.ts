@@ -78,7 +78,9 @@ export class DocumentsController {
   @RequirePermissions('DOC_CREATE')
   @ApiOperation({ summary: 'Tạo văn bản mới (Draft)' })
   create(@Body() dto: CreateDocumentDto, @CurrentUser() user: JwtUser) {
-    return this.service.create(dto, user.sub, user.branchId ?? 0);
+    return this.service.create(dto, user.sub, user.branchId ?? 0, {
+      departmentName: user.departmentName,
+    });
   }
 
   @Post('office-draft')

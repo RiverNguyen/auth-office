@@ -30,75 +30,8 @@ export class DocumentTypesService {
   ) {}
 
   private async getUserScope(user?: JwtUser) {
-    if (!user?.sub) return { branchId: null, departmentId: null };
-    const current = await this.prisma.userOrg.findUnique({
-      where: { username: user.sub },
-      select: {
-        branchId: true,
-        departmentId: true,
-        bravoDepartmentNames: true,
-      },
-    });
-    const branchId = current?.branchId ?? user.branchId ?? null;
-    return {
-      branchId,
-      departmentId:
-        current?.departmentId ??
-        (await this.resolveDepartmentIdFromBravoNames(
-          branchId,
-          current?.bravoDepartmentNames,
-        )),
-    };
-  }
-
-  private normalizeDepartmentText(value: unknown) {
-    return String(value ?? '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/Đ/g, 'D')
-      .toLowerCase()
-      .replace(/\b(phong|ban|bo phan|don vi)\b/g, ' ')
-      .replace(/cong nghe thong tin/g, 'cong nghe tt')
-      .replace(/thong tin/g, 'tt')
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim()
-      .replace(/\s+/g, ' ');
-  }
-
-  private async resolveDepartmentIdFromBravoNames(
-    branchId: number | null,
-    bravoDepartmentNames: unknown,
-  ) {
-    const names = Array.isArray(bravoDepartmentNames)
-      ? bravoDepartmentNames.map((name) => String(name ?? '').trim()).filter(Boolean)
-      : [];
-    if (names.length === 0) return null;
-
-    const departments = await this.prisma.department.findMany({
-      where: {
-        status: 'active',
-        ...(branchId != null ? { branchId } : {}),
-      },
-      select: { id: true, name: true, code: true },
-    });
-
-    for (const rawName of names) {
-      const target = this.normalizeDepartmentText(rawName);
-      const found = departments.find((department) => {
-        const depName = this.normalizeDepartmentText(department.name);
-        const depCode = this.normalizeDepartmentText(department.code);
-        return (
-          depName === target ||
-          depName.includes(target) ||
-          target.includes(depName) ||
-          (!!depCode && target.includes(depCode.replace(/^dept /, '')))
-        );
-      });
-      if (found) return found.id;
-    }
-
-    return null;
+    if (!user?.sub) return { branchId: null };
+    return { branchId: user.branchId ?? null };
   }
 
   private async buildVisibilityWhere(user?: JwtUser) {
@@ -107,11 +40,7 @@ export class DocumentTypesService {
       scope.branchId != null
         ? { OR: [{ branchId: scope.branchId }, { branchId: null }] }
         : {};
-    const departmentWhere =
-      scope.departmentId != null
-        ? { OR: [{ departmentId: scope.departmentId }, { departmentId: null }] }
-        : { departmentId: null };
-    return { AND: [branchWhere, departmentWhere] };
+    return { AND: [branchWhere] };
   }
 
   async findAll(query: QueryDocumentTypeDto, user?: JwtUser) {
@@ -138,7 +67,6 @@ export class DocumentTypesService {
           _count: {
             select: { Documents: true },
           },
-          Creator: { select: { fullName: true, username: true} },
           Department: { select: { id: true, name: true } },
         },
       }),
@@ -148,7 +76,7 @@ export class DocumentTypesService {
     const data = items.map((item) => ({
       ...item,
       docCount: item._count.Documents,
-      creatorName: item.Creator?.fullName ?? item.Creator?.username ?? null,
+      creatorName: item.createdByUsername ?? null,
       departmentName: item.Department?.name ?? null,
     }));
 
@@ -163,21 +91,19 @@ export class DocumentTypesService {
       ? await this.prisma.documentType.findFirst({
           where: { id, ...(await this.buildVisibilityWhere(user)) },
           include: {
-            Creator: { select: { fullName: true, username: true} },
             Department: { select: { id: true, name: true } },
           },
         })
       : await this.prisma.documentType.findUnique({
           where: { id },
           include: {
-            Creator: { select: { fullName: true, username: true} },
             Department: { select: { id: true, name: true } },
           },
         });
     if (!item) throw new NotFoundException(`DocumentType #${id} not found`);
     return {
       ...item,
-      creatorName: item.Creator?.fullName ?? item.Creator?.username ?? null,
+      creatorName: item.createdByUsername ?? null,
       departmentName: item.Department?.name ?? null,
     };
   }
@@ -188,11 +114,9 @@ export class DocumentTypesService {
       data: {
         ...dto,
         branchId: scope.branchId,
-        departmentId: scope.departmentId,
         createdByUsername: user.sub,
       },
       include: {
-        Creator: { select: { fullName: true, username: true} },
         Department: { select: { id: true, name: true } },
       },
     });

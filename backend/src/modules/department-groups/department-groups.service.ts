@@ -15,15 +15,14 @@ export class DepartmentGroupsService {
 
   private async validateGroupMembers(
     tx: Prisma.TransactionClient,
-    branchId: number,
+    _branchId: number,
     memberIds: string[],
   ) {
     if (!memberIds.length) return [];
 
-    const users = await tx.userOrg.findMany({
+    const users = await tx.userRole.findMany({
       where: {
         username: { in: memberIds },
-        branchId,
         status: 'active',
         deletedAt: null,
         Role: { code: 'ROLE_EMPLOYEE' },
@@ -40,6 +39,25 @@ export class DepartmentGroupsService {
     return users;
   }
 
+  /** UserRole is role-only; expose username as display name for API clients. */
+  private hydrateMembers<
+    T extends {
+      Members: Array<{ username: string }>;
+    },
+  >(group: T) {
+    return {
+      ...group,
+      Members: group.Members.map((m) => ({
+        ...m,
+        User: {
+          username: m.username,
+          fullName: m.username,
+          avatarUrl: null as string | null,
+        },
+      })),
+    };
+  }
+
   async findAll(currentUser: JwtUser, departmentId?: number) {
     const branchId = currentUser.branchId;
     if (!branchId)
@@ -53,12 +71,6 @@ export class DepartmentGroupsService {
       include: {
         Department: { select: { id: true, name: true, code: true } },
         Members: {
-          include: {
-            UserOrg: {
-              select: {
-                fullName: true, username: true, avatarUrl: true, roleId: true},
-            },
-          },
           orderBy: { id: 'asc' },
         },
         _count: { select: { Members: true } },
@@ -66,7 +78,10 @@ export class DepartmentGroupsService {
       orderBy: [{ departmentId: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
     });
 
-    return { message: 'Lấy danh sách nhóm thành công', data: groups };
+    return {
+      message: 'Lấy danh sách nhóm thành công',
+      data: groups.map((g) => this.hydrateMembers(g)),
+    };
   }
 
   async findOne(currentUser: JwtUser, id: number) {
@@ -78,19 +93,15 @@ export class DepartmentGroupsService {
       where: { id, branchId, status: 'active' },
       include: {
         Department: { select: { id: true, name: true, code: true } },
-        Members: {
-          include: {
-            UserOrg: {
-              select: {
-                fullName: true, username: true, avatarUrl: true, roleId: true},
-            },
-          },
-        },
+        Members: true,
         _count: { select: { Members: true } },
       },
     });
     if (!group) throw new NotFoundException('Nhóm không tồn tại');
-    return { message: 'Lấy thông tin nhóm thành công', data: group };
+    return {
+      message: 'Lấy thông tin nhóm thành công',
+      data: this.hydrateMembers(group),
+    };
   }
 
   async create(currentUser: JwtUser, dto: UpsertDepartmentGroupDto) {
@@ -139,20 +150,16 @@ export class DepartmentGroupsService {
         where: { id: g.id },
         include: {
           Department: { select: { id: true, name: true, code: true } },
-          Members: {
-            include: {
-              UserOrg: {
-                select: {
-                  fullName: true, username: true, avatarUrl: true, roleId: true},
-              },
-            },
-          },
+          Members: true,
           _count: { select: { Members: true } },
         },
       });
     });
 
-    return { message: 'Tạo nhóm thành công', data: created };
+    return {
+      message: 'Tạo nhóm thành công',
+      data: created ? this.hydrateMembers(created) : created,
+    };
   }
 
   async update(
@@ -222,20 +229,16 @@ export class DepartmentGroupsService {
         where: { id },
         include: {
           Department: { select: { id: true, name: true, code: true } },
-          Members: {
-            include: {
-              UserOrg: {
-                select: {
-                  fullName: true, username: true, avatarUrl: true, roleId: true},
-              },
-            },
-          },
+          Members: true,
           _count: { select: { Members: true } },
         },
       });
     });
 
-    return { message: 'Cập nhật nhóm thành công', data: updated };
+    return {
+      message: 'Cập nhật nhóm thành công',
+      data: updated ? this.hydrateMembers(updated) : updated,
+    };
   }
 
   async remove(currentUser: JwtUser, id: number) {
@@ -245,25 +248,15 @@ export class DepartmentGroupsService {
 
     const group = await this.prisma.departmentGroup.findFirst({
       where: { id, branchId },
-      include: { _count: { select: { Members: true } } },
+      select: { id: true },
     });
     if (!group) throw new NotFoundException('Nhóm không tồn tại');
 
-    // Mới: Kiểm tra trạng thái hoạt động
-    if (group.status === 'active') {
-      throw new BadRequestException(
-        'Nhóm đang ở trạng thái "Hoạt động". Vui lòng chuyển sang "Ngừng hoạt động" trước khi xóa.',
-      );
-    }
+    await this.prisma.departmentGroup.update({
+      where: { id },
+      data: { status: 'inactive' },
+    });
 
-    // Mới: Kiểm tra số lượng thành viên
-    if ((group._count?.Members ?? 0) > 0) {
-      throw new BadRequestException(
-        `Nhóm còn ${group._count?.Members ?? 0} thành viên, không thể xóa. Vui lòng gỡ hết thành viên khỏi nhóm trước.`,
-      );
-    }
-
-    await this.prisma.departmentGroup.delete({ where: { id } });
     return { message: 'Xóa nhóm thành công', data: null };
   }
 }

@@ -68,6 +68,7 @@ export function mapBackendAuthUser(backendUser: BackendUser): User {
   return {
     // UserOrg PK — prefer username over legacy numeric id
     id: username || String(backendUser.id ?? ""),
+    username: username || undefined,
     employeeId:
       getBackendString(backendUser, [
         "employeeCode",

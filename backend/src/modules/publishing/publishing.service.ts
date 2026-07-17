@@ -21,6 +21,7 @@ import {
 } from '../../utils/email-recipient.util';
 import { PublishDocumentDto } from './dto/publish-document.dto';
 import { UpdatePublishInfoDto } from './dto/update-publish-info.dto';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 @Injectable()
 export class PublishingService {
@@ -31,6 +32,7 @@ export class PublishingService {
     private readonly mailer: MailerService,
     private readonly departments: DepartmentsService,
     private readonly notificationsService: NotificationsService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
 
   private escapeHtml(value: string | null | undefined) {
@@ -55,22 +57,37 @@ export class PublishingService {
     const uniqueUserIds = Array.from(new Set(usernames));
     if (uniqueUserIds.length === 0) return [];
 
-    const users = await this.prisma.userOrg.findMany({
-      where: {
-        username: { in: uniqueUserIds },
-        status: 'active',
-        deletedAt: null,
-      },
-      select: { email: true, Role: { select: { code: true } } },
-    });
-
-    return Array.from(
-      new Set(
-        users
-          .filter(isValidInternalEmailRecipient)
-          .map((user) => normalizeRecipientEmail(user.email)),
-      ),
+    const [roles, bravoContacts] = await Promise.all([
+      this.prisma.userRole.findMany({
+        where: {
+          username: { in: uniqueUserIds },
+          deletedAt: null,
+          status: 'active',
+        },
+        select: { username: true, Role: { select: { code: true } } },
+      }),
+      this.bravoEmployees.findContactsByUsernames(uniqueUserIds),
+    ]);
+    const roleByUsername = new Map(
+      roles.map((r) => [r.username.toLowerCase(), r.Role?.code ?? null]),
     );
+
+    const emails: string[] = [];
+    for (const username of uniqueUserIds) {
+      const email = normalizeRecipientEmail(
+        bravoContacts.get(username.toLowerCase())?.email,
+      );
+      if (
+        !isValidInternalEmailRecipient({
+          email,
+          Role: { code: roleByUsername.get(username.toLowerCase()) },
+        })
+      ) {
+        continue;
+      }
+      emails.push(email);
+    }
+    return Array.from(new Set(emails));
   }
 
   async sendPublishEmails(params: {
@@ -242,8 +259,7 @@ export class PublishingService {
             title: true,
             documentNumber: true,
             urgency: true,
-            createdAt: true,
-            Creator: { select: { username: true, fullName: true} },
+            createdByUsername: true,
             DocumentType: { select: { id: true, name: true } },
           },
         },
@@ -266,7 +282,6 @@ export class PublishingService {
         Workflow: {
           include: { WorkflowSteps: { orderBy: { stepOrder: 'asc' } } },
         },
-        Creator: { select: { username: true, departmentId: true} },
       },
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
@@ -578,37 +593,40 @@ export class PublishingService {
   ): Promise<{ usernames: string[]; scope: string; targetDeptIds: number[] }> {
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
-      include: {
-        Creator: { select: { username: true, departmentId: true} },
+      select: {
+        createdByUsername: true,
+        specificAssignees: true,
+        receiverDepartmentId: true,
+        receiverDepartmentIds: true,
+        receiverBravoDepartmentId: true,
+        receiverBravoDepartmentIds: true,
       },
     });
     if (!doc) return { usernames: [], scope: 'department', targetDeptIds: [] };
 
     const storedAudience = (doc.specificAssignees as any)?.__uploadAudience;
-    const selectedRecipientIds: string[] = Array.isArray(
-      (doc.specificAssignees as any)?.__uploadRecipientUserIds,
-    )
-      ? (doc.specificAssignees as any).__uploadRecipientUserIds
-          .map((id: unknown) => String(id ?? '').trim())
-          .filter((id: string) => id.length > 0)
-      : [];
+    const rawPrivateTokens: string[] = [];
+    for (const key of [
+      '__uploadRecipientUsernames',
+      '__uploadRecipientUserIds',
+    ] as const) {
+      const raw = (doc.specificAssignees as any)?.[key];
+      if (!Array.isArray(raw)) continue;
+      for (const value of raw) {
+        const token = String(value ?? '').trim();
+        if (token) rawPrivateTokens.push(token);
+      }
+    }
+    const privateTokens = Array.from(new Set(rawPrivateTokens));
 
-    // 1. Xác định cấp bậc của NGƯỜI TẠO (Người trình ký)
-    const creator = await this.prisma.userOrg.findUnique({
+    const creator = await this.prisma.userRole.findUnique({
       where: { username: doc.createdByUsername },
-      include: {
-        Role: true,
-        Position: true,
-      },
+      include: { Role: true },
     });
 
     const isCompanyWide =
       creator?.Role?.code === 'ROLE_ADMIN' ||
-      creator?.Position?.code === 'POS_TGD';
-
-    const isBlockWide =
-      creator?.Position?.code === 'POS_PTGD' ||
-      creator?.Position?.code === 'POS_TK';
+      creator?.Role?.code === 'ROLE_DIRECTOR';
 
     let scope = 'department';
     if (storedAudience === 'private') {
@@ -617,45 +635,25 @@ export class PublishingService {
       scope = 'branch';
     } else if (isCompanyWide) {
       scope = 'branch';
-    } else if (isBlockWide) {
-      scope = 'block';
     }
 
     const targetDeptIds = new Set<number>();
     const targetBravoDeptIds = new Set<number>();
 
-    // 2. Thu thập các phòng ban theo phạm vi (scope) của NGƯỜI TẠO
-    if (scope === 'block' && creator?.departmentId) {
-      const descendants = await this.departments.getDescendantIds(
-        creator.departmentId,
-      );
-      descendants.forEach((id) => targetDeptIds.add(id));
-    } else if (scope === 'department') {
-      if (creator?.departmentId) {
-        targetDeptIds.add(creator.departmentId);
-      }
-    }
-
-    // Luôn bao gồm phòng ban người tạo và phòng ban nhận, trừ phạm vi người cụ thể.
-    if (scope !== 'private' && doc.Creator?.departmentId) {
-      targetDeptIds.add(doc.Creator.departmentId);
-    }
     if (scope !== 'private' && doc.receiverDepartmentId) {
       targetDeptIds.add(doc.receiverDepartmentId);
     }
-    const docReceiverDepartmentIds = parseNumberArray(
-      (doc as any).receiverDepartmentIds,
-    );
+    const docReceiverDepartmentIds = parseNumberArray(doc.receiverDepartmentIds);
     if (scope !== 'private') {
       docReceiverDepartmentIds.forEach((id) => targetDeptIds.add(id));
     }
 
-    const docReceiverBravoDepartmentIds = parseNumberArray(
-      (doc as any).receiverBravoDepartmentIds,
-    );
-    if (scope !== 'private' && (doc as any).receiverBravoDepartmentId) {
-      targetBravoDeptIds.add(Number((doc as any).receiverBravoDepartmentId));
+    if (scope !== 'private' && doc.receiverBravoDepartmentId) {
+      targetBravoDeptIds.add(Number(doc.receiverBravoDepartmentId));
     }
+    const docReceiverBravoDepartmentIds = parseNumberArray(
+      doc.receiverBravoDepartmentIds,
+    );
     if (scope !== 'private') {
       docReceiverBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
     }
@@ -687,69 +685,124 @@ export class PublishingService {
       expandedLocalDepartmentIds.forEach((id) => targetDeptIds.add(id));
     }
 
-    const targetDeptNames = targetDeptIds.size
-      ? await this.prisma.department.findMany({
-          where: { id: { in: Array.from(targetDeptIds) }, status: 'active' },
-          select: { name: true },
-        })
-      : [];
+    void branchId;
 
-    // 3. Xây dựng điều kiện lọc User
-    const recipientConditions: any[] =
-      scope === 'private'
-        ? selectedRecipientIds.map((username) => ({ username }))
-        : [{ username: doc.createdByUsername }];
+    let recipientUsernames: string[] = [doc.createdByUsername];
 
-    if (scope === 'branch') {
-      recipientConditions.push({ branchId, status: 'active', deletedAt: null });
-    } else if (targetDeptIds.size > 0) {
-      recipientConditions.push({
-        departmentId: { in: Array.from(targetDeptIds) },
-      });
-    }
-
-    for (const id of Array.from(targetBravoDeptIds)) {
-      recipientConditions.push({ bravoDepartmentIds: jsonArrayContains(id) });
-      recipientConditions.push({ bravoDepartmentIds: jsonStringArrayContains(String(id)) });
-    }
-    for (const dept of targetDeptNames) {
-      recipientConditions.push({
-        bravoDepartmentNames: jsonStringArrayContains(dept.name),
-      });
-    }
-
-    const [users, approvalUsers, signatureUsers] = await Promise.all([
-      this.prisma.userOrg.findMany({
-        where: {
-          branchId,
-          status: 'active',
-          deletedAt: null,
-          OR: recipientConditions,
-        },
+    if (scope === 'private') {
+      recipientUsernames = await this.resolvePublishRecipientTokens(
+        privateTokens,
+      );
+      if (!recipientUsernames.includes(doc.createdByUsername)) {
+        recipientUsernames.push(doc.createdByUsername);
+      }
+    } else if (scope === 'branch') {
+      const branchUsers = await this.prisma.userRole.findMany({
+        where: { status: 'active', deletedAt: null },
         select: { username: true },
-      }),
-      this.prisma.docApproval.findMany({
-        where: { documentId },
-        select: { approverUsername: true },
-      }),
-      this.prisma.docSignature.findMany({
-        where: { documentId },
-        select: { signerUsername: true },
-      }),
-    ]);
+      });
+      recipientUsernames = branchUsers.map((u) => u.username);
+    } else {
+      const deptUsernames = new Set<string>([doc.createdByUsername]);
+      if (targetDeptIds.size > 0) {
+        const [groupMembers, managedDepts] = await Promise.all([
+          this.prisma.departmentGroupMember.findMany({
+            where: {
+              Group: {
+                status: 'active',
+                departmentId: { in: Array.from(targetDeptIds) },
+              },
+            },
+            select: { username: true },
+          }),
+          this.prisma.department.findMany({
+            where: {
+              id: { in: Array.from(targetDeptIds) },
+              managerUsername: { not: null },
+            },
+            select: { managerUsername: true },
+          }),
+        ]);
+        for (const m of groupMembers) deptUsernames.add(m.username);
+        for (const d of managedDepts) {
+          if (d.managerUsername) deptUsernames.add(d.managerUsername);
+        }
+      }
+      if (targetBravoDeptIds.size > 0) {
+        const fromBravo = await this.bravoEmployees.findUsernamesByDeptIds(
+          Array.from(targetBravoDeptIds),
+        );
+        for (const u of fromBravo) deptUsernames.add(u);
+      }
+      recipientUsernames = Array.from(deptUsernames);
+    }
+
+    // Luôn gồm mọi người đã tham gia / được gán trong luồng trình ký.
+    const [approvalUsers, signatureUsers, waitingApprovals] = await Promise.all(
+      [
+        this.prisma.docApproval.findMany({
+          where: { documentId },
+          select: { approverUsername: true, delegatedToUsername: true },
+        }),
+        this.prisma.docSignature.findMany({
+          where: { documentId },
+          select: { signerUsername: true },
+        }),
+        this.prisma.docApproval.findMany({
+          where: { documentId, status: 'waiting' },
+          select: { approverUsername: true },
+        }),
+      ],
+    );
 
     return {
       usernames: Array.from(
-        new Set([
-          ...users.map((u) => u.username),
-          ...approvalUsers.map((u) => u.approverUsername),
-          ...signatureUsers.map((u) => u.signerUsername),
-          publishedByUsername,
-          doc.createdByUsername,
-        ]),
+        new Set(
+          [
+            ...recipientUsernames,
+            ...approvalUsers.flatMap((u) => [
+              u.approverUsername,
+              u.delegatedToUsername,
+            ]),
+            ...signatureUsers.map((u) => u.signerUsername),
+            ...waitingApprovals.map((u) => u.approverUsername),
+            publishedByUsername,
+            doc.createdByUsername,
+          ].filter((u): u is string => Boolean(u && String(u).trim())),
+        ),
       ),
       scope,
       targetDeptIds: Array.from(targetDeptIds),
     };
+  }
+
+  /** Token private: username hoặc id số Supplier legacy. */
+  private async resolvePublishRecipientTokens(
+    tokens: string[],
+  ): Promise<string[]> {
+    const unique = Array.from(
+      new Set(tokens.map((t) => t.trim()).filter(Boolean)),
+    );
+    if (unique.length === 0) return [];
+
+    const numericIds: number[] = [];
+    const usernames = new Set<string>();
+    for (const token of unique) {
+      if (/^\d+$/.test(token)) {
+        const id = Number(token);
+        if (id > 0) numericIds.push(id);
+      } else {
+        usernames.add(token);
+      }
+    }
+
+    if (numericIds.length > 0) {
+      const byId = await this.bravoEmployees.findUsernamesByIds(numericIds);
+      for (const username of byId.values()) {
+        if (username?.trim()) usernames.add(username.trim());
+      }
+    }
+
+    return Array.from(usernames);
   }
 }

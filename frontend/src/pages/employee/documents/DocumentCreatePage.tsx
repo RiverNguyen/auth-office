@@ -1552,7 +1552,7 @@ const DocumentCreatePage: React.FC = () => {
       receiverDepartmentIds: [],
       uploadRecipientUserIds:
         isPrivate && values.uploadRecipientUserIds?.length
-          ? values.uploadRecipientUserIds.map(Number)
+          ? values.uploadRecipientUserIds.map(String)
           : [],
     };
   };
@@ -1810,7 +1810,7 @@ const DocumentCreatePage: React.FC = () => {
         uploadRecipientUserIds:
           values.uploadAudience === "private" &&
           values.uploadRecipientUserIds?.length
-            ? values.uploadRecipientUserIds.map(Number)
+            ? values.uploadRecipientUserIds.map(String)
             : undefined,
         contractValue: values.contractValue
           ? Number(values.contractValue)
@@ -2716,40 +2716,11 @@ const DocumentCreatePage: React.FC = () => {
   );
 
   /**
-   * Validate that consecutive steps don't have the same person.
-   * Returns an error message if conflict found, or null if OK.
+   * Cho phép cùng một người xử lý các bước liền nhau — mỗi bước vẫn thao tác tay.
    */
   const getSamePersonConflict = React.useCallback((): string | null => {
-    if (!wfData) return null;
-    const steps = visibleSortedWfSteps;
-
-    for (let i = 0; i < steps.length - 1; i++) {
-      const stepA = steps[i];
-      const stepB = steps[i + 1];
-
-      // Only check if B is an approval/signing step
-      if (!["review", "approve", "sign"].includes(stepB.actionType)) continue;
-
-      const userA = resolveStepAssigneeUserId(stepA);
-      const userB = resolveStepAssigneeUserId(stepB);
-
-      if (userA && userB && userA === userB) {
-        // Bước Trình ký do người tạo thực hiện — TP/TK tự trình thì kế thừa step 1, cho phép bước ký tiếp theo cùng người.
-        if (stepA.actionType === "submit") {
-          continue;
-        }
-
-        const userName =
-          users.find(
-            (u) =>
-              String(u.id) === String(userA) ||
-              String(u.username) === String(userA),
-          )?.fullName ?? `User #${userA}`;
-        return `Bước "${stepA.stepName}" trùng với bước "${stepB.stepName}" (${userName}). Vui lòng chọn người xử lý khác để đảm bảo tính khách quan.`;
-      }
-    }
     return null;
-  }, [wfData, visibleSortedWfSteps, resolveStepAssigneeUserId, users]);
+  }, []);
 
   const shouldShowLeaderPickerForStep = React.useCallback(
     (step: WorkflowStep) => {

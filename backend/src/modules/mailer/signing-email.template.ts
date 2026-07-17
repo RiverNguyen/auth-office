@@ -344,6 +344,9 @@ function buildCustomContent(
   const intro = (params.introParagraphs ?? []).map((p) =>
     paragraph(escapeHtml(p)),
   );
+  const submitter = params.submitterName?.trim()
+    ? escapeHtml(params.submitterName.trim())
+    : null;
 
   return {
     subject:
@@ -359,6 +362,7 @@ function buildCustomContent(
     infoRows: [
       { label: 'Số/Ký hiệu', value: ctx.docNumber },
       { label: 'Tiêu đề', value: ctx.docTitle },
+      ...(submitter ? [{ label: 'Người trình', value: submitter }] : []),
       { label: 'Thời gian', value: ctx.sentAt },
     ],
   };

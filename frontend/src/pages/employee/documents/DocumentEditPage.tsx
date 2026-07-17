@@ -572,10 +572,12 @@ const DocumentEditPage: React.FC = () => {
           setOfficeDraftConfig(null);
         }
         const uploadRecipientUserIds = Array.isArray(
-          data.specificAssignees?.__uploadRecipientUserIds,
+          data.specificAssignees?.__uploadRecipientUsernames,
         )
-          ? data.specificAssignees.__uploadRecipientUserIds.map(Number)
-          : [];
+          ? data.specificAssignees.__uploadRecipientUsernames.map(String)
+          : Array.isArray(data.specificAssignees?.__uploadRecipientUserIds)
+            ? data.specificAssignees.__uploadRecipientUserIds.map(String)
+            : [];
         const storedUploadAudience = data.specificAssignees?.__uploadAudience;
         const hasReceiverDepartment =
           data.receiverBravoDepartmentIds?.length ||
@@ -641,9 +643,16 @@ const DocumentEditPage: React.FC = () => {
             (data.Creator?.id != null ? String(data.Creator.id) : null) ??
             null,
         );
-        setInitialAttachmentIds(attachments.map((a: any) => Number(a.id)));
+        // Tab «Tải PDF trình ký» chỉ quản lý PDF. DOCX từ soạn thảo OnlyOffice
+        // là nguồn nội dung — không đưa vào danh sách tải PDF (tránh lẫn/duplicate).
+        const pdfAttachments = attachments.filter((a: any) => {
+          const type = String(a.fileType ?? "").toLowerCase();
+          const name = String(a.fileName ?? "").toLowerCase();
+          return type === "pdf" || name.endsWith(".pdf");
+        });
+        setInitialAttachmentIds(pdfAttachments.map((a: any) => Number(a.id)));
         setFileList(
-          attachments.map((a: any) => ({
+          pdfAttachments.map((a: any) => ({
             uid: a.id.toString(),
             name: a.fileName,
             status: "done",
@@ -652,7 +661,7 @@ const DocumentEditPage: React.FC = () => {
               parseDocAttachmentSignatureZones(
                 a.signatureZones ?? a.signature_zones,
               ) ?? [],
-          })) ?? [],
+          })),
         );
       })
       .catch(() => messageApi.error("Không thể tải thông tin văn bản"))
@@ -1034,40 +1043,11 @@ const DocumentEditPage: React.FC = () => {
   );
 
   /**
-   * Validate that consecutive steps don't have the same person.
+   * Cho phép cùng một người xử lý các bước liền nhau — mỗi bước vẫn thao tác tay.
    */
   const getSamePersonConflict = React.useCallback((): string | null => {
-    if (!wfData) return null;
-    const steps = [...(wfData.WorkflowSteps ?? [])].sort(
-      (a, b) => a.stepOrder - b.stepOrder,
-    );
-
-    for (let i = 0; i < steps.length - 1; i++) {
-      const stepA = steps[i];
-      const stepB = steps[i + 1];
-
-      if (!["review", "approve", "sign"].includes(stepB.actionType)) continue;
-
-      const userA = resolveStepAssigneeUserId(stepA);
-      const userB = resolveStepAssigneeUserId(stepB);
-
-      if (userA && userB && userA === userB) {
-        // Bước Trình ký do người tạo thực hiện — TP/TK tự trình thì kế thừa step 1, cho phép bước ký tiếp theo cùng người.
-        if (stepA.actionType === "submit") {
-          continue;
-        }
-
-        const userName =
-          users.find(
-            (u) =>
-              String(u.id) === String(userA) ||
-              String(u.username) === String(userA),
-          )?.fullName ?? `User #${userA}`;
-        return `Bước "${stepA.stepName}" trùng với bước "${stepB.stepName}" (${userName}). Vui lòng chọn người xử lý khác để đảm bảo tính khách quan.`;
-      }
-    }
     return null;
-  }, [wfData, resolveStepAssigneeUserId, users]);
+  }, []);
 
   const tpBoardReceiverMismatch = React.useMemo(() => {
     if (!wfData) return false;
@@ -1285,7 +1265,7 @@ const DocumentEditPage: React.FC = () => {
           : [],
       uploadRecipientUserIds:
         isPrivate && values.uploadRecipientUserIds?.length
-          ? values.uploadRecipientUserIds.map(Number)
+          ? values.uploadRecipientUserIds.map(String)
           : [],
     };
   };
