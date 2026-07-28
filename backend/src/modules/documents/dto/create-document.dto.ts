@@ -63,6 +63,32 @@ export class CreateDocumentDto {
   confidentiality?: string;
 
   @ApiPropertyOptional({
+    description: 'Ngày văn bản bắt đầu có hiệu lực',
+    example: '2026-07-27T00:00:00.000Z',
+  })
+  @IsOptional()
+  @IsString()
+  effectiveDate?: string;
+
+  @ApiPropertyOptional({
+    description: 'Ngày văn bản hết hiệu lực',
+    example: '2026-12-31T00:00:00.000Z',
+  })
+  @IsOptional()
+  @IsString()
+  expiryDate?: string;
+
+  @ApiPropertyOptional({
+    description: 'Số ngày nhắc trước khi văn bản hết hiệu lực',
+    example: 7,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  expiryReminderDays?: number;
+
+  @ApiPropertyOptional({
     description: 'ID phòng ban / đơn vị nhận đơn (Nơi nhận) local',
   })
   @IsOptional()
@@ -96,11 +122,11 @@ export class CreateDocumentDto {
 
   @ApiPropertyOptional({
     description: 'Phạm vi nhận thông báo cho văn bản upload',
-    enum: ['public', 'department', 'private'],
+    enum: ['public', 'department', 'private', 'mixed'],
   })
   @IsOptional()
-  @IsEnum(['public', 'department', 'private'])
-  uploadAudience?: 'public' | 'department' | 'private';
+  @IsEnum(['public', 'department', 'private', 'mixed'])
+  uploadAudience?: 'public' | 'department' | 'private' | 'mixed';
 
   @ApiPropertyOptional({
     description:
@@ -110,6 +136,24 @@ export class CreateDocumentDto {
   @IsOptional()
   @IsArray()
   uploadRecipientUserIds?: Array<string | number>;
+
+  @ApiPropertyOptional({
+    description: 'Danh sách ID phòng ban Bravo được phép xem văn bản',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  viewerBravoDepartmentIds?: number[];
+
+  @ApiPropertyOptional({
+    description:
+      'Danh sách người dùng được phép xem văn bản (username hoặc id số Supplier legacy)',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  viewerUserIds?: Array<string | number>;
 
   @ApiPropertyOptional({
     description: 'Giá trị hợp đồng (VNĐ), dùng cho điều kiện bước luồng',

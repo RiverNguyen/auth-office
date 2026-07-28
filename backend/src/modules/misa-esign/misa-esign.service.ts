@@ -5,8 +5,29 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
+import { randomUUID } from 'crypto';
 import { PDFDocument } from 'pdf-lib';
 import { appendSigningTimeToSignaturePng } from '../../utils/signature-signing-time.util';
+
+export type MisaHashDocPayload = {
+  documentId?: string;
+  DocumentId?: string;
+  documentBytes?: string;
+  documentHash?: string;
+  sh?: string;
+  signatureName?: string;
+  SignatureName?: string;
+  digest?: string;
+  Digest?: string;
+  [key: string]: unknown;
+};
+
+export type MisaSigningInitPayload = {
+  attachmentId: number;
+  hashDoc: MisaHashDocPayload;
+  certificate: string;
+  certificateChain: string[];
+};
 
 /** 1x1 PNG trong suốt — dùng làm LogoImage tối thiểu khi chưa cấu hình logo MISA */
 const TRANSPARENT_PNG_BASE64 =
@@ -1364,6 +1385,7 @@ export class MisaEsignService {
     certAlias: string;
     username: string;
     documentId: number;
+    branchId: number;
     attachmentId: number;
     filePath: string;
     fileName: string;
@@ -1440,11 +1462,44 @@ export class MisaEsignService {
         );
       }
 
-      return (
+      const transactionId =
         data.transactionId ||
         data.data?.transactionId ||
-        data.data?.transaction_id
-      );
+        data.data?.transaction_id;
+      if (!transactionId) {
+        throw new BadRequestException(
+          'MISA không trả về transactionId sau khi khởi tạo ký.',
+        );
+      }
+
+      const initPayload: MisaSigningInitPayload = {
+        attachmentId,
+        hashDoc,
+        certificate,
+        certificateChain: (certificateChain || []).filter(
+          (c) => typeof c === 'string' && c.trim().length > 0,
+        ),
+      };
+
+      await this.prisma.signingSession.create({
+        data: {
+          id: randomUUID(),
+          branchId: params.branchId,
+          documentId,
+          username: signerUsername,
+          provider: 'MISA_ESIGN',
+          status: 'pending',
+          providerTxId: String(transactionId),
+          initPayload: initPayload as any,
+          expiresAt: new Date(Date.now() + 3 * 60 * 60 * 1000),
+        },
+      });
+
+      return {
+        transactionId: String(transactionId),
+        attachmentId,
+        misaDocumentId: hashDoc.documentId,
+      };
     } catch (error) {
       this.logger.error(`[MISA] initiateSigning Error: ${error.message}`);
       throw error;
@@ -1512,10 +1567,16 @@ export class MisaEsignService {
           normalizedStatus = 'failed';
       }
 
-      const sigPayload = data.data?.signatures?.[0] || data.signatures?.[0];
+      const signatures = Array.isArray(data.data?.signatures)
+        ? data.data.signatures
+        : Array.isArray(data.signatures)
+          ? data.signatures
+          : [];
+      const sigPayload = signatures[0];
 
       return {
         status: normalizedStatus,
+        signatures,
         signature: data.data?.signature || sigPayload?.signature,
         signatureHash:
           data.data?.signature ||
@@ -1536,5 +1597,232 @@ export class MisaEsignService {
       this.logger.error(`[MISA] checkStatus Error: ${error.message}`);
       throw error;
     }
+  }
+
+  private buildPdfAttachmentRequest(
+    hashDoc: MisaHashDocPayload,
+    signature: string,
+  ) {
+    const documentId = String(
+      hashDoc.documentId || hashDoc.DocumentId || '',
+    ).trim();
+    const documentBytes = hashDoc.documentBytes;
+    const digest = hashDoc.digest || hashDoc.Digest;
+    const documentHash = hashDoc.documentHash;
+    const sh = hashDoc.sh;
+    const signatureName =
+      hashDoc.signatureName || hashDoc.SignatureName || 'Nguoi ky';
+
+    if (
+      !documentId ||
+      !documentBytes ||
+      !digest ||
+      !documentHash ||
+      !sh ||
+      !signature
+    ) {
+      throw new BadRequestException(
+        'Thiếu dữ liệu hash/signature để gắn chữ ký PAdES vào PDF.',
+      );
+    }
+
+    return {
+      signature,
+      documentId,
+      documentBytes,
+      digest,
+      documentHash,
+      sh,
+      signatureName,
+    };
+  }
+
+  /**
+   * Gắn chữ ký số PKI vào PDF (PAdES) qua MISA documents/attachment.
+   */
+  async attachSignatureToPdf(params: {
+    clientId: string;
+    clientKey: string;
+    accessToken: string;
+    username?: string;
+    certificate: string;
+    certificateChain: string[];
+    hashDoc: MisaHashDocPayload;
+    signature: string;
+  }): Promise<Buffer> {
+    const config = await this.getMisaAppConfig();
+    const esrmDocumentUrl = config.esrmApiUrl.replace(
+      /\/general\/?$/i,
+      '/document',
+    );
+    const url = `${esrmDocumentUrl}/api/v1/documents/attachment`;
+    this.logger.log(`[MISA] attachSignatureToPdf → POST ${url}`);
+
+    const chain = (params.certificateChain || []).filter(
+      (c) => typeof c === 'string' && c.trim().length > 0,
+    );
+    const pdfDoc = this.buildPdfAttachmentRequest(
+      params.hashDoc,
+      params.signature,
+    );
+    const misaUserName = await this.resolveMisaUserName(params.username);
+
+    const { response, data } = await this.misaAuthorizedFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      clientId: params.clientId,
+      clientKey: params.clientKey,
+      accessToken: params.accessToken,
+      userName: misaUserName,
+      body: JSON.stringify({
+        certificate: params.certificate,
+        certificateChain: chain,
+        pdfDocs: [pdfDoc],
+      }),
+    });
+
+    if (!response.ok) {
+      throw new BadRequestException(
+        `MISA gắn chữ ký PAdES thất bại: ${this.formatMisaError(data, response.statusText)}`,
+      );
+    }
+
+    const pdfDocs = data?.pdfDocs || data?.data?.pdfDocs || [];
+    const attached = pdfDocs[0];
+    const signedBase64 =
+      attached?.document ||
+      attached?.Document ||
+      attached?.signedFile ||
+      attached?.SignedFile;
+    if (!signedBase64 || typeof signedBase64 !== 'string') {
+      throw new BadRequestException(
+        'MISA attachment không trả về file PDF đã ký.',
+      );
+    }
+
+    return Buffer.from(signedBase64, 'base64');
+  }
+
+  async getSigningInitPayload(
+    transactionId: string,
+    documentId: number,
+    username: string,
+  ): Promise<MisaSigningInitPayload | null> {
+    const session = await this.prisma.signingSession.findFirst({
+      where: {
+        provider: 'MISA_ESIGN',
+        providerTxId: transactionId,
+        documentId,
+        username,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!session?.initPayload || typeof session.initPayload !== 'object') {
+      return null;
+    }
+    const payload = session.initPayload as MisaSigningInitPayload;
+    if (!payload.hashDoc || !payload.attachmentId) return null;
+    return payload;
+  }
+
+  async finalizePadesPdf(params: {
+    signerUsername: string;
+    transactionId: string;
+    accessToken?: string;
+    signature?: string;
+    documentId: number;
+  }): Promise<{ signedPdf: Buffer; attachmentId: number; sessionId?: string }> {
+    const initPayload = await this.getSigningInitPayload(
+      params.transactionId,
+      params.documentId,
+      params.signerUsername,
+    );
+    if (!initPayload) {
+      throw new BadRequestException(
+        'Không tìm thấy phiên hash MISA. Vui lòng khởi tạo ký lại.',
+      );
+    }
+
+    const config = await this.getMisaAppConfig();
+    const clientId = config.clientId;
+    const clientKey = config.clientKey;
+    const token = await this.resolveSigningAccessToken({
+      clientId,
+      clientKey,
+      accessToken: params.accessToken,
+      username: params.signerUsername,
+    });
+
+    const status = await this.checkStatus(
+      clientId,
+      clientKey,
+      token,
+      params.transactionId,
+      params.signerUsername,
+    );
+    if (status.status !== 'success') {
+      throw new BadRequestException(
+        `Giao dịch MISA chưa hoàn tất (trạng thái: ${status.status}).`,
+      );
+    }
+
+    const misaDocumentId = String(
+      initPayload.hashDoc.documentId || initPayload.hashDoc.DocumentId || '',
+    );
+    const matchedSignature =
+      status.signatures?.find(
+        (item: any) =>
+          String(item?.documentId || item?.DocumentId || '') === misaDocumentId,
+      ) || status.signatures?.[0];
+    const signature =
+      params.signature ||
+      matchedSignature?.signature ||
+      status.signatureHash ||
+      status.signature;
+    if (!signature) {
+      throw new BadRequestException(
+        'MISA chưa trả về dữ liệu chữ ký để gắn vào PDF.',
+      );
+    }
+
+    const signedPdf = await this.attachSignatureToPdf({
+      clientId,
+      clientKey,
+      accessToken: token,
+      username: params.signerUsername,
+      certificate: initPayload.certificate,
+      certificateChain: initPayload.certificateChain,
+      hashDoc: initPayload.hashDoc,
+      signature: String(signature),
+    });
+
+    const session = await this.prisma.signingSession.findFirst({
+      where: {
+        provider: 'MISA_ESIGN',
+        providerTxId: params.transactionId,
+        documentId: params.documentId,
+        username: params.signerUsername,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (session) {
+      await this.prisma.signingSession.update({
+        where: { id: session.id },
+        data: {
+          status: 'completed',
+          consumedAt: new Date(),
+          callbackPayload: {
+            attachmentId: initPayload.attachmentId,
+            pades: true,
+          },
+        },
+      });
+    }
+
+    return {
+      signedPdf,
+      attachmentId: initPayload.attachmentId,
+      sessionId: session?.id,
+    };
   }
 }

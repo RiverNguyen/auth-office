@@ -618,6 +618,7 @@ export default function SignatureDetailScreen() {
             certSubject: (data as any).certSubject || (data as any).subjectName,
             signatureHash: (data as any).signatureHash || (data as any).signature,
             transactionId: txId,
+            accessToken,
             signatureImageBase64,
           };
           setMisaSigningStatus({ visible: true, status: 'success', message: 'Ký văn bản thành công!' });
@@ -852,6 +853,8 @@ export default function SignatureDetailScreen() {
         undefined,
         misaAccessToken || undefined,
         selectedImage?.imageBase64,
+        coords?.attachments?.find((a) => a.requiresSigning !== false)?.id ??
+          coords?.attachments?.[0]?.id,
       );
       const transactionId = res?.transactionId;
       const accessToken = res?.accessToken || misaAccessToken || '';

@@ -21,6 +21,7 @@ import {
   SyncOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
+import { useNavigate } from "react-router-dom";
 import {
   PieChart,
   Pie,
@@ -79,6 +80,7 @@ interface ReportData {
 }
 
 const ReportPage: React.FC = () => {
+  const navigate = useNavigate();
   const [filterYear, setFilterYear] = useState(
     String(new Date().getFullYear()),
   );
@@ -369,8 +371,17 @@ const ReportPage: React.FC = () => {
       title: "Văn bản",
       dataIndex: "title",
       render: (_: string, row: NonNullable<ReportData["signedDocuments"]>[number]) => (
-        <div>
-          <div style={{ fontWeight: 700, color: "var(--gray-800)" }}>
+        <div
+          onClick={() => navigate(`/documents/${row.id}`)}
+          style={{ cursor: "pointer" }}
+        >
+          <div
+            style={{
+              fontWeight: 700,
+              color: "var(--primary)",
+              textDecoration: "underline",
+            }}
+          >
             {row.documentNumber}
           </div>
           <div style={{ color: "var(--gray-600)" }}>{row.title}</div>
@@ -730,6 +741,10 @@ const ReportPage: React.FC = () => {
             dataSource={signedDocuments}
             columns={signedDocumentColumns}
             scroll={isCompact ? { x: 980 } : undefined}
+            onRow={(record) => ({
+              onClick: () => navigate(`/documents/${record.id}`),
+              style: { cursor: "pointer" },
+            })}
           />
         )}
         <div style={{ marginTop: 10, color: "var(--gray-500)", fontSize: 12 }}>

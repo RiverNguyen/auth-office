@@ -18,21 +18,23 @@ export default defineConfig({
     dedupe: ["react", "react-dom", "pdfjs-dist", "eventemitter3"],
   },
   server: {
-    port: 3000,
+    port: Number(process.env.VITE_PORT) || 3001,
     proxy: {
       "/api": {
-        target: "http://localhost:4000",
+        target: "http://localhost:4001",
         changeOrigin: true,
       },
       "/uploads": {
-        target: "http://localhost:4000",
+        target: "http://localhost:4001",
         changeOrigin: true,
       },
     },
   },
   optimizeDeps: {
     include: ["eventemitter3", "recharts", "file-saver", "mammoth"],
+    exclude: ["@imgly/background-removal", "onnxruntime-web"],
   },
+  assetsInclude: ["**/*.wasm"],
   test: {
     globals: true,
     environment: "jsdom",

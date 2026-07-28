@@ -194,8 +194,13 @@ export class MisaEsignController {
       throw new BadRequestException('Văn bản không có file PDF để ký');
     }
 
-    // Lấy file PDF đầu tiên để ký (theo flow hiện tại)
-    const attachment = document.DocAttachments[0];
+    const attachment =
+      (dto.attachmentId
+        ? document.DocAttachments.find((a) => a.id === dto.attachmentId)
+        : null) || document.DocAttachments[0];
+    if (!attachment) {
+      throw new BadRequestException('Không tìm thấy file PDF cần ký.');
+    }
 
     const certs = await this.service.getUserCertificates(clientId, clientKey, token);
     const certIdNorm = String(dto.certificateId || '').toLowerCase();
@@ -220,13 +225,14 @@ export class MisaEsignController {
       throw new BadRequestException('Chứng thư số thiếu dữ liệu bắt buộc.');
     }
 
-    const transactionId = await this.service.initiateSigning({
+    const transaction = await this.service.initiateSigning({
       clientId,
       clientKey,
       accessToken: token,
       certAlias,
       username: certUserId,
       documentId: dto.documentId,
+      branchId: document.branchId,
       attachmentId: attachment.id,
       filePath: attachment.filePath,
       fileName: attachment.fileName,
@@ -236,7 +242,12 @@ export class MisaEsignController {
       signatureImageBase64: dto.signatureImageBase64,
     });
 
-    return { transactionId, accessToken: token };
+    return {
+      transactionId: transaction.transactionId,
+      attachmentId: transaction.attachmentId,
+      misaDocumentId: transaction.misaDocumentId,
+      accessToken: token,
+    };
   }
 
   @Get('status/:txId')

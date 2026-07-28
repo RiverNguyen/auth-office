@@ -5,9 +5,16 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { SystemLogModule } from '../system-log/system-log.module';
 import { ApprovalsModule } from '../approvals/approvals.module';
 import { MailerModule } from '../mailer/mailer.module';
+import { MisaEsignModule } from '../misa-esign/misa-esign.module';
 
 @Module({
-  imports: [PrismaModule, SystemLogModule, ApprovalsModule, MailerModule],
+  imports: [
+    PrismaModule,
+    SystemLogModule,
+    ApprovalsModule,
+    MailerModule,
+    MisaEsignModule,
+  ],
   controllers: [SignaturesController],
   providers: [SignaturesService],
   exports: [SignaturesService],

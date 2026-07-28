@@ -495,11 +495,16 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     const handleImageUpload = async (file: File) => {
         setUploading(true);
         try {
-            const cleanBlob = await processSignatureBackground(file);
+            const { blob: cleanBlob, removedBackground } =
+                await processSignatureBackground(file);
             const reader = new FileReader();
             reader.onload = (e) => {
                 setUploadedImgSrc(e.target?.result as string);
-                message.success('✓ Lọc nền trong suốt & tải ảnh thành công!');
+                message.success(
+                    removedBackground
+                        ? '✓ Đã xóa nền & tải ảnh thành công!'
+                        : '✓ Ảnh đã có nền trong suốt — giữ nguyên chữ ký',
+                );
             };
             reader.readAsDataURL(cleanBlob);
         } catch {

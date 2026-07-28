@@ -188,7 +188,7 @@ const ArchivePage: React.FC = () => {
                 <div>
                     <a
                         className="font-semibold text-indigo-600 hover:text-indigo-800"
-                        onClick={() => navigate(`/archive/${activeTab}/${record.id}`)}
+                        onClick={() => navigate(`/documents/${record.id}`)}
                     >
                         {num}
                     </a>
@@ -216,7 +216,7 @@ const ArchivePage: React.FC = () => {
                         lineHeight: '1.5',
                         maxHeight: '3em',
                     }}
-                    onClick={() => navigate(`/archive/${activeTab}/${record.id}`)}
+                    onClick={() => navigate(`/documents/${record.id}`)}
                 >
                     {text}
                 </a>
@@ -288,7 +288,7 @@ const ArchivePage: React.FC = () => {
                     size="small"
                     icon={<EyeOutlined />}
                     title="Xem chi tiết"
-                    onClick={() => navigate(`/archive/${activeTab}/${r.id}`)}
+                    onClick={() => navigate(`/documents/${r.id}`)}
                 />
             ),
         },
@@ -415,7 +415,7 @@ const ArchivePage: React.FC = () => {
                                                 <div style={{ minWidth: 0 }}>
                                                     <a
                                                         className="font-semibold text-indigo-600 hover:text-indigo-800"
-                                                        onClick={() => navigate(`/archive/${activeTab}/${r.id}`)}
+                                                        onClick={() => navigate(`/documents/${r.id}`)}
                                                     >
                                                         {r.documentNumber}
                                                     </a>
@@ -451,7 +451,7 @@ const ArchivePage: React.FC = () => {
                                                     type="text"
                                                     block
                                                     icon={<EyeOutlined />}
-                                                    onClick={() => navigate(`/archive/${activeTab}/${r.id}`)}
+                                                    onClick={() => navigate(`/documents/${r.id}`)}
                                                 >
                                                     Xem chi tiết
                                                 </Button>

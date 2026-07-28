@@ -31,4 +31,12 @@ export class MisaInitDto {
   @IsString()
   @IsOptional()
   signatureImageBase64?: string;
+
+  @ApiProperty({
+    description: 'ID file PDF cần ký (mặc định: file PDF đầu tiên)',
+    required: false,
+  })
+  @IsNumber()
+  @IsOptional()
+  attachmentId?: number;
 }

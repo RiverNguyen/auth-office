@@ -154,6 +154,9 @@ const DocumentDetailPage: React.FC = () => {
 
   const [recallModal, setRecallModal] = useState(false);
   const [recallReason, setRecallReason] = useState("");
+  const [recallToStepOrder, setRecallToStepOrder] = useState<number | null>(
+    null,
+  );
   const [recalling, setRecalling] = useState(false);
   const [doc, setDoc] = useState<any>(null);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -416,6 +419,41 @@ const DocumentDetailPage: React.FC = () => {
     return prepareDocumentContentForReadOnlyView(doc.content);
   }, [doc?.content]);
 
+  const viewerDepartmentLabel = useMemo(() => {
+    if (!doc) return "";
+    const bravoIds = Array.isArray(
+      (doc.specificAssignees as any)?.__viewerBravoDepartmentIds,
+    )
+      ? (doc.specificAssignees as any).__viewerBravoDepartmentIds
+      : [];
+    return bravoIds
+      .map((id: unknown) =>
+        resolveBravoDepartmentName(Number(id), bravoDeptNameById),
+      )
+      .filter(Boolean)
+      .join(", ");
+  }, [doc, bravoDeptNameById]);
+
+  const viewerUserLabel = useMemo(() => {
+    if (!doc) return "";
+    const raw = Array.isArray((doc.specificAssignees as any)?.__viewerUserIds)
+      ? (doc.specificAssignees as any).__viewerUserIds
+      : Array.isArray((doc.specificAssignees as any)?.__viewerUsernames)
+        ? (doc.specificAssignees as any).__viewerUsernames
+        : [];
+    return raw
+      .map((value: unknown) => {
+        const key = String(value ?? "").trim();
+        if (!key) return "";
+        const matchedUser = users.find(
+          (u) => String(u.id) === key || String(u.username) === key,
+        );
+        return matchedUser?.fullName?.trim() || key;
+      })
+      .filter(Boolean)
+      .join(", ");
+  }, [doc, users]);
+
   const getAttachmentUrl = (path?: string | null) => {
     if (!path) return "";
     const url =
@@ -488,8 +526,10 @@ const DocumentDetailPage: React.FC = () => {
     [
       "submitted",
       "reviewing",
+      "approved",
       "initial_signing",
       "signing",
+      "signed",
       "publishing",
       "overdue",
     ].includes(status) &&
@@ -523,7 +563,12 @@ const DocumentDetailPage: React.FC = () => {
   const uploadNotifyData = latestUploadNotify?.newData ?? null;
   const storedUploadAudience = (doc.specificAssignees as any)?.__uploadAudience;
   const uploadAudienceType = (uploadNotifyData?.audienceType ??
-    storedUploadAudience) as "public" | "department" | "private" | undefined;
+    storedUploadAudience) as
+    | "public"
+    | "department"
+    | "private"
+    | "mixed"
+    | undefined;
   const uploadNotifyRecipients: Array<{
     id: number;
     fullName?: string | null;
@@ -586,22 +631,28 @@ const DocumentDetailPage: React.FC = () => {
   const uploadAudienceLabel =
     uploadAudienceType === "public"
       ? "Tất cả mọi người"
-      : uploadAudienceType === "private"
-        ? "Người nhận cụ thể"
-        : uploadAudienceType === "department"
-          ? "Phòng ban"
-          : doc.status === "uploaded"
-            ? hasUploadReceiver
-              ? "Phòng ban"
-              : "Tất cả mọi người"
-            : "—";
+      : uploadAudienceType === "mixed"
+        ? "Phòng ban + người cụ thể"
+        : uploadAudienceType === "private"
+          ? "Người nhận cụ thể"
+          : uploadAudienceType === "department"
+            ? "Phòng ban"
+            : doc.status === "uploaded"
+              ? hasUploadReceiver
+                ? "Phòng ban"
+                : "Tất cả mọi người"
+              : "—";
   const uploadStorageLabel =
     uploadAudienceType === "private"
       ? uploadRecipientLabel || "Người nhận cụ thể"
-      : doc?.status === "uploaded" &&
-          (uploadAudienceType === "public" || !hasUploadReceiver)
-      ? "Tất cả mọi người"
-      : receiverDepartmentLabel;
+      : uploadAudienceType === "mixed"
+        ? [receiverDepartmentLabel, uploadRecipientLabel]
+            .filter(Boolean)
+            .join(" · ") || "Phòng ban + người cụ thể"
+        : doc?.status === "uploaded" &&
+            (uploadAudienceType === "public" || !hasUploadReceiver)
+          ? "Tất cả mọi người"
+          : receiverDepartmentLabel;
   const isPublicAudience = storedUploadAudience === "public";
   const visibleUploadNotifyRecipients = uploadNotifyRecipients.slice(0, 12);
   const hiddenUploadNotifyCount = Math.max(
@@ -610,19 +661,22 @@ const DocumentDetailPage: React.FC = () => {
   );
   const isUploadedDocument =
     doc.status === "uploaded" || (!doc.workflowId && !doc.officeDraftKey);
-  const hasCompletedApprovalStep = docApprovals.some(
-    (a: any) =>
-      a.status === "done" &&
-      !["reset", "submit"].includes(String(a.action ?? "")),
+  const canRecallDocument = canRecall;
+  const recallStepOptions = visibleWorkflowSteps.filter(
+    (s: any) => Number(s.stepOrder) <= Number(doc.currentStep ?? 0),
   );
-  const hasConfirmedSignature = docSignatures.some((s: any) => s.isConfirmed);
-  const canRecallDocument =
-    canRecall && !hasCompletedApprovalStep && !hasConfirmedSignature;
-  const signingPdfAttachments = attachments.filter((f: any) => {
-    const name = String(f.fileName ?? f.name ?? "").toLowerCase();
-    const type = String(f.fileType ?? "").toLowerCase();
-    return type === "pdf" || name.endsWith(".pdf");
-  });
+  const signingPdfAttachments = attachments
+    .filter((f: any) => {
+      const name = String(f.fileName ?? f.name ?? "").toLowerCase();
+      const type = String(f.fileType ?? "").toLowerCase();
+      return type === "pdf" || name.endsWith(".pdf");
+    })
+    .sort((a: any, b: any) => {
+      const aHasZones = Array.isArray(a.signatureZones) && a.signatureZones.length > 0;
+      const bHasZones = Array.isArray(b.signatureZones) && b.signatureZones.length > 0;
+      if (aHasZones !== bHasZones) return aHasZones ? -1 : 1;
+      return Number(b.id ?? 0) - Number(a.id ?? 0);
+    });
   const selectedSigningPdf =
     signingPdfAttachments.find(
       (f: any) => Number(f.id) === selectedPreviewAttachmentId,
@@ -749,12 +803,20 @@ const DocumentDetailPage: React.FC = () => {
       message.error("Vui lòng nhập lý do thu hồi");
       return;
     }
+    if (recallToStepOrder == null) {
+      message.error("Vui lòng chọn bước thu hồi");
+      return;
+    }
     setRecalling(true);
     try {
-      await documentService.recallDoc(Number(id), recallReason.trim());
+      await documentService.recallDoc(Number(id), {
+        reason: recallReason.trim(),
+        toStepOrder: recallToStepOrder,
+      });
       message.success("Thu hồi văn bản thành công");
       setRecallModal(false);
       setRecallReason("");
+      setRecallToStepOrder(null);
       const res: any = await documentService.getDocumentById(Number(id));
       setDoc(res.data ?? res);
       window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
@@ -1014,6 +1076,9 @@ const DocumentDetailPage: React.FC = () => {
         delegate_confirm: "Xác nhận ký hộ",
         update_publish_info: "Cập nhật thông tin ban hành",
         upload_notify: "Gửi thông báo upload",
+        upload_attachment: "Tải tệp bổ sung",
+        delete_attachment: "Xóa tệp bổ sung",
+        comment: "Nhận xét",
       };
       const colorMap: Record<string, string> = {
         submit: "blue",
@@ -1036,6 +1101,11 @@ const DocumentDetailPage: React.FC = () => {
         overdue: "red",
         confirm_coords: "blue",
         delegate_confirm: "green",
+        upload_attachment: "#06b6d4",
+        delete_attachment: "#f59e0b",
+        comment: "#3b82f6",
+        upload_notify: "blue",
+        update_publish_info: "blue",
       };
       const actionKey = String(h.action ?? "")
         .trim()
@@ -1079,6 +1149,29 @@ const DocumentDetailPage: React.FC = () => {
   };
 
   const timelineItems = buildTimeline();
+  const stepNameById = new Map(
+    visibleWorkflowSteps.map((s: any) => [s.id, getStepDisplayName(s)]),
+  );
+  const signerComments = docApprovals
+    .filter(
+      (a: any) =>
+        a.status === "done" && String(a.comment ?? "").trim().length > 0,
+    )
+    .map((a: any) => ({
+      id: a.id,
+      comment: String(a.comment).trim(),
+      actor:
+        a.Approver?.fullName ||
+        historyActorFullName({ username: a.approverUsername }) ||
+        a.approverUsername ||
+        "Người xử lý",
+      stepName: stepNameById.get(a.stepId) || "Bước xử lý",
+      actedAt: a.actedAt,
+    }))
+    .sort(
+      (a: any, b: any) =>
+        new Date(a.actedAt ?? 0).getTime() - new Date(b.actedAt ?? 0).getTime(),
+    );
   const isSearchView = location.pathname.startsWith("/archive");
   const renderAiSummary = (summary: string) => {
     const [metaRaw = "", contentRaw = ""] = String(summary ?? "").split(
@@ -1322,7 +1415,16 @@ const DocumentDetailPage: React.FC = () => {
               danger
               block={isCompact}
               icon={<CloseCircleOutlined />}
-              onClick={() => setRecallModal(true)}
+              onClick={() => {
+                const defaultStep =
+                  recallStepOptions[recallStepOptions.length - 1]?.stepOrder ??
+                  doc.currentStep ??
+                  null;
+                setRecallToStepOrder(
+                  defaultStep != null ? Number(defaultStep) : null,
+                );
+                setRecallModal(true);
+              }}
             >
               {"Thu hồi"}
             </Button>
@@ -1632,13 +1734,18 @@ const DocumentDetailPage: React.FC = () => {
                         {stepStatus === "done" && approvalComment && (
                           <div
                             style={{
-                              color: "var(--gray-500)",
-                              fontStyle: "italic",
-                              marginTop: 2,
+                              marginTop: 6,
+                              padding: "6px 8px",
+                              borderRadius: 8,
+                              background: "rgba(16,185,129,0.10)",
+                              border: "1px solid rgba(16,185,129,0.25)",
+                              color: "#047857",
+                              fontWeight: 600,
                               fontFamily: "var(--font)",
+                              lineHeight: 1.4,
                             }}
                           >
-                            &ldquo;{approvalComment}&rdquo;
+                            Nhận xét: &ldquo;{approvalComment}&rdquo;
                           </div>
                         )}
                         {/* Luồng ký hộ */}
@@ -1797,6 +1904,16 @@ const DocumentDetailPage: React.FC = () => {
                     doc.confidentiality}
                 </span>
               </Descriptions.Item>
+              <Descriptions.Item label={"Ngày hiệu lực"}>
+                {doc.effectiveDate
+                  ? dayjs(doc.effectiveDate).format("DD/MM/YYYY")
+                  : "—"}
+              </Descriptions.Item>
+              <Descriptions.Item label={"Ngày hết hạn"}>
+                {doc.expiryDate
+                  ? dayjs(doc.expiryDate).format("DD/MM/YYYY")
+                  : "—"}
+              </Descriptions.Item>
               {!isUploadedDocument && (
                 <Descriptions.Item label={"Luồng duyệt"}>
                   {doc.Workflow?.name ?? ""}
@@ -1807,6 +1924,10 @@ const DocumentDetailPage: React.FC = () => {
                 span={isCompact ? 1 : 2}
               >
                 <strong>{uploadStorageLabel}</strong>
+              </Descriptions.Item>
+              <Descriptions.Item label={"Viewer"} span={isCompact ? 1 : 2}>
+                {[viewerDepartmentLabel, viewerUserLabel].filter(Boolean).join(" · ") ||
+                  "—"}
               </Descriptions.Item>
               {doc.status === "uploaded" && (
                 <>
@@ -1895,7 +2016,7 @@ const DocumentDetailPage: React.FC = () => {
               )}
               <Descriptions.Item
                 label={"Cập nhật lần cuối"}
-                span={isCompact ? 1 : 2}
+                span={isCompact ? 1 : 3}
               >
                 {formatDate(doc.updatedAt)}
               </Descriptions.Item>
@@ -2126,6 +2247,71 @@ const DocumentDetailPage: React.FC = () => {
 
         {/* Sidebar */}
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {signerComments.length > 0 && (
+            <div className="content-card" style={{ padding: "20px" }}>
+              <div
+                className="font-bold text-gray-800 mb-4 text-sm"
+                style={{ color: "var(--gray-800)" }}
+              >
+                💬 Nhận xét khi ký
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {signerComments.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      background: "rgba(16,185,129,0.08)",
+                      border: "1px solid rgba(16,185,129,0.22)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "#047857",
+                        marginBottom: 4,
+                      }}
+                    >
+                      {item.actor}
+                      <span
+                        style={{
+                          fontWeight: 500,
+                          color: "#64748b",
+                          marginLeft: 6,
+                        }}
+                      >
+                        · {item.stepName}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "#0f172a",
+                        lineHeight: 1.45,
+                        fontFamily: "var(--font)",
+                      }}
+                    >
+                      &ldquo;{item.comment}&rdquo;
+                    </div>
+                    {item.actedAt && (
+                      <div
+                        style={{
+                          marginTop: 4,
+                          fontSize: 10,
+                          color: "#94a3b8",
+                        }}
+                      >
+                        {formatDate(item.actedAt)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Activity timeline */}
           <div className="content-card" style={{ padding: "20px" }}>
             <div
@@ -2176,22 +2362,45 @@ const DocumentDetailPage: React.FC = () => {
         onCancel={() => {
           if (recalling) return;
           setRecallModal(false);
+          setRecallToStepOrder(null);
         }}
         okText={"Đồng ý"}
         cancelText={"Hủy"}
         okButtonProps={{ danger: true, loading: recalling }}
         confirmLoading={recalling}
       >
-        <div className="mt-4">
-          <p className="text-sm text-gray-600 mb-3">
-            {"Vui lòng nhập lý do thu hồi văn bản:"}
+        <div className="mt-4 space-y-3">
+          <div>
+            <p className="text-sm text-gray-600 mb-2">
+              {"Thu hồi về bước:"}
+            </p>
+            <Select
+              style={{ width: "100%" }}
+              placeholder="Chọn bước"
+              value={recallToStepOrder ?? undefined}
+              onChange={(value) => setRecallToStepOrder(Number(value))}
+              options={recallStepOptions.map((s: any) => ({
+                value: Number(s.stepOrder),
+                label: `Bước ${s.stepOrder}: ${s.stepName}`,
+              }))}
+            />
+          </div>
+          <div>
+            <p className="text-sm text-gray-600 mb-2">
+              {"Vui lòng nhập lý do thu hồi văn bản:"}
+            </p>
+            <Input.TextArea
+              rows={3}
+              placeholder={"Lý do thu hồi (Bắt buộc)"}
+              value={recallReason}
+              onChange={(e: any) => setRecallReason(e.target.value)}
+            />
+          </div>
+          <p className="text-xs text-gray-500">
+            {
+              "Các bước từ bước đã chọn trở đi sẽ được làm lại. Chữ ký/phê duyệt sau bước đó sẽ bị hủy."
+            }
           </p>
-          <Input.TextArea
-            rows={3}
-            placeholder={"Lý do thu hồi (Bắt buộc)"}
-            value={recallReason}
-            onChange={(e: any) => setRecallReason(e.target.value)}
-          />
         </div>
       </Modal>
 

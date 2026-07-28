@@ -325,6 +325,9 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
           dept_id: deptId,
           row_id_job_position: positionRowId || undefined,
           isActive: user.status === "active",
+          can_login_boffice: user.can_login_boffice !== false,
+          can_login_portal: user.can_login_portal !== false,
+          can_login_supplier: user.can_login_supplier !== false,
           gender: normalizeGenderValue(user.profile?.gender),
           employee_id_qltt:
             qltt != null && qltt !== "" ? String(qltt) : undefined,
@@ -401,7 +404,9 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
           email: values.email as string | undefined,
           tel: String(values.tel ?? "").trim(),
           language: values.language as "vi" | "en",
-          status: values.isActive ? "active" : "inactive",
+          can_login_boffice: Boolean(values.can_login_boffice),
+          can_login_portal: Boolean(values.can_login_portal),
+          can_login_supplier: Boolean(values.can_login_supplier),
           gender: values.gender as string | undefined,
           employee_id_qltt:
             values.employee_id_qltt == null || values.employee_id_qltt === ""
@@ -441,6 +446,9 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
             username,
             password: values.password as string,
             language: (values.language as "vi" | "en") || "vi",
+            can_login_boffice: true,
+            can_login_portal: true,
+            can_login_supplier: true,
           },
         ]);
 
@@ -648,19 +656,56 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
                         />
                       </Form.Item>
                     </Col>
-                    <Col xs={24} md={12}>
-                      <Form.Item
-                        name="isActive"
-                        label="Trạng thái"
-                        valuePropName="checked"
-                      >
-                        <Switch
-                          checkedChildren="Hoạt động"
-                          unCheckedChildren="Ngưng"
-                        />
+                    <Col span={24}>
+                      <Form.Item label="Trạng thái" style={{ marginBottom: 8 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "10px 28px",
+                            alignItems: "center",
+                          }}
+                        >
+                          {(
+                            [
+                              {
+                                name: "can_login_boffice",
+                                label: "B-Office",
+                              },
+                              {
+                                name: "can_login_portal",
+                                label: "Portal",
+                              },
+                              {
+                                name: "can_login_supplier",
+                                label: "Supplier",
+                              },
+                            ] as const
+                          ).map((item) => (
+                            <div
+                              key={item.name}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 8,
+                              }}
+                            >
+                              <span style={{ color: "rgba(0,0,0,0.65)" }}>
+                                {item.label}
+                              </span>
+                              <Form.Item
+                                name={item.name}
+                                valuePropName="checked"
+                                noStyle
+                              >
+                                <Switch />
+                              </Form.Item>
+                            </div>
+                          ))}
+                        </div>
                       </Form.Item>
                     </Col>
-                    <Col xs={24} md={12}>
+                    <Col span={24}>
                       <Form.Item
                         name="password"
                         label="Mật khẩu mới (tuỳ chọn)"

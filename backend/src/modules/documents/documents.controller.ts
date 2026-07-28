@@ -70,8 +70,8 @@ export class DocumentsController {
   @Get(':id')
   @RequirePermissions('DOC_VIEW')
   @ApiOperation({ summary: 'Lấy chi tiết một văn bản' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.service.findOne(id);
+  findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
+    return this.service.findOne(id, { username: user.sub, roleCode: user.roleCode });
   }
 
   @Post()
@@ -228,7 +228,8 @@ export class DocumentsController {
   @Post(':id/recall')
   @RequirePermissions('DOC_CREATE')
   @ApiOperation({
-    summary: 'Thu hồi văn bản đang chờ xử lý (chỉ người trình, trước khi người ký xử lý)',
+    summary:
+      'Thu hồi văn bản về một bước trong luồng (chỉ người trình, chưa phát hành)',
   })
   recall(
     @Param('id', ParseIntPipe) id: number,

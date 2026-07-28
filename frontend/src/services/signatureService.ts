@@ -69,6 +69,7 @@ export interface AttachmentLite {
   fileName: string;
   isConfirmed: boolean;
   requiresSigning?: boolean;
+  uploadedByUsername?: string | null;
 }
 
 /** Toàn bộ response GET /signatures/:documentId/coords */
@@ -141,7 +142,7 @@ const signatureService = {
    */
   finalize: (
     documentId: number,
-    payload?: { signatureImageBase64?: string },
+    payload?: { signatureImageBase64?: string; comment?: string },
   ) =>
     apiClient
       .post(`/api/v1/signatures/${documentId}/finalize`, payload ?? {})
@@ -153,8 +154,36 @@ const signatureService = {
   sendOtp: (documentId: number) =>
     apiClient.post(`/api/v1/signatures/${documentId}/send-otp`).then(r => r.data),
 
-  finalizeWithSession: (documentId: number, sessionId?: string, misaData?: any) =>
-    apiClient.post(`/api/v1/signatures/${documentId}/finalize`, { sessionId, misaData }).then(r => r.data),
+  finalizeWithSession: (
+    documentId: number,
+    sessionId?: string,
+    misaData?: any,
+    comment?: string,
+  ) =>
+    apiClient
+      .post(`/api/v1/signatures/${documentId}/finalize`, {
+        sessionId,
+        misaData,
+        ...(comment ? { comment } : {}),
+      })
+      .then((r) => r.data),
+
+  uploadSupportingAttachments: (documentId: number, files: File[]) => {
+    const formData = new FormData();
+    files.forEach((file) => formData.append("files", file));
+    return apiClient
+      .post(`/api/v1/signatures/${documentId}/supporting-attachments`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      .then((r) => r.data);
+  },
+
+  deleteSupportingAttachment: (documentId: number, attachmentId: number) =>
+    apiClient
+      .delete(
+        `/api/v1/signatures/${documentId}/supporting-attachments/${attachmentId}`,
+      )
+      .then((r) => r.data),
 
   initSigning: (documentId: number, provider: string): Promise<{ data: InitSigningResponse }> =>
     apiClient.post('/api/v1/signatures/init', { documentId, provider }).then(r => r.data),
@@ -273,6 +302,7 @@ const signatureService = {
     password?: string,
     accessToken?: string,
     signatureImageBase64?: string,
+    attachmentId?: number,
   ) =>
     apiClient
       .post(`/api/v1/misa-esign/initiate`, {
@@ -282,6 +312,7 @@ const signatureService = {
         password,
         accessToken,
         signatureImageBase64,
+        attachmentId,
       })
       .then((r) => r.data),
 

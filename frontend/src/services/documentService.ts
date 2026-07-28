@@ -40,6 +40,9 @@ export interface Document {
   rejectionReason?: string;
   submittedAt?: string;
   completedAt?: string;
+  effectiveDate?: string;
+  expiryDate?: string;
+  expiryReminderDays?: number;
   createdAt: string;
   updatedAt: string;
   contractValue?: number;
@@ -62,13 +65,18 @@ export interface CreateDocumentPayload {
   content?: string;
   urgency?: "thuong" | "khan" | "hoa_toc";
   confidentiality?: "cong_khai" | "mat" | "toi_mat";
+  effectiveDate?: string;
+  expiryDate?: string;
+  expiryReminderDays?: number;
   notes?: string;
   receiverDepartmentId?: number;
   receiverDepartmentIds?: number[];
   receiverBravoDepartmentId?: number;
   receiverBravoDepartmentIds?: number[];
-  uploadAudience?: "public" | "department" | "private";
+  uploadAudience?: "public" | "department" | "private" | "mixed";
   uploadRecipientUserIds?: number[];
+  viewerBravoDepartmentIds?: number[];
+  viewerUserIds?: Array<string | number>;
   contractValue?: number;
   specificAssignees?: any;
   stepInitialSignOverrides?: Record<string, boolean>;
@@ -172,9 +180,9 @@ const documentService = {
     apiClient.post(`/api/v1/documents/${id}/submit`).then((r) => r.data),
 
   /** Thu hồi văn bản đang chờ xử lý (chỉ người trình, trước khi có bước được xử lý) */
-  recallDoc: (id: number, reason: string) =>
+  recallDoc: (id: number, payload: { reason: string; toStepOrder: number }) =>
     apiClient
-      .post(`/api/v1/documents/${id}/recall`, { reason })
+      .post(`/api/v1/documents/${id}/recall`, payload)
       .then((r) => r.data),
 
   /** Ban hành trực tiếp — chuyển trạng thái từ draft → published (không qua luồng ký) */

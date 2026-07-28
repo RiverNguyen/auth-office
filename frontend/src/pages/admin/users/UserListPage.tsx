@@ -25,7 +25,7 @@ import {
   MoreOutlined,
   KeyOutlined,
   EyeOutlined,
-  LockOutlined,
+  UserAddOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import internalUserService, {
@@ -80,6 +80,10 @@ const UserListPage: React.FC = () => {
   const [viewLoading, setViewLoading] = useState(false);
   const [searchInput, setSearchInput] = useState(search);
   const [isSearchComposing, setIsSearchComposing] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkCount, setBulkCount] = useState(0);
+  const [bulkForm] = Form.useForm();
 
   const updateParams = (updates: Record<string, string | number | undefined>) => {
     const newParams = new URLSearchParams(searchParams);
@@ -152,6 +156,150 @@ const UserListPage: React.FC = () => {
     setResetOpen(true);
   };
 
+  const collectUsersWithoutAccount = async (): Promise<InternalUserListItem[]> => {
+    const without: InternalUserListItem[] = [];
+    let pageNo = 1;
+    let lastPage = 1;
+    const perPage = 100;
+
+    do {
+      const res = await internalUserService.getUsers({
+        page: pageNo,
+        per_page: perPage,
+        search: search || undefined,
+        sort,
+        order,
+      });
+      for (const item of res.items) {
+        if (item.id == null && item.username?.trim()) {
+          without.push(item);
+        }
+      }
+      lastPage = res.pagination?.last_page ?? 1;
+      pageNo += 1;
+    } while (pageNo <= lastPage);
+
+    return without;
+  };
+
+  const openBulkCreate = async () => {
+    try {
+      setBulkLoading(true);
+      const without = await collectUsersWithoutAccount();
+      if (without.length === 0) {
+        message.info(
+          search
+            ? 'Không có nhân sự nào chưa có tài khoản trong kết quả tìm kiếm.'
+            : 'Tất cả nhân sự đã có tài khoản.',
+        );
+        return;
+      }
+      setBulkCount(without.length);
+      bulkForm.setFieldsValue({
+        password: 'Bateco@123',
+        language: 'vi',
+      });
+      setBulkOpen(true);
+    } catch (err: unknown) {
+      message.error(
+        internalUserService.errorMessage(err, 'Không thể tải danh sách chưa có tài khoản'),
+      );
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const handleBulkCreate = async () => {
+    try {
+      const vals = await bulkForm.validateFields();
+      setBulkLoading(true);
+      const without = await collectUsersWithoutAccount();
+      if (without.length === 0) {
+        message.info('Không còn nhân sự chưa có tài khoản.');
+        setBulkOpen(false);
+        return;
+      }
+
+      const password = String(vals.password);
+      const language = (vals.language as 'vi' | 'en') || 'vi';
+      const batchSize = 20;
+      let created = 0;
+      const failures: string[] = [];
+
+      for (let i = 0; i < without.length; i += batchSize) {
+        const chunk = without.slice(i, i + batchSize);
+        try {
+          const result = await internalUserService.createUsers(
+            chunk.map((u) => ({
+              username: u.username.trim(),
+              password,
+              language,
+              can_login_boffice: true,
+              can_login_portal: true,
+              can_login_supplier: true,
+            })),
+          );
+          created += result.length || chunk.length;
+        } catch (err: unknown) {
+          // fallback: tạo từng user trong batch nếu API batch fail
+          for (const u of chunk) {
+            try {
+              await internalUserService.createUsers([
+                {
+                  username: u.username.trim(),
+                  password,
+                  language,
+                  can_login_boffice: true,
+                  can_login_portal: true,
+                  can_login_supplier: true,
+                },
+              ]);
+              created += 1;
+            } catch (oneErr: unknown) {
+              failures.push(
+                `${u.username}: ${internalUserService.errorMessage(oneErr, 'thất bại')}`,
+              );
+            }
+          }
+        }
+      }
+
+      setBulkOpen(false);
+      if (failures.length === 0) {
+        message.success(
+          `Đã tạo ${created} tài khoản. User phải đổi mật khẩu khi đăng nhập.`,
+        );
+      } else {
+        Modal.warning({
+          title: `Đã tạo ${created}/${without.length} tài khoản`,
+          content: (
+            <div style={{ maxHeight: 240, overflow: 'auto' }}>
+              <p>Một số tài khoản tạo thất bại:</p>
+              <ul style={{ paddingLeft: 18, marginBottom: 0 }}>
+                {failures.slice(0, 20).map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+              {failures.length > 20 ? (
+                <p>...và {failures.length - 20} lỗi khác</p>
+              ) : null}
+            </div>
+          ),
+          centered: true,
+          okText: 'Đóng',
+        });
+      }
+      fetchUsers();
+    } catch (err: unknown) {
+      if ((err as { errorFields?: unknown })?.errorFields) return;
+      message.error(
+        internalUserService.errorMessage(err, 'Tạo tài khoản hàng loạt thất bại'),
+      );
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
   const handleResetPassword = () => {
     resetForm.validateFields().then(async (vals) => {
       if (resetUser?.id == null) return;
@@ -165,22 +313,6 @@ const UserListPage: React.FC = () => {
         message.error(internalUserService.errorMessage(err, 'Đổi mật khẩu thất bại'));
       }
     });
-  };
-
-  const handleToggleStatus = async (user: InternalUserListItem, detail?: InternalUserDetail) => {
-    if (user.id == null) return;
-    try {
-      let current = detail;
-      if (!current) {
-        current = await internalUserService.getUser(user.id);
-      }
-      const next = current.status === 'active' ? 'inactive' : 'active';
-      await internalUserService.updateUser(user.id, { status: next });
-      message.success(next === 'active' ? 'Đã kích hoạt tài khoản' : 'Đã ngưng hoạt động tài khoản');
-      fetchUsers();
-    } catch (err: unknown) {
-      message.error(internalUserService.errorMessage(err, 'Thao tác thất bại'));
-    }
   };
 
   const handleView = async (user: InternalUserListItem) => {
@@ -252,7 +384,7 @@ const UserListPage: React.FC = () => {
         {
           key: 'create',
           icon: <PlusOutlined />,
-          label: 'Tạo tài khoản Supplier',
+          label: 'Tạo tài khoản',
           onClick: () =>
             navigate('/admin/users/create', {
               state: { username: record.username, fullName: record.full_name },
@@ -273,12 +405,6 @@ const UserListPage: React.FC = () => {
         label: 'Sửa',
         onClick: () =>
           navigate(`/admin/users/${encodeURIComponent(record.username)}/edit`),
-      },
-      {
-        key: 'lock',
-        icon: <LockOutlined />,
-        label: 'Đổi trạng thái active/inactive',
-        onClick: () => handleToggleStatus(record),
       },
       {
         key: 'reset',
@@ -418,15 +544,28 @@ const UserListPage: React.FC = () => {
             ]}
           />
         </Space>
-        <Button
-          className="btn-premium-add"
-          type="primary"
-          icon={<PlusOutlined />}
-          block={isCompact}
-          onClick={() => navigate('/admin/users/create')}
+        <Space
+          direction={isCompact ? 'vertical' : 'horizontal'}
+          style={isCompact ? { width: '100%' } : undefined}
         >
-          Thêm người dùng
-        </Button>
+          <Button
+            icon={<UserAddOutlined />}
+            block={isCompact}
+            loading={bulkLoading && !bulkOpen}
+            onClick={() => void openBulkCreate()}
+          >
+            Tạo TK hàng loạt
+          </Button>
+          <Button
+            className="btn-premium-add"
+            type="primary"
+            icon={<PlusOutlined />}
+            block={isCompact}
+            onClick={() => navigate('/admin/users/create')}
+          >
+            Thêm người dùng
+          </Button>
+        </Space>
       </div>
 
       <Spin spinning={loading || viewLoading}>
@@ -505,6 +644,52 @@ const UserListPage: React.FC = () => {
           />
         )}
       </Spin>
+
+      <Modal
+        title="Tạo tài khoản hàng loạt"
+        open={bulkOpen}
+        onOk={() => void handleBulkCreate()}
+        onCancel={() => setBulkOpen(false)}
+        okText={`Tạo ${bulkCount} tài khoản`}
+        cancelText="Hủy"
+        confirmLoading={bulkLoading}
+        width={480}
+        destroyOnClose
+      >
+        <p style={{ marginBottom: 12 }}>
+          Sẽ tạo tài khoản Supplier cho{' '}
+          <strong>{bulkCount}</strong> nhân sự đang{' '}
+          <span className="status-badge inactive">Chưa có TK</span>
+          {search ? ' trong kết quả tìm kiếm hiện tại' : ''}.
+        </p>
+        <p style={{ marginBottom: 16, color: 'var(--gray-500)', fontSize: 13 }}>
+          Tất cả dùng chung mật khẩu tạm bên dưới. User phải đổi mật khẩu khi đăng nhập lần đầu.
+        </p>
+        <Form form={bulkForm} layout="vertical">
+          <Form.Item
+            name="password"
+            label="Mật khẩu tạm"
+            rules={[
+              { required: true, message: 'Nhập mật khẩu tạm' },
+              { min: 6, message: 'Tối thiểu 6 ký tự' },
+            ]}
+          >
+            <Input.Password placeholder="Tối thiểu 6 ký tự" />
+          </Form.Item>
+          <Form.Item
+            name="language"
+            label="Ngôn ngữ"
+            rules={[{ required: true, message: 'Chọn ngôn ngữ' }]}
+          >
+            <Select
+              options={[
+                { value: 'vi', label: 'Tiếng Việt' },
+                { value: 'en', label: 'English' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         title={resetUser ? `Đặt lại mật khẩu — ${resetUser.full_name || resetUser.username}` : ''}

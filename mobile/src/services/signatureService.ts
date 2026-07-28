@@ -115,6 +115,7 @@ const signatureService = {
       certSubject?: string;
       signatureHash?: string;
       transactionId: string;
+      accessToken?: string;
       signatureImageBase64?: string;
     },
   ) =>
@@ -288,6 +289,7 @@ const signatureService = {
     password?: string,
     accessToken?: string,
     signatureImageBase64?: string,
+    attachmentId?: number,
   ) =>
     apiClient
       .post(
@@ -299,6 +301,7 @@ const signatureService = {
           password,
           accessToken,
           signatureImageBase64,
+          attachmentId,
         },
         { timeout: 60000 },
       )

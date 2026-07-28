@@ -45,7 +45,10 @@ import {
   onlyOfficeAuthHeaders,
   withOnlyOfficeToken,
 } from '../../utils/onlyoffice-jwt.util';
-import { ApprovalsService } from '../approvals/approvals.service';
+import {
+  ApprovalsService,
+  STATUS_MAP,
+} from '../approvals/approvals.service';
 import { PublishingService } from '../publishing/publishing.service';
 import { MailerService } from '../mailer/mailer.service';
 import { buildSigningEmail } from '../mailer/signing-email.template';
@@ -53,6 +56,7 @@ import { isValidInternalEmailRecipient } from '../../utils/email-recipient.util'
 import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
 import { parseNumberArray } from '../../utils/json-array.util';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { buildRevertSignedAttachmentOps } from './revert-signed-attachments.util';
 
 const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
   submit: null,
@@ -1582,6 +1586,161 @@ export class DocumentsService {
     return localDeptIds.length === 0 && bravoDeptIds.length === 0;
   }
 
+  private extractStringTokens(
+    raw: unknown,
+  ): string[] {
+    return Array.isArray(raw)
+      ? Array.from(
+          new Set(
+            raw
+              .map((value) => String(value ?? '').trim())
+              .filter((value) => value.length > 0),
+          ),
+        )
+      : [];
+  }
+
+  private extractViewerMeta(specificAssignees: unknown): {
+    bravoDepartmentIds: number[];
+    userTokens: string[];
+    usernames: string[];
+  } {
+    const raw = specificAssignees as any;
+    return {
+      bravoDepartmentIds: this.normalizeReceiverIds(raw?.__viewerBravoDepartmentIds),
+      userTokens: this.extractStringTokens(raw?.__viewerUserIds),
+      usernames: this.extractStringTokens(raw?.__viewerUsernames),
+    };
+  }
+
+  private isRestrictedConfidentiality(value?: string | null): boolean {
+    const conf = String(value ?? '').toLowerCase();
+    return conf === 'mat' || conf === 'toi_mat';
+  }
+
+  private assertRestrictedConfidentialityScope(input: {
+    confidentiality?: string | null;
+    uploadAudience?: string | null;
+    receiverBravoDepartmentIds?: number[] | null;
+    receiverBravoDepartmentId?: number | null;
+    receiverDepartmentIds?: number[] | null;
+    receiverDepartmentId?: number | null;
+    uploadRecipientUserIds?: unknown;
+    viewerBravoDepartmentIds?: number[] | null;
+    viewerUserIds?: unknown;
+  }) {
+    if (!this.isRestrictedConfidentiality(input.confidentiality)) return;
+
+    if (String(input.uploadAudience ?? '').toLowerCase() === 'public') {
+      throw new BadRequestException(
+        'Văn bản Mật/Tối mật không được gửi tới Tất cả. Vui lòng Chỉ định nơi nhận.',
+      );
+    }
+
+    const receiverBravoIds = this.normalizeReceiverIds([
+      ...(input.receiverBravoDepartmentIds ?? []),
+      ...(input.receiverBravoDepartmentId
+        ? [input.receiverBravoDepartmentId]
+        : []),
+    ]);
+    const receiverDeptIds = this.normalizeReceiverIds([
+      ...(input.receiverDepartmentIds ?? []),
+      ...(input.receiverDepartmentId ? [input.receiverDepartmentId] : []),
+    ]);
+    const recipientTokens = this.extractStringTokens(
+      input.uploadRecipientUserIds,
+    );
+    if (
+      receiverBravoIds.length === 0 &&
+      receiverDeptIds.length === 0 &&
+      recipientTokens.length === 0
+    ) {
+      throw new BadRequestException(
+        'Văn bản Mật/Tối mật phải Chỉ định ít nhất 1 phòng ban hoặc 1 người nhận.',
+      );
+    }
+
+    const viewerBravoIds = this.normalizeReceiverIds(
+      input.viewerBravoDepartmentIds ?? [],
+    );
+    const viewerTokens = this.extractStringTokens(input.viewerUserIds);
+    if (viewerBravoIds.length === 0 && viewerTokens.length === 0) {
+      throw new BadRequestException(
+        'Văn bản Mật/Tối mật phải Chỉ định Viewer (phòng ban hoặc người được xem).',
+      );
+    }
+  }
+
+  private normalizeDocumentDate(value?: string | Date | null): Date | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    const parsed = value instanceof Date ? value : new Date(String(value));
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('Ngày hiệu lực/hết hạn không hợp lệ');
+    }
+    return parsed;
+  }
+
+  private validateDocumentEffectiveWindow(input: {
+    effectiveDate?: string | Date | null;
+    expiryDate?: string | Date | null;
+    expiryReminderDays?: number | null;
+  }) {
+    const effectiveDate = this.normalizeDocumentDate(input.effectiveDate);
+    const expiryDate = this.normalizeDocumentDate(input.expiryDate);
+    const expiryReminderDays =
+      input.expiryReminderDays == null ? null : Number(input.expiryReminderDays);
+
+    if (
+      expiryReminderDays != null &&
+      (!Number.isFinite(expiryReminderDays) || expiryReminderDays < 0)
+    ) {
+      throw new BadRequestException('Số ngày nhắc trước phải lớn hơn hoặc bằng 0');
+    }
+    if (effectiveDate && expiryDate && expiryDate.getTime() < effectiveDate.getTime()) {
+      throw new BadRequestException('Ngày hết hạn phải lớn hơn hoặc bằng ngày hiệu lực');
+    }
+    if (expiryReminderDays != null && !expiryDate) {
+      throw new BadRequestException('Cần chọn ngày hết hạn khi thiết lập nhắc nhở hiệu lực');
+    }
+
+    return {
+      effectiveDate,
+      expiryDate,
+      expiryReminderDays,
+    };
+  }
+
+  private async buildViewerSpecificAssigneesMeta(
+    dto: Pick<CreateDocumentDto, 'viewerBravoDepartmentIds' | 'viewerUserIds'>,
+  ) {
+    const viewerBravoDepartmentIds = this.normalizeReceiverIds(
+      dto.viewerBravoDepartmentIds,
+    );
+    const viewerUserTokens = this.extractStringTokens(dto.viewerUserIds);
+    const explicitViewerUsernames =
+      await this.resolveUploadRecipientUsernames(viewerUserTokens);
+    const deptViewerUsernames =
+      viewerBravoDepartmentIds.length > 0
+        ? await this.bravoEmployees.findUsernamesByDeptIds(
+            viewerBravoDepartmentIds,
+          )
+        : [];
+    const viewerUsernames = Array.from(
+      new Set(
+        [...explicitViewerUsernames, ...deptViewerUsernames]
+          .map((value) => String(value ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+
+    return {
+      viewerBravoDepartmentIds,
+      viewerUserTokens,
+      viewerUsernames,
+    };
+  }
+
   private async findBranchPublicUploadedDocumentIds(
     branchId?: number | null,
   ): Promise<number[]> {
@@ -1604,6 +1763,25 @@ export class DocumentsService {
     });
     return docs
       .filter((doc) => this.isPublicUploadedAudience(doc))
+      .map((doc) => doc.id);
+  }
+
+  private async findViewerAccessibleDocumentIds(
+    branchId: number | null | undefined,
+    username: string,
+  ): Promise<number[]> {
+    if (!branchId || !username) return [];
+    const docs = await this.prisma.document.findMany({
+      where: { branchId, deletedAt: null },
+      select: { id: true, specificAssignees: true },
+    });
+    const normalized = username.trim().toLowerCase();
+    return docs
+      .filter((doc) =>
+        this.extractViewerMeta(doc.specificAssignees).usernames.some(
+          (item) => item.toLowerCase() === normalized,
+        ),
+      )
       .map((doc) => doc.id);
   }
 
@@ -1645,6 +1823,10 @@ export class DocumentsService {
         : null;
       const myBravoDeptIds: number[] = [];
       void myBravoDeptIds;
+      const viewerDocIds = await this.findViewerAccessibleDocumentIds(
+        branchId,
+        username,
+      );
 
       if (filterType === 'my_documents') {
         const receivedUploadNotifications =
@@ -1681,6 +1863,9 @@ export class DocumentsService {
           accessOr.push({
             id: { in: receivedUploadedDocs.map((doc) => doc.id) },
           });
+        }
+        if (viewerDocIds.length > 0) {
+          accessOr.push({ id: { in: viewerDocIds } });
         }
         if (publicUploadedDocIds.length > 0) {
           accessOr.push({ id: { in: publicUploadedDocIds } });
@@ -1794,7 +1979,15 @@ export class DocumentsService {
           }
         } else {
           // Các role còn lại không có phạm vi quản lý mở rộng (Nhân viên, Văn thư...)
-          where.createdByUsername = username;
+          where.AND = [
+            ...(where.AND ?? []),
+            {
+              OR: [
+                { createdByUsername: username },
+                ...(viewerDocIds.length > 0 ? [{ id: { in: viewerDocIds } }] : []),
+              ],
+            },
+          ];
         }
       } else if (filterType === 'incoming') {
         if (me?.Role?.code === 'ROLE_CUSTOMER') {
@@ -1917,6 +2110,7 @@ export class DocumentsService {
             ...publishedToUser.map((p) => p.documentId),
             ...overdueProcessed.map((o) => o.documentId),
             ...publicUploadedDocIds,
+            ...viewerDocIds,
           ];
 
           const myProcessedApprovals = await this.prisma.docApproval.findMany({
@@ -2360,13 +2554,88 @@ export class DocumentsService {
       });
     }
 
+    // List không còn Prisma relation Creator (users → user_roles/username).
+    // Hydrate Creator.fullName từ Bravo theo createdByUsername.
+    const creatorUsernames = Array.from(
+      new Set(
+        enrichedData
+          .map((doc: any) => String(doc?.createdByUsername ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    if (creatorUsernames.length > 0) {
+      const bravoContacts =
+        await this.bravoEmployees.findContactsByUsernames(creatorUsernames);
+      enrichedData = enrichedData.map((doc: any) => {
+        const username = String(doc?.createdByUsername ?? '').trim();
+        if (!username) return { ...doc, Creator: null };
+        const contact = bravoContacts.get(username.toLowerCase());
+        const fullName = contact?.fullName?.trim() || username;
+        return {
+          ...doc,
+          Creator: {
+            username,
+            fullName,
+            displayName: fullName,
+            email: contact?.email ?? null,
+          },
+        };
+      });
+    }
+
     return {
       data: enrichedData,
       metadata: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }
 
-  async findOne(id: number, options?: { skipRepair?: boolean }) {
+  private async canUserViewDocument(
+    doc: {
+      id: number;
+      branchId: number;
+      createdByUsername: string;
+      specificAssignees?: unknown;
+    },
+    username: string,
+    roleCode?: string,
+  ): Promise<boolean> {
+    if (!username) return false;
+    if (
+      doc.createdByUsername === username ||
+      roleCode === 'ROLE_ADMIN' ||
+      roleCode === 'ROLE_DIRECTOR'
+    ) {
+      return true;
+    }
+    const viewerMeta = this.extractViewerMeta(doc.specificAssignees);
+    if (
+      viewerMeta.usernames.some(
+        (item) => item.toLowerCase() === username.trim().toLowerCase(),
+      )
+    ) {
+      return true;
+    }
+    const [approval, signature, publish] = await Promise.all([
+      this.prisma.docApproval.findFirst({
+        where: { documentId: doc.id, approverUsername: username },
+        select: { id: true },
+      }),
+      this.prisma.docSignature.findFirst({
+        where: { documentId: doc.id, signerUsername: username },
+        select: { id: true },
+      }),
+      this.prisma.docPublish.findFirst({
+        where: { documentId: doc.id, publishedByUsername: username },
+        select: { id: true },
+      }),
+    ]);
+    return Boolean(approval || signature || publish);
+  }
+
+  async findOne(
+    id: number,
+    options?: { skipRepair?: boolean; username?: string; roleCode?: string },
+  ) {
     const doc = await this.prisma.document.findUnique({
       where: { id },
       include: {
@@ -2395,10 +2664,29 @@ export class DocumentsService {
       },
     });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
+    if (options?.username) {
+      const allowed = await this.canUserViewDocument(
+        {
+          id: doc.id,
+          branchId: doc.branchId,
+          createdByUsername: doc.createdByUsername,
+          specificAssignees: doc.specificAssignees,
+        },
+        options.username,
+        options.roleCode,
+      );
+      if (!allowed) {
+        throw new ForbiddenException('Bạn không có quyền xem văn bản này');
+      }
+    }
     if (!options?.skipRepair) {
       const repaired = await this.repairSubmitterDuplicateWaitingStep(id);
       if (repaired) {
-        return this.findOne(id, { skipRepair: true });
+        return this.findOne(id, {
+          skipRepair: true,
+          username: options?.username,
+          roleCode: options?.roleCode,
+        });
       }
     }
     const enriched = await this.enrichDocumentDepartmentLabels(doc as any);
@@ -2537,6 +2825,7 @@ export class DocumentsService {
 
   private async enrichDocumentDepartmentLabels<
     T extends {
+      createdByUsername?: string | null;
       Creator?: {
         bravoDepartmentNames?: unknown;
         Department?: { name?: string | null } | null;
@@ -2546,8 +2835,27 @@ export class DocumentsService {
       specificAssignees?: unknown;
     },
   >(doc: T) {
-    // Creator is hydrated later from createdByUsername; dept labels come from receiver fields.
-    const creatorDepartmentName = undefined;
+    let creatorDepartmentName =
+      doc.Creator?.Department?.name?.trim() || undefined;
+    if (!creatorDepartmentName && doc.createdByUsername) {
+      const deptId = await resolveUserDepartmentId(
+        this.prisma,
+        doc.createdByUsername,
+      );
+      if (deptId) {
+        const dept = await this.prisma.department.findUnique({
+          where: { id: deptId },
+          select: { name: true },
+        });
+        creatorDepartmentName = dept?.name?.trim() || undefined;
+      }
+    }
+    if (!creatorDepartmentName && doc.createdByUsername) {
+      const bravoOrg = await this.bravoEmployees.findOrgByUsernameOrEmail(
+        doc.createdByUsername,
+      );
+      creatorDepartmentName = bravoOrg?.departmentName?.trim() || undefined;
+    }
 
     const isPublicAudience =
       (doc.specificAssignees as any)?.__uploadAudience === 'public';
@@ -2673,15 +2981,15 @@ export class DocumentsService {
               ? [receiverBravoDepartmentId]
               : [];
 
-        const uploadRecipientTokens = Array.isArray(dto.uploadRecipientUserIds)
-          ? Array.from(
-              new Set(
-                dto.uploadRecipientUserIds
-                  .map((value) => String(value ?? '').trim())
-                  .filter((value) => value.length > 0),
-              ),
-            )
-          : [];
+        const uploadRecipientTokens = this.extractStringTokens(
+          dto.uploadRecipientUserIds,
+        );
+        const effectiveWindow = this.validateDocumentEffectiveWindow({
+          effectiveDate: dto.effectiveDate,
+          expiryDate: dto.expiryDate,
+          expiryReminderDays: dto.expiryReminderDays,
+        });
+        const viewerMeta = await this.buildViewerSpecificAssigneesMeta(dto);
         const baseSpecificAssignees =
           dto.specificAssignees && typeof dto.specificAssignees === 'object'
             ? (dto.specificAssignees as Record<string, unknown>)
@@ -2693,13 +3001,66 @@ export class DocumentsService {
               ...(uploadRecipientTokens.length > 0
                 ? { __uploadRecipientUsernames: uploadRecipientTokens }
                 : {}),
+              ...(viewerMeta.viewerBravoDepartmentIds.length > 0
+                ? {
+                    __viewerBravoDepartmentIds:
+                      viewerMeta.viewerBravoDepartmentIds,
+                  }
+                : {}),
+              ...(viewerMeta.viewerUserTokens.length > 0
+                ? { __viewerUserIds: viewerMeta.viewerUserTokens }
+                : {}),
+              ...(viewerMeta.viewerUsernames.length > 0
+                ? { __viewerUsernames: viewerMeta.viewerUsernames }
+                : {}),
             }
           : uploadRecipientTokens.length > 0
             ? {
                 ...baseSpecificAssignees,
                 __uploadRecipientUsernames: uploadRecipientTokens,
+                ...(viewerMeta.viewerBravoDepartmentIds.length > 0
+                  ? {
+                      __viewerBravoDepartmentIds:
+                        viewerMeta.viewerBravoDepartmentIds,
+                    }
+                  : {}),
+                ...(viewerMeta.viewerUserTokens.length > 0
+                  ? { __viewerUserIds: viewerMeta.viewerUserTokens }
+                  : {}),
+                ...(viewerMeta.viewerUsernames.length > 0
+                  ? { __viewerUsernames: viewerMeta.viewerUsernames }
+                  : {}),
               }
-            : dto.specificAssignees;
+            : {
+                ...baseSpecificAssignees,
+                ...(viewerMeta.viewerBravoDepartmentIds.length > 0
+                  ? {
+                      __viewerBravoDepartmentIds:
+                        viewerMeta.viewerBravoDepartmentIds,
+                    }
+                  : {}),
+                ...(viewerMeta.viewerUserTokens.length > 0
+                  ? { __viewerUserIds: viewerMeta.viewerUserTokens }
+                  : {}),
+                ...(viewerMeta.viewerUsernames.length > 0
+                  ? { __viewerUsernames: viewerMeta.viewerUsernames }
+                  : {}),
+              };
+
+        this.assertRestrictedConfidentialityScope({
+          confidentiality: dto.confidentiality,
+          uploadAudience: dto.uploadAudience,
+          receiverBravoDepartmentIds: finalReceiverBravoDepartmentIds,
+          receiverBravoDepartmentId,
+          receiverDepartmentIds: finalReceiverDepartmentIds,
+          receiverDepartmentId,
+          uploadRecipientUserIds: uploadRecipientTokens,
+          viewerBravoDepartmentIds: viewerMeta.viewerBravoDepartmentIds,
+          viewerUserIds: [
+            ...viewerMeta.viewerUserTokens,
+            ...viewerMeta.viewerUsernames,
+          ],
+        });
 
         const doc = await this.prisma.document.create({
           data: {
@@ -2710,6 +3071,9 @@ export class DocumentsService {
             content: dto.content,
             urgency: dto.urgency,
             confidentiality: dto.confidentiality,
+            effectiveDate: effectiveWindow.effectiveDate,
+            expiryDate: effectiveWindow.expiryDate,
+            expiryReminderDays: effectiveWindow.expiryReminderDays,
             receiverDepartmentId,
             receiverBravoDepartmentId,
             receiverDepartmentIds: jsonInput(finalReceiverDepartmentIds),
@@ -2801,6 +3165,24 @@ export class DocumentsService {
     if (dto.confidentiality !== undefined) {
       documentData.confidentiality = dto.confidentiality;
     }
+    const effectiveWindow = this.validateDocumentEffectiveWindow({
+      effectiveDate:
+        dto.effectiveDate !== undefined ? dto.effectiveDate : doc.effectiveDate,
+      expiryDate: dto.expiryDate !== undefined ? dto.expiryDate : doc.expiryDate,
+      expiryReminderDays:
+        dto.expiryReminderDays !== undefined
+          ? dto.expiryReminderDays
+          : doc.expiryReminderDays,
+    });
+    if (dto.effectiveDate !== undefined) {
+      documentData.effectiveDate = effectiveWindow.effectiveDate;
+    }
+    if (dto.expiryDate !== undefined) {
+      documentData.expiryDate = effectiveWindow.expiryDate;
+    }
+    if (dto.expiryReminderDays !== undefined) {
+      documentData.expiryReminderDays = effectiveWindow.expiryReminderDays;
+    }
     if (dto.receiverDepartmentId !== undefined) {
       documentData.ReceiverDepartment = dto.receiverDepartmentId
         ? { connect: { id: dto.receiverDepartmentId } }
@@ -2833,15 +3215,14 @@ export class DocumentsService {
     }
     if (
       dto.uploadAudience !== undefined ||
-      dto.uploadRecipientUserIds !== undefined
+      dto.uploadRecipientUserIds !== undefined ||
+      dto.viewerBravoDepartmentIds !== undefined ||
+      dto.viewerUserIds !== undefined
     ) {
-      const uploadRecipientTokens = Array.from(
-        new Set(
-          (dto.uploadRecipientUserIds ?? [])
-            .map((value) => String(value ?? '').trim())
-            .filter((value) => value.length > 0),
-        ),
+      const uploadRecipientTokens = this.extractStringTokens(
+        dto.uploadRecipientUserIds,
       );
+      const viewerMeta = await this.buildViewerSpecificAssigneesMeta(dto);
       const baseSpecificAssignees =
         dto.specificAssignees && typeof dto.specificAssignees === 'object'
           ? (dto.specificAssignees as Record<string, unknown>)
@@ -2849,20 +3230,33 @@ export class DocumentsService {
             ? (doc.specificAssignees as Record<string, unknown>)
             : {};
       documentData.specificAssignees = jsonInput(
-        dto.uploadAudience
-          ? {
-              ...baseSpecificAssignees,
-              __uploadAudience: dto.uploadAudience,
-              ...(uploadRecipientTokens.length > 0
-                ? { __uploadRecipientUsernames: uploadRecipientTokens }
-                : {}),
-            }
-          : uploadRecipientTokens.length > 0
+        {
+          ...baseSpecificAssignees,
+          ...(dto.uploadAudience ? { __uploadAudience: dto.uploadAudience } : {}),
+          ...(uploadRecipientTokens.length > 0
+            ? { __uploadRecipientUsernames: uploadRecipientTokens }
+            : dto.uploadRecipientUserIds !== undefined
+              ? { __uploadRecipientUsernames: [] }
+              : {}),
+          ...(viewerMeta.viewerBravoDepartmentIds.length > 0
             ? {
-                ...baseSpecificAssignees,
-                __uploadRecipientUsernames: uploadRecipientTokens,
+                __viewerBravoDepartmentIds: viewerMeta.viewerBravoDepartmentIds,
               }
-            : baseSpecificAssignees,
+            : dto.viewerBravoDepartmentIds !== undefined
+              ? { __viewerBravoDepartmentIds: [] }
+              : {}),
+          ...(viewerMeta.viewerUserTokens.length > 0
+            ? { __viewerUserIds: viewerMeta.viewerUserTokens }
+            : dto.viewerUserIds !== undefined
+              ? { __viewerUserIds: [] }
+              : {}),
+          ...(viewerMeta.viewerUsernames.length > 0
+            ? { __viewerUsernames: viewerMeta.viewerUsernames }
+            : dto.viewerBravoDepartmentIds !== undefined ||
+                dto.viewerUserIds !== undefined
+              ? { __viewerUsernames: [] }
+              : {}),
+        },
       );
     } else if (dto.specificAssignees !== undefined) {
       documentData.specificAssignees = jsonInput(dto.specificAssignees);
@@ -2872,6 +3266,65 @@ export class DocumentsService {
         dto.stepInitialSignOverrides,
       );
     }
+
+    const existingAssignees =
+      doc.specificAssignees && typeof doc.specificAssignees === 'object'
+        ? (doc.specificAssignees as Record<string, unknown>)
+        : {};
+    const existingViewer = this.extractViewerMeta(doc.specificAssignees);
+    const effectiveReceiverBravoIds =
+      dto.receiverBravoDepartmentIds !== undefined
+        ? this.normalizeReceiverIds(dto.receiverBravoDepartmentIds)
+        : this.normalizeReceiverIds([
+            ...this.normalizeReceiverIds(doc.receiverBravoDepartmentIds),
+            ...(doc.receiverBravoDepartmentId
+              ? [doc.receiverBravoDepartmentId]
+              : []),
+          ]);
+    const effectiveReceiverDeptIds =
+      dto.receiverDepartmentIds !== undefined
+        ? this.normalizeReceiverIds(dto.receiverDepartmentIds)
+        : this.normalizeReceiverIds([
+            ...this.normalizeReceiverIds(doc.receiverDepartmentIds),
+            ...(doc.receiverDepartmentId ? [doc.receiverDepartmentId] : []),
+          ]);
+    const effectiveUploadRecipients =
+      dto.uploadRecipientUserIds !== undefined
+        ? dto.uploadRecipientUserIds
+        : existingAssignees.__uploadRecipientUsernames ??
+          existingAssignees.__uploadRecipientUserIds;
+    const effectiveViewerBravoIds =
+      dto.viewerBravoDepartmentIds !== undefined
+        ? this.normalizeReceiverIds(dto.viewerBravoDepartmentIds)
+        : existingViewer.bravoDepartmentIds;
+    const effectiveViewerUserIds =
+      dto.viewerUserIds !== undefined
+        ? dto.viewerUserIds
+        : [...existingViewer.userTokens, ...existingViewer.usernames];
+
+    this.assertRestrictedConfidentialityScope({
+      confidentiality:
+        dto.confidentiality !== undefined
+          ? dto.confidentiality
+          : doc.confidentiality,
+      uploadAudience:
+        dto.uploadAudience !== undefined
+          ? dto.uploadAudience
+          : (existingAssignees.__uploadAudience as string | undefined),
+      receiverBravoDepartmentIds: effectiveReceiverBravoIds,
+      receiverBravoDepartmentId:
+        dto.receiverBravoDepartmentId !== undefined
+          ? dto.receiverBravoDepartmentId
+          : doc.receiverBravoDepartmentId,
+      receiverDepartmentIds: effectiveReceiverDeptIds,
+      receiverDepartmentId:
+        dto.receiverDepartmentId !== undefined
+          ? dto.receiverDepartmentId
+          : doc.receiverDepartmentId,
+      uploadRecipientUserIds: effectiveUploadRecipients,
+      viewerBravoDepartmentIds: effectiveViewerBravoIds,
+      viewerUserIds: effectiveViewerUserIds,
+    });
 
     let updated;
     try {
@@ -3243,16 +3696,22 @@ export class DocumentsService {
       throw new BadRequestException('Vui lòng nhập lý do thu hồi');
     }
 
+    const toStepOrder = Number(dto.toStepOrder);
+    if (!Number.isFinite(toStepOrder) || toStepOrder < 1) {
+      throw new BadRequestException('Vui lòng chọn bước thu hồi hợp lệ');
+    }
+
     const doc = await this.prisma.document.findUnique({
       where: { id },
-      select: {
-        id: true,
-        title: true,
-        documentNumber: true,
-        branchId: true,
-        status: true,
-        createdByUsername: true,
-        currentStep: true,
+      include: {
+        Workflow: {
+          include: {
+            WorkflowSteps: {
+              orderBy: { stepOrder: 'asc' },
+              include: { Assignees: { orderBy: { signOrder: 'asc' } } },
+            },
+          },
+        },
       },
     });
     if (!doc) throw new NotFoundException(`Document #${id} not found`);
@@ -3266,28 +3725,16 @@ export class DocumentsService {
     const recallableStatuses = [
       'submitted',
       'reviewing',
+      'approved',
       'initial_signing',
       'signing',
+      'signed',
       'publishing',
       'overdue',
     ];
     if (!recallableStatuses.includes(doc.status)) {
       throw new BadRequestException(
-        'Chỉ thu hồi được văn bản đang chờ xử lý, chưa hoàn tất luồng',
-      );
-    }
-
-    const completedApproval = await this.prisma.docApproval.findFirst({
-      where: {
-        documentId: id,
-        status: 'done',
-        action: { notIn: ['reset', 'submit'] },
-      },
-      select: { id: true },
-    });
-    if (completedApproval) {
-      throw new BadRequestException(
-        'Không thể thu hồi vì đã có bước được xử lý',
+        'Chỉ thu hồi được văn bản đang trong luồng, chưa phát hành',
       );
     }
 
@@ -3301,13 +3748,18 @@ export class DocumentsService {
       );
     }
 
-    const confirmedSignature = await this.prisma.docSignature.findFirst({
-      where: { documentId: id, isConfirmed: true },
-      select: { id: true },
-    });
-    if (confirmedSignature) {
+    const steps = doc.Workflow?.WorkflowSteps ?? [];
+    const targetStep = steps.find((s) => s.stepOrder === toStepOrder);
+    if (!targetStep) {
       throw new BadRequestException(
-        'Không thể thu hồi vì người ký đã xác nhận chữ ký',
+        `Không tìm thấy bước stepOrder=${toStepOrder}`,
+      );
+    }
+
+    const currentStepOrder = doc.currentStep ?? 0;
+    if (toStepOrder > currentStepOrder) {
+      throw new BadRequestException(
+        'Chỉ thu hồi về bước hiện tại hoặc bước đã đi qua',
       );
     }
 
@@ -3316,49 +3768,229 @@ export class DocumentsService {
         documentId: id,
         status: { in: ['waiting', 'processing'] },
       },
-      select: { approverUsername: true },
+      select: { approverUsername: true, stepId: true },
     });
+
+    const affectedApprovals = await this.prisma.docApproval.findMany({
+      where: {
+        documentId: id,
+        WorkflowStep: { stepOrder: { gte: toStepOrder } },
+      },
+      select: { approverUsername: true, stepId: true, status: true },
+    });
+
     const notifyUserIds = [
-      ...new Set(waitingApprovals.map((a) => a.approverUsername)),
+      ...new Set(
+        [...waitingApprovals, ...affectedApprovals]
+          .map((a) => a.approverUsername)
+          .filter(Boolean),
+      ),
     ];
 
-    const submitter = await this.prisma.userRole.findUnique({
-      where: { username: username },
-      select: { username: true },
+    const stampActionTypes = new Set([
+      'sign',
+      'approve',
+      'initial_sign',
+    ]);
+    const completedStampSteps = await this.prisma.docApproval.findMany({
+      where: {
+        documentId: id,
+        status: 'done',
+        action: { notIn: ['reset', 'submit', 'sent_back', 'rejected'] },
+        WorkflowStep: {
+          stepOrder: { gte: toStepOrder },
+          actionType: { in: [...stampActionTypes] },
+        },
+      },
+      select: { stepId: true },
+      distinct: ['stepId'],
+    });
+    const versionsToRevert = completedStampSteps.length;
+
+    const attachments = await this.prisma.docAttachment.findMany({
+      where: { documentId: id, deletedAt: null },
+      select: { id: true, fileName: true, filePath: true },
     });
 
-    await this.prisma.$transaction([
+    const isSubmitTarget = targetStep.actionType === 'submit';
+    const txOps: any[] = [];
+
+    // Drop open approvals / sessions first
+    txOps.push(
       this.prisma.docApproval.deleteMany({
         where: {
           documentId: id,
           status: { in: ['waiting', 'processing'] },
         },
       }),
-      this.prisma.docSignature.deleteMany({
-        where: { documentId: id, isConfirmed: false },
-      }),
       this.prisma.signingSession.deleteMany({
         where: { documentId: id },
       }),
-      this.prisma.document.update({
-        where: { id },
-        data: {
-          status: 'draft',
-          currentStep: 0,
-          submittedAt: null,
-          rejectionReason: null,
+    );
+
+    // Remove approvals on steps after the target
+    const futureStepIds = steps
+      .filter((s) => s.stepOrder > toStepOrder)
+      .map((s) => s.id);
+    if (futureStepIds.length > 0) {
+      const futureApprovals = await this.prisma.docApproval.findMany({
+        where: { documentId: id, stepId: { in: futureStepIds } },
+        select: { approverUsername: true },
+      });
+      const futureSignerUsernames = [
+        ...new Set(futureApprovals.map((a) => a.approverUsername)),
+      ];
+      if (futureSignerUsernames.length > 0) {
+        txOps.push(
+          this.prisma.docSignature.deleteMany({
+            where: {
+              documentId: id,
+              signerUsername: { in: futureSignerUsernames },
+            },
+          }),
+        );
+      }
+      txOps.push(
+        this.prisma.docApproval.deleteMany({
+          where: { documentId: id, stepId: { in: futureStepIds } },
+        }),
+      );
+    }
+
+    if (isSubmitTarget) {
+      // Full restart: clear remaining signatures and return to draft
+      txOps.push(
+        this.prisma.docSignature.deleteMany({ where: { documentId: id } }),
+        this.prisma.docApproval.deleteMany({ where: { documentId: id } }),
+        ...buildRevertSignedAttachmentOps({
+          prisma: this.prisma,
+          attachments,
+          uploadedByUsername: username,
+          versionsToRevert: 99,
+        }),
+        this.prisma.document.update({
+          where: { id },
+          data: {
+            status: 'draft',
+            currentStep: 0,
+            submittedAt: null,
+            rejectionReason: null,
+          },
+        }),
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId: id,
+            username,
+            action: 'recall',
+            description: `Thu hồi về bước "${targetStep.stepName}": ${reason}`,
+          },
+        }),
+      );
+
+      await this.prisma.$transaction(txOps);
+    } else {
+      const latestTargetDone = await this.prisma.docApproval.findFirst({
+        where: { documentId: id, stepId: targetStep.id, status: 'done' },
+        orderBy: { actedAt: 'desc' },
+        select: { approverUsername: true, deadline: true },
+      });
+      const returnApproverId =
+        latestTargetDone?.approverUsername ?? null;
+      const forcedDeadline = latestTargetDone?.deadline ?? null;
+
+      // Xóa hẳn chữ ký của người/các người từng gắn với bước đích
+      // (không để lại draft — nếu chỉ reset isDraft, UI vẫn hiện "đã đặt").
+      const targetApproverRows = await this.prisma.docApproval.findMany({
+        where: { documentId: id, stepId: targetStep.id },
+        select: { approverUsername: true },
+      });
+      const targetApproverUsernames = [
+        ...new Set(
+          [
+            ...targetApproverRows.map((a) => a.approverUsername),
+            ...(returnApproverId ? [returnApproverId] : []),
+          ].filter(Boolean),
+        ),
+      ];
+      if (targetApproverUsernames.length > 0) {
+        txOps.push(
+          this.prisma.docSignature.deleteMany({
+            where: {
+              documentId: id,
+              signerUsername: { in: targetApproverUsernames },
+            },
+          }),
+        );
+      }
+
+      txOps.push(
+        this.prisma.docApproval.updateMany({
+          where: {
+            documentId: id,
+            stepId: targetStep.id,
+            status: 'done',
+            action: { notIn: ['reset', 'submit'] },
+          },
+          data: { action: 'reset' },
+        }),
+      );
+
+      if (versionsToRevert > 0) {
+        txOps.push(
+          ...buildRevertSignedAttachmentOps({
+            prisma: this.prisma,
+            attachments,
+            uploadedByUsername: username,
+            versionsToRevert,
+          }),
+        );
+      }
+
+      const targetStatus =
+        STATUS_MAP[
+          resolveSigningStatusKey(
+            targetStep.actionType,
+            targetStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            targetStep.id,
+          )
+        ] ?? 'reviewing';
+
+      txOps.push(
+        this.prisma.document.update({
+          where: { id },
+          data: {
+            status: targetStatus,
+            currentStep: targetStep.stepOrder,
+            rejectionReason: null,
+          },
+        }),
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId: id,
+            username,
+            action: 'recall',
+            description: `Thu hồi về bước "${targetStep.stepName}": ${reason}`,
+          },
+        }),
+      );
+
+      await this.approvalsService.createApprovalForStep(
+        txOps,
+        targetStep,
+        doc,
+        returnApproverId,
+        forcedDeadline,
+        {
+          title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
+          message: `Người trình đã thu hồi văn bản "${doc.title}" về bước "${targetStep.stepName}". Lý do: ${reason}`,
         },
-      }),
-      this.prisma.docHistory.create({
-        data: {
-          branchId: doc.branchId,
-          documentId: id,
-          username,
-          action: 'recall',
-          description: `Thu hồi văn bản: ${reason}`,
-        },
-      }),
-    ]);
+      );
+
+      await this.prisma.$transaction(txOps);
+    }
 
     for (const approverUsername of notifyUserIds) {
       if (approverUsername === username) continue;
@@ -3367,16 +3999,12 @@ export class DocumentsService {
           branchId: doc.branchId,
           username: approverUsername,
           title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
-          message: `${submitter?.username ?? 'Người trình'} đã thu hồi văn bản "${doc.title}". Lý do: ${reason}`,
+          message: `Người trình đã thu hồi văn bản "${doc.title}" về bước "${targetStep.stepName}". Lý do: ${reason}`,
           type: 'warning',
           referenceType: 'document',
           referenceId: id,
         },
       });
-    }
-
-    if (notifyUserIds.length > 0) {
-      // email no longer on UserProfile — skip recall emails
     }
 
     void this.systemLog
@@ -3385,14 +4013,16 @@ export class DocumentsService {
         branchId: doc.branchId ?? undefined,
         action: 'DOC_RECALL',
         module: 'documents',
-        description: `Thu hồi văn bản #${id}: ${doc.title}. Lý do: ${reason}`,
+        description: `Thu hồi văn bản #${id} về bước ${toStepOrder} (${targetStep.stepName}): ${doc.title}. Lý do: ${reason}`,
         severity: 'info',
         requestMethod: 'POST',
         requestUrl: `/api/v1/documents/${id}/recall`,
       })
       .catch(() => undefined);
 
-    return { message: 'Thu hồi văn bản thành công' };
+    return {
+      message: `Thu hồi văn bản về bước "${targetStep.stepName}" thành công`,
+    };
   }
 
   async publishDirectly(id: number, username: string, branchId: number) {
@@ -3647,15 +4277,39 @@ export class DocumentsService {
       }
     }
 
-    if (doc.createdByUsername !== username) {
-      throw new BadRequestException(
-        'Chỉ người tạo mới có thể tải lên tệp đính kèm',
-      );
-    }
+    const draftStatuses = ['draft', 'rejected', 'uploaded'];
+    const signingStatuses = [
+      'submitted',
+      'reviewing',
+      'initial_signing',
+      'signing',
+      'publishing',
+      'overdue',
+    ];
 
-    if (!['draft', 'rejected', 'uploaded'].includes(doc.status)) {
+    if (draftStatuses.includes(doc.status)) {
+      if (doc.createdByUsername !== username) {
+        throw new BadRequestException(
+          'Chỉ người tạo mới có thể tải lên tệp đính kèm',
+        );
+      }
+    } else if (signingStatuses.includes(doc.status)) {
+      const waitingApproval = await this.prisma.docApproval.findFirst({
+        where: {
+          documentId: id,
+          approverUsername: username,
+          status: 'waiting',
+        },
+        select: { id: true },
+      });
+      if (!waitingApproval) {
+        throw new BadRequestException(
+          'Chỉ người đang được phân công xử lý bước hiện tại mới được tải tệp bổ sung',
+        );
+      }
+    } else {
       throw new BadRequestException(
-        'Chỉ được thêm tệp ở trạng thái Nháp, Upload hoặc Bị từ chối',
+        'Không thể thêm tệp đính kèm ở trạng thái văn bản hiện tại',
       );
     }
 
@@ -3683,18 +4337,42 @@ export class DocumentsService {
       data: attachments,
     });
 
+    const isSignerSupplement = ![
+      'draft',
+      'rejected',
+      'uploaded',
+    ].includes(doc.status);
+
     void this.systemLog
       .createLog({
         username,
         branchId: doc.branchId ?? undefined,
-        action: 'DOC_UPLOAD_ATTACHMENTS',
+        action: isSignerSupplement
+          ? 'DOC_UPLOAD_SUPPORTING_ATTACHMENTS'
+          : 'DOC_UPLOAD_ATTACHMENTS',
         module: 'documents',
-        description: `Tải lên ${files.length} tệp đính kèm cho văn bản #${id}`,
+        description: isSignerSupplement
+          ? `Người ký tải lên ${files.length} tệp bổ sung cho văn bản #${id}`
+          : `Tải lên ${files.length} tệp đính kèm cho văn bản #${id}`,
         severity: 'info',
         requestMethod: 'POST',
         requestUrl: `/api/v1/documents/${id}/attachments`,
       })
       .catch(() => undefined);
+
+    if (isSignerSupplement) {
+      await this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId: id,
+          username,
+          action: 'upload_attachment',
+          description: `Tải lên ${files.length} tệp bổ sung khi xử lý bước: ${files
+            .map((f) => decodeUploadedFileName(f.originalname))
+            .join(', ')}`,
+        },
+      });
+    }
 
     // Best-effort: cập nhật `contentText` từ tất cả PDF đính kèm hiện tại.
     try {

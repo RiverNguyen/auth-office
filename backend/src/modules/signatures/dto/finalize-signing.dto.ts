@@ -19,6 +19,13 @@ export class FinalizeSigningDto {
   signatureImageBase64?: string;
 
   @ApiPropertyOptional({
+    description: 'Nhận xét / ý kiến của người ký khi xác nhận ký (tuỳ chọn)',
+  })
+  @IsOptional()
+  @IsString()
+  comment?: string;
+
+  @ApiPropertyOptional({
     description: 'Thông tin chứng thư từ MISA sau khi ký thành công',
   })
   @IsOptional()
@@ -27,6 +34,7 @@ export class FinalizeSigningDto {
     certSubject: string;
     signatureHash: string;
     transactionId: string;
+    accessToken?: string;
     signatureImageBase64?: string;
   };
 }

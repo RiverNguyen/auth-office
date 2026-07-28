@@ -69,7 +69,7 @@ C. Backend - CTS va ky
 - [ ] Luu cert va cert chain de dung trong hash/attachment.
 - [ ] Hash file (SHA256) va goi Signing/hash.
 - [ ] Lay trang thai ky (status) den khi SUCCESS.
-- [ ] Gan chu ky vao file (documents/attachment).
+- [x] Gan chu ky vao file (documents/attachment).
 
 D. Frontend - OTP va UI
 - [ ] Modal OTP SMS: gui ma, dem nguoc het han, nhap ma, resend.

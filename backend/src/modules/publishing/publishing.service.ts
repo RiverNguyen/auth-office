@@ -631,6 +631,8 @@ export class PublishingService {
     let scope = 'department';
     if (storedAudience === 'private') {
       scope = 'private';
+    } else if (storedAudience === 'mixed') {
+      scope = 'mixed';
     } else if (storedAudience === 'public') {
       scope = 'branch';
     } else if (isCompanyWide) {
@@ -639,26 +641,27 @@ export class PublishingService {
 
     const targetDeptIds = new Set<number>();
     const targetBravoDeptIds = new Set<number>();
+    const includeDepartments = scope !== 'private';
 
-    if (scope !== 'private' && doc.receiverDepartmentId) {
+    if (includeDepartments && doc.receiverDepartmentId) {
       targetDeptIds.add(doc.receiverDepartmentId);
     }
     const docReceiverDepartmentIds = parseNumberArray(doc.receiverDepartmentIds);
-    if (scope !== 'private') {
+    if (includeDepartments) {
       docReceiverDepartmentIds.forEach((id) => targetDeptIds.add(id));
     }
 
-    if (scope !== 'private' && doc.receiverBravoDepartmentId) {
+    if (includeDepartments && doc.receiverBravoDepartmentId) {
       targetBravoDeptIds.add(Number(doc.receiverBravoDepartmentId));
     }
     const docReceiverBravoDepartmentIds = parseNumberArray(
       doc.receiverBravoDepartmentIds,
     );
-    if (scope !== 'private') {
+    if (includeDepartments) {
       docReceiverBravoDepartmentIds.forEach((id) => targetBravoDeptIds.add(id));
     }
 
-    if (scope !== 'private' && targetBravoDeptIds.size > 0) {
+    if (includeDepartments && targetBravoDeptIds.size > 0) {
       const expandedBravoDepartmentIds =
         await this.departments.expandBravoDepartmentIdsWithDescendants(
           Array.from(targetBravoDeptIds),
@@ -670,10 +673,10 @@ export class PublishingService {
     const receiverLocalDepartmentIds = Array.from(
       new Set(
         [
-          ...(scope !== 'private' && doc.receiverDepartmentId
+          ...(includeDepartments && doc.receiverDepartmentId
             ? [doc.receiverDepartmentId]
             : []),
-          ...(scope !== 'private' ? docReceiverDepartmentIds : []),
+          ...(includeDepartments ? docReceiverDepartmentIds : []),
         ].filter((id): id is number => Number.isFinite(id) && id > 0),
       ),
     );
@@ -735,6 +738,15 @@ export class PublishingService {
         for (const u of fromBravo) deptUsernames.add(u);
       }
       recipientUsernames = Array.from(deptUsernames);
+
+      // mixed: gộp thêm người nhận cụ thể
+      if (scope === 'mixed' && privateTokens.length > 0) {
+        const privateUsernames =
+          await this.resolvePublishRecipientTokens(privateTokens);
+        recipientUsernames = Array.from(
+          new Set([...recipientUsernames, ...privateUsernames]),
+        );
+      }
     }
 
     // Luôn gồm mọi người đã tham gia / được gán trong luồng trình ký.

@@ -1428,13 +1428,13 @@ export const WorkflowCreatePage: React.FC = () => {
                   label="Mã quy trình"
                   name="code"
                   rules={[
-                    { required: true, message: "Nhập mã quy trình" },
                     { max: 20, message: "Mã quy trình tối đa 20 ký tự" },
                   ]}
+                  help="Để trống sẽ tự sinh mã."
                   style={{ marginBottom: 5 }}
                 >
                   <Input
-                    placeholder="Mã WF (tối đa 20 ký tự)"
+                    placeholder="Tự sinh nếu để trống"
                     maxLength={20}
                     style={{ textTransform: "uppercase" }}
                   />

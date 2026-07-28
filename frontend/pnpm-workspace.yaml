@@ -1,5 +1,6 @@
 allowBuilds:
   esbuild: true
+  protobufjs: true
 
 overrides:
   bluebird: 3.7.2

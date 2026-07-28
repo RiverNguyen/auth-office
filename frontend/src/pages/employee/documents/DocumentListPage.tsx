@@ -442,13 +442,19 @@ const DocumentListPage: React.FC = () => {
       title: "Người tạo",
       key: "creator",
       width: 160,
-      render: (_: unknown, record: any) => (
-        <div className="flex flex-col">
-          <span className="font-medium text-gray-700">
-            {record.Creator?.fullName}
-          </span>
-        </div>
-      ),
+      render: (_: unknown, record: any) => {
+        const name =
+          record.Creator?.fullName ||
+          record.Creator?.displayName ||
+          record.createdByUsername ||
+          record.createdBy ||
+          "—";
+        return (
+          <div className="flex flex-col">
+            <span className="font-medium text-gray-700">{name}</span>
+          </div>
+        );
+      },
     },
     {
       title: "Thao tác",

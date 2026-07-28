@@ -577,7 +577,8 @@ export const WorkflowStepDesignModal: React.FC<
                 </div>
               )}
 
-              {["approve", "sign"].includes(modalAction) && (
+              {/* Ký tuần tự — ẩn tạm */}
+              {false && ["approve", "sign"].includes(modalAction) && (
                 <div
                   style={{
                     background: "#f8fafc",
@@ -818,7 +819,8 @@ export const WorkflowStepDesignModal: React.FC<
                 </div>
               )}
 
-              <Form.Item shouldUpdate>
+              {/* Thông báo qua email — ẩn tạm */}
+              {false && <Form.Item shouldUpdate>
                 {() => {
                   const order =
                     stepForm.getFieldValue("order") ??
@@ -908,7 +910,7 @@ export const WorkflowStepDesignModal: React.FC<
                     </div>
                   ) : null;
                 }}
-              </Form.Item>
+              </Form.Item>}
 
               <Form.Item
                 shouldUpdate={(prev, curr) => prev.order !== curr.order}

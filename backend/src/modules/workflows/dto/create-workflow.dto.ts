@@ -132,10 +132,10 @@ export class CreateWorkflowDto {
   @IsNotEmpty({ message: 'Tên luồng không được để trống' })
   name: string;
 
-  @ApiProperty({ example: 'WF_CV_NOI_BO' })
+  @ApiPropertyOptional({ example: 'WF_CV_NOI_BO' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Mã luồng không được để trống' })
-  code: string;
+  code?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

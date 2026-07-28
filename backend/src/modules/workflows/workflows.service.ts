@@ -121,11 +121,19 @@ export class WorkflowsService {
         : '';
     let Creator: { username: string; fullName: string } | null = null;
     if (createdByUsername) {
-      const supplier =
-        await this.supplierUsers.findByUsername(createdByUsername);
+      const [supplier, bravoContacts] = await Promise.all([
+        this.supplierUsers.findByUsername(createdByUsername),
+        this.bravoEmployees.findContactsByUsernames([createdByUsername]),
+      ]);
+      const bravoName = bravoContacts
+        .get(createdByUsername.toLowerCase())
+        ?.fullName?.trim();
       Creator = {
         username: createdByUsername,
-        fullName: supplier?.fullName?.trim() || createdByUsername,
+        fullName:
+          bravoName ||
+          supplier?.fullName?.trim() ||
+          createdByUsername,
       };
     }
 
@@ -240,6 +248,23 @@ export class WorkflowsService {
       return;
     }
     Object.assign(where, condition);
+  }
+
+  private async generateWorkflowCode(branchId: number): Promise<string> {
+    const prefix = 'WF';
+    const count = await this.prisma.workflow.count({ where: { branchId } });
+    let seq = count + 1;
+    let code: string;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      code = `${prefix}${String(seq).padStart(4, '0')}`;
+      const exists = await this.prisma.workflow.findFirst({
+        where: { branchId, code },
+      });
+      if (!exists) break;
+      seq++;
+    }
+    return code;
   }
 
   private assertWorkflowOwner(
@@ -518,9 +543,38 @@ export class WorkflowsService {
       this.prisma.workflow.count({ where }),
     ]);
 
-    const enriched = await Promise.all(
+    const enrichedBase = await Promise.all(
       workflows.map((workflow) => this.enrichWorkflow(workflow)),
     );
+
+    // Batch hydrate Creator từ Bravo (tránh N+1 + fallback username khi Supplier thiếu tên)
+    const creatorUsernames = Array.from(
+      new Set(
+        enrichedBase
+          .map((w) => String(w.createdByUsername ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const bravoContacts =
+      creatorUsernames.length > 0
+        ? await this.bravoEmployees.findContactsByUsernames(creatorUsernames)
+        : new Map();
+    const enriched = enrichedBase.map((workflow) => {
+      const username = String(workflow.createdByUsername ?? '').trim();
+      if (!username) return { ...workflow, Creator: null };
+      const bravoName = bravoContacts.get(username.toLowerCase())?.fullName?.trim();
+      const existingName = workflow.Creator?.fullName?.trim();
+      const fullName =
+        bravoName ||
+        (existingName && existingName.toLowerCase() !== username.toLowerCase()
+          ? existingName
+          : null) ||
+        username;
+      return {
+        ...workflow,
+        Creator: { username, fullName },
+      };
+    });
 
     return {
       message: 'Lấy danh sách luồng trình ký thành công',
@@ -551,24 +605,27 @@ export class WorkflowsService {
 
   async create(dto: CreateWorkflowDto, currentUser: JwtUser) {
     const branchId = currentUser.branchId;
-    const code = String(dto.code ?? '')
+    if (branchId == null) {
+      throw new BadRequestException('Thiếu thông tin chi nhánh của người dùng');
+    }
+    let code = String(dto.code ?? '')
       .trim()
       .toUpperCase();
 
     if (!code) {
-      throw new BadRequestException('Mã luồng không được để trống');
+      code = await this.generateWorkflowCode(branchId);
+    } else {
+      if (code.length > 20) {
+        throw new BadRequestException(
+          'Mã luồng tối đa 20 ký tự. Vui lòng rút gọn mã quy trình.',
+        );
+      }
+      const existing = await this.prisma.workflow.findFirst({
+        where: { branchId, code },
+      });
+      if (existing)
+        throw new BadRequestException(`Mã luồng '${code}' đã tồn tại`);
     }
-    if (code.length > 20) {
-      throw new BadRequestException(
-        'Mã luồng tối đa 20 ký tự. Vui lòng rút gọn mã quy trình.',
-      );
-    }
-
-    const existing = await this.prisma.workflow.findFirst({
-      where: { branchId, code },
-    });
-    if (existing)
-      throw new BadRequestException(`Mã luồng '${code}' đã tồn tại`);
 
     if (!dto.steps || dto.steps.length === 0) {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
@@ -626,24 +683,25 @@ export class WorkflowsService {
   }
 
   async update(id: number, dto: CreateWorkflowDto, currentUser: JwtUser) {
-    const code = String(dto.code ?? '')
-      .trim()
-      .toUpperCase();
-    if (!code) {
-      throw new BadRequestException('Mã luồng không được để trống');
-    }
-    if (code.length > 20) {
-      throw new BadRequestException(
-        'Mã luồng tối đa 20 ký tự. Vui lòng rút gọn mã quy trình.',
-      );
-    }
-
     const wf = await this.prisma.workflow.findUnique({
       where: { id },
       include: { WorkflowSteps: true },
     });
     if (!wf) throw new NotFoundException('Luồng trình ký không tồn tại');
     this.assertWorkflowOwner(wf, currentUser);
+
+    let code = String(dto.code ?? '')
+      .trim()
+      .toUpperCase();
+    if (!code) {
+      code = wf.code;
+    } else {
+      if (code.length > 20) {
+        throw new BadRequestException(
+          'Mã luồng tối đa 20 ký tự. Vui lòng rút gọn mã quy trình.',
+        );
+      }
+    }
 
     if (!dto.steps || dto.steps.length === 0) {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');

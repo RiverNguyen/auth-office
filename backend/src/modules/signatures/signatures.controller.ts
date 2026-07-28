@@ -2,14 +2,23 @@ import {
   Controller,
   Get,
   Post,
+  Delete,
   Body,
   Param,
   ParseIntPipe,
   Query,
   Req,
   UseGuards,
+  UseInterceptors,
+  UploadedFiles,
+  BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { existsSync, mkdirSync } from 'fs';
+import { extname, join } from 'path';
+import { randomBytes } from 'crypto';
 import { SignaturesService } from './signatures.service';
 import { SignDocumentDto } from './dto/sign-document.dto';
 import { RejectSignDto } from './dto/reject-sign.dto';
@@ -22,6 +31,18 @@ import { Roles } from '../../core/decorators/roles.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+
+const SUPPORTING_UPLOAD_DIR = join(process.cwd(), 'uploads', 'documents');
+const SUPPORTING_EXTS = new Set([
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.zip',
+  '.rar',
+  '.txt',
+]);
 
 @ApiTags('Signatures')
 @ApiBearerAuth()
@@ -203,6 +224,73 @@ export class SignaturesController {
       user.sub,
       user.branchId ?? 0,
       ipAddress,
+    );
+  }
+
+  @Post(':documentId/supporting-attachments')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({
+    summary: 'Người ký tải tệp bổ sung khi đang xử lý bước ký/duyệt',
+  })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FilesInterceptor('files', 10, {
+      storage: diskStorage({
+        destination: (_req: any, _file: any, cb: any) => {
+          if (!existsSync(SUPPORTING_UPLOAD_DIR)) {
+            mkdirSync(SUPPORTING_UPLOAD_DIR, { recursive: true });
+          }
+          cb(null, SUPPORTING_UPLOAD_DIR);
+        },
+        filename: (_req: any, file: any, cb: any) => {
+          const unique = randomBytes(8).toString('hex');
+          const ext = extname(String(file.originalname)).toLowerCase();
+          cb(null, `${unique}${ext}`);
+        },
+      }),
+      limits: { fileSize: 100 * 1024 * 1024 },
+      fileFilter: (_req: any, file: any, cb: any) => {
+        const ext = extname(String(file.originalname)).toLowerCase();
+        if (!SUPPORTING_EXTS.has(ext)) {
+          return cb(
+            new BadRequestException(
+              `Định dạng ${ext || '(không rõ)'} không được phép. Cho phép: ${Array.from(SUPPORTING_EXTS).join(', ')}`,
+            ),
+            false,
+          );
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  uploadSupportingAttachments(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @UploadedFiles() files: any[],
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('Vui lòng chọn ít nhất 1 file');
+    }
+    return this.service.uploadSupportingAttachments(
+      documentId,
+      files,
+      user.sub,
+      user.branchId ?? 0,
+    );
+  }
+
+  @Delete(':documentId/supporting-attachments/:attachmentId')
+  @RequirePermissions('DOC_SIGN')
+  @ApiOperation({ summary: 'Người ký xóa tệp bổ sung đã tải lên ở bước hiện tại' })
+  deleteSupportingAttachment(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Param('attachmentId', ParseIntPipe) attachmentId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.deleteSupportingAttachment(
+      documentId,
+      attachmentId,
+      user.sub,
     );
   }
 

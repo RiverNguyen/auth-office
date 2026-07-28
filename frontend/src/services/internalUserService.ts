@@ -44,6 +44,9 @@ export interface InternalUserDetail {
   status: 'active' | 'inactive' | string;
   language: 'vi' | 'en' | string;
   must_change_password: boolean;
+  can_login_boffice?: boolean;
+  can_login_portal?: boolean;
+  can_login_supplier?: boolean;
   role: InternalUserRole | null;
   profile: InternalUserProfile | null;
 }
@@ -65,6 +68,9 @@ export interface CreateInternalUserItem {
   password: string;
   language?: 'vi' | 'en';
   role_id?: number | null;
+  can_login_boffice?: boolean;
+  can_login_portal?: boolean;
+  can_login_supplier?: boolean;
 }
 
 export interface UpdateInternalUserPayload {
@@ -84,6 +90,9 @@ export interface UpdateInternalUserPayload {
   image?: string | null;
   dept_id?: number | null;
   row_id_job_position?: string | null;
+  can_login_boffice?: boolean;
+  can_login_portal?: boolean;
+  can_login_supplier?: boolean;
 }
 
 export interface LookupRole {

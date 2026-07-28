@@ -293,8 +293,8 @@ const WorkflowCreatePage: React.FC = () => {
                                 <Form.Item name="name" label="Tên quy trình" rules={[{ required: true }]}>
                                     <Input placeholder="VD: Quy trình ký Hợp đồng" />
                                 </Form.Item>
-                                <Form.Item name="code" label="Mã quy trình" rules={[{ required: true }]}>
-                                    <Input placeholder="VD: WF-CONTRACT" />
+                                <Form.Item name="code" label="Mã quy trình" help="Để trống sẽ tự sinh mã.">
+                                    <Input placeholder="Tự sinh nếu để trống" maxLength={20} />
                                 </Form.Item>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

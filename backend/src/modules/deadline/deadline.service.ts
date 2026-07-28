@@ -63,6 +63,7 @@ export class DeadlineService {
     this.logger.log('Checking document deadlines...');
     await this.sendReminders();
     await this.markOverdue();
+    await this.sendDocumentExpiryReminders();
   }
 
   /** Manually trigger for testing */
@@ -70,6 +71,7 @@ export class DeadlineService {
     this.logger.log('[MANUAL] Running deadline check...');
     await this.sendReminders();
     await this.markOverdue();
+    await this.sendDocumentExpiryReminders();
     return { message: 'Deadline check completed' };
   }
 
@@ -484,6 +486,90 @@ export class DeadlineService {
       this.logger.log(
         `Reminder sent for DocApproval #${approval.id} (${doc.documentNumber})`,
       );
+    }
+  }
+
+  private async sendDocumentExpiryReminders() {
+    const now = new Date();
+    const docs = await this.prisma.document.findMany({
+      where: {
+        deletedAt: null,
+        expiryDate: { not: null, gt: now },
+        expiryReminderDays: { not: null },
+        status: {
+          notIn: ['cancelled', 'withdrawn', 'rejected'],
+        },
+      },
+      select: {
+        id: true,
+        branchId: true,
+        documentNumber: true,
+        title: true,
+        createdByUsername: true,
+        expiryDate: true,
+        expiryReminderDays: true,
+      },
+    });
+
+    if (docs.length === 0) return;
+
+    for (const doc of docs) {
+      const reminderDays = Number(doc.expiryReminderDays ?? 0);
+      if (!Number.isFinite(reminderDays) || reminderDays < 0 || !doc.expiryDate) {
+        continue;
+      }
+
+      const reminderAt = new Date(
+        doc.expiryDate.getTime() - reminderDays * 24 * 60 * 60 * 1000,
+      );
+      if (now.getTime() < reminderAt.getTime()) {
+        continue;
+      }
+
+      const recent = await this.prisma.notification.findFirst({
+        where: {
+          username: doc.createdByUsername,
+          referenceType: 'document_expiry_reminder',
+          referenceId: doc.id,
+          createdAt: { gt: new Date(now.getTime() - 20 * 60 * 60 * 1000) },
+        },
+        select: { id: true },
+      });
+      if (recent) continue;
+
+      const expiryStr = formatDateTimeVi(doc.expiryDate);
+      const title = `Sắp hết hiệu lực: ${doc.documentNumber}`;
+      const message =
+        reminderDays > 0
+          ? `Văn bản "${doc.title}" sẽ hết hiệu lực vào ${expiryStr}. Còn khoảng ${reminderDays} ngày theo cấu hình nhắc.`
+          : `Văn bản "${doc.title}" sẽ hết hiệu lực vào ${expiryStr}.`;
+
+      await this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          username: doc.createdByUsername,
+          title,
+          message,
+          type: 'warning',
+          referenceType: 'document_expiry_reminder',
+          referenceId: doc.id,
+        },
+      });
+
+      const contact = (
+        await this.bravoEmployees.findContactsByUsernames([doc.createdByUsername])
+      ).get(doc.createdByUsername.toLowerCase());
+      const email = contact?.email?.trim() || null;
+      if (email) {
+        const html = `
+          <div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6">
+            <p>Xin chào ${contact?.fullName?.trim() || doc.createdByUsername},</p>
+            <p>Văn bản <strong>${doc.documentNumber}</strong> - "${doc.title}" sắp hết hiệu lực vào <strong>${expiryStr}</strong>.</p>
+            <p>Vui lòng kiểm tra và xử lý nếu cần.</p>
+          </div>
+        `;
+        void this.mailer.sendMail(email, title, html, doc.branchId);
+      }
     }
   }
 

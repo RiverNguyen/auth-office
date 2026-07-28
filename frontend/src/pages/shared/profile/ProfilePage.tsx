@@ -499,13 +499,73 @@ const DigitalSignatureConfigForm: React.FC = () => {
 };
 
 function supplierErrorMessage(err: any, fallback: string): string {
-  return (
-    err?.response?.data?.error?.message ||
-    err?.response?.data?.message ||
-    err?.message ||
-    fallback
-  );
+  const data = err?.response?.data;
+  if (data && typeof data === "object") {
+    const details = data.error?.details;
+    const detailMessages = details?.message;
+    if (Array.isArray(detailMessages)) {
+      const joined = detailMessages
+        .filter((m: unknown): m is string => typeof m === "string" && m.trim() !== "")
+        .join(" ");
+      if (joined) return joined;
+    }
+    if (typeof detailMessages === "string" && detailMessages.trim()) {
+      return detailMessages.trim();
+    }
+
+    // Laravel-style: { errors: { phone: ["..."] } } hoặc details.errors
+    const bag = data.errors ?? details?.errors ?? details;
+    if (bag && typeof bag === "object" && !Array.isArray(bag)) {
+      const parts: string[] = [];
+      for (const value of Object.values(bag as Record<string, unknown>)) {
+        if (typeof value === "string" && value.trim()) parts.push(value.trim());
+        else if (Array.isArray(value)) {
+          for (const item of value) {
+            if (typeof item === "string" && item.trim()) parts.push(item.trim());
+          }
+        }
+      }
+      if (parts.length) return parts.join(" ");
+    }
+
+    if (typeof data.error?.message === "string" && data.error.message.trim()) {
+      return data.error.message.trim();
+    }
+    if (typeof data.message === "string" && data.message.trim()) {
+      return data.message.trim();
+    }
+  }
+
+  if (typeof err?.message === "string" && err.message.trim()) {
+    // Bỏ qua message Axios generic kiểu "Request failed with status code 422"
+    if (!/^Request failed with status code \d+$/i.test(err.message.trim())) {
+      return err.message.trim();
+    }
+  }
+
+  return fallback;
 }
+
+function supplierErrorField(err: any): string | null {
+  const details = err?.response?.data?.error?.details;
+  if (typeof details?.field === "string" && details.field.trim()) {
+    return details.field.trim();
+  }
+  const bag = err?.response?.data?.errors ?? details?.errors;
+  if (bag && typeof bag === "object") {
+    const first = Object.keys(bag)[0];
+    if (first) return first;
+  }
+  return null;
+}
+
+/** VN: 10–11 số bắt đầu 0; quốc tế: + và mã quốc gia. */
+const PHONE_PATTERN =
+  /^(?:0\d{9,10}|\+[1-9]\d{7,14})$/;
+
+const PHONE_RULE_MESSAGE =
+  "Số điện thoại không hợp lệ (VN: 10-11 chữ số bắt đầu bằng 0; quốc tế: dấu + và mã quốc gia)";
+
 
 const TwoFactorSection: React.FC = () => {
   const [loading, setLoading] = useState(true);
@@ -1245,6 +1305,7 @@ const ProfilePage: React.FC = () => {
   const handleUploadSignature = async (
     file: File,
     type: "main" | "initial" = "main",
+    options?: { skipBackgroundRemoval?: boolean },
   ) => {
     const ext =
       "." +
@@ -1260,9 +1321,28 @@ const ProfilePage: React.FC = () => {
     }
     if (type === "initial") setUploadingInitialSignature(true);
     else setUploadingSignature(true);
+    const hideLoading = options?.skipBackgroundRemoval
+      ? null
+      : message.loading("Đang xử lý ảnh chữ ký…", 0);
     try {
-      const processedBlob = await processSignatureBackground(file);
+      let processedBlob: Blob = file;
+      let removedBackground = false;
+      if (!options?.skipBackgroundRemoval) {
+        const result = await processSignatureBackground(file);
+        processedBlob = result.blob;
+        removedBackground = result.removedBackground;
+      }
+      hideLoading?.();
       const signaturePath = await uploadSignaturePath(processedBlob, file.name);
+
+      const successMsg =
+        type === "initial"
+          ? removedBackground
+            ? "Đã xóa nền & cập nhật ảnh ký nháy"
+            : "Đã cập nhật ảnh ký nháy"
+          : removedBackground
+            ? "Đã xóa nền & cập nhật ảnh ký duyệt"
+            : "Đã cập nhật ảnh ký duyệt";
 
       if (type === "initial") {
         const updated = await authService.updateProfile({
@@ -1274,7 +1354,7 @@ const ProfilePage: React.FC = () => {
           signaturePath;
         setMySignatureUrl(nextUrl);
         setProfile(updated);
-        message.success("Đã xử lý xóa nền & cập nhật ảnh ký nháy thành công!");
+        message.success(successMsg);
       } else {
         const updated = await authService.updateProfile({
           approvalSignatureImage: signaturePath,
@@ -1288,9 +1368,10 @@ const ProfilePage: React.FC = () => {
           signaturePath;
         setInitialSignatureUrl(nextUrl);
         setProfile(updated);
-        message.success("Đã xử lý xóa nền & cập nhật ảnh ký duyệt thành công!");
+        message.success(successMsg);
       }
     } catch (err: any) {
+      hideLoading?.();
       console.error("[Profile] Upload error:", err);
       const detail =
         err?.response?.data?.error?.message ||
@@ -1299,7 +1380,7 @@ const ProfilePage: React.FC = () => {
       message.error(
         typeof detail === "string" && detail.trim()
           ? detail
-          : "Lỗi tải ảnh chữ ký",
+          : "Lỗi xóa nền / tải ảnh chữ ký",
       );
     } finally {
       if (type === "initial") setUploadingInitialSignature(false);
@@ -1657,8 +1738,14 @@ const ProfilePage: React.FC = () => {
                           rules={[
                             { required: false },
                             {
-                              pattern: /^[0-9+\-\s()]*$/,
-                              message: "Số điện thoại không hợp lệ",
+                              validator: async (_, value) => {
+                                const v = String(value ?? "").trim();
+                                if (!v) return;
+                                const normalized = v.replace(/[\s()-]/g, "");
+                                if (!PHONE_PATTERN.test(normalized)) {
+                                  throw new Error(PHONE_RULE_MESSAGE);
+                                }
+                              },
                             },
                           ]}
                         >
@@ -1754,11 +1841,25 @@ const ProfilePage: React.FC = () => {
                             message.success("✓ Đã cập nhật hồ sơ");
                           } catch (e: any) {
                             if (e?.errorFields) return;
-                            message.error(
-                              e?.response?.data?.message ||
-                                e?.message ||
-                                "Cập nhật thất bại",
+                            const msg = supplierErrorMessage(
+                              e,
+                              "Cập nhật thất bại",
                             );
+                            const field = supplierErrorField(e);
+                            const formField =
+                              field === "tel" || field === "phone"
+                                ? "phone"
+                                : field === "name" ||
+                                    field === "full_name" ||
+                                    field === "fullName"
+                                  ? "fullName"
+                                  : null;
+                            if (formField) {
+                              formInfo.setFields([
+                                { name: formField, errors: [msg] },
+                              ]);
+                            }
+                            message.error(msg);
                           } finally {
                             setSavingInfo(false);
                           }
@@ -2012,7 +2113,10 @@ const ProfilePage: React.FC = () => {
                           .slice(-1)[0]
                   }
                   onSave={async (file) => {
-                    await handleUploadSignature(file, "main");
+                    // Canvas typed/draw đã trong suốt; upload đã xóa nền trong modal.
+                    await handleUploadSignature(file, "main", {
+                      skipBackgroundRemoval: true,
+                    });
                   }}
                 />
               </div>

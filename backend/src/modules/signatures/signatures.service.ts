@@ -39,7 +39,10 @@ import {
   copyFileSync,
 } from 'fs';
 import { join, extname } from 'path';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
+import { createHash } from 'crypto';
 import archiver from 'archiver';
+import { MisaEsignService } from '../misa-esign/misa-esign.service';
 
 @Injectable()
 export class SignaturesService {
@@ -55,6 +58,7 @@ export class SignaturesService {
     private readonly approvalsService: ApprovalsService,
     private readonly workflowStepMail: WorkflowStepMailService,
     private readonly mailerService: MailerService,
+    private readonly misaEsignService: MisaEsignService,
   ) {}
 
   private autoPublishIfWorkflowCompleted(
@@ -235,7 +239,7 @@ export class SignaturesService {
       );
     }
 
-    let status = this.normalizeSessionStatus(session.status);
+    const status = this.normalizeSessionStatus(session.status);
     if (status === 'failed') {
       throw new BadRequestException('Phiên ký số bị lỗi hoặc đã bị hủy');
     }
@@ -253,7 +257,11 @@ export class SignaturesService {
     return session;
   }
 
-  async getSigningSession(sessionId: string, username: string, branchId: number) {
+  async getSigningSession(
+    sessionId: string,
+    username: string,
+    branchId: number,
+  ) {
     const session = await (this.prisma as any).signingSession.findFirst({
       where: { id: sessionId, username, branchId },
       select: {
@@ -678,7 +686,7 @@ export class SignaturesService {
 
     const docs = approvals
       .filter((a) => {
-        const actionType = a.WorkflowStep.actionType as string;
+        const actionType = a.WorkflowStep.actionType;
         if (SIGN_ACTION_TYPES.includes(actionType)) return true;
         if (actionType !== 'review') return false;
         return SIGN_STATUSES.includes(a.Document.status);
@@ -908,12 +916,11 @@ export class SignaturesService {
     ];
 
     if (nextStep) {
-      stepArrivalAssigneeId =
-        await this.approvalsService.createApprovalForStep(
-          txOps,
-          nextStep,
-          doc,
-        );
+      stepArrivalAssigneeId = await this.approvalsService.createApprovalForStep(
+        txOps,
+        nextStep,
+        doc,
+      );
     }
 
     txOps.push(
@@ -1029,9 +1036,13 @@ export class SignaturesService {
 
     const reason = dto.reason || 'Từ chối ký số';
     if (currentStep.sendBackToStep) {
-      const res = await this.approvalsService.sendBack(documentId, signerUsername, {
-        comment: reason,
-      });
+      const res = await this.approvalsService.sendBack(
+        documentId,
+        signerUsername,
+        {
+          comment: reason,
+        },
+      );
 
       void this.systemLog
         .createLog({
@@ -1255,13 +1266,18 @@ export class SignaturesService {
     return !this.isInitialSignStep(step, doc);
   }
 
-  private resolveSignKind(step: any, doc: any): 'initial' | 'approval' | 'internal' {
+  private resolveSignKind(
+    step: any,
+    doc: any,
+  ): 'initial' | 'approval' | 'internal' {
     if (this.isInitialSignStep(step, doc)) return 'initial';
     if (this.isApprovalSignStep(step, doc)) return 'approval';
     return 'internal';
   }
 
-  private draftSignatureTypeFilter(signKind: 'initial' | 'approval' | 'internal') {
+  private draftSignatureTypeFilter(
+    signKind: 'initial' | 'approval' | 'internal',
+  ) {
     if (signKind === 'initial') return { signatureType: 'INITIAL' };
     if (signKind === 'approval') return { signatureType: 'APPROVAL' };
     return { signatureType: 'INTERNAL' };
@@ -1281,6 +1297,115 @@ export class SignaturesService {
       y: box.y + (box.height - height) / 2,
       width,
       height,
+    };
+  }
+
+  private getPageRotationAngle(page: any): number {
+    return ((((page.getRotation?.().angle ?? 0) as number) % 360) + 360) % 360;
+  }
+
+  /**
+   * Frontend stores draft percents against the *displayed* page (pdf.js applies
+   * /Rotate). pdf-lib draws in unrotated media space, so map viewer top-left
+   * percents → media-box rect. Also pre-rotate the PNG (sharp CW) so the stamp
+   * reads upright after the viewer applies page rotation.
+   */
+  private async embedSignatureForPageRotation(
+    pdfDoc: PDFDocument,
+    sigBytes: Buffer,
+    pageRotation: number,
+  ) {
+    const sharp = require('sharp');
+    let bytes: Buffer = sigBytes;
+    if (pageRotation === 90) {
+      bytes = await sharp(sigBytes).rotate(270).png().toBuffer();
+    } else if (pageRotation === 180) {
+      bytes = await sharp(sigBytes).rotate(180).png().toBuffer();
+    } else if (pageRotation === 270) {
+      bytes = await sharp(sigBytes).rotate(90).png().toBuffer();
+    }
+    return pdfDoc.embedPng(bytes);
+  }
+
+  private resolveDraftSignatureBox(params: {
+    page: any;
+    draft: {
+      xPercent?: number | null;
+      yPercent?: number | null;
+      wPercent?: number | null;
+      hPercent?: number | null;
+      signatureType?: string | null;
+      clientSource?: string | null;
+    };
+  }) {
+    const { page, draft } = params;
+    const media = page.getSize();
+    const clientSource = String(draft.clientSource ?? 'web');
+    const isInitial = draft.signatureType === 'INITIAL';
+
+    let box = { x: 0, y: 0, width: media.width, height: media.height };
+    if (clientSource === 'mobile') {
+      try {
+        const crop = page.getCropBox?.();
+        if (
+          crop &&
+          typeof crop.width === 'number' &&
+          typeof crop.height === 'number' &&
+          typeof crop.x === 'number' &&
+          typeof crop.y === 'number' &&
+          crop.width > 0 &&
+          crop.height > 0
+        ) {
+          box = {
+            x: crop.x,
+            y: crop.y,
+            width: crop.width,
+            height: crop.height,
+          };
+        }
+      } catch {}
+    }
+
+    const rotation = this.getPageRotationAngle(page);
+    const xPercent = draft.xPercent ?? 0;
+    const yPercent = draft.yPercent ?? 0;
+    const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
+    const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
+
+    // Viewer size after /Rotate (matches pdf.js viewport).
+    // Map top-left viewer percents → unrotated media-box AABB for drawImage.
+    if (rotation === 90) {
+      return {
+        x: box.x + yPercent * box.width,
+        y: box.y + xPercent * box.height,
+        width: hPercent * box.width,
+        height: wPercent * box.height,
+      };
+    }
+
+    if (rotation === 180) {
+      return {
+        x: box.x + box.width * (1 - xPercent - wPercent),
+        y: box.y + yPercent * box.height,
+        width: wPercent * box.width,
+        height: hPercent * box.height,
+      };
+    }
+
+    if (rotation === 270) {
+      return {
+        x: box.x + box.width * (1 - yPercent - hPercent),
+        y: box.y + box.height * (1 - xPercent - wPercent),
+        width: hPercent * box.width,
+        height: wPercent * box.height,
+      };
+    }
+
+    return {
+      x: box.x + xPercent * box.width,
+      y: box.y + box.height * (1 - yPercent - hPercent),
+      width: wPercent * box.width,
+      height: hPercent * box.height,
     };
   }
 
@@ -1626,7 +1751,9 @@ export class SignaturesService {
         raw.includes('/uploads/')) &&
       !raw.startsWith('data:') &&
       raw.length < 800 &&
-      !/^[A-Za-z0-9+/=\r\n]+$/.test(raw.replace(/^data:image\/[a-z+]+;base64,/i, ''));
+      !/^[A-Za-z0-9+/=\r\n]+$/.test(
+        raw.replace(/^data:image\/[a-z+]+;base64,/i, ''),
+      );
 
     if (looksLikePath || /\.(png|jpe?g|webp)(\?|$)/i.test(raw)) {
       const fromFile = this.readSignatureFileBytes(raw);
@@ -1634,9 +1761,7 @@ export class SignaturesService {
     }
 
     try {
-      const b64 = raw
-        .replace(/^data:image\/[a-z+]+;base64,/i, '')
-        .trim();
+      const b64 = raw.replace(/^data:image\/[a-z+]+;base64,/i, '').trim();
       if (b64) return Buffer.from(b64, 'base64');
     } catch {
       return null;
@@ -1668,6 +1793,122 @@ export class SignaturesService {
       }
     }
     return null;
+  }
+
+  /**
+   * Lưu phiên bản PDF đã ký (PAdES hoặc stamp ảnh) vào uploads/signed.
+   */
+  private persistSignedPdfVersion(
+    attachment: { id: number; fileName: string; filePath?: string | null },
+    signedBytes: Buffer,
+    signerUsername: string,
+  ) {
+    const signedDir = join(process.cwd(), 'uploads', 'signed');
+    if (!existsSync(signedDir)) {
+      mkdirSync(signedDir, { recursive: true });
+    }
+
+    const originalPath = join(
+      process.cwd(),
+      (attachment.filePath ?? '').replace(/^\/+/, ''),
+    );
+
+    const currentFileName = attachment.fileName;
+    let newFileName = '';
+    const signedRegex = /^(.*)_signed_(\d+)\.pdf$/i;
+    const match = currentFileName.match(signedRegex);
+
+    if (match) {
+      const baseName = match[1];
+      const currentNum = parseInt(match[2], 10);
+      const nextNum = (currentNum + 1).toString().padStart(2, '0');
+      newFileName = `${baseName}_signed_${nextNum}.pdf`;
+    } else {
+      const baseName = currentFileName.endsWith('.pdf')
+        ? currentFileName.slice(0, -4)
+        : currentFileName;
+      newFileName = `${baseName}_signed_01.pdf`;
+
+      const docsDir = join(process.cwd(), 'uploads', 'documents');
+      if (!existsSync(docsDir)) mkdirSync(docsDir, { recursive: true });
+      const originalCopyPath = join(docsDir, `${baseName}.pdf`);
+      try {
+        if (!existsSync(originalCopyPath) && existsSync(originalPath)) {
+          copyFileSync(originalPath, originalCopyPath);
+        }
+      } catch {
+        // ignore copy error
+      }
+    }
+
+    const signedPath = join(signedDir, newFileName);
+    writeFileSync(signedPath, signedBytes);
+    const fileHash = createHash('sha256').update(signedBytes).digest('hex');
+
+    return this.prisma.docAttachment.update({
+      where: { id: attachment.id },
+      data: {
+        uploadedByUsername: signerUsername,
+        fileName: newFileName,
+        filePath: `/uploads/signed/${newFileName}`,
+        fileSize: BigInt(signedBytes.length),
+        fileHash,
+      },
+    });
+  }
+
+  /**
+   * Gắn chữ ký PAdES từ MISA vào PDF; các file PDF khác vẫn stamp ảnh nếu có draft.
+   */
+  private async applyMisaPadesSignedPdf(
+    doc: any,
+    signerUsername: string,
+    misaData: NonNullable<FinalizeSigningDto['misaData']>,
+    draftSignatures: any[],
+  ) {
+    const transactionId = misaData.transactionId;
+    if (!transactionId) {
+      throw new BadRequestException(
+        'Thiếu transactionId MISA để gắn chữ ký PAdES.',
+      );
+    }
+
+    const { signedPdf, attachmentId } =
+      await this.misaEsignService.finalizePadesPdf({
+        signerUsername,
+        transactionId,
+        accessToken: misaData.accessToken,
+        signature: misaData.signatureHash,
+        documentId: doc.id,
+      });
+
+    const attachment = (doc.DocAttachments ?? []).find(
+      (item: any) => item.id === attachmentId,
+    );
+    if (!attachment) {
+      throw new BadRequestException(
+        `Không tìm thấy file PDF #${attachmentId} sau khi ký PAdES.`,
+      );
+    }
+
+    const ops: any[] = [
+      this.persistSignedPdfVersion(attachment, signedPdf, signerUsername),
+    ];
+
+    const remainingDrafts = draftSignatures.filter(
+      (draft) => draft.attachmentId !== attachmentId,
+    );
+    if (remainingDrafts.length > 0) {
+      const stampOps = await this.stampDraftSignaturesToPdf(
+        doc,
+        signerUsername,
+        remainingDrafts,
+        misaData.signatureImageBase64,
+      );
+      ops.push(...stampOps);
+    }
+
+    return ops;
   }
 
   /**
@@ -1830,7 +2071,7 @@ export class SignaturesService {
       const pdfDoc = await PDFDocument.load(pdfBytes, {
         ignoreEncryption: true,
       });
-      const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
+      const embeddedByRotation = new Map<number, any>();
 
       for (const draft of draftsForAttachment) {
         const pageIndex = (draft.page ?? 1) - 1;
@@ -1838,70 +2079,21 @@ export class SignaturesService {
         if (pageIndex < 0 || pageIndex >= pages.length) continue;
 
         const page = pages[pageIndex];
-        const media = page.getSize();
-        const clientSource = String((draft as any).clientSource ?? 'web');
-        const isInitial = draft.signatureType === 'INITIAL';
-
-        let sigWidth: number;
-        let sigHeight: number;
-        let x: number;
-        let y: number;
-
-        if (clientSource === 'mobile') {
-          // MOBILE: uses CropBox and percentage-based sizing to match react-native-pdf
-          let box = { x: 0, y: 0, width: media.width, height: media.height };
-          try {
-            const crop = (page as any).getCropBox?.();
-            if (
-              crop &&
-              typeof crop.width === 'number' &&
-              typeof crop.height === 'number' &&
-              typeof crop.x === 'number' &&
-              typeof crop.y === 'number' &&
-              crop.width > 0 &&
-              crop.height > 0
-            ) {
-              box = {
-                x: crop.x,
-                y: crop.y,
-                width: crop.width,
-                height: crop.height,
-              };
-            }
-          } catch {}
-
-          const pageWidth = box.width;
-          const pageHeight = box.height;
-          const wPercent =
-            draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-          const hPercent =
-            draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
-
-          sigWidth = wPercent * pageWidth;
-          sigHeight = hPercent * pageHeight;
-          x = box.x + (draft.xPercent ?? 0) * pageWidth;
-          y =
-            box.y + pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
-        } else {
-          // WEB: x/y/w/h are stored as percentages of the displayed PDF page.
-          const pageWidth = media.width;
-          const pageHeight = media.height;
-          const wPercent =
-            draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-          const hPercent =
-            draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
-
-          sigWidth = wPercent * pageWidth;
-          sigHeight = hPercent * pageHeight;
-
-          x = (draft.xPercent ?? 0) * pageWidth;
-          y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+        const pageRotation = this.getPageRotationAngle(page);
+        let embeddedSig = embeddedByRotation.get(pageRotation);
+        if (!embeddedSig) {
+          embeddedSig = await this.embedSignatureForPageRotation(
+            pdfDoc,
+            normalizedSigBytes,
+            pageRotation,
+          );
+          embeddedByRotation.set(pageRotation, embeddedSig);
         }
-
-        const contained = this.containImageInBox(
-          { x, y, width: sigWidth, height: sigHeight },
-          embeddedSig,
-        );
+        const resolvedBox = this.resolveDraftSignatureBox({
+          page,
+          draft: draft,
+        });
+        const contained = this.containImageInBox(resolvedBox, embeddedSig);
         page.drawImage(embeddedSig, contained);
       }
 
@@ -1968,6 +2160,7 @@ export class SignaturesService {
             fileName: true,
             filePath: true,
             signatureZones: true,
+            uploadedByUsername: true,
           },
         },
         Workflow: {
@@ -1997,7 +2190,12 @@ export class SignaturesService {
 
     const totalPdfCount = doc.DocAttachments.length;
 
-    const signatureSignedActions = ['sign', 'approve', 'review', 'initial_sign'];
+    const signatureSignedActions = [
+      'sign',
+      'approve',
+      'review',
+      'initial_sign',
+    ];
     const signatureCurrentStep = (doc.Workflow?.WorkflowSteps ?? []).find(
       (s) =>
         s.stepOrder === doc.currentStep &&
@@ -2096,6 +2294,7 @@ export class SignaturesService {
         filePath: att.filePath,
         fileUrl: att.filePath,
         signatureZones: att.signatureZones ?? null,
+        uploadedByUsername: att.uploadedByUsername,
         isConfirmed: confirmedAttachmentIds.has(att.id),
         requiresSigning: requiredPdfIdSet.has(att.id),
       })),
@@ -2136,7 +2335,12 @@ export class SignaturesService {
     const useRealProviderFlow = Boolean(verifiedSession);
 
     const signatureSteps = doc.Workflow?.WorkflowSteps ?? [];
-    const signatureSignedActions = ['sign', 'approve', 'review', 'initial_sign'];
+    const signatureSignedActions = [
+      'sign',
+      'approve',
+      'review',
+      'initial_sign',
+    ];
     const signatureCurrentStep = signatureSteps.find(
       (s) =>
         s.stepOrder === doc.currentStep &&
@@ -2157,6 +2361,27 @@ export class SignaturesService {
         'Bạn không có quyền xác nhận ký cho văn bản này tại thời điểm hiện tại',
       );
     }
+
+    const signerComment = String(dto?.comment ?? '').trim() || undefined;
+    if (signerComment) {
+      await this.prisma.docApproval.update({
+        where: { id: activeSignatureApproval.id },
+        data: { comment: signerComment },
+      });
+    }
+
+    const persistSignerCommentHistory = async () => {
+      if (!signerComment) return;
+      await this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          username: signerUsername,
+          action: 'comment',
+          description: `Nhận xét khi ký: ${signerComment}`,
+        },
+      });
+    };
 
     const isDelegatedToUser = Boolean(
       activeSignatureApproval.delegatedFromApprovalId,
@@ -2194,7 +2419,8 @@ export class SignaturesService {
         signKind: signingScope.signKind,
         requiredPdfIds: signingScope.requiredPdfIds,
         isDelegatedToUser,
-        delegatedFromApprovalId: activeSignatureApproval.delegatedFromApprovalId,
+        delegatedFromApprovalId:
+          activeSignatureApproval.delegatedFromApprovalId,
       });
 
       const draftSignatures: any[] = await this.prisma.docSignature.findMany({
@@ -2207,14 +2433,12 @@ export class SignaturesService {
         },
       });
 
-      const signedAttachmentOps = draftSignatures.length
-        ? await this.stampDraftSignaturesToPdf(
-            doc,
-            signerUsername,
-            draftSignatures,
-            dto.misaData.signatureImageBase64,
-          )
-        : [];
+      const signedAttachmentOps = await this.applyMisaPadesSignedPdf(
+        doc,
+        signerUsername,
+        dto.misaData,
+        draftSignatures,
+      );
 
       const nextStep =
         await this.approvalsService.findNextStepSkippingSubmitterDuplicates(
@@ -2297,8 +2521,8 @@ export class SignaturesService {
             username: signerUsername,
             action: 'sign',
             description: isCompleted
-              ? 'Ký số bằng MISA eSign thành công, văn bản đã hoàn tất luồng xử lý.'
-              : `Ký số bằng MISA eSign thành công, chuyển sang bước "${nextStep?.stepName}"`,
+              ? 'Ký số PAdES bằng MISA eSign thành công, văn bản đã hoàn tất luồng xử lý.'
+              : `Ký số PAdES bằng MISA eSign thành công, chuyển sang bước "${nextStep?.stepName}"`,
             newData: dto.misaData as any,
           },
         }),
@@ -2330,6 +2554,8 @@ export class SignaturesService {
         signerUsername,
         doc.branchId,
       );
+
+      await persistSignerCommentHistory();
 
       return {
         message: isCompleted
@@ -2501,6 +2727,8 @@ export class SignaturesService {
           })
           .catch(() => undefined);
 
+        await persistSignerCommentHistory();
+
         return {
           message: isCompleted
             ? `Xác nhận ký hộ thành công ${totalPdfCount} file PDF`
@@ -2644,6 +2872,8 @@ export class SignaturesService {
           });
         }
 
+        await persistSignerCommentHistory();
+
         return {
           message: isCompleted
             ? 'Ký số bằng phần mềm CA thành công, văn bản đã được ban hành'
@@ -2699,7 +2929,8 @@ export class SignaturesService {
         signKind: effectiveSignKind,
         requiredPdfIds: effectiveRequiredPdfIds,
         isDelegatedToUser,
-        delegatedFromApprovalId: activeSignatureApproval.delegatedFromApprovalId,
+        delegatedFromApprovalId:
+          activeSignatureApproval.delegatedFromApprovalId,
       });
 
       const draftSignatures: any[] = await this.prisma.docSignature.findMany({
@@ -2869,7 +3100,7 @@ export class SignaturesService {
         const pdfDoc = await PDFDocument.load(pdfBytes, {
           ignoreEncryption: true,
         });
-        const embeddedSig = await pdfDoc.embedPng(normalizedSigBytes);
+        const embeddedByRotation = new Map<number, any>();
 
         for (const draft of draftsForAttachment) {
           const pageIndex = (draft.page ?? 1) - 1;
@@ -2877,73 +3108,21 @@ export class SignaturesService {
           if (pageIndex < 0 || pageIndex >= pages.length) continue;
 
           const page = pages[pageIndex];
-          const media = page.getSize();
-          const clientSource = String((draft as any).clientSource ?? 'web');
-          const isInitial = draft.signatureType === 'INITIAL';
-
-          let sigWidth: number;
-          let sigHeight: number;
-          let x: number;
-          let y: number;
-
-          if (clientSource === 'mobile') {
-            // MOBILE: uses CropBox and percentage-based sizing to match react-native-pdf
-            let box = { x: 0, y: 0, width: media.width, height: media.height };
-            try {
-              const crop = (page as any).getCropBox?.();
-              if (
-                crop &&
-                typeof crop.width === 'number' &&
-                typeof crop.height === 'number' &&
-                typeof crop.x === 'number' &&
-                typeof crop.y === 'number' &&
-                crop.width > 0 &&
-                crop.height > 0
-              ) {
-                box = {
-                  x: crop.x,
-                  y: crop.y,
-                  width: crop.width,
-                  height: crop.height,
-                };
-              }
-            } catch {}
-
-            const pageWidth = box.width;
-            const pageHeight = box.height;
-            const wPercent =
-              draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-            const hPercent =
-              draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
-
-            sigWidth = wPercent * pageWidth;
-            sigHeight = hPercent * pageHeight;
-            x = box.x + (draft.xPercent ?? 0) * pageWidth;
-            y =
-              box.y +
-              pageHeight -
-              (draft.yPercent ?? 0) * pageHeight -
-              sigHeight;
-          } else {
-            // WEB: x/y/w/h are stored as percentages of the displayed PDF page.
-            const pageWidth = media.width;
-            const pageHeight = media.height;
-            const wPercent =
-              draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-            const hPercent =
-              draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
-
-            sigWidth = wPercent * pageWidth;
-            sigHeight = hPercent * pageHeight;
-
-            x = (draft.xPercent ?? 0) * pageWidth;
-            y = pageHeight - (draft.yPercent ?? 0) * pageHeight - sigHeight;
+          const pageRotation = this.getPageRotationAngle(page);
+          let embeddedSig = embeddedByRotation.get(pageRotation);
+          if (!embeddedSig) {
+            embeddedSig = await this.embedSignatureForPageRotation(
+              pdfDoc,
+              normalizedSigBytes,
+              pageRotation,
+            );
+            embeddedByRotation.set(pageRotation, embeddedSig);
           }
-
-          const contained = this.containImageInBox(
-            { x, y, width: sigWidth, height: sigHeight },
-            embeddedSig,
-          );
+          const resolvedBox = this.resolveDraftSignatureBox({
+            page,
+            draft: draft,
+          });
+          const contained = this.containImageInBox(resolvedBox, embeddedSig);
           page.drawImage(embeddedSig, contained);
         }
 
@@ -3013,7 +3192,8 @@ export class SignaturesService {
           where: { id: delegatorApprovalId },
           select: { approverUsername: true },
         });
-        delegatorUsernameToFinalize = delegatorApproval?.approverUsername ?? null;
+        delegatorUsernameToFinalize =
+          delegatorApproval?.approverUsername ?? null;
 
         if (delegatorUsernameToFinalize) {
           const delegatorDraftSignatures: any[] =
@@ -3155,10 +3335,11 @@ export class SignaturesService {
       // Note: delegate_confirm is intentionally NOT created anymore.
       // Delegated signer advances the workflow directly.
 
-      const stepWasInitialOnly = resolveDocumentStepInitialSignOnly(
-        currentSignStep,
-        getDocumentStepInitialSignOverrides(doc),
-      ) || effectiveSignKind === 'initial';
+      const stepWasInitialOnly =
+        resolveDocumentStepInitialSignOnly(
+          currentSignStep,
+          getDocumentStepInitialSignOverrides(doc),
+        ) || effectiveSignKind === 'initial';
       const stepWasApproval = effectiveSignKind === 'approval';
       const historyAction = stepWasInitialOnly
         ? 'initial_sign'
@@ -3303,6 +3484,8 @@ export class SignaturesService {
         })
         .catch(() => undefined);
 
+      await persistSignerCommentHistory();
+
       return isDelegatedToUser
         ? { message: `Ký hộ thành công ${totalPdfCount} file PDF` }
         : {
@@ -3324,6 +3507,195 @@ export class SignaturesService {
       });
       throw err;
     }
+  }
+
+  async uploadSupportingAttachments(
+    documentId: number,
+    files: any[],
+    username: string,
+    branchId: number,
+  ) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        branchId: true,
+        status: true,
+        documentNumber: true,
+      },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    const signingStatuses = [
+      'submitted',
+      'reviewing',
+      'initial_signing',
+      'signing',
+      'publishing',
+      'overdue',
+    ];
+    if (!signingStatuses.includes(doc.status)) {
+      throw new BadRequestException(
+        'Chỉ được tải tệp bổ sung khi văn bản đang trong luồng xử lý',
+      );
+    }
+
+    const waitingApproval = await this.prisma.docApproval.findFirst({
+      where: {
+        documentId,
+        approverUsername: username,
+        status: 'waiting',
+      },
+      select: { id: true },
+    });
+    if (!waitingApproval) {
+      throw new BadRequestException(
+        'Chỉ người đang được phân công xử lý bước hiện tại mới được tải tệp bổ sung',
+      );
+    }
+
+    const attachments = files.map((file) => {
+      const fileName = decodeUploadedFileName(file.originalname);
+      return {
+        branchId: doc.branchId,
+        documentId,
+        fileName,
+        filePath: `/uploads/documents/${file.filename}`,
+        fileSize: BigInt(file.size),
+        fileType: extname(fileName).substring(1).toLowerCase() || 'unknown',
+        mimeType: file.mimetype,
+        fileHash: file.filename,
+        uploadedByUsername: username,
+      };
+    });
+
+    const created = await Promise.all(
+      attachments.map((data) =>
+        this.prisma.docAttachment.create({
+          data,
+          select: {
+            id: true,
+            fileName: true,
+            filePath: true,
+            fileType: true,
+          },
+        }),
+      ),
+    );
+
+    await this.prisma.docHistory.create({
+      data: {
+        branchId: doc.branchId,
+        documentId,
+        username,
+        action: 'upload_attachment',
+        description: `Tải lên ${files.length} tệp bổ sung khi ký: ${created
+          .map((a) => a.fileName)
+          .join(', ')}`,
+      },
+    });
+
+    void this.systemLog
+      .createLog({
+        username,
+        branchId: branchId || doc.branchId,
+        action: 'DOC_UPLOAD_SUPPORTING_ATTACHMENTS',
+        module: 'signatures',
+        description: `Người ký tải lên ${files.length} tệp bổ sung cho văn bản #${documentId}`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/signatures/${documentId}/supporting-attachments`,
+      })
+      .catch(() => undefined);
+
+    return {
+      message: 'Tải tệp bổ sung thành công',
+      count: created.length,
+      files: created,
+    };
+  }
+
+  async deleteSupportingAttachment(
+    documentId: number,
+    attachmentId: number,
+    username: string,
+  ) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: { id: true, branchId: true, status: true },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    const signingStatuses = [
+      'submitted',
+      'reviewing',
+      'initial_signing',
+      'signing',
+      'publishing',
+      'overdue',
+    ];
+    if (!signingStatuses.includes(doc.status)) {
+      throw new BadRequestException(
+        'Chỉ được xóa tệp bổ sung khi văn bản đang trong luồng xử lý',
+      );
+    }
+
+    const waitingApproval = await this.prisma.docApproval.findFirst({
+      where: {
+        documentId,
+        approverUsername: username,
+        status: 'waiting',
+      },
+      select: { id: true },
+    });
+    if (!waitingApproval) {
+      throw new BadRequestException(
+        'Chỉ người đang được phân công xử lý bước hiện tại mới được xóa tệp bổ sung',
+      );
+    }
+
+    const attachment = await this.prisma.docAttachment.findFirst({
+      where: { id: attachmentId, documentId, deletedAt: null },
+    });
+    if (!attachment) {
+      throw new NotFoundException(`Attachment #${attachmentId} not found`);
+    }
+    if (attachment.uploadedByUsername !== username) {
+      throw new ForbiddenException(
+        'Chỉ được xóa tệp do chính bạn tải lên ở bước này',
+      );
+    }
+
+    const hasSignature = await this.prisma.docSignature.findFirst({
+      where: {
+        documentId,
+        attachmentId,
+        OR: [{ isConfirmed: true }, { isDraft: false }],
+      },
+      select: { id: true },
+    });
+    if (hasSignature) {
+      throw new BadRequestException(
+        'Không thể xóa tệp đã có chữ ký. Chỉ xóa được tệp bổ sung chưa ký.',
+      );
+    }
+
+    await this.prisma.docAttachment.update({
+      where: { id: attachmentId },
+      data: { deletedAt: new Date() },
+    });
+
+    await this.prisma.docHistory.create({
+      data: {
+        branchId: doc.branchId,
+        documentId,
+        username,
+        action: 'delete_attachment',
+        description: `Xóa tệp bổ sung: ${attachment.fileName}`,
+      },
+    });
+
+    return { id: attachmentId, deleted: true };
   }
 
   async sendOtp(documentId: number, username: string) {
