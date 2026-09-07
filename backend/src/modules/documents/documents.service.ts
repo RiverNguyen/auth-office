@@ -12,6 +12,7 @@ import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
 import { RecallDocumentDto } from './dto/recall-document.dto';
+import { ExtendDeadlineDto } from './dto/extend-deadline.dto';
 import { SystemLogService } from '../system-log/system-log.service';
 import { DepartmentsService } from '../departments/departments.service';
 import { basename, extname, join } from 'path';
@@ -38,9 +39,11 @@ import {
 import {
   findUserInDepartmentByRole,
   resolveDepartmentHeadUserId,
+  resolveUserBravoDepartmentIds,
   resolveUserDepartmentId,
   resolveUsernameByPositionId,
 } from '../../utils/user-org.util';
+import { SupplierUsersRepository } from '../sync/supplier-users.repository';
 import {
   onlyOfficeAuthHeaders,
   withOnlyOfficeToken,
@@ -82,6 +85,7 @@ export class DocumentsService {
     private readonly publishingService: PublishingService,
     private readonly mailer: MailerService,
     private readonly bravoEmployees: BravoEmployeeService,
+    private readonly supplierUsers: SupplierUsersRepository,
   ) {}
 
   private async generateDocumentNumberByRule(
@@ -186,6 +190,75 @@ export class DocumentsService {
       process.env.ONLYOFFICE_DOCUMENT_SERVER_URL ||
       'http://localhost:8080'
     ).replace(/\/+$/, '');
+  }
+
+  private async convertDocxToPdfWithOnlyOffice(params: {
+    key: string;
+    title: string;
+    docxUrl: string;
+  }): Promise<Buffer> {
+    const conversionKey = `${params.key}-${Date.now()}-${randomBytes(3).toString(
+      'hex',
+    )}`.replace(/[^0-9a-zA-Z_-]/g, '-');
+    const payload = withOnlyOfficeToken({
+      async: false,
+      filetype: 'docx',
+      key: conversionKey,
+      outputtype: 'pdf',
+      title: params.title,
+      url: params.docxUrl,
+    });
+    const converterUrl = `${this.commandServiceUrl()}/converter?shardkey=${encodeURIComponent(
+      conversionKey,
+    )}`;
+
+    const response = await fetch(converterUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...onlyOfficeAuthHeaders(payload),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const result = (await response.json()) as {
+      endConvert?: boolean;
+      error?: number;
+      fileUrl?: string;
+    };
+    if (result.error != null) {
+      throw new Error(`ONLYOFFICE converter error ${result.error}`);
+    }
+    if (!result.endConvert || !result.fileUrl) {
+      throw new Error('ONLYOFFICE converter chưa trả về file PDF');
+    }
+
+    const pdfResponse = await fetch(result.fileUrl);
+    if (!pdfResponse.ok) {
+      throw new Error(`Không tải được PDF từ ONLYOFFICE: HTTP ${pdfResponse.status}`);
+    }
+
+    const arrayBuffer = await pdfResponse.arrayBuffer();
+    const pdfBuffer = Buffer.from(arrayBuffer);
+    if (!pdfBuffer.length) {
+      throw new Error('ONLYOFFICE trả về PDF rỗng');
+    }
+    return pdfBuffer;
+  }
+
+  private async convertDocxToPdfWithLibreOffice(params: {
+    key: string;
+    docxBuffer: Buffer;
+  }): Promise<Buffer> {
+    const sofficeBinary = process.env.SOFFICE_BINARY?.trim();
+    return (await libreOfficeConvertAsync(params.docxBuffer, 'pdf', undefined, {
+      fileName: `${params.key}.docx`,
+      sofficeBinaryPaths: sofficeBinary ? [sofficeBinary] : [],
+    })) as Buffer;
   }
 
   private assertOfficeDraftKey(key: string) {
@@ -1383,18 +1456,26 @@ export class DocumentsService {
     });
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
 
-    const docxBuffer = await readFile(docxPath);
     let pdfBuffer: Buffer;
+    const docxUrl = `${this.publicBaseUrl()}/uploads/office-drafts/${key}.docx`;
     try {
-      const sofficeBinary = process.env.SOFFICE_BINARY?.trim();
-      pdfBuffer = (await libreOfficeConvertAsync(docxBuffer, 'pdf', undefined, {
-        fileName: `${key}.docx`,
-        sofficeBinaryPaths: sofficeBinary ? [sofficeBinary] : [],
-      })) as Buffer;
-    } catch (err: any) {
-      throw new BadRequestException(
-        `Không thể chuyển DOCX sang PDF bằng LibreOffice: ${err?.message ?? 'LibreOffice chưa sẵn sàng'}`,
-      );
+      pdfBuffer = await this.convertDocxToPdfWithOnlyOffice({
+        key,
+        title: `${key}.docx`,
+        docxUrl,
+      });
+    } catch (onlyOfficeErr: any) {
+      try {
+        const docxBuffer = await readFile(docxPath);
+        pdfBuffer = await this.convertDocxToPdfWithLibreOffice({
+          key,
+          docxBuffer,
+        });
+      } catch (libreOfficeErr: any) {
+        throw new BadRequestException(
+          `Không thể chuyển DOCX sang PDF bằng ONLYOFFICE (${onlyOfficeErr?.message ?? 'Document Server chưa sẵn sàng'}) hoặc LibreOffice (${libreOfficeErr?.message ?? 'LibreOffice chưa sẵn sàng'})`,
+        );
+      }
     }
 
     if (!pdfBuffer?.length) {
@@ -1650,6 +1731,34 @@ export class DocumentsService {
     const recipientTokens = this.extractStringTokens(
       input.uploadRecipientUserIds,
     );
+    const isTopSecret =
+      String(input.confidentiality ?? '').toLowerCase() === 'toi_mat';
+
+    if (isTopSecret) {
+      if (
+        receiverBravoIds.length > 0 ||
+        receiverDeptIds.length > 0
+      ) {
+        throw new BadRequestException(
+          'Văn bản Tối mật chỉ được Chỉ định người nhận cụ thể (không chọn phòng ban).',
+        );
+      }
+      if (recipientTokens.length === 0) {
+        throw new BadRequestException(
+          'Văn bản Tối mật phải Chỉ định ít nhất 1 người nhận cụ thể.',
+        );
+      }
+      const viewerBravoIds = this.normalizeReceiverIds(
+        input.viewerBravoDepartmentIds ?? [],
+      );
+      if (viewerBravoIds.length > 0) {
+        throw new BadRequestException(
+          'Văn bản Tối mật chỉ được Chỉ định Viewer là người cụ thể (không chọn phòng ban).',
+        );
+      }
+      return;
+    }
+
     if (
       receiverBravoIds.length === 0 &&
       receiverDeptIds.length === 0 &&
@@ -1657,16 +1766,6 @@ export class DocumentsService {
     ) {
       throw new BadRequestException(
         'Văn bản Mật/Tối mật phải Chỉ định ít nhất 1 phòng ban hoặc 1 người nhận.',
-      );
-    }
-
-    const viewerBravoIds = this.normalizeReceiverIds(
-      input.viewerBravoDepartmentIds ?? [],
-    );
-    const viewerTokens = this.extractStringTokens(input.viewerUserIds);
-    if (viewerBravoIds.length === 0 && viewerTokens.length === 0) {
-      throw new BadRequestException(
-        'Văn bản Mật/Tối mật phải Chỉ định Viewer (phòng ban hoặc người được xem).',
       );
     }
   }
@@ -1791,7 +1890,23 @@ export class DocumentsService {
     roleCode?: string,
     branchId?: number | null,
   ) {
-    const { page = 1, limit = 10, status, keyword, filterType } = query;
+    const {
+      page = 1,
+      limit = 10,
+      status,
+      keyword,
+      filterType: requestedFilterType,
+    } = query;
+    // Không có filterType không có nghĩa là được xem toàn bộ. Chỉ admin
+    // được mở rộng phạm vi trong nhánh my_documents bên dưới.
+    const filterType = [
+      'my_documents',
+      'incoming',
+      'outgoing',
+      'managed_all',
+    ].includes(String(requestedFilterType ?? ''))
+      ? requestedFilterType
+      : 'my_documents';
     const skip = (page - 1) * limit;
 
     const where: any = { deletedAt: null };
@@ -1814,21 +1929,31 @@ export class DocumentsService {
         },
       });
 
-      const isCompanyWide = me?.Role?.code === 'ROLE_ADMIN' || me?.Role?.code === 'ROLE_DIRECTOR';
+      const isCompanyWide = me?.Role?.code === 'ROLE_ADMIN';
 
       const isIntermediateManager = me?.Role?.code === 'ROLE_MANAGER';
 
       const myDeptId = username
         ? await resolveUserDepartmentId(this.prisma, username)
         : null;
-      const myBravoDeptIds: number[] = [];
-      void myBravoDeptIds;
+      const supplier = await this.supplierUsers.findByUsername(username);
+      const myBravoDeptIds = await resolveUserBravoDepartmentIds(
+        this.bravoEmployees,
+        username,
+        {
+          supplierDeptId: supplier?.deptId,
+          email: supplier?.email,
+        },
+      );
       const viewerDocIds = await this.findViewerAccessibleDocumentIds(
         branchId,
         username,
       );
 
       if (filterType === 'my_documents') {
+        if (isCompanyWide) {
+          // Admin/TGD được tra cứu toàn bộ văn bản trong chi nhánh.
+        } else {
         const receivedUploadNotifications =
           await this.prisma.notification.findMany({
             where: {
@@ -1877,6 +2002,7 @@ export class DocumentsService {
           ...(existingOr ? [{ OR: existingOr }] : []),
           { OR: accessOr },
         ];
+        }
       } else if (filterType === 'managed_all') {
         if (me?.Role?.code === 'ROLE_CUSTOMER') {
           where.createdByUsername = username;
@@ -2055,7 +2181,9 @@ export class DocumentsService {
                     ...(targetDeptIdsArr.length > 0
                       ? [
                           {
-                            distributionScope: { in: ['block', 'department'] },
+                            distributionScope: {
+                              in: ['block', 'department', 'mixed'],
+                            },
                             OR: targetDeptIdsArr.map((id) => ({
                               distributionList: jsonArrayContains(id),
                             })),
@@ -2088,6 +2216,25 @@ export class DocumentsService {
             }
           }
 
+          const privatePublishedToUser =
+            await this.findPrivatePublishedDocumentIdsForUser(
+              username,
+              branchId,
+            );
+
+          // Người đã tham gia ký/duyệt cũng cần thấy bản văn trong VB đến.
+          const participantApprovals = await this.prisma.docApproval.findMany({
+            where: {
+              approverUsername: username,
+              status: { in: ['done', 'delegated'] },
+            },
+            select: { documentId: true },
+          });
+          const participantSignatures = await this.prisma.docSignature.findMany({
+            where: { signerUsername: username },
+            select: { documentId: true },
+          });
+
           let overdueProcessed: { documentId: number }[] = [];
           if (roleCode === 'ROLE_MANAGER' || roleCode === 'ROLE_DIRECTOR') {
             overdueProcessed = await this.prisma.docApproval.findMany({
@@ -2103,23 +2250,19 @@ export class DocumentsService {
           const publicUploadedDocIds =
             await this.findBranchPublicUploadedDocumentIds(branchId);
 
-          // EXCLUDE documents where the user was a participant (creator, signer, or publisher)
+          // Người tạo/tự ban hành xem ở VB đi; người đã ký/duyệt vẫn giữ ở VB đến.
           // because those should only appear in their "Outgoing" tab once published.
           const docIdList = [
             ...pendingApprovals.map((a) => a.documentId),
+            ...participantApprovals.map((a) => a.documentId),
+            ...participantSignatures.map((s) => s.documentId),
             ...publishedToUser.map((p) => p.documentId),
+            ...privatePublishedToUser,
             ...overdueProcessed.map((o) => o.documentId),
             ...publicUploadedDocIds,
             ...viewerDocIds,
           ];
 
-          const myProcessedApprovals = await this.prisma.docApproval.findMany({
-            where: {
-              approverUsername: username,
-              status: { in: ['done', 'delegated'] },
-            },
-            select: { documentId: true },
-          });
           const myCreatedDocs = await this.prisma.document.findMany({
             where: { createdByUsername: username },
             select: { id: true },
@@ -2130,7 +2273,6 @@ export class DocumentsService {
           });
 
           const excludeDocIds = new Set([
-            ...myProcessedApprovals.map((a) => a.documentId),
             ...myCreatedDocs.map((d) => d.id),
             ...publishedByMe.map((p) => p.documentId),
           ]);
@@ -2589,17 +2731,58 @@ export class DocumentsService {
     };
   }
 
+  private async findPrivatePublishedDocumentIdsForUser(
+    username: string,
+    branchId?: number | null,
+  ): Promise<number[]> {
+    const normalized = username.trim().toLowerCase();
+    if (!normalized) return [];
+
+    const rows = await this.prisma.docPublish.findMany({
+      where: {
+        branchId: branchId ?? undefined,
+        distributionScope: 'private',
+        Document: {
+          deletedAt: null,
+          status: { in: ['published', 'overdue'] },
+        },
+      },
+      select: { documentId: true, publishedByUsername: true },
+    });
+    if (rows.length === 0) return [];
+
+    const matched: number[] = [];
+    for (const row of rows) {
+      const { usernames } =
+        await this.publishingService.resolveAllPublishRecipients(
+          row.documentId,
+          branchId ?? 0,
+          row.publishedByUsername ?? '',
+        );
+      if (
+        usernames.some(
+          (recipient) => recipient.trim().toLowerCase() === normalized,
+        )
+      ) {
+        matched.push(row.documentId);
+      }
+    }
+    return matched;
+  }
+
   private async canUserViewDocument(
     doc: {
       id: number;
       branchId: number;
       createdByUsername: string;
       specificAssignees?: unknown;
+      status?: string;
     },
     username: string,
     roleCode?: string,
   ): Promise<boolean> {
     if (!username) return false;
+    const normalizedUsername = username.trim().toLowerCase();
     if (
       doc.createdByUsername === username ||
       roleCode === 'ROLE_ADMIN' ||
@@ -2610,7 +2793,7 @@ export class DocumentsService {
     const viewerMeta = this.extractViewerMeta(doc.specificAssignees);
     if (
       viewerMeta.usernames.some(
-        (item) => item.toLowerCase() === username.trim().toLowerCase(),
+        (item) => item.toLowerCase() === normalizedUsername,
       )
     ) {
       return true;
@@ -2629,7 +2812,25 @@ export class DocumentsService {
         select: { id: true },
       }),
     ]);
-    return Boolean(approval || signature || publish);
+    if (approval || signature || publish) return true;
+
+    if (doc.status === 'published' || doc.status === 'overdue') {
+      const publishRow = await this.prisma.docPublish.findUnique({
+        where: { documentId: doc.id },
+        select: { publishedByUsername: true },
+      });
+      const { usernames } =
+        await this.publishingService.resolveAllPublishRecipients(
+          doc.id,
+          doc.branchId,
+          publishRow?.publishedByUsername ?? doc.createdByUsername,
+        );
+      return usernames.some(
+        (recipient) => recipient.trim().toLowerCase() === normalizedUsername,
+      );
+    }
+
+    return false;
   }
 
   async findOne(
@@ -2671,6 +2872,7 @@ export class DocumentsService {
           branchId: doc.branchId,
           createdByUsername: doc.createdByUsername,
           specificAssignees: doc.specificAssignees,
+          status: doc.status,
         },
         options.username,
         options.roleCode,
@@ -3365,9 +3567,10 @@ export class DocumentsService {
     return updated;
   }
 
-  async remove(id: number) {
+  async remove(id: number, username?: string, roleCode?: string) {
     const doc = await this.findOne(id);
-    if (!['draft', 'uploaded'].includes(doc.status)) {
+    const isAdmin = roleCode === 'ROLE_ADMIN';
+    if (!isAdmin && !['draft', 'uploaded'].includes(doc.status)) {
       throw new BadRequestException(
         'Chỉ được xóa văn bản ở trạng thái Nháp hoặc Upload',
       );
@@ -3379,7 +3582,7 @@ export class DocumentsService {
 
     void this.systemLog
       .createLog({
-        username: undefined,
+        username,
         branchId: doc.branchId ?? undefined,
         action: 'DOC_DELETE',
         module: 'documents',
@@ -4025,6 +4228,146 @@ export class DocumentsService {
     };
   }
 
+  async extendApprovalDeadline(
+    documentId: number,
+    approvalId: number,
+    username: string,
+    roleCode: string | undefined,
+    dto: ExtendDeadlineDto,
+  ) {
+    const hasNewDeadline = !!dto.newDeadline;
+    const hasExtendHours = dto.extendHours != null;
+    if (hasNewDeadline === hasExtendHours) {
+      throw new BadRequestException(
+        'Vui lòng chọn đúng một trong hai: thời hạn mới hoặc số giờ gia hạn',
+      );
+    }
+
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+    });
+    if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
+
+    const isAdmin = roleCode === 'ROLE_ADMIN';
+    if (doc.createdByUsername !== username && !isAdmin) {
+      throw new ForbiddenException(
+        'Chỉ người trình hoặc quản trị viên mới có thể gia hạn deadline',
+      );
+    }
+
+    const approval = await this.prisma.docApproval.findFirst({
+      where: { id: approvalId, documentId },
+      include: { WorkflowStep: true },
+    });
+    if (!approval) {
+      throw new NotFoundException(
+        `Không tìm thấy bước ký #${approvalId} của văn bản #${documentId}`,
+      );
+    }
+    if (approval.status !== 'waiting') {
+      throw new BadRequestException(
+        'Chỉ gia hạn được deadline của bước đang chờ xử lý',
+      );
+    }
+
+    const now = new Date();
+    let newDeadline: Date;
+    if (hasNewDeadline) {
+      newDeadline = new Date(dto.newDeadline as string);
+      if (Number.isNaN(newDeadline.getTime()) || newDeadline <= now) {
+        throw new BadRequestException(
+          'Thời hạn mới phải là một thời điểm hợp lệ trong tương lai',
+        );
+      }
+    } else {
+      const base =
+        approval.deadline && approval.deadline > now ? approval.deadline : now;
+      newDeadline = new Date(
+        base.getTime() + (dto.extendHours as number) * 60 * 60 * 1000,
+      );
+    }
+
+    const oldDeadline = approval.deadline;
+    const txOps: any[] = [
+      this.prisma.docApproval.update({
+        where: { id: approval.id },
+        data: { deadline: newDeadline },
+      }),
+    ];
+
+    if (doc.status === 'overdue') {
+      const targetStatus =
+        STATUS_MAP[
+          resolveSigningStatusKey(
+            approval.WorkflowStep.actionType,
+            approval.WorkflowStep.conditions,
+            getDocumentStepInitialSignOverrides(doc),
+            approval.WorkflowStep.id,
+          )
+        ] ?? 'reviewing';
+      txOps.push(
+        this.prisma.document.update({
+          where: { id: documentId },
+          data: { status: targetStatus },
+        }),
+      );
+    }
+
+    const formatDeadline = (value: Date | null | undefined) =>
+      value
+        ? value.toLocaleString('vi-VN', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+            hour12: false,
+          })
+        : 'chưa đặt';
+
+    txOps.push(
+      this.prisma.docHistory.create({
+        data: {
+          branchId: doc.branchId,
+          documentId,
+          username,
+          action: 'extend_deadline',
+          description: `Gia hạn deadline bước "${approval.WorkflowStep.stepName}" từ ${formatDeadline(oldDeadline)} sang ${formatDeadline(newDeadline)}`,
+        },
+      }),
+    );
+
+    await this.prisma.$transaction(txOps);
+
+    if (approval.approverUsername !== username) {
+      await this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          username: approval.approverUsername,
+          title: `Gia hạn deadline: ${doc.documentNumber}`,
+          message: `Deadline xử lý văn bản "${doc.title}" tại bước "${approval.WorkflowStep.stepName}" đã được gia hạn đến ${newDeadline.toLocaleString('vi-VN')}.`,
+          type: 'info',
+          referenceType: 'document',
+          referenceId: documentId,
+        },
+      });
+    }
+
+    void this.systemLog
+      .createLog({
+        username,
+        branchId: doc.branchId ?? undefined,
+        action: 'DOC_EXTEND_DEADLINE',
+        module: 'documents',
+        description: `Gia hạn deadline bước "${approval.WorkflowStep.stepName}" của văn bản #${documentId} đến ${newDeadline.toISOString()}`,
+        severity: 'info',
+        requestMethod: 'POST',
+        requestUrl: `/api/v1/documents/${documentId}/approvals/${approvalId}/extend-deadline`,
+      })
+      .catch(() => undefined);
+
+    return {
+      message: `Gia hạn deadline bước "${approval.WorkflowStep.stepName}" thành công`,
+      deadline: newDeadline,
+    };
+  }
+
   async publishDirectly(id: number, username: string, branchId: number) {
     const doc = await this.prisma.document.findUnique({
       where: { id },
@@ -4454,7 +4797,7 @@ export class DocumentsService {
    * (identity lives on Supplier — role bridge is optional for email notify).
    */
   private async resolveUploadNotifyRecipients(params: {
-    audienceType: 'public' | 'department' | 'private';
+    audienceType: 'public' | 'department' | 'private' | 'mixed';
     selectedRecipientUsernames: string[];
   }): Promise<
     Array<{ username: string; Role: { code?: string | null } | null }>
@@ -4679,10 +5022,10 @@ export class DocumentsService {
     }
     const recipientTokens = Array.from(new Set(rawRecipientTokens));
 
-    const audienceType = ['public', 'department', 'private'].includes(
+    const audienceType = ['public', 'department', 'private', 'mixed'].includes(
       storedUploadAudience,
     )
-      ? (storedUploadAudience as 'public' | 'department' | 'private')
+      ? (storedUploadAudience as 'public' | 'department' | 'private' | 'mixed')
       : recipientTokens.length > 0
         ? 'private'
         : localDeptIds.length === 0 && bravoDeptIds.length === 0
@@ -4690,10 +5033,11 @@ export class DocumentsService {
           : 'department';
 
     let selectedRecipientUsernames: string[] = [];
-    if (audienceType === 'private') {
+    if (audienceType === 'private' || audienceType === 'mixed') {
       selectedRecipientUsernames =
         await this.resolveUploadRecipientUsernames(recipientTokens);
-    } else if (audienceType === 'department') {
+    }
+    if (audienceType === 'department' || audienceType === 'mixed') {
       const deptUsernames = new Set<string>();
       if (localDeptIds.length > 0) {
         const [groupMembers, managedDepts] = await Promise.all([
@@ -4724,11 +5068,15 @@ export class DocumentsService {
           await this.bravoEmployees.findUsernamesByDeptIds(bravoDeptIds);
         for (const u of fromBravo) deptUsernames.add(u);
       }
-      selectedRecipientUsernames = Array.from(deptUsernames);
+      selectedRecipientUsernames = Array.from(
+        new Set([...selectedRecipientUsernames, ...deptUsernames]),
+      );
     }
 
     if (
-      (audienceType === 'private' || audienceType === 'department') &&
+      (audienceType === 'private' ||
+        audienceType === 'department' ||
+        audienceType === 'mixed') &&
       selectedRecipientUsernames.length === 0
     ) {
       await this.prisma.docHistory.create({
@@ -4738,7 +5086,7 @@ export class DocumentsService {
           username,
           action: 'upload_notify',
           description:
-            audienceType === 'private'
+            audienceType === 'private' || audienceType === 'mixed'
               ? 'Không có người nhận hợp lệ để gửi thông báo văn bản upload'
               : 'Không tìm thấy người thuộc phòng ban nhận để gửi thông báo',
           newData: jsonInput({

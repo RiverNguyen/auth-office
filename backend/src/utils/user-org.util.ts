@@ -28,6 +28,33 @@ export async function resolveUserDepartmentId(
   return managed?.id ?? null;
 }
 
+/** Phòng ban Bravo của user (Supplier deptId hoặc tra cứu HRM). */
+export async function resolveUserBravoDepartmentIds(
+  bravo: BravoEmployeeService,
+  username: string,
+  options?: { supplierDeptId?: number | null; email?: string | null },
+): Promise<number[]> {
+  const normalized = username?.trim();
+  if (!normalized) return [];
+
+  const supplierDeptId = options?.supplierDeptId;
+  if (supplierDeptId != null && Number(supplierDeptId) > 0) {
+    return [Number(supplierDeptId)];
+  }
+
+  if (bravo.isConfigured()) {
+    const org = await bravo.findOrgByUsernameOrEmail(
+      normalized,
+      options?.email ?? undefined,
+    );
+    if (org?.departmentId != null && Number(org.departmentId) > 0) {
+      return [Number(org.departmentId)];
+    }
+  }
+
+  return [];
+}
+
 /**
  * Find a user with the given role who belongs to the department
  * via department group membership (or is the department manager).

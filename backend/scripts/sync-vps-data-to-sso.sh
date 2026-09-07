@@ -28,13 +28,16 @@ run_psql "$SOURCE_DB" -c "SELECT 1;" >/dev/null
 SQL_FILE="$(mktemp /tmp/sync-vps-to-sso.XXXXXX.sql)"
 trap 'rm -f "$SQL_FILE"' EXIT
 
-python3 - "$SQL_FILE" "$SOURCE_DB" <<'PY'
+python3 - "$SQL_FILE" "$SOURCE_DB" "$TARGET_DB" "$PG_USER" "$PG_PASSWORD" <<'PY'
 import subprocess
 import sys
 from pathlib import Path
 
 out_path = Path(sys.argv[1])
 source_db = sys.argv[2]
+target_db = sys.argv[3]
+pg_user = sys.argv[4]
+pg_password = sys.argv[5]
 
 DIRECT = [
     "ai_search_index", "branches", "customers", "department_domains",
@@ -95,11 +98,16 @@ TRANSFORMS = {
     "workflows": [("created_by", "created_by_username")],
 }
 
+# Newer SSO columns that did not exist in the VPS dump but are required locally.
+DEFAULT_EXPRESSIONS = {
+    "department_ids": "ARRAY[]::integer[]",
+}
+
 
 def get_cols(table: str, which: str) -> list[str]:
-    db = "eoffice_sso" if which == "sso" else "eoffice_vps"
+    db = target_db if which == "sso" else source_db
     cmd = (
-        f'docker exec -e PGPASSWORD=secretpassword postgres psql -U bateco_admin -d {db} -Atc '
+        f'docker exec -e PGPASSWORD={pg_password} postgres psql -U {pg_user} -d {db} -Atc '
         f'"SELECT column_name FROM information_schema.columns '
         f"WHERE table_schema='public' AND table_name='{table}' ORDER BY ordinal_position;\""
     )
@@ -170,7 +178,24 @@ for table, mappings in TRANSFORMS.items():
                 f'LEFT JOIN vps_sync."users" {alias} ON {alias}."id" = t."{src}"'
             )
         elif col in vps_cols:
-            select_exprs.append(f't."{col}"')
+            if table == "documents" and col == "specific_assignees":
+                select_exprs.append(
+                    "CASE WHEN t.\"specific_assignees\" IS NULL THEN NULL "
+                    "WHEN jsonb_typeof(t.\"specific_assignees\") <> 'object' "
+                    "THEN t.\"specific_assignees\" "
+                    "ELSE t.\"specific_assignees\" || jsonb_build_object("
+                    "'__uploadRecipientUserIds', COALESCE(("
+                    "SELECT jsonb_agg(COALESCE(u.\"username\", value #>> '{}') ORDER BY ord) "
+                    "FROM jsonb_array_elements(t.\"specific_assignees\"->'__uploadRecipientUserIds') "
+                    "WITH ORDINALITY AS values(value, ord) "
+                    "LEFT JOIN vps_sync.\"users\" u "
+                    "ON u.\"id\" = NULLIF(value #>> '{}', '')::integer"
+                    "), '[]'::jsonb)) END AS \"specific_assignees\""
+                )
+            else:
+                select_exprs.append(f't."{col}"')
+        elif col in DEFAULT_EXPRESSIONS:
+            select_exprs.append(f'{DEFAULT_EXPRESSIONS[col]} AS "{col}"')
         else:
             select_exprs.append(f'NULL AS "{col}"')
 

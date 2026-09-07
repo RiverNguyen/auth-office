@@ -31,6 +31,7 @@ import {
   RobotOutlined,
   UploadOutlined,
   DeleteOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import { useNavigate, useParams } from "react-router-dom";
 import dayjs from "dayjs";
@@ -280,9 +281,6 @@ export default function SignatureDetailPage() {
   const [signerComment, setSignerComment] = useState("");
   const [uploadingSupportingFiles, setUploadingSupportingFiles] =
     useState(false);
-  const [supportingFiles, setSupportingFiles] = useState<
-    Array<{ id: number; fileName: string }>
-  >([]);
   const [deletingSupportingId, setDeletingSupportingId] = useState<
     number | null
   >(null);
@@ -350,11 +348,9 @@ export default function SignatureDetailPage() {
         updated as unknown as Record<string, unknown>,
       );
       setPersonalSignatureUrl(urls.approval);
-      setInitialSignatureUrl(urls.initial || urls.approval);
+      setInitialSignatureUrl(urls.initial);
       setSignatureError(false);
-      setMySignatureUrl(
-        isApprovalSign ? urls.approval : urls.initial || urls.approval,
-      );
+      setMySignatureUrl(isApprovalSign ? urls.approval : urls.initial);
       message.success(`Đã tải ảnh ${imageSignLabel.toLowerCase()} thành công`);
     } catch (err: any) {
       showErrorNotification(
@@ -396,8 +392,8 @@ export default function SignatureDetailPage() {
         );
         setSignatureError(false);
         setPersonalSignatureUrl(urls.approval);
-        // Giống hồ sơ: thiếu ký nháy thì tạm dùng ký duyệt
-        setInitialSignatureUrl(urls.initial || urls.approval);
+        // Không fallback ảnh ký duyệt sang ô ký nháy — hai loại tách biệt
+        setInitialSignatureUrl(urls.initial);
       })
       .catch(() => {
         setSignatureError(true);
@@ -604,6 +600,13 @@ export default function SignatureDetailPage() {
       // Nếu user profile có cấu hình bất kỳ phần mềm ký số nào → tự động set provider
       setSelectedProvider(userSignatureConfig.provider);
     }
+    if (userSignatureConfig?.username) {
+      setMisaCredentials((prev) =>
+        prev.userName
+          ? prev
+          : { ...prev, userName: String(userSignatureConfig.username) },
+      );
+    }
   }, [userSignatureConfig]);
 
   // ─── Build PdfAttachmentLite list for modal ───
@@ -639,6 +642,7 @@ export default function SignatureDetailPage() {
       reject: "Từ chối",
       reject_review: "Từ chối xét duyệt",
       reject_approve: "Từ chối ký duyệt",
+      reject_initial: "Từ chối ký nháy",
       reject_sign: "Từ chối ký số",
       initial_sign: "Ký nháy",
       sign: "Ký số",
@@ -650,7 +654,9 @@ export default function SignatureDetailPage() {
       send_back: "Trả lại/Từ chối",
       confirm_coords: "Xác nhận tọa độ",
       delegate_confirm: "Xác nhận ký hộ",
+      extend_deadline: "Gia hạn deadline",
       overdue: "Quá hạn",
+      resubmit_overdue: "Trình lại văn bản quá hạn",
       upload_attachment: "Tải tệp bổ sung",
       delete_attachment: "Xóa tệp bổ sung",
       comment: "Nhận xét",
@@ -663,6 +669,7 @@ export default function SignatureDetailPage() {
       reject: "red",
       reject_review: "red",
       reject_approve: "red",
+      reject_initial: "red",
       reject_sign: "red",
       initial_sign: "gold",
       sign: "purple",
@@ -674,7 +681,9 @@ export default function SignatureDetailPage() {
       send_back: "orange",
       confirm_coords: "blue",
       delegate_confirm: "green",
+      extend_deadline: "orange",
       overdue: "red",
+      resubmit_overdue: "blue",
       upload_attachment: "#06b6d4",
       delete_attachment: "#f59e0b",
       comment: "#3b82f6",
@@ -695,6 +704,19 @@ export default function SignatureDetailPage() {
       ) {
         return "initial_sign";
       }
+      const desc = String(history?.description ?? "");
+      if (
+        history?.action === "reject_sign" &&
+        /bước\s+"[^"]*(xét duyệt|ký duyệt|phê duyệt)/i.test(desc)
+      ) {
+        return "reject_approve";
+      }
+      if (
+        history?.action === "reject_sign" &&
+        /bước\s+"[^"]*ký nháy/i.test(desc)
+      ) {
+        return "reject_initial";
+      }
       return history?.action;
     };
     const resolveDisplayDescription = (history: any, displayAction: string) => {
@@ -708,6 +730,16 @@ export default function SignatureDetailPage() {
         return desc
           .replaceAll("Ký số", "Ký nháy")
           .replaceAll("ký số", "ký nháy");
+      }
+      if (displayAction === "reject_approve") {
+        return desc
+          .replaceAll("Từ chối ký số", "Từ chối ký duyệt")
+          .replaceAll("từ chối ký số", "từ chối ký duyệt");
+      }
+      if (displayAction === "reject_initial") {
+        return desc
+          .replaceAll("Từ chối ký số", "Từ chối ký nháy")
+          .replaceAll("từ chối ký số", "từ chối ký nháy");
       }
       return desc;
     };
@@ -776,9 +808,11 @@ export default function SignatureDetailPage() {
       // Protect against 0/null values for width/height appearing as drafts
       // Default percentages for 800x1100 page size
       const defaultW =
-        dbDraft.signatureType === "INITIAL" ? 100 / 800 : 180 / 800;
+        dbDraft.signatureType === "INITIAL" ? 0.14 : 0.55;
       const defaultH =
-        dbDraft.signatureType === "INITIAL" ? 48 / 1100 : 72 / 1100;
+        dbDraft.signatureType === "INITIAL"
+          ? 0.14 * (48 / 100)
+          : 0.55 * (112 / 280);
 
       return {
         id: String(dbDraft.id),
@@ -1063,7 +1097,7 @@ export default function SignatureDetailPage() {
         // Ký nháy / ký duyệt bằng ảnh: gửi base64 hoặc path local cho backend đóng dấu.
         const imageUrl = isApprovalSign
           ? personalSignatureUrl || mySignatureUrl
-          : initialSignatureUrl || personalSignatureUrl || mySignatureUrl;
+          : initialSignatureUrl;
         let signatureImageBase64 =
           (await signatureUrlToBase64(imageUrl)) || undefined;
         if (!signatureImageBase64 && imageUrl) {
@@ -1080,7 +1114,9 @@ export default function SignatureDetailPage() {
         }
         if (!signatureImageBase64) {
           showErrorNotification(
-            "Bạn chưa có ảnh chữ ký trên hệ thống. Vui lòng cấu hình chữ ký số (MISA) hoặc tải ảnh chữ ký trong Hồ sơ.",
+            isApprovalSign
+              ? "Bạn chưa có ảnh ký duyệt. Vui lòng tải ảnh ký duyệt trong Hồ sơ cá nhân."
+              : "Bạn chưa có ảnh ký nháy. Vui lòng tải ảnh ký nháy trong Hồ sơ cá nhân.",
           );
           return;
         }
@@ -1112,6 +1148,7 @@ export default function SignatureDetailPage() {
       resetMisaCertPicker();
       window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
       window.dispatchEvent(new Event("notification-updated"));
+      nav(`/documents/${docId}`, { replace: true });
     } catch (err: any) {
       const text =
         err?.response?.data?.message ??
@@ -1370,10 +1407,15 @@ export default function SignatureDetailPage() {
       message.warning("Vui lòng nhập MISA ID");
       return;
     }
+    if (!misaCredentials.password) {
+      message.warning("Vui lòng nhập mật khẩu MISA ID");
+      return;
+    }
     setMisaLoginVisible(false);
     await handleOpenMisaFlow({
       userName: misaCredentials.userName,
       password: misaCredentials.password,
+      rememberCredentials: true,
     });
   };
 
@@ -1392,6 +1434,7 @@ export default function SignatureDetailPage() {
   const handleOpenMisaFlow = async (creds?: {
     userName?: string;
     password?: string;
+    rememberCredentials?: boolean;
   }) => {
     setStartingProviderSigning(true);
     const profileUser =
@@ -1407,6 +1450,27 @@ export default function SignatureDetailPage() {
             creds?.password,
           );
           openMisaCertPicker(unwrapMisaCertList(certRes));
+          if (creds?.rememberCredentials && creds.userName && creds.password) {
+            void authService
+              .updateDigitalSignatureConfig(
+                "MISA_ESIGN",
+                creds.userName,
+                creds.password,
+              )
+              .then(() =>
+                setUserSignatureConfig((prev: any) =>
+                  prev
+                    ? {
+                        ...prev,
+                        provider: "MISA_ESIGN",
+                        username: creds.userName,
+                        hasPassword: true,
+                      }
+                    : prev,
+                ),
+              )
+              .catch(() => undefined);
+          }
           return;
         } catch (profileErr: any) {
           const profileMsg = profileErr?.response?.data?.message ?? "";
@@ -1450,12 +1514,44 @@ export default function SignatureDetailPage() {
         );
         openMisaCertPicker(unwrapMisaCertList(certRes));
       }
+      if (creds?.rememberCredentials && creds.userName && creds.password) {
+        void authService
+          .updateDigitalSignatureConfig(
+            "MISA_ESIGN",
+            creds.userName,
+            creds.password,
+          )
+          .then(() =>
+            setUserSignatureConfig((prev: any) =>
+              prev
+                ? {
+                    ...prev,
+                    provider: "MISA_ESIGN",
+                    username: creds.userName,
+                    hasPassword: true,
+                  }
+                : prev,
+            ),
+          )
+          .catch(() => undefined);
+      }
     } catch (err: any) {
       const text =
         err?.response?.data?.message ?? "Lỗi khi lấy danh sách chứng thư MISA.";
       const needsLogin =
-        err?.response?.status === 400 && text.includes("userName");
+        err?.response?.status === 400 &&
+        (/yêu cầu userName và password/i.test(String(text)) ||
+          /cấu hình.*ký số/i.test(String(text)) ||
+          /phiên misa đã hết hạn/i.test(String(text)));
       if (needsLogin) {
+        setMisaCredentials((prev) => ({
+          ...prev,
+          userName:
+            prev.userName ||
+            userSignatureConfig?.username ||
+            profileUser ||
+            "",
+        }));
         setMisaLoginVisible(true);
       } else {
         showErrorNotification(text);
@@ -1557,9 +1653,9 @@ export default function SignatureDetailPage() {
       message.success(
         res.message || `${signingModeLabel} và đóng dấu văn bản thành công!`,
       );
-      setTimeout(() => {
-        nav("/signatures/pending");
-      }, 1500);
+      window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+      window.dispatchEvent(new Event("notification-updated"));
+      nav(`/documents/${docId}`, { replace: true });
     } catch (err: any) {
       const text =
         err?.response?.data?.message ??
@@ -1776,19 +1872,17 @@ export default function SignatureDetailPage() {
     return null;
   }, [completedStepData, docStepSignOverrides]);
 
-  /** Chỉ ký nháy khi bước đang chờ thực sự cấu hình ký nháy — không suy từ vùng PDF cũ. */
+  /** Chỉ ký nháy khi bước đang chờ cấu hình ký nháy — không suy từ status văn bản. */
   const isInitialSign = useMemo(() => {
     if (!pendingApproval || !currentStepData) return false;
     if (currentActionType === "initial_sign") return true;
-    if (resolveDocumentStepInitialSign(currentStepData, docStepSignOverrides)) {
-      return true;
-    }
-    if (doc?.status === "initial_signing") return true;
-    return false;
+    return resolveDocumentStepInitialSign(
+      currentStepData,
+      docStepSignOverrides,
+    );
   }, [
     currentActionType,
     currentStepData,
-    doc?.status,
     docStepSignOverrides,
     pendingApproval,
   ]);
@@ -1858,10 +1952,10 @@ export default function SignatureDetailPage() {
   }, [attachments, signingContextMode, signerSequence]);
 
   const imageSignLabel = isApprovalSign ? "Ký duyệt" : "Ký nháy";
-  // Ký duyệt = approval_signature_image; ký nháy = signature_image (fallback approval)
+  // Ký duyệt = approval_signature_image; ký nháy = signature_image (không dùng chéo)
   const imageSignatureUrl = isApprovalSign
     ? personalSignatureUrl
-    : initialSignatureUrl || personalSignatureUrl;
+    : initialSignatureUrl;
   const imageSignatureMissingText = isApprovalSign
     ? "Bạn chưa tải ảnh ký duyệt. Vui lòng cập nhật tại Hồ sơ cá nhân."
     : "Bạn chưa tải ảnh ký nháy. Vui lòng cập nhật tại Hồ sơ cá nhân.";
@@ -1974,6 +2068,14 @@ export default function SignatureDetailPage() {
     ),
   );
 
+  const allowWholeDocumentReject = Boolean(
+    pendingApproval &&
+      pendingApproval.action !== "delegate_confirm" &&
+      ["approve", "sign", "review", "initial_sign"].includes(
+        currentActionType ?? "",
+      ),
+  );
+
   // UI: chỉ cho phép từ chối nếu step có sendBackToStep (theo luồng send-back)
   const allowReject = Boolean(
     pendingApproval &&
@@ -2066,25 +2168,6 @@ export default function SignatureDetailPage() {
           docId,
           uniqueFiles,
         );
-        const uploaded = Array.isArray(res?.files)
-          ? res.files
-              .map((f: any) => ({
-                id: Number(f.id),
-                fileName: String(f.fileName ?? ""),
-              }))
-              .filter(
-                (f: { id: number; fileName: string }) => f.id && f.fileName,
-              )
-          : [];
-        if (uploaded.length) {
-          setSupportingFiles((prev) => {
-            const map = new Map(prev.map((f) => [f.id, f]));
-            uploaded.forEach((f: { id: number; fileName: string }) =>
-              map.set(f.id, f),
-            );
-            return Array.from(map.values());
-          });
-        }
         message.success(res?.message ?? `Đã tải lên ${uniqueFiles.length} tệp`);
         await refreshAll();
       } catch (err: any) {
@@ -2106,7 +2189,6 @@ export default function SignatureDetailPage() {
       setDeletingSupportingId(attachmentId);
       try {
         await signatureService.deleteSupportingAttachment(docId, attachmentId);
-        setSupportingFiles((prev) => prev.filter((f) => f.id !== attachmentId));
         message.success("Đã xóa tệp bổ sung");
         await refreshAll();
       } catch (err: any) {
@@ -2122,26 +2204,6 @@ export default function SignatureDetailPage() {
 
   const currentUsername = user?.id != null ? String(user.id) : "";
 
-  // Đồng bộ danh sách tệp bổ sung (do người ký hiện tại tải) để luôn có nút xóa.
-  useEffect(() => {
-    if (!doc || !currentUsername) return;
-    const requiredIds = new Set(requiredAttachmentIds);
-    const mine = ((doc.DocAttachments ?? []) as any[])
-      .filter((a) => {
-        if (a?.deletedAt) return false;
-        if (String(a.uploadedByUsername ?? "") !== currentUsername)
-          return false;
-        // PDF cần ký thì không coi là tệp bổ sung.
-        if (requiredIds.has(Number(a.id))) return false;
-        return true;
-      })
-      .map((a) => ({
-        id: Number(a.id),
-        fileName: String(a.fileName ?? `File #${a.id}`),
-      }));
-    setSupportingFiles(mine);
-  }, [doc, currentUsername, requiredAttachmentIds]);
-
   const handleRejectSubmit = async () => {
     const reason = rejectReason.trim();
     if (!reason) {
@@ -2150,7 +2212,14 @@ export default function SignatureDetailPage() {
     }
     setSubmittingReject(true);
     try {
-      await handleSendBack(reason, activeRejectAttachmentId);
+      if (activeRejectAttachmentId) {
+        await handleSendBack(reason, activeRejectAttachmentId);
+      } else {
+        const res = await signatureService.rejectSign(docId, reason);
+        message.success(res?.message ?? "Từ chối ký thành công");
+        await refreshAll();
+        nav(-1);
+      }
       setRejectOpen(false);
       setRejectReason("");
       setActiveRejectAttachmentId(undefined);
@@ -2266,6 +2335,23 @@ export default function SignatureDetailPage() {
           >
             Tóm tắt AI
           </Button>
+          {showSigningWorkspace && allowWholeDocumentReject && (
+            <Button
+              block={isCompact}
+              danger
+              icon={<StopOutlined />}
+              onClick={() => {
+                setActiveRejectAttachmentId(undefined);
+                setRejectOpen(true);
+              }}
+            >
+              {isInitialSign
+                ? "Từ chối ký nháy"
+                : isApprovalSign
+                  ? "Từ chối ký duyệt"
+                  : "Từ chối ký"}
+            </Button>
+          )}
           {showSigningWorkspace && (
             <Tooltip title={finalizeTooltip}>
               <Button
@@ -2408,10 +2494,26 @@ export default function SignatureDetailPage() {
             >
               Trạng thái:{" "}
               <Tag
-                color={isSigningAction ? "purple" : "blue"}
+                color={
+                  isInitialSign
+                    ? "gold"
+                    : isApprovalSign
+                      ? "blue"
+                      : isSigningAction
+                        ? "purple"
+                        : "blue"
+                }
                 style={{ margin: 0 }}
               >
-                {TRANSLATED_STATUS_MAP[doc?.status ?? ""] ?? doc?.status ?? "—"}
+                {pendingApproval && isInitialSign
+                  ? "Chờ ký nháy"
+                  : pendingApproval && isApprovalSign
+                    ? "Chờ ký duyệt"
+                    : pendingApproval && isSigningAction
+                      ? "Chờ ký số"
+                      : (TRANSLATED_STATUS_MAP[doc?.status ?? ""] ??
+                        doc?.status ??
+                        "—")}
               </Tag>
             </div>
           </div>
@@ -2435,271 +2537,184 @@ export default function SignatureDetailPage() {
                     ? "minmax(0, 1fr)"
                     : "minmax(0, 1fr) minmax(0, 1fr)",
                 gap: 16,
+                alignItems: "start",
               }}
             >
-              {showCompletedSignDonePanel ? (
-                <Card
-                  variant="outlined"
-                  style={{ borderRadius: 14 }}
-                  styles={{ body: { padding: 16 } }}
-                >
-                  <Alert
-                    type="success"
-                    showIcon
-                    message={`Đã hoàn thành ${completedModeLabel}`}
-                    description="Văn bản đã chuyển sang bước tiếp theo trong luồng. Bạn có thể quay lại danh sách chờ ký."
-                  />
-                </Card>
-              ) : showSigningWorkspace ? (
-                <Card
-                  variant="outlined"
-                  style={{ borderRadius: 14 }}
-                  styles={{ body: { padding: 16 } }}
-                >
-                  <Tabs
-                    activeKey={
-                      isInitialSign || isApprovalSign ? "image" : activeSigTab
-                    }
-                    onChange={(key) => {
-                      if (isInitialSign || isApprovalSign) return;
-                      setActiveSigTab(key);
-                    }}
-                    items={[
-                      ...(isInitialSign || isApprovalSign
-                        ? []
-                        : [
-                            {
-                              key: "ca",
-                              label: userSignatureConfig?.provider
-                                ? caTabLabel
-                                : "Chữ ký cá nhân",
-                              children: (
-                                <div
-                                  style={{
-                                    display: "grid",
-                                    gridTemplateColumns: isMobile
-                                      ? "1fr"
-                                      : isTablet
-                                        ? "1fr"
-                                        : "1fr 1fr",
-                                    gap: 24,
-                                    alignItems: "start",
-                                    marginTop: 8,
-                                  }}
-                                >
-                                  {/* ─── Left Column: Software Selection ─── */}
+              {/* LEFT: chữ ký + lịch sử */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+                {showCompletedSignDonePanel ? (
+                  <Card
+                    variant="outlined"
+                    style={{ borderRadius: 14 }}
+                    styles={{ body: { padding: 16 } }}
+                  >
+                    <Alert
+                      type="success"
+                      showIcon
+                      message={`Đã hoàn thành ${completedModeLabel}`}
+                      description="Văn bản đã chuyển sang bước tiếp theo trong luồng. Bạn có thể quay lại danh sách chờ ký."
+                    />
+                  </Card>
+                ) : showSigningWorkspace ? (
+                  <Card
+                    variant="outlined"
+                    style={{ borderRadius: 14 }}
+                    styles={{ body: { padding: 16 } }}
+                  >
+                    <Tabs
+                      activeKey={
+                        isInitialSign || isApprovalSign ? "image" : activeSigTab
+                      }
+                      onChange={(key) => {
+                        if (isInitialSign || isApprovalSign) return;
+                        setActiveSigTab(key);
+                      }}
+                      tabBarStyle={
+                        isInitialSign || isApprovalSign
+                          ? { display: "none", margin: 0 }
+                          : undefined
+                      }
+                      items={[
+                        ...(isInitialSign || isApprovalSign
+                          ? []
+                          : [
+                              {
+                                key: "ca",
+                                label: userSignatureConfig?.provider
+                                  ? caTabLabel
+                                  : "Chữ ký cá nhân",
+                                children: (
                                   <div
                                     style={{
-                                      display: "flex",
-                                      flexDirection: "column",
-                                      gap: 12,
+                                      display: "grid",
+                                      gridTemplateColumns: isMobile
+                                        ? "1fr"
+                                        : isTablet
+                                          ? "1fr"
+                                          : "1fr 1fr",
+                                      gap: 24,
+                                      alignItems: "start",
+                                      marginTop: 8,
                                     }}
                                   >
-                                    <Typography.Text
-                                      strong
-                                      style={{ display: "block" }}
+                                    {/* ─── Left Column: Software Selection ─── */}
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: 12,
+                                      }}
                                     >
-                                      {signingProviderLabel}
-                                    </Typography.Text>
-                                    <Typography.Text
-                                      type="secondary"
-                                      style={{ fontSize: 12 }}
-                                    >
-                                      Chọn nhà cung cấp và thực hiện{" "}
-                                      {signingModeLabelLower} trên ứng dụng di
-                                      động hoặc trình duyệt.
-                                    </Typography.Text>
-
-                                    <Select
-                                      value={selectedProvider || undefined}
-                                      onChange={setSelectedProvider}
-                                      placeholder={signingProviderPlaceholder}
-                                      style={{ width: "100%" }}
-                                      options={providers.map((p) => ({
-                                        value: p.code,
-                                        label: `${p.name || p.label || p.code} (${p.code})`,
-                                      }))}
-                                    />
-
-                                    <Space wrap style={{ width: "100%" }}>
-                                      <Button
-                                        type="primary"
-                                        loading={startingProviderSigning}
-                                        onClick={handleStartProviderSigning}
-                                        style={{
-                                          background: "#0ea5e9",
-                                          borderColor: "#0ea5e9",
-                                        }}
+                                      <Typography.Text
+                                        strong
+                                        style={{ display: "block" }}
                                       >
-                                        {fetchSignatureButtonLabel}
-                                      </Button>
-                                    </Space>
+                                        {signingProviderLabel}
+                                      </Typography.Text>
+                                      <Typography.Text
+                                        type="secondary"
+                                        style={{ fontSize: 12 }}
+                                      >
+                                        Chọn nhà cung cấp và thực hiện{" "}
+                                        {signingModeLabelLower} trên ứng dụng di
+                                        động hoặc trình duyệt.
+                                      </Typography.Text>
 
-                                    {providerSessionId &&
-                                      selectedProvider !== "MISA_ESIGN" && (
-                                        <Space
-                                          direction="vertical"
-                                          size={4}
-                                          style={{ width: "100%" }}
+                                      <Select
+                                        value={selectedProvider || undefined}
+                                        onChange={setSelectedProvider}
+                                        placeholder={signingProviderPlaceholder}
+                                        style={{ width: "100%" }}
+                                        options={providers.map((p) => ({
+                                          value: p.code,
+                                          label: `${p.name || p.label || p.code} (${p.code})`,
+                                        }))}
+                                      />
+
+                                      <Space wrap style={{ width: "100%" }}>
+                                        <Button
+                                          type="primary"
+                                          loading={startingProviderSigning}
+                                          onClick={handleStartProviderSigning}
+                                          style={{
+                                            background: "#0ea5e9",
+                                            borderColor: "#0ea5e9",
+                                          }}
                                         >
-                                          <Typography.Text
-                                            style={{ fontSize: 12 }}
+                                          {fetchSignatureButtonLabel}
+                                        </Button>
+                                      </Space>
+
+                                      {providerSessionId &&
+                                        selectedProvider !== "MISA_ESIGN" && (
+                                          <Space
+                                            direction="vertical"
+                                            size={4}
+                                            style={{ width: "100%" }}
                                           >
-                                            Mã phiên: {providerSessionId}
-                                          </Typography.Text>
-                                          <Space wrap>
-                                            <Tag
-                                              color={
-                                                providerSessionStatus ===
+                                            <Typography.Text
+                                              style={{ fontSize: 12 }}
+                                            >
+                                              Mã phiên: {providerSessionId}
+                                            </Typography.Text>
+                                            <Space wrap>
+                                              <Tag
+                                                color={
+                                                  providerSessionStatus ===
+                                                  "success"
+                                                    ? "green"
+                                                    : providerSessionStatus ===
+                                                        "failed"
+                                                      ? "red"
+                                                      : "orange"
+                                                }
+                                              >
+                                                Trạng thái phiên:{" "}
+                                                {providerSessionStatus ===
                                                 "success"
-                                                  ? "green"
+                                                  ? "Thành công"
                                                   : providerSessionStatus ===
                                                       "failed"
-                                                    ? "red"
-                                                    : "orange"
-                                              }
-                                            >
-                                              Trạng thái phiên:{" "}
-                                              {providerSessionStatus ===
-                                              "success"
-                                                ? "Thành công"
-                                                : providerSessionStatus ===
-                                                    "failed"
-                                                  ? "Lỗi"
-                                                  : "Đang chờ"}
-                                            </Tag>
+                                                    ? "Lỗi"
+                                                    : "Đang chờ"}
+                                              </Tag>
+                                            </Space>
                                           </Space>
-                                        </Space>
-                                      )}
-                                  </div>
-
-                                  {/* ─── Right Column: Signature Image Display ─── */}
-                                  <div
-                                    style={{
-                                      display: "flex",
-                                      flexDirection: "column",
-                                      gap: 12,
-                                    }}
-                                  >
-                                    {!userSignatureConfig?.provider ? (
-                                      // Case A: User has NO digital signature provider configured -> Show E-Office hand-drawn personal signature
-                                      <div
-                                        style={{
-                                          padding: 16,
-                                          borderRadius: 12,
-                                          border: darkMode
-                                            ? "1px solid #334155"
-                                            : "1px solid #e2e8f0",
-                                          background: darkMode
-                                            ? "#1e293b"
-                                            : "#f8fafc",
-                                          display: "flex",
-                                          flexDirection: "column",
-                                          gap: 12,
-                                        }}
-                                      >
-                                        <Typography.Text
-                                          strong
-                                          style={{ fontSize: 13 }}
-                                        >
-                                          Chữ ký cá nhân của bạn
-                                        </Typography.Text>
-                                        {mySignatureUrl ? (
-                                          <div
-                                            style={{
-                                              height: 120,
-                                              display: "flex",
-                                              alignItems: "center",
-                                              justifyContent: "center",
-                                              background: "#fff",
-                                              borderRadius: 8,
-                                              padding: 12,
-                                              border: "1px solid #e2e8f0",
-                                              overflow: "hidden",
-                                            }}
-                                          >
-                                            <img
-                                              src={mySignatureUrl}
-                                              alt="Signature preview"
-                                              style={{
-                                                maxWidth: "100%",
-                                                maxHeight: "100%",
-                                                objectFit: "contain",
-                                              }}
-                                            />
-                                          </div>
-                                        ) : (
-                                          <div
-                                            style={{
-                                              textAlign: "center",
-                                              padding: "20px 0",
-                                              color: "#94a3b8",
-                                            }}
-                                          >
-                                            <Typography.Text type="secondary">
-                                              Chưa tải ảnh chữ ký cá nhân. Vui
-                                              lòng tải ảnh tại Hồ sơ → Chữ ký cá
-                                              nhân.
-                                            </Typography.Text>
-                                          </div>
                                         )}
-                                      </div>
-                                    ) : (
-                                      // Case B: User HAS digital signature provider configured (e.g. MISA)
-                                      <>
-                                        {loadingMyMisaImages ? (
-                                          <div
-                                            style={{
-                                              display: "flex",
-                                              justifyContent: "center",
-                                              alignItems: "center",
-                                              height: 120,
-                                            }}
+                                    </div>
+
+                                    {/* ─── Right Column: Signature Image Display ─── */}
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: 12,
+                                      }}
+                                    >
+                                      {!userSignatureConfig?.provider ? (
+                                        // Case A: User has NO digital signature provider configured -> Show E-Office hand-drawn personal signature
+                                        <div
+                                          style={{
+                                            padding: 16,
+                                            borderRadius: 12,
+                                            border: darkMode
+                                              ? "1px solid #334155"
+                                              : "1px solid #e2e8f0",
+                                            background: darkMode
+                                              ? "#1e293b"
+                                              : "#f8fafc",
+                                            display: "flex",
+                                            flexDirection: "column",
+                                            gap: 12,
+                                          }}
+                                        >
+                                          <Typography.Text
+                                            strong
+                                            style={{ fontSize: 13 }}
                                           >
-                                            <Spin
-                                              size="small"
-                                              tip={`Đang tải ảnh ${signingModeLabelLower}...`}
-                                            />
-                                          </div>
-                                        ) : myMisaImages.length === 1 ? (
-                                          // Sub-case B1: Exactly 1 image -> Show it directly
-                                          <div
-                                            style={{
-                                              padding: 16,
-                                              borderRadius: 12,
-                                              border: darkMode
-                                                ? "1px solid #334155"
-                                                : "1px solid #e2e8f0",
-                                              background: darkMode
-                                                ? "#1e293b"
-                                                : "#f8fafc",
-                                              display: "flex",
-                                              flexDirection: "column",
-                                              gap: 12,
-                                            }}
-                                          >
-                                            <div
-                                              style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: 6,
-                                              }}
-                                            >
-                                              <SafetyCertificateOutlined
-                                                style={{
-                                                  color: "#10b981",
-                                                  fontSize: 14,
-                                                }}
-                                              />
-                                              <Typography.Text
-                                                strong
-                                                style={{ fontSize: 13 }}
-                                              >
-                                                {isApprovalSign
-                                                  ? "Chữ ký duyệt & Chứng thư số duy nhất"
-                                                  : "Chữ ký số & Chứng thư số duy nhất"}
-                                              </Typography.Text>
-                                            </div>
+                                            Chữ ký cá nhân của bạn
+                                          </Typography.Text>
+                                          {mySignatureUrl ? (
                                             <div
                                               style={{
                                                 height: 120,
@@ -2714,10 +2729,8 @@ export default function SignatureDetailPage() {
                                               }}
                                             >
                                               <img
-                                                src={misaImagePreviewSrc(
-                                                  myMisaImages[0],
-                                                )}
-                                                alt="Misa signature preview"
+                                                src={mySignatureUrl}
+                                                alt="Signature preview"
                                                 style={{
                                                   maxWidth: "100%",
                                                   maxHeight: "100%",
@@ -2725,20 +2738,41 @@ export default function SignatureDetailPage() {
                                                 }}
                                               />
                                             </div>
+                                          ) : (
                                             <div
                                               style={{
-                                                fontSize: 11,
-                                                color: "#64748b",
                                                 textAlign: "center",
+                                                padding: "20px 0",
+                                                color: "#94a3b8",
                                               }}
                                             >
-                                              Tên: {myMisaImages[0].name}
+                                              <Typography.Text type="secondary">
+                                                Chưa tải ảnh chữ ký cá nhân. Vui
+                                                lòng tải ảnh tại Hồ sơ → Chữ ký cá
+                                                nhân.
+                                              </Typography.Text>
                                             </div>
-                                          </div>
-                                        ) : myMisaImages.length > 1 ? (
-                                          // Sub-case B2: More than 1 image -> Check if selected
-                                          selectedMisaCert && mySignatureUrl ? (
-                                            // Already chosen a cert and image
+                                          )}
+                                        </div>
+                                      ) : (
+                                        // Case B: User HAS digital signature provider configured (e.g. MISA)
+                                        <>
+                                          {loadingMyMisaImages ? (
+                                            <div
+                                              style={{
+                                                display: "flex",
+                                                justifyContent: "center",
+                                                alignItems: "center",
+                                                height: 120,
+                                              }}
+                                            >
+                                              <Spin
+                                                size="small"
+                                                tip={`Đang tải ảnh ${signingModeLabelLower}...`}
+                                              />
+                                            </div>
+                                          ) : myMisaImages.length === 1 ? (
+                                            // Sub-case B1: Exactly 1 image -> Show it directly
                                             <div
                                               style={{
                                                 padding: 16,
@@ -2759,44 +2793,23 @@ export default function SignatureDetailPage() {
                                                   display: "flex",
                                                   alignItems: "center",
                                                   gap: 6,
-                                                  justifyContent:
-                                                    "space-between",
                                                 }}
                                               >
-                                                <div
+                                                <SafetyCertificateOutlined
                                                   style={{
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    gap: 6,
+                                                    color: "#10b981",
+                                                    fontSize: 14,
                                                   }}
+                                                />
+                                                <Typography.Text
+                                                  strong
+                                                  style={{ fontSize: 13 }}
                                                 >
-                                                  <SafetyCertificateOutlined
-                                                    style={{
-                                                      color: "#10b981",
-                                                      fontSize: 14,
-                                                    }}
-                                                  />
-                                                  <Typography.Text
-                                                    strong
-                                                    style={{ fontSize: 13 }}
-                                                  >
-                                                    {isApprovalSign
-                                                      ? "Chứng thư số & Chữ ký duyệt đã chọn"
-                                                      : "Chứng thư số & Chữ ký đã chọn"}
-                                                  </Typography.Text>
-                                                </div>
-                                                <Button
-                                                  type="text"
-                                                  size="small"
-                                                  onClick={() => {
-                                                    clearMisaCertPickerData();
-                                                    handleStartProviderSigning();
-                                                  }}
-                                                >
-                                                  Chọn lại
-                                                </Button>
+                                                  {isApprovalSign
+                                                    ? "Chữ ký duyệt & Chứng thư số duy nhất"
+                                                    : "Chữ ký số & Chứng thư số duy nhất"}
+                                                </Typography.Text>
                                               </div>
-
                                               <div
                                                 style={{
                                                   height: 120,
@@ -2811,8 +2824,10 @@ export default function SignatureDetailPage() {
                                                 }}
                                               >
                                                 <img
-                                                  src={mySignatureUrl}
-                                                  alt="Signature preview"
+                                                  src={misaImagePreviewSrc(
+                                                    myMisaImages[0],
+                                                  )}
+                                                  alt="Misa signature preview"
                                                   style={{
                                                     maxWidth: "100%",
                                                     maxHeight: "100%",
@@ -2820,75 +2835,246 @@ export default function SignatureDetailPage() {
                                                   }}
                                                 />
                                               </div>
-
                                               <div
                                                 style={{
                                                   fontSize: 11,
-                                                  lineHeight: "1.5",
-                                                  display: "flex",
-                                                  flexDirection: "column",
-                                                  gap: 6,
+                                                  color: "#64748b",
+                                                  textAlign: "center",
                                                 }}
                                               >
-                                                <div>
-                                                  <div
-                                                    style={{
-                                                      fontWeight: 600,
-                                                      color: darkMode
-                                                        ? "#f8fafc"
-                                                        : "#0f172a",
-                                                      fontSize: 12,
-                                                    }}
-                                                  >
-                                                    {selectedMisaCert.certName ||
-                                                      selectedMisaCert.subjectName ||
-                                                      selectedMisaCert.appName ||
-                                                      "MISA TEST"}
-                                                  </div>
-                                                </div>
-                                                <div
-                                                  style={{ color: "#64748b" }}
-                                                >
-                                                  Serial:{" "}
-                                                  <code
-                                                    style={{
-                                                      fontSize: 10,
-                                                      background: darkMode
-                                                        ? "#0f172a"
-                                                        : "#f1f5f9",
-                                                      padding: "2px 4px",
-                                                      borderRadius: 4,
-                                                    }}
-                                                  >
-                                                    {
-                                                      selectedMisaCert.serialNumber
-                                                    }
-                                                  </code>
-                                                </div>
-                                                <div
-                                                  style={{ color: "#94a3b8" }}
-                                                >
-                                                  Hạn:{" "}
-                                                  {selectedMisaCert.effectiveDate ||
-                                                  selectedMisaCert.validFrom
-                                                    ? dayjs(
-                                                        selectedMisaCert.effectiveDate ||
-                                                          selectedMisaCert.validFrom,
-                                                      ).format("DD/MM/YYYY")
-                                                    : "N/A"}{" "}
-                                                  -{" "}
-                                                  {selectedMisaCert.expirationDate ||
-                                                  selectedMisaCert.validTo
-                                                    ? dayjs(
-                                                        selectedMisaCert.expirationDate ||
-                                                          selectedMisaCert.validTo,
-                                                      ).format("DD/MM/YYYY")
-                                                    : "N/A"}
-                                                </div>
+                                                Tên: {myMisaImages[0].name}
                                               </div>
                                             </div>
+                                          ) : myMisaImages.length > 1 ? (
+                                            // Sub-case B2: More than 1 image -> Check if selected
+                                            selectedMisaCert && mySignatureUrl ? (
+                                              // Already chosen a cert and image
+                                              <div
+                                                style={{
+                                                  padding: 16,
+                                                  borderRadius: 12,
+                                                  border: darkMode
+                                                    ? "1px solid #334155"
+                                                    : "1px solid #e2e8f0",
+                                                  background: darkMode
+                                                    ? "#1e293b"
+                                                    : "#f8fafc",
+                                                  display: "flex",
+                                                  flexDirection: "column",
+                                                  gap: 12,
+                                                }}
+                                              >
+                                                <div
+                                                  style={{
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    gap: 6,
+                                                    justifyContent:
+                                                      "space-between",
+                                                  }}
+                                                >
+                                                  <div
+                                                    style={{
+                                                      display: "flex",
+                                                      alignItems: "center",
+                                                      gap: 6,
+                                                    }}
+                                                  >
+                                                    <SafetyCertificateOutlined
+                                                      style={{
+                                                        color: "#10b981",
+                                                        fontSize: 14,
+                                                      }}
+                                                    />
+                                                    <Typography.Text
+                                                      strong
+                                                      style={{ fontSize: 13 }}
+                                                    >
+                                                      {isApprovalSign
+                                                        ? "Chứng thư số & Chữ ký duyệt đã chọn"
+                                                        : "Chứng thư số & Chữ ký đã chọn"}
+                                                    </Typography.Text>
+                                                  </div>
+                                                  <Button
+                                                    type="text"
+                                                    size="small"
+                                                    onClick={() => {
+                                                      clearMisaCertPickerData();
+                                                      handleStartProviderSigning();
+                                                    }}
+                                                  >
+                                                    Chọn lại
+                                                  </Button>
+                                                </div>
+
+                                                <div
+                                                  style={{
+                                                    height: 120,
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    justifyContent: "center",
+                                                    background: "#fff",
+                                                    borderRadius: 8,
+                                                    padding: 12,
+                                                    border: "1px solid #e2e8f0",
+                                                    overflow: "hidden",
+                                                  }}
+                                                >
+                                                  <img
+                                                    src={mySignatureUrl}
+                                                    alt="Signature preview"
+                                                    style={{
+                                                      maxWidth: "100%",
+                                                      maxHeight: "100%",
+                                                      objectFit: "contain",
+                                                    }}
+                                                  />
+                                                </div>
+
+                                                <div
+                                                  style={{
+                                                    fontSize: 11,
+                                                    lineHeight: "1.5",
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: 6,
+                                                  }}
+                                                >
+                                                  <div>
+                                                    <div
+                                                      style={{
+                                                        fontWeight: 600,
+                                                        color: darkMode
+                                                          ? "#f8fafc"
+                                                          : "#0f172a",
+                                                        fontSize: 12,
+                                                      }}
+                                                    >
+                                                      {selectedMisaCert.certName ||
+                                                        selectedMisaCert.subjectName ||
+                                                        selectedMisaCert.appName ||
+                                                        "MISA TEST"}
+                                                    </div>
+                                                  </div>
+                                                  <div
+                                                    style={{ color: "#64748b" }}
+                                                  >
+                                                    Serial:{" "}
+                                                    <code
+                                                      style={{
+                                                        fontSize: 10,
+                                                        background: darkMode
+                                                          ? "#0f172a"
+                                                          : "#f1f5f9",
+                                                        padding: "2px 4px",
+                                                        borderRadius: 4,
+                                                      }}
+                                                    >
+                                                      {
+                                                        selectedMisaCert.serialNumber
+                                                      }
+                                                    </code>
+                                                  </div>
+                                                  <div
+                                                    style={{ color: "#94a3b8" }}
+                                                  >
+                                                    Hạn:{" "}
+                                                    {selectedMisaCert.effectiveDate ||
+                                                    selectedMisaCert.validFrom
+                                                      ? dayjs(
+                                                          selectedMisaCert.effectiveDate ||
+                                                            selectedMisaCert.validFrom,
+                                                        ).format("DD/MM/YYYY")
+                                                      : "N/A"}{" "}
+                                                    -{" "}
+                                                    {selectedMisaCert.expirationDate ||
+                                                    selectedMisaCert.validTo
+                                                      ? dayjs(
+                                                          selectedMisaCert.expirationDate ||
+                                                            selectedMisaCert.validTo,
+                                                        ).format("DD/MM/YYYY")
+                                                      : "N/A"}
+                                                  </div>
+                                                </div>
+                                              </div>
+                                            ) : (
+                                              // Not chosen yet -> Display blank gray image box + prompt/notification
+                                              <div
+                                                style={{
+                                                  padding: 16,
+                                                  borderRadius: 12,
+                                                  border: darkMode
+                                                    ? "1px solid #334155"
+                                                    : "1px solid #e2e8f0",
+                                                  background: darkMode
+                                                    ? "#1e293b"
+                                                    : "#f8fafc",
+                                                  display: "flex",
+                                                  flexDirection: "column",
+                                                  gap: 12,
+                                                }}
+                                              >
+                                                <div
+                                                  style={{
+                                                    height: 120,
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    justifyContent: "center",
+                                                    background: darkMode
+                                                      ? "#334155"
+                                                      : "#e2e8f0",
+                                                    borderRadius: 8,
+                                                    padding: 12,
+                                                    border: darkMode
+                                                      ? "1px solid #475569"
+                                                      : "1px solid #cbd5e1",
+                                                    color: darkMode
+                                                      ? "#94a3b8"
+                                                      : "#64748b",
+                                                  }}
+                                                >
+                                                  <Typography.Text
+                                                    type="secondary"
+                                                    style={{
+                                                      fontSize: 12,
+                                                      textAlign: "center",
+                                                    }}
+                                                  >
+                                                    Chưa chọn chứng thư số & ảnh{" "}
+                                                    {isApprovalSign
+                                                      ? "chữ ký duyệt"
+                                                      : "chữ ký"}
+                                                  </Typography.Text>
+                                                </div>
+                                                <div
+                                                  style={{
+                                                    padding: "8px 12px",
+                                                    borderRadius: 8,
+                                                    background:
+                                                      "rgba(234, 179, 8, 0.1)",
+                                                    border:
+                                                      "1px solid rgba(234, 179, 8, 0.2)",
+                                                    color: "#d97706",
+                                                    fontSize: 12,
+                                                    lineHeight: "1.4",
+                                                  }}
+                                                >
+                                                  ⚠️ Tài khoản của bạn có nhiều
+                                                  chứng thư số. Vui lòng bấm vào{" "}
+                                                  <strong>
+                                                    "
+                                                    {isApprovalSign
+                                                      ? "Lấy chữ ký duyệt"
+                                                      : "Lấy chữ ký số"}
+                                                    "
+                                                  </strong>{" "}
+                                                  để chọn chứng thư & ảnh chữ ký
+                                                  muốn sử dụng.
+                                                </div>
+                                              </div>
+                                            )
                                           ) : (
-                                            // Not chosen yet -> Display blank gray image box + prompt/notification
+                                            // Sub-case B3: 0 MISA signature images
                                             <div
                                               style={{
                                                 padding: 16,
@@ -2899,737 +3085,621 @@ export default function SignatureDetailPage() {
                                                 background: darkMode
                                                   ? "#1e293b"
                                                   : "#f8fafc",
+                                                textAlign: "center",
+                                                color: "#94a3b8",
+                                                minHeight: 180,
                                                 display: "flex",
                                                 flexDirection: "column",
+                                                alignItems: "center",
+                                                justifyContent: "center",
                                                 gap: 12,
                                               }}
                                             >
-                                              <div
-                                                style={{
-                                                  height: 120,
-                                                  display: "flex",
-                                                  alignItems: "center",
-                                                  justifyContent: "center",
-                                                  background: darkMode
-                                                    ? "#334155"
-                                                    : "#e2e8f0",
-                                                  borderRadius: 8,
-                                                  padding: 12,
-                                                  border: darkMode
-                                                    ? "1px solid #475569"
-                                                    : "1px solid #cbd5e1",
-                                                  color: darkMode
-                                                    ? "#94a3b8"
-                                                    : "#64748b",
-                                                }}
+                                              <Typography.Text
+                                                type="secondary"
+                                                style={{ fontSize: 12 }}
                                               >
-                                                <Typography.Text
-                                                  type="secondary"
-                                                  style={{
-                                                    fontSize: 12,
-                                                    textAlign: "center",
-                                                  }}
-                                                >
-                                                  Chưa chọn chứng thư số & ảnh{" "}
-                                                  {isApprovalSign
-                                                    ? "chữ ký duyệt"
-                                                    : "chữ ký"}
-                                                </Typography.Text>
-                                              </div>
-                                              <div
-                                                style={{
-                                                  padding: "8px 12px",
-                                                  borderRadius: 8,
-                                                  background:
-                                                    "rgba(234, 179, 8, 0.1)",
-                                                  border:
-                                                    "1px solid rgba(234, 179, 8, 0.2)",
-                                                  color: "#d97706",
-                                                  fontSize: 12,
-                                                  lineHeight: "1.4",
-                                                }}
+                                                Tài khoản chưa có ảnh{" "}
+                                                {isApprovalSign
+                                                  ? "chữ ký duyệt MISA eSign"
+                                                  : "chữ ký MISA eSign"}
+                                                .
+                                              </Typography.Text>
+                                              <Typography.Text
+                                                type="secondary"
+                                                style={{ fontSize: 11 }}
                                               >
-                                                ⚠️ Tài khoản của bạn có nhiều
-                                                chứng thư số. Vui lòng bấm vào{" "}
+                                                Vui lòng vào{" "}
                                                 <strong>
-                                                  "
-                                                  {isApprovalSign
-                                                    ? "Lấy chữ ký duyệt"
-                                                    : "Lấy chữ ký số"}
-                                                  "
+                                                  Hồ sơ → Cấu hình Ký số → Ảnh chữ
+                                                  ký MISA eSign
                                                 </strong>{" "}
-                                                để chọn chứng thư & ảnh chữ ký
-                                                muốn sử dụng.
-                                              </div>
+                                                để tải lên ảnh chữ ký từ app MISA.
+                                              </Typography.Text>
                                             </div>
-                                          )
-                                        ) : (
-                                          // Sub-case B3: 0 MISA signature images
-                                          <div
-                                            style={{
-                                              padding: 16,
-                                              borderRadius: 12,
-                                              border: darkMode
-                                                ? "1px solid #334155"
-                                                : "1px solid #e2e8f0",
-                                              background: darkMode
-                                                ? "#1e293b"
-                                                : "#f8fafc",
-                                              textAlign: "center",
-                                              color: "#94a3b8",
-                                              minHeight: 180,
-                                              display: "flex",
-                                              flexDirection: "column",
-                                              alignItems: "center",
-                                              justifyContent: "center",
-                                              gap: 12,
-                                            }}
-                                          >
-                                            <Typography.Text
-                                              type="secondary"
-                                              style={{ fontSize: 12 }}
-                                            >
-                                              Tài khoản chưa có ảnh{" "}
-                                              {isApprovalSign
-                                                ? "chữ ký duyệt MISA eSign"
-                                                : "chữ ký MISA eSign"}
-                                              .
-                                            </Typography.Text>
-                                            <Typography.Text
-                                              type="secondary"
-                                              style={{ fontSize: 11 }}
-                                            >
-                                              Vui lòng vào{" "}
-                                              <strong>
-                                                Hồ sơ → Cấu hình Ký số → Ảnh chữ
-                                                ký MISA eSign
-                                              </strong>{" "}
-                                              để tải lên ảnh chữ ký từ app MISA.
-                                            </Typography.Text>
-                                          </div>
-                                        )}
-                                      </>
-                                    )}
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
                                   </div>
-                                </div>
-                              ),
-                            },
-                          ]),
-                      {
-                        key: "image",
-                        label: imageSignLabel,
-                        children: (
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 12,
-                              marginTop: 8,
-                            }}
-                          >
-                            <Typography.Text
-                              strong
-                              style={{ display: "block" }}
+                                ),
+                              },
+                            ]),
+                        {
+                          key: "image",
+                          label: imageSignLabel,
+                          children: (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 12,
+                                marginTop:
+                                  isInitialSign || isApprovalSign ? 0 : 8,
+                              }}
                             >
-                              {imageSignLabel}
-                            </Typography.Text>
-                            <Typography.Text
-                              type="secondary"
-                              style={{ fontSize: 12 }}
-                            >
-                              {imageSignatureDescription}
-                            </Typography.Text>
-                            {imageSignatureUrl ? (
-                              <div
-                                style={{
-                                  height: 120,
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  background: "#fff",
-                                  borderRadius: 8,
-                                  padding: 12,
-                                  border: "1px solid #e2e8f0",
-                                  overflow: "hidden",
-                                  width: "max-content",
-                                }}
+                              <Typography.Text
+                                strong
+                                style={{ display: "block" }}
                               >
-                                <img
-                                  src={imageSignatureUrl}
-                                  alt={`${imageSignLabel} preview`}
+                                {imageSignLabel}
+                              </Typography.Text>
+                              <Typography.Text
+                                type="secondary"
+                                style={{ fontSize: 12 }}
+                              >
+                                {imageSignatureDescription}
+                              </Typography.Text>
+                              {imageSignatureUrl ? (
+                                <div
                                   style={{
-                                    maxWidth: "100%",
-                                    maxHeight: "100%",
-                                    objectFit: "contain",
+                                    height: 120,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    background: "#fff",
+                                    borderRadius: 8,
+                                    padding: 12,
+                                    border: "1px solid #e2e8f0",
+                                    overflow: "hidden",
+                                    width: "max-content",
                                   }}
-                                />
-                              </div>
-                            ) : (
-                              <div
-                                style={{
-                                  display: "flex",
-                                  flexDirection: "column",
-                                  gap: 8,
-                                }}
-                              >
-                                <Typography.Text
-                                  type="danger"
-                                  style={{ fontSize: 12 }}
                                 >
-                                  {imageSignatureMissingText}
-                                </Typography.Text>
-                              </div>
-                            )}
-                            {isApprovalSign ? (
-                              <Button
-                                icon={<UploadOutlined />}
-                                loading={uploadingSignatureImage}
-                                type={imageSignatureUrl ? "default" : "primary"}
-                                onClick={() => setApprovalCreatorOpen(true)}
-                                style={{ width: "fit-content" }}
-                              >
-                                {imageSignatureUrl
-                                  ? "Tạo/đổi ảnh ký duyệt"
-                                  : "Tạo ảnh ký duyệt"}
-                              </Button>
-                            ) : (
-                              <Upload
-                                accept=".jpg,.jpeg,.png,.webp"
-                                showUploadList={false}
-                                beforeUpload={(file) =>
-                                  handleUploadSignatureImage(file as File)
-                                }
-                              >
+                                  <img
+                                    src={imageSignatureUrl}
+                                    alt={`${imageSignLabel} preview`}
+                                    style={{
+                                      maxWidth: "100%",
+                                      maxHeight: "100%",
+                                      objectFit: "contain",
+                                    }}
+                                  />
+                                </div>
+                              ) : (
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: 8,
+                                  }}
+                                >
+                                  <Typography.Text
+                                    type="danger"
+                                    style={{ fontSize: 12 }}
+                                  >
+                                    {imageSignatureMissingText}
+                                  </Typography.Text>
+                                </div>
+                              )}
+                              {isApprovalSign ? (
                                 <Button
                                   icon={<UploadOutlined />}
                                   loading={uploadingSignatureImage}
-                                  type={
-                                    imageSignatureUrl ? "default" : "primary"
-                                  }
+                                  type={imageSignatureUrl ? "default" : "primary"}
+                                  onClick={() => setApprovalCreatorOpen(true)}
                                   style={{ width: "fit-content" }}
                                 >
                                   {imageSignatureUrl
-                                    ? `Đổi ảnh ${imageSignLabel.toLowerCase()}`
-                                    : `Tải ảnh ${imageSignLabel.toLowerCase()}`}
+                                    ? "Tạo/đổi ảnh ký duyệt"
+                                    : "Tạo ảnh ký duyệt"}
                                 </Button>
-                              </Upload>
-                            )}
-                          </div>
-                        ),
-                      },
-                    ]}
-                  />
-                </Card>
-              ) : null}
+                              ) : (
+                                <Upload
+                                  accept=".jpg,.jpeg,.png,.webp"
+                                  showUploadList={false}
+                                  beforeUpload={(file) =>
+                                    handleUploadSignatureImage(file as File)
+                                  }
+                                >
+                                  <Button
+                                    icon={<UploadOutlined />}
+                                    loading={uploadingSignatureImage}
+                                    type={
+                                      imageSignatureUrl ? "default" : "primary"
+                                    }
+                                    style={{ width: "fit-content" }}
+                                  >
+                                    {imageSignatureUrl
+                                      ? `Đổi ảnh ${imageSignLabel.toLowerCase()}`
+                                      : `Tải ảnh ${imageSignLabel.toLowerCase()}`}
+                                  </Button>
+                                </Upload>
+                              )}
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
+                  </Card>
+                ) : null}
 
-              {/* ─── PDF attachment list with sign status ─── */}
-              <Card
-                title={
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <span>
-                      {requiredPdfCount > 0
-                        ? `File PDF đính kèm (${requiredSignedCount}/${requiredPdfCount} đã đặt ${signaturePlacementLabel})`
-                        : `File PDF đính kèm (${totalPdfCount} file — không có file cần ${signaturePlacementLabel})`}
-                    </span>
-                  </div>
-                }
-                variant="outlined"
-                style={{ borderRadius: 14 }}
-                styles={{ body: { padding: 16 } }}
-              >
-                <div className="space-y-2">
-                  {(coordsData?.attachments ?? []).map((a) => {
-                    const requiresSigning = requiredAttachmentIds.includes(
-                      a.id,
-                    );
-                    const mySig = coordsData?.signatures?.find(
-                      (s) =>
-                        s.attachmentId === a.id &&
-                        s.isCurrentUser &&
-                        s.signatureType === requiredSignatureType,
-                    );
-                    const hasDraft = !!mySig;
-                    const isSigned = Boolean(
-                      mySig &&
-                      (mySig.isDraft || mySig.isConfirmed || mySig.signedAt),
-                    );
-                    const canDeleteSupporting =
-                      showSigningWorkspace &&
-                      !requiresSigning &&
-                      !!currentUsername &&
-                      String((a as any).uploadedByUsername ?? "") ===
-                        currentUsername;
-
-                    const openAttachmentView = () => {
-                      const fromDoc = attachments.find((x) => x.id === a.id);
-                      const path =
-                        fromDoc?.url ||
-                        (a as any).fileUrl ||
-                        (a as any).filePath ||
-                        "";
-                      if (!path) {
-                        message.warning("Không tìm thấy đường dẫn tệp tin");
-                        return;
-                      }
-                      const url = path.startsWith("http")
-                        ? path
-                        : path.startsWith("/")
-                          ? path
-                          : `/${path}`;
-                      window.open(url, "_blank", "noopener,noreferrer");
-                    };
-
-                    return (
-                      <div
-                        key={a.id}
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 8,
-                        }}
-                      >
+                <Card
+                  title="Lịch sử ký"
+                  variant="outlined"
+                  style={{ borderRadius: 14 }}
+                  styles={{ body: { padding: 16 } }}
+                >
+                  {!allSignatures.length ? (
+                    <div className="text-xs text-gray-500">
+                      Chưa có chữ ký nào.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {allSignatures.map((s, idx) => (
                         <div
+                          key={`${s.id}-${idx}`}
                           style={{
                             display: "flex",
                             alignItems: "center",
-                            gap: 10,
+                            justifyContent: "space-between",
                             padding: "10px 12px",
                             borderRadius: 12,
-                            border: `1px solid ${
-                              isSigned
-                                ? "rgba(16,185,129,0.35)"
-                                : darkMode
-                                  ? "rgba(51,65,85,1)"
-                                  : "rgba(226,232,240,0.9)"
-                            }`,
-                            background: isSigned
-                              ? "rgba(16,185,129,0.08)"
-                              : darkMode
-                                ? "rgba(30,41,59,0.5)"
-                                : "rgba(248,250,252,0.8)",
+                            background: s.isHistorical
+                              ? "rgba(244,63,94,0.05)"
+                              : "rgba(20,184,166,0.08)",
+                            border: s.isHistorical
+                              ? "1px solid rgba(244,63,94,0.1)"
+                              : "1px solid rgba(20,184,166,0.20)",
+                          }}
+                        >
+                          <div>
+                            <div className="text-sm font-semibold">
+                              {s.signerName} — file #{s.attachmentId} — trang{" "}
+                              {s.page}
+                            </div>
+                            <div className="text-xs text-gray-500">
+                              x={s.xPercent?.toFixed(3)}, y=
+                              {s.yPercent?.toFixed(3)} •{" "}
+                              {s.signedAt
+                                ? dayjs(s.signedAt).format("HH:mm DD/MM/YYYY")
+                                : "—"}
+                            </div>
+                          </div>
+                          <Tag
+                            color={
+                              s.isHistorical
+                                ? "default"
+                                : s.isConfirmed
+                                  ? "teal"
+                                  : "orange"
+                            }
+                            style={{ margin: 0 }}
+                          >
+                            {s.isHistorical
+                              ? "Lịch sử"
+                              : s.isDraft && !s.isConfirmed
+                                ? "Cần chỉnh sửa"
+                                : s.signatureType === "INITIAL"
+                                  ? "Ký nháy"
+                                  : s.signatureType === "APPROVAL"
+                                    ? "Ký duyệt"
+                                    : "Ký số"}
+                          </Tag>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </div>
+
+              {/* RIGHT: PDF + nhận xét + hoạt động */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+                {/* ─── PDF attachment list with sign status ─── */}
+                <Card
+                  title={
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <span>
+                        {requiredPdfCount > 0
+                          ? `File PDF đính kèm (${requiredSignedCount}/${requiredPdfCount} đã đặt ${signaturePlacementLabel})`
+                          : `File PDF đính kèm (${totalPdfCount} file — không có file cần ${signaturePlacementLabel})`}
+                      </span>
+                    </div>
+                  }
+                  variant="outlined"
+                  style={{ borderRadius: 14 }}
+                  styles={{ body: { padding: 16 } }}
+                >
+                  <div className="space-y-2">
+                  {showSigningWorkspace && (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                        marginBottom: 12,
+                        paddingBottom: 12,
+                        borderBottom: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <div>
+                        <Typography.Text
+                          strong
+                          style={{ display: "block", marginBottom: 6 }}
+                        >
+                          Ý kiến người ký (tuỳ chọn)
+                        </Typography.Text>
+                        <Input.TextArea
+                          value={signerComment}
+                          onChange={(e) => setSignerComment(e.target.value)}
+                          placeholder="Nhập ý kiến / nhận xét của bạn trước khi xác nhận ký..."
+                          rows={3}
+                          maxLength={1000}
+                          showCount
+                        />
+                      </div>
+                      <div>
+                        <Typography.Text
+                          strong
+                          style={{ display: "block", marginBottom: 6 }}
+                        >
+                          Tải tệp bổ sung (tuỳ chọn)
+                        </Typography.Text>
+                        <Typography.Text
+                          type="secondary"
+                          style={{
+                            display: "block",
+                            fontSize: 12,
+                            marginBottom: 8,
+                          }}
+                        >
+                          File bổ sung chỉ để tham khảo, không dùng để ký. Chỉ nhận
+                          PDF, Word, Excel, ZIP/RAR, TXT — không nhận ảnh.
+                        </Typography.Text>
+                        <Upload.Dragger
+                          multiple
+                          showUploadList={false}
+                          disabled={uploadingSupportingFiles}
+                          accept=".pdf,.doc,.docx,.xls,.xlsx,.zip,.rar,.txt"
+                          beforeUpload={(file, fileList) => {
+                            const name = String(file.name || "").toLowerCase();
+                            const allowed =
+                              /\.(pdf|docx?|xlsx?|zip|rar|txt)$/i.test(name);
+                            if (!allowed) {
+                              message.error(
+                                "Chỉ chấp nhận PDF, Word, Excel, ZIP/RAR hoặc TXT. Không hỗ trợ ảnh.",
+                              );
+                              return Upload.LIST_IGNORE;
+                            }
+                            if (file === fileList[0]) {
+                              void handleUploadSupportingFiles(
+                                (fileList as File[]).filter((f) =>
+                                  /\.(pdf|docx?|xlsx?|zip|rar|txt)$/i.test(
+                                    String(f.name || ""),
+                                  ),
+                                ),
+                              );
+                            }
+                            return Upload.LIST_IGNORE;
+                          }}
+                          style={{ padding: "12px 8px" }}
+                        >
+                          <p
+                            className="ant-upload-drag-icon"
+                            style={{ marginBottom: 8 }}
+                          >
+                            <UploadOutlined style={{ color: "#4f46e5" }} />
+                          </p>
+                          <p className="ant-upload-text" style={{ fontSize: 13 }}>
+                            {uploadingSupportingFiles
+                              ? "Đang tải lên..."
+                              : "Kéo thả file vào đây, hoặc bấm để chọn"}
+                          </p>
+                          <p className="ant-upload-hint" style={{ fontSize: 12 }}>
+                            PDF, Word, Excel, ZIP — tối đa 10 tệp mỗi lần (không
+                            nhận ảnh)
+                          </p>
+                        </Upload.Dragger>
+                      </div>
+                    </div>
+                  )}
+                    {(coordsData?.attachments ?? []).map((a) => {
+                      const requiresSigning = requiredAttachmentIds.includes(
+                        a.id,
+                      );
+                      const mySig = coordsData?.signatures?.find(
+                        (s) =>
+                          s.attachmentId === a.id &&
+                          s.isCurrentUser &&
+                          s.signatureType === requiredSignatureType,
+                      );
+                      const hasDraft = !!mySig;
+                      const isSigned = Boolean(
+                        mySig &&
+                        (mySig.isDraft || mySig.isConfirmed || mySig.signedAt),
+                      );
+                      const canDeleteSupporting =
+                        showSigningWorkspace &&
+                        !requiresSigning &&
+                        !!currentUsername &&
+                        String((a as any).uploadedByUsername ?? "") ===
+                          currentUsername;
+
+                      const openAttachmentView = () => {
+                        const fromDoc = attachments.find((x) => x.id === a.id);
+                        const path =
+                          fromDoc?.url ||
+                          (a as any).fileUrl ||
+                          (a as any).filePath ||
+                          "";
+                        if (!path) {
+                          message.warning("Không tìm thấy đường dẫn tệp tin");
+                          return;
+                        }
+                        const url = path.startsWith("http")
+                          ? path
+                          : path.startsWith("/")
+                            ? path
+                            : `/${path}`;
+                        window.open(url, "_blank", "noopener,noreferrer");
+                      };
+
+                      return (
+                        <div
+                          key={a.id}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
                           }}
                         >
                           <div
                             style={{
-                              width: 36,
-                              height: 36,
-                              borderRadius: 12,
                               display: "flex",
                               alignItems: "center",
-                              justifyContent: "center",
-                              background: isSigned
-                                ? "#fff"
-                                : "rgba(79,70,229,0.10)",
+                              gap: 10,
+                              padding: "10px 12px",
+                              borderRadius: 12,
                               border: `1px solid ${
                                 isSigned
-                                  ? "rgba(16,185,129,0.28)"
-                                  : "rgba(79,70,229,0.18)"
+                                  ? "rgba(16,185,129,0.35)"
+                                  : darkMode
+                                    ? "rgba(51,65,85,1)"
+                                    : "rgba(226,232,240,0.9)"
                               }`,
+                              background: isSigned
+                                ? "rgba(16,185,129,0.08)"
+                                : darkMode
+                                  ? "rgba(30,41,59,0.5)"
+                                  : "rgba(248,250,252,0.8)",
                             }}
                           >
-                            <FileProtectOutlined
-                              style={{
-                                color: isSigned ? "#10b981" : "#4f46e5",
-                              }}
-                            />
-                          </div>
-                          <div className="flex-1" style={{ minWidth: 0 }}>
                             <div
-                              className="text-sm font-semibold truncate"
-                              onClick={openAttachmentView}
-                              title="Bấm để xem file"
                               style={{
-                                color: isSigned
-                                  ? "#0f172a"
-                                  : darkMode
-                                    ? "#f8fafc"
-                                    : "#4f46e5",
-                                cursor: "pointer",
-                                textUnderlineOffset: 2,
-                              }}
-                            >
-                              {a.fileName}
-                            </div>
-                            <div
-                              className="text-xs"
-                              style={{
-                                color: isSigned
-                                  ? "#059669"
-                                  : darkMode
-                                    ? "#94a3b8"
-                                    : "#64748b",
-                              }}
-                            >
-                              {requiresSigning
-                                ? "PDF — cần ký"
-                                : "PDF — chỉ tham khảo"}
-                            </div>
-                          </div>
-                          {isSigned && (
-                            <span
-                              style={{
-                                width: 22,
-                                height: 22,
-                                borderRadius: "50%",
-                                background: "#10b981",
-                                display: "inline-flex",
+                                width: 36,
+                                height: 36,
+                                borderRadius: 12,
+                                display: "flex",
                                 alignItems: "center",
                                 justifyContent: "center",
-                                boxShadow: "0 4px 10px rgba(16,185,129,0.25)",
-                                flex: "0 0 auto",
+                                background: isSigned
+                                  ? "#fff"
+                                  : "rgba(79,70,229,0.10)",
+                                border: `1px solid ${
+                                  isSigned
+                                    ? "rgba(16,185,129,0.28)"
+                                    : "rgba(79,70,229,0.18)"
+                                }`,
                               }}
                             >
-                              <CheckCircleFilled
-                                style={{ color: "#fff", fontSize: 14 }}
-                              />
-                            </span>
-                          )}
-                          <Space size={8} wrap>
-                            {showSigningWorkspace && requiresSigning && (
-                              <Button
-                                size="small"
-                                disabled={false}
+                              <FileProtectOutlined
                                 style={{
-                                  color: "#4f46e5",
-                                  borderColor: "#4f46e5",
-                                  fontWeight: 500,
+                                  color: isSigned ? "#10b981" : "#4f46e5",
                                 }}
-                                onClick={() => {
-                                  if (isDelegateConfirm) {
-                                    message.warning(
-                                      "Bạn đang ở bước xác nhận ký hộ (không cần thao tác ký trên PDF).",
-                                    );
-                                    return;
-                                  }
-                                  if (signatureError) {
-                                    Modal.error({
-                                      title: "Lỗi tải chữ ký",
-                                      content:
-                                        'Không thể tải thông tin chữ ký của bạn từ hệ thống. Vui lòng thử tải lại trang hoặc kiểm tra lại chữ ký tại mục "Hồ sơ cá nhân".',
-                                      okText: "Đã hiểu",
-                                    });
-                                    return;
-                                  }
-                                  const signatureUrlForCurrentMode =
-                                    isInitialSign ||
-                                    isApprovalSign ||
-                                    activeSigTab === "image"
-                                      ? imageSignatureUrl
-                                      : mySignatureUrl;
-                                  if (!signatureUrlForCurrentMode) {
-                                    Modal.warning({
-                                      title: `Cần cập nhật ${signaturePlacementLabel}`,
-                                      content: `Bạn chưa tải ${signaturePlacementLabel} lên hệ thống. Vui lòng vào mục "Hồ sơ cá nhân" để tải ảnh chữ ký (PNG/JPG) trước khi thực hiện ${signingModeLabelLower}.`,
-                                      okText: "Đã hiểu",
-                                    });
-                                    return;
-                                  }
-                                  const att = attachments.find(
-                                    (x) => x.id === a.id,
-                                  );
-                                  if (att) {
-                                    setActiveFileToSign({
-                                      ...att,
-                                      url: att?.url ?? "",
-                                    });
-                                  }
-                                }}
-                              >
-                                {hasDraft ? "Chỉnh sửa" : "Xem & Ký"}
-                              </Button>
-                            )}
-                            {canDeleteSupporting && (
-                              <Button
-                                size="small"
-                                danger
-                                icon={<DeleteOutlined />}
-                                loading={deletingSupportingId === a.id}
-                                onClick={() =>
-                                  void handleDeleteSupportingFile(a.id)
-                                }
-                              >
-                                Xóa
-                              </Button>
-                            )}
-                          </Space>
-                        </div>
-                        {!isSigned &&
-                          doc?.status === "rejected" &&
-                          doc?.rejectionReason && (
-                            <div
-                              style={{
-                                marginLeft: 50,
-                                padding: 8,
-                                background: "#fee2e2",
-                                borderRadius: 8,
-                                color: "#991b1b",
-                                fontSize: 13,
-                                border: "1px solid #fecaca",
-                              }}
-                            >
-                              <strong>Lý do từ chối:</strong>{" "}
-                              {doc.rejectionReason}
+                              />
                             </div>
-                          )}
-                      </div>
-                    );
-                  })}
-                  {!coordsData?.attachments?.length && (
-                    <div className="text-xs text-gray-500">
-                      Chưa có file PDF.
-                    </div>
-                  )}
-                </div>
-              </Card>
-            </div>
-
-            {showSigningWorkspace && (
-              <Card
-                title="Nhận xét & tệp bổ sung"
-                variant="outlined"
-                style={{ marginTop: 16 }}
-              >
-                <div
-                  style={{ display: "flex", flexDirection: "column", gap: 12 }}
-                >
-                  <div>
-                    <Typography.Text
-                      strong
-                      style={{ display: "block", marginBottom: 6 }}
-                    >
-                      Nhận xét khi ký (tuỳ chọn)
-                    </Typography.Text>
-                    <Input.TextArea
-                      value={signerComment}
-                      onChange={(e) => setSignerComment(e.target.value)}
-                      placeholder="Nhập ý kiến / nhận xét của bạn trước khi xác nhận ký..."
-                      rows={3}
-                      maxLength={1000}
-                      showCount
-                    />
-                  </div>
-                  <div>
-                    <Typography.Text
-                      strong
-                      style={{ display: "block", marginBottom: 6 }}
-                    >
-                      Tải tệp bổ sung (tuỳ chọn)
-                    </Typography.Text>
-                    <Typography.Text
-                      type="secondary"
-                      style={{
-                        display: "block",
-                        fontSize: 12,
-                        marginBottom: 8,
-                      }}
-                    >
-                      File bổ sung chỉ để tham khảo, không dùng để ký. Chỉ nhận
-                      PDF, Word, Excel, ZIP/RAR, TXT — không nhận ảnh. Chỉ người
-                      đã tải lên mới được xóa file của mình.
-                    </Typography.Text>
-                    <Upload.Dragger
-                      multiple
-                      showUploadList={false}
-                      disabled={uploadingSupportingFiles}
-                      accept=".pdf,.doc,.docx,.xls,.xlsx,.zip,.rar,.txt"
-                      beforeUpload={(file, fileList) => {
-                        const name = String(file.name || "").toLowerCase();
-                        const allowed =
-                          /\.(pdf|docx?|xlsx?|zip|rar|txt)$/i.test(name);
-                        if (!allowed) {
-                          message.error(
-                            "Chỉ chấp nhận PDF, Word, Excel, ZIP/RAR hoặc TXT. Không hỗ trợ ảnh.",
-                          );
-                          return Upload.LIST_IGNORE;
-                        }
-                        // Chỉ gọi upload 1 lần cho cả batch
-                        if (file === fileList[0]) {
-                          void handleUploadSupportingFiles(
-                            (fileList as File[]).filter((f) =>
-                              /\.(pdf|docx?|xlsx?|zip|rar|txt)$/i.test(
-                                String(f.name || ""),
-                              ),
-                            ),
-                          );
-                        }
-                        return Upload.LIST_IGNORE;
-                      }}
-                      style={{ padding: "12px 8px" }}
-                    >
-                      <p
-                        className="ant-upload-drag-icon"
-                        style={{ marginBottom: 8 }}
-                      >
-                        <UploadOutlined style={{ color: "#4f46e5" }} />
-                      </p>
-                      <p className="ant-upload-text" style={{ fontSize: 13 }}>
-                        {uploadingSupportingFiles
-                          ? "Đang tải lên..."
-                          : "Kéo thả hoặc bấm để chọn tệp bổ sung"}
-                      </p>
-                      <p className="ant-upload-hint" style={{ fontSize: 12 }}>
-                        PDF, Word, Excel, ZIP — tối đa 10 tệp mỗi lần (không
-                        nhận ảnh)
-                      </p>
-                    </Upload.Dragger>
-                    {supportingFiles.length > 0 && (
-                      <div
-                        style={{
-                          marginTop: 8,
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: 6,
-                        }}
-                      >
-                        {supportingFiles.map((file) => (
-                          <Tag
-                            key={file.id}
-                            color="blue"
-                            closable
-                            onClose={(e) => {
-                              e.preventDefault();
-                              void handleDeleteSupportingFile(file.id);
-                            }}
-                            style={{
-                              opacity:
-                                deletingSupportingId === file.id ? 0.5 : 1,
-                            }}
-                          >
-                            {file.fileName}
-                          </Tag>
-                        ))}
+                            <div className="flex-1" style={{ minWidth: 0 }}>
+                              <div
+                                className="text-sm font-semibold truncate"
+                                onClick={openAttachmentView}
+                                title="Bấm để xem file"
+                                style={{
+                                  color: isSigned
+                                    ? "#0f172a"
+                                    : darkMode
+                                      ? "#f8fafc"
+                                      : "#4f46e5",
+                                  cursor: "pointer",
+                                  textUnderlineOffset: 2,
+                                }}
+                              >
+                                {a.fileName}
+                              </div>
+                              <div
+                                className="text-xs"
+                                style={{
+                                  color: isSigned
+                                    ? "#059669"
+                                    : darkMode
+                                      ? "#94a3b8"
+                                      : "#64748b",
+                                }}
+                              >
+                                {requiresSigning
+                                  ? "PDF — cần ký"
+                                  : "PDF — chỉ tham khảo"}
+                              </div>
+                            </div>
+                            {isSigned && (
+                              <span
+                                style={{
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: "50%",
+                                  background: "#10b981",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  boxShadow: "0 4px 10px rgba(16,185,129,0.25)",
+                                  flex: "0 0 auto",
+                                }}
+                              >
+                                <CheckCircleFilled
+                                  style={{ color: "#fff", fontSize: 14 }}
+                                />
+                              </span>
+                            )}
+                            <Space size={8} wrap>
+                              {showSigningWorkspace && requiresSigning && (
+                                <Button
+                                  size="small"
+                                  disabled={false}
+                                  style={{
+                                    color: "#4f46e5",
+                                    borderColor: "#4f46e5",
+                                    fontWeight: 500,
+                                  }}
+                                  onClick={() => {
+                                    if (isDelegateConfirm) {
+                                      message.warning(
+                                        "Bạn đang ở bước xác nhận ký hộ (không cần thao tác ký trên PDF).",
+                                      );
+                                      return;
+                                    }
+                                    if (signatureError) {
+                                      Modal.error({
+                                        title: "Lỗi tải chữ ký",
+                                        content:
+                                          'Không thể tải thông tin chữ ký của bạn từ hệ thống. Vui lòng thử tải lại trang hoặc kiểm tra lại chữ ký tại mục "Hồ sơ cá nhân".',
+                                        okText: "Đã hiểu",
+                                      });
+                                      return;
+                                    }
+                                    const signatureUrlForCurrentMode =
+                                      isInitialSign ||
+                                      isApprovalSign ||
+                                      activeSigTab === "image"
+                                        ? imageSignatureUrl
+                                        : mySignatureUrl;
+                                    if (!signatureUrlForCurrentMode) {
+                                      Modal.warning({
+                                        title: `Cần cập nhật ${signaturePlacementLabel}`,
+                                        content: `Bạn chưa tải ${signaturePlacementLabel} lên hệ thống. Vui lòng vào mục "Hồ sơ cá nhân" để tải ảnh chữ ký (PNG/JPG) trước khi thực hiện ${signingModeLabelLower}.`,
+                                        okText: "Đã hiểu",
+                                      });
+                                      return;
+                                    }
+                                    const att = attachments.find(
+                                      (x) => x.id === a.id,
+                                    );
+                                    if (att) {
+                                      setActiveFileToSign({
+                                        ...att,
+                                        url: att?.url ?? "",
+                                      });
+                                    }
+                                  }}
+                                >
+                                  {hasDraft ? "Chỉnh sửa" : "Xem & Ký"}
+                                </Button>
+                              )}
+                              {canDeleteSupporting && (
+                                <Button
+                                  size="small"
+                                  danger
+                                  icon={<DeleteOutlined />}
+                                  loading={deletingSupportingId === a.id}
+                                  onClick={() =>
+                                    void handleDeleteSupportingFile(a.id)
+                                  }
+                                >
+                                  Xóa
+                                </Button>
+                              )}
+                            </Space>
+                          </div>
+                          {!isSigned &&
+                            doc?.status === "rejected" &&
+                            doc?.rejectionReason && (
+                              <div
+                                style={{
+                                  marginLeft: 50,
+                                  padding: 8,
+                                  background: "#fee2e2",
+                                  borderRadius: 8,
+                                  color: "#991b1b",
+                                  fontSize: 13,
+                                  border: "1px solid #fecaca",
+                                }}
+                              >
+                                <strong>Lý do từ chối:</strong>{" "}
+                                {doc.rejectionReason}
+                              </div>
+                            )}
+                        </div>
+                      );
+                    })}
+                    {!coordsData?.attachments?.length && (
+                      <div className="text-xs text-gray-500">
+                        Chưa có file PDF.
                       </div>
                     )}
                   </div>
-                </div>
-              </Card>
-            )}
-
-            {/* ─── History log ─── */}
-            <Divider style={{ margin: "12px 0" }} />
-            <div
-              className="grid"
-              style={{
-                gridTemplateColumns: isMobile
-                  ? "minmax(0, 1fr)"
-                  : isTablet
-                    ? "minmax(0, 1fr)"
-                    : "minmax(0, 1fr) minmax(0, 1fr)",
-                gap: 16,
-              }}
-            >
-              <Card
-                title="Lịch sử ký"
-                variant="outlined"
-                style={{ borderRadius: 14 }}
-                styles={{ body: { padding: 16 } }}
-              >
-                {!allSignatures.length ? (
-                  <div className="text-xs text-gray-500">
-                    Chưa có chữ ký nào.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {allSignatures.map((s, idx) => (
-                      <div
-                        key={`${s.id}-${idx}`}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "10px 12px",
-                          borderRadius: 12,
-                          background: s.isHistorical
-                            ? "rgba(244,63,94,0.05)"
-                            : "rgba(20,184,166,0.08)",
-                          border: s.isHistorical
-                            ? "1px solid rgba(244,63,94,0.1)"
-                            : "1px solid rgba(20,184,166,0.20)",
-                        }}
-                      >
-                        <div>
-                          <div className="text-sm font-semibold">
-                            {s.signerName} — file #{s.attachmentId} — trang{" "}
-                            {s.page}
-                          </div>
-                          <div className="text-xs text-gray-500">
-                            x={s.xPercent?.toFixed(3)}, y=
-                            {s.yPercent?.toFixed(3)} •{" "}
-                            {s.signedAt
-                              ? dayjs(s.signedAt).format("HH:mm DD/MM/YYYY")
-                              : "—"}
-                          </div>
-                        </div>
-                        <Tag
-                          color={
-                            s.isHistorical
-                              ? "default"
-                              : s.isConfirmed
-                                ? "teal"
-                                : "orange"
-                          }
-                          style={{ margin: 0 }}
-                        >
-                          {s.isHistorical
-                            ? "Lịch sử"
-                            : s.isDraft && !s.isConfirmed
-                              ? "Cần chỉnh sửa"
-                              : s.signatureType === "INITIAL"
-                                ? "Ký nháy"
-                                : s.signatureType === "APPROVAL"
-                                  ? "Ký duyệt"
-                                  : "Ký nội bộ"}
-                        </Tag>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card
-                title="Hoạt động"
-                variant="outlined"
-                style={{ borderRadius: 14 }}
-                styles={{ body: { padding: 16 } }}
-              >
-                <Timeline
-                  items={activityItems.map((item: any, idx: number) => ({
-                    key: item.id || `activity-${idx}-${item.time || idx}`,
-                    color: item.color,
-                    children: (
-                      <div
-                        className="text-xs"
-                        style={{ fontFamily: "var(--font)" }}
-                      >
-                        <div className="font-medium">{item.title}</div>
+                </Card>
+                <Card
+                  title="Hoạt động"
+                  variant="outlined"
+                  style={{ borderRadius: 14 }}
+                  styles={{ body: { padding: 16 } }}
+                >
+                  <Timeline
+                    items={activityItems.map((item: any, idx: number) => ({
+                      key: item.id || `activity-${idx}-${item.time || idx}`,
+                      color: item.color,
+                      children: (
                         <div
-                          className="text-gray-400"
+                          className="text-xs"
                           style={{ fontFamily: "var(--font)" }}
                         >
-                          {item.desc}
+                          <div className="font-medium">{item.title}</div>
+                          <div
+                            className="text-gray-400"
+                            style={{ fontFamily: "var(--font)" }}
+                          >
+                            {item.desc}
+                          </div>
+                          <div
+                            style={{
+                              color: "var(--gray-400)",
+                              fontSize: 10,
+                              marginTop: 2,
+                            }}
+                          >
+                            {item.time
+                              ? dayjs(item.time).format("HH:mm DD/MM/YYYY")
+                              : ""}
+                          </div>
                         </div>
-                        <div
-                          style={{
-                            color: "var(--gray-400)",
-                            fontSize: 10,
-                            marginTop: 2,
-                          }}
-                        >
-                          {item.time
-                            ? dayjs(item.time).format("HH:mm DD/MM/YYYY")
-                            : ""}
-                        </div>
-                      </div>
-                    ),
-                  }))}
-                />
-              </Card>
+                      ),
+                    }))}
+                  />
+                </Card>
+              </div>
             </div>
           </div>
         </div>
@@ -3823,8 +3893,11 @@ export default function SignatureDetailPage() {
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <Typography.Text type="secondary">
-            Vui lòng nhập tài khoản MISA ID của bạn để lấy danh sách chứng thư
-            số.
+            Ảnh chữ ký đã lưu trong Hồ sơ chỉ dùng để đóng dấu. Để lấy chứng thư
+            và ký số thật, cần phiên đăng nhập MISA ID
+            {userSignatureConfig?.username
+              ? " (đã có tài khoản trong Cấu hình Ký số — nhập lại mật khẩu một lần)."
+              : ". Sau lần này hệ thống sẽ ghi nhớ để không hỏi lại."}
           </Typography.Text>
           <Input
             placeholder="Email / Số điện thoại MISA ID"

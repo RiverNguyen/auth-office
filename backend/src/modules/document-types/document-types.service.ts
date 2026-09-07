@@ -1,6 +1,7 @@
 import { containsIns } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import {
   onlyOfficeAuthHeaders,
   withOnlyOfficeToken,
 } from '../../utils/onlyoffice-jwt.util';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
@@ -27,11 +29,23 @@ export class DocumentTypesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
 
   private async getUserScope(user?: JwtUser) {
     if (!user?.sub) return { branchId: null };
     return { branchId: user.branchId ?? null };
+  }
+
+  private assertDocumentTypeOwner(
+    item: { createdByUsername: string | null },
+    currentUser: JwtUser,
+  ) {
+    if (item.createdByUsername !== currentUser.sub) {
+      throw new ForbiddenException(
+        'Chỉ người tạo loại văn bản mới được phép chỉnh sửa hoặc xóa',
+      );
+    }
   }
 
   private async buildVisibilityWhere(user?: JwtUser) {
@@ -41,6 +55,33 @@ export class DocumentTypesService {
         ? { OR: [{ branchId: scope.branchId }, { branchId: null }] }
         : {};
     return { AND: [branchWhere] };
+  }
+
+  private normalizeDepartmentIds(item: {
+    departmentId?: number | null;
+    departmentIds?: number[] | null;
+  }) {
+    const ids = Array.isArray(item.departmentIds) ? item.departmentIds : [];
+    if (ids.length > 0) return [...new Set(ids.map((v) => Number(v)).filter(Number.isFinite))];
+    if (item.departmentId != null) return [Number(item.departmentId)];
+    return [];
+  }
+
+  private async buildDepartmentLabels(items: Array<{
+    departmentId?: number | null;
+    departmentIds?: number[] | null;
+  }>) {
+    const allIds = [
+      ...new Set(
+        items.flatMap((item) => this.normalizeDepartmentIds(item)).filter(Boolean),
+      ),
+    ];
+    if (allIds.length === 0) return new Map<number, string>();
+    const rows = await this.prisma.department.findMany({
+      where: { id: { in: allIds } },
+      select: { id: true, name: true },
+    });
+    return new Map(rows.map((row) => [row.id, row.name]));
   }
 
   async findAll(query: QueryDocumentTypeDto, user?: JwtUser) {
@@ -73,11 +114,34 @@ export class DocumentTypesService {
       this.prisma.documentType.count({ where }),
     ]);
 
+    const deptLabelMap = await this.buildDepartmentLabels(items);
+    const creatorNames = await this.bravoEmployees.findFullNamesByUsernames(
+      items
+        .map((item) => item.createdByUsername?.trim())
+        .filter((value): value is string => !!value),
+    );
+
     const data = items.map((item) => ({
       ...item,
       docCount: item._count.Documents,
-      creatorName: item.createdByUsername ?? null,
+      creatorName:
+        creatorNames.get(String(item.createdByUsername ?? '').toLowerCase()) ??
+        item.createdByUsername ??
+        null,
+      departmentIds: this.normalizeDepartmentIds(item),
+      departmentNames: this
+        .normalizeDepartmentIds(item)
+        .map((id) => deptLabelMap.get(id))
+        .filter(Boolean),
       departmentName: item.Department?.name ?? null,
+      departmentScopeLabel:
+        this.normalizeDepartmentIds(item).length === 0
+          ? 'Tất cả phòng ban'
+          : this
+              .normalizeDepartmentIds(item)
+              .map((id) => deptLabelMap.get(id))
+              .filter(Boolean)
+              .join(', '),
     }));
 
     return {
@@ -101,18 +165,42 @@ export class DocumentTypesService {
           },
         });
     if (!item) throw new NotFoundException(`DocumentType #${id} not found`);
+    const deptLabelMap = await this.buildDepartmentLabels([item]);
+    const departmentIds = this.normalizeDepartmentIds(item);
+    const creatorNames = await this.bravoEmployees.findFullNamesByUsernames(
+      item.createdByUsername ? [item.createdByUsername] : [],
+    );
     return {
       ...item,
-      creatorName: item.createdByUsername ?? null,
+      creatorName:
+        creatorNames.get(String(item.createdByUsername ?? '').toLowerCase()) ??
+        item.createdByUsername ??
+        null,
       departmentName: item.Department?.name ?? null,
+      departmentIds,
+      departmentNames: departmentIds
+        .map((deptId) => deptLabelMap.get(deptId))
+        .filter(Boolean),
+      departmentScopeLabel:
+        departmentIds.length === 0
+          ? 'Tất cả phòng ban'
+          : departmentIds
+              .map((deptId) => deptLabelMap.get(deptId))
+              .filter(Boolean)
+              .join(', '),
     };
   }
 
   async create(dto: CreateDocumentTypeDto, user: JwtUser) {
     const scope = await this.getUserScope(user);
+    const departmentIds = Array.isArray(dto.departmentIds)
+      ? [...new Set(dto.departmentIds.map(Number).filter(Number.isFinite))]
+      : [];
     return this.prisma.documentType.create({
       data: {
         ...dto,
+        departmentIds,
+        departmentId: null,
         branchId: scope.branchId,
         createdByUsername: user.sub,
       },
@@ -122,13 +210,26 @@ export class DocumentTypesService {
     });
   }
 
-  async update(id: number, dto: UpdateDocumentTypeDto) {
+  async update(id: number, dto: UpdateDocumentTypeDto, user: JwtUser) {
     const existing = await this.prisma.documentType.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException(`DocumentType #${id} not found`);
+    this.assertDocumentTypeOwner(existing, user);
     try {
+      const departmentIds =
+        dto.departmentIds === undefined
+          ? undefined
+          : [...new Set((dto.departmentIds ?? []).map(Number).filter(Number.isFinite))];
       return await this.prisma.documentType.update({
         where: { id },
-        data: dto,
+        data: {
+          ...dto,
+          ...(departmentIds
+            ? {
+                departmentIds,
+                departmentId: null,
+              }
+            : {}),
+        },
       });
     } catch (error) {
       console.error(`[DocumentType] update #${id} failed:`, error);
@@ -136,7 +237,7 @@ export class DocumentTypesService {
     }
   }
 
-  async remove(id: number) {
+  async remove(id: number, user: JwtUser) {
     const item = await this.prisma.documentType.findUnique({
       where: { id },
       include: {
@@ -149,6 +250,7 @@ export class DocumentTypesService {
     });
 
     if (!item) throw new NotFoundException(`DocumentType #${id} not found`);
+    this.assertDocumentTypeOwner(item, user);
 
     if (item.status !== 'inactive') {
       throw new BadRequestException(
@@ -230,6 +332,9 @@ export class DocumentTypesService {
 
   async getOfficeTemplateConfig(id: number, uploadedName?: string, user?: JwtUser) {
     const docType = await this.findOne(id, user);
+    if (user) {
+      this.assertDocumentTypeOwner(docType, user);
+    }
     const path = this.officeTemplatePath(id);
     if (!existsSync(path)) {
       if (!existsSync(OFFICE_TEMPLATE_DIR)) mkdirSync(OFFICE_TEMPLATE_DIR, { recursive: true });
@@ -294,7 +399,11 @@ export class DocumentTypesService {
     return { error: 0 };
   }
 
-  async forceSaveOfficeTemplate(id: number) {
+  async forceSaveOfficeTemplate(id: number, user?: JwtUser) {
+    if (user) {
+      const docType = await this.findOne(id, user);
+      this.assertDocumentTypeOwner(docType, user);
+    }
     const path = this.officeTemplatePath(id);
     if (!existsSync(path)) {
       throw new NotFoundException('Chưa có file DOCX cho biểu mẫu này');

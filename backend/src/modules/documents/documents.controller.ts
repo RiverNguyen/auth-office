@@ -18,6 +18,7 @@ import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentDto } from './dto/update-document.dto';
 import { QueryDocumentDto } from './dto/query-document.dto';
 import { RecallDocumentDto } from './dto/recall-document.dto';
+import { ExtendDeadlineDto } from './dto/extend-deadline.dto';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
@@ -215,8 +216,8 @@ export class DocumentsController {
 
   @Delete(':id')
   @ApiOperation({ summary: 'Xóa văn bản (Soft delete, chỉ khi draft)' })
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
+    return this.service.remove(id, user.sub, user.roleCode);
   }
 
   @Post(':id/submit')
@@ -237,6 +238,27 @@ export class DocumentsController {
     @CurrentUser() user: JwtUser,
   ) {
     return this.service.recall(id, user.sub, dto);
+  }
+
+  @Post(':id/approvals/:approvalId/extend-deadline')
+  @RequirePermissions('DOC_CREATE')
+  @ApiOperation({
+    summary:
+      'Gia hạn deadline cho bước ký/duyệt đang chờ xử lý (người trình hoặc admin)',
+  })
+  extendDeadline(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('approvalId', ParseIntPipe) approvalId: number,
+    @Body() dto: ExtendDeadlineDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.extendApprovalDeadline(
+      id,
+      approvalId,
+      user.sub,
+      user.roleCode,
+      dto,
+    );
   }
 
   @Post(':id/publish-directly')
@@ -392,7 +414,7 @@ export class DocumentsController {
   @RequirePermissions('DOC_CREATE')
   @ApiOperation({
     summary:
-      'Tạo PDF attachment từ DOCX nháp ONLYOFFICE bằng LibreOffice để vẽ vùng ký',
+      'Tạo PDF attachment từ DOCX nháp bằng ONLYOFFICE để vẽ vùng ký',
   })
   ensureOfficeDraftPdfAttachment(
     @Param('id', ParseIntPipe) id: number,

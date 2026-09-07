@@ -51,7 +51,7 @@ const MENU_ITEMS: MenuItem[] = [
     label: 'Văn bản của tôi',
     icon: 'document-text',
     route: 'documents',
-    roles: ['EMPLOYEE'],
+    roles: ['ADMIN', 'DIRECTOR', 'MANAGER', 'EMPLOYEE'],
   },
   {
     key: 'div-2',
@@ -149,9 +149,11 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
   const [logoutModalOpen, setLogoutModalOpen] = React.useState(false);
   const isLandscape = height < 500;
 
-  const visibleItems = MENU_ITEMS.filter((item) =>
-    item.roles.includes(role as Role),
-  );
+  const username = String(user?.employeeId ?? '').trim().toLowerCase();
+  const visibleItems = MENU_ITEMS.filter((item) => {
+    if (!item.roles.includes(role as Role)) return false;
+    return !(item.key === 'documents' && username === 'tuandh');
+  });
 
   const activeRoute = props.state?.routes?.[props.state.index]?.name ?? '';
 

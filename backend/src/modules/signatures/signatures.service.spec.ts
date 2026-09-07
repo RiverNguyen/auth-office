@@ -4,6 +4,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemLogService } from '../system-log/system-log.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
+import { MailerService } from '../mailer/mailer.service';
+import { MisaEsignService } from '../misa-esign/misa-esign.service';
 import { NotFoundException } from '@nestjs/common';
 
 describe('SignaturesService', () => {
@@ -64,6 +66,16 @@ describe('SignaturesService', () => {
           provide: WorkflowStepMailService,
           useValue: {
             sendForWorkflowStep: jest.fn(),
+          },
+        },
+        {
+          provide: MailerService,
+          useValue: {},
+        },
+        {
+          provide: MisaEsignService,
+          useValue: {
+            finalizePadesPdf: jest.fn(),
           },
         },
       ],

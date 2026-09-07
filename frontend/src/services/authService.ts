@@ -2,10 +2,12 @@
  * Auth Service — SSO exchange qua B-Office backend;
  * profile / password / sessions / 2FA qua Supplier Auth API.
  */
-import apiClient from './apiClient';
-import signatureService from './signatureService';
-import supplierAuthClient from './supplierAuthClient';
-import type { Role } from '@/types';
+import apiClient from "./apiClient";
+import signatureService from "./signatureService";
+import supplierAuthClient, {
+  resolveSupplierSsoSwitchUrl,
+} from "./supplierAuthClient";
+import type { Role } from "@/types";
 import {
   clearAuthTokens,
   getRefreshToken,
@@ -13,8 +15,8 @@ import {
   isSupplierAccessTokenFresh,
   loadAuthTokens,
   saveAuthTokens,
-} from '@/utils/authTokenStorage';
-import { mapBackendAuthUser } from '@/utils/supplierSessionUser';
+} from "@/utils/authTokenStorage";
+import { mapBackendAuthUser } from "@/utils/supplierSessionUser";
 
 export interface AuthUser {
   id: number;
@@ -32,6 +34,14 @@ export interface AuthUser {
 export interface LoginResponse {
   accessToken: string;
   user: AuthUser;
+}
+
+export type SsoSwitchAppCode = "portal" | "supplier";
+
+export interface SsoSwitchResponse {
+  mode?: string;
+  app_code?: SsoSwitchAppCode | string;
+  redirect_url: string;
 }
 
 export interface UpdateProfilePayload {
@@ -113,36 +123,34 @@ function isCurrentSession(session: SupplierSession): boolean {
 
 /** Maps backend roleCode → frontend Role enum */
 export const ROLE_CODE_MAP: Record<string, Role> = {
-  ROLE_ADMIN: 'ADMIN',
-  ROLE_DIRECTOR: 'DIRECTOR',
-  ROLE_MANAGER: 'MANAGER',
-  ROLE_EMPLOYEE: 'EMPLOYEE',
-  ROLE_CUSTOMER: 'CUSTOMER',
+  ROLE_ADMIN: "ADMIN",
+  ROLE_DIRECTOR: "DIRECTOR",
+  ROLE_MANAGER: "MANAGER",
+  ROLE_EMPLOYEE: "EMPLOYEE",
+  ROLE_CUSTOMER: "CUSTOMER",
   // Legacy — map Văn thư cũ về Nhân viên
-  ROLE_SECRETARY: 'EMPLOYEE',
-  ADMIN: 'ADMIN',
-  DIRECTOR: 'DIRECTOR',
-  MANAGER: 'MANAGER',
-  SECRETARY: 'EMPLOYEE',
-  EMPLOYEE: 'EMPLOYEE',
-  CUSTOMER: 'CUSTOMER',
+  ROLE_SECRETARY: "EMPLOYEE",
+  ADMIN: "ADMIN",
+  DIRECTOR: "DIRECTOR",
+  MANAGER: "MANAGER",
+  SECRETARY: "EMPLOYEE",
+  EMPLOYEE: "EMPLOYEE",
+  CUSTOMER: "CUSTOMER",
 };
 
 function supplierAuthConfig() {
   const token = getSupplierAccessToken();
   if (!token) {
-    throw new Error(
-      'Phiên Supplier đã hết — vui lòng đăng nhập lại',
-    );
+    throw new Error("Phiên Supplier đã hết — vui lòng đăng nhập lại");
   }
   return { headers: { Authorization: `Bearer ${token}` } };
 }
 
 function unwrapBody<T = unknown>(body: unknown): T {
-  if (body && typeof body === 'object' && 'data' in (body as object)) {
+  if (body && typeof body === "object" && "data" in (body as object)) {
     return (body as { data: T }).data;
   }
-  if (body && typeof body === 'object' && 'user' in (body as object)) {
+  if (body && typeof body === "object" && "user" in (body as object)) {
     return (body as { user: T }).user;
   }
   return body as T;
@@ -152,22 +160,23 @@ function pickString(
   source: Record<string, unknown> | null | undefined,
   keys: string[],
 ): string {
-  if (!source) return '';
+  if (!source) return "";
   for (const key of keys) {
     const value = source[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
-    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" || typeof value === "boolean")
+      return String(value);
   }
-  return '';
+  return "";
 }
 
 function stableMisaImageId(
   row: Record<string, unknown>,
   index: number,
 ): string {
-  const explicit = String(row.id ?? '').trim();
+  const explicit = String(row.id ?? "").trim();
   if (explicit) return explicit;
-  const name = String(row.name ?? 'Chữ ký MISA').trim();
+  const name = String(row.name ?? "Chữ ký MISA").trim();
   const payload = String(
     row.imageBase64 ??
       row.image_base64 ??
@@ -175,7 +184,7 @@ function stableMisaImageId(
       row.file_path ??
       row.imageUrl ??
       row.image_url ??
-      '',
+      "",
   ).trim();
   const key = `${name}::${payload.slice(0, 96)}`;
   let hash = 0;
@@ -185,12 +194,10 @@ function stableMisaImageId(
   return `misa-${index}-${hash.toString(36)}`;
 }
 
-function parseMisaSignatureImages(
-  value: unknown,
-): MisaSignatureImage[] {
+function parseMisaSignatureImages(value: unknown): MisaSignatureImage[] {
   if (!value) return [];
   let raw: unknown = value;
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     try {
       raw = JSON.parse(value);
     } catch {
@@ -200,7 +207,7 @@ function parseMisaSignatureImages(
   if (!Array.isArray(raw)) return [];
   return raw
     .map((item, index) => {
-      if (!item || typeof item !== 'object') return null;
+      if (!item || typeof item !== "object") return null;
       const row = item as Record<string, unknown>;
       const pathOrData = String(
         row.filePath ??
@@ -212,34 +219,34 @@ function parseMisaSignatureImages(
           row.imageBase64 ??
           row.image_base64 ??
           row.base64 ??
-          '',
+          "",
       ).trim();
       if (!pathOrData) return null;
 
       const isPathOrHttp =
-        pathOrData.startsWith('/') ||
-        pathOrData.startsWith('http://') ||
-        pathOrData.startsWith('https://') ||
-        pathOrData.startsWith('data:');
+        pathOrData.startsWith("/") ||
+        pathOrData.startsWith("http://") ||
+        pathOrData.startsWith("https://") ||
+        pathOrData.startsWith("data:");
 
       const normalized = isPathOrHttp
         ? pathOrData
-        : pathOrData.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+        : pathOrData.replace(/^data:image\/[a-zA-Z+]+;base64,/, "");
 
       const parsed: MisaSignatureImage = {
         id: stableMisaImageId(row, index),
         name: String(row.name ?? `Chữ ký ${index + 1}`),
         imageBase64: normalized,
       };
-      if (normalized.startsWith('/') || normalized.startsWith('http')) {
-        parsed.imageUrl = normalized.startsWith('http')
+      if (normalized.startsWith("/") || normalized.startsWith("http")) {
+        parsed.imageUrl = normalized.startsWith("http")
           ? new URL(normalized).pathname
           : normalized;
       }
       const certAlias =
-        typeof row.certAlias === 'string'
+        typeof row.certAlias === "string"
           ? row.certAlias
-          : typeof row.cert_alias === 'string'
+          : typeof row.cert_alias === "string"
             ? row.cert_alias
             : undefined;
       if (certAlias) parsed.certAlias = certAlias;
@@ -255,21 +262,25 @@ function parseMisaSignatureImages(
 async function toSupplierMisaImagesPayload(list: MisaSignatureImage[]) {
   return Promise.all(
     list.map(async (item) => {
-      let raw = (item.imageBase64 || item.imageUrl || '').trim();
-      raw = raw.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+      let raw = (item.imageBase64 || item.imageUrl || "").trim();
+      raw = raw.replace(/^data:image\/[a-zA-Z+]+;base64,/, "");
 
       // Path cũ / URL → đọc file rồi chuyển base64
-      if (raw.startsWith('/') || raw.startsWith('http://') || raw.startsWith('https://')) {
+      if (
+        raw.startsWith("/") ||
+        raw.startsWith("http://") ||
+        raw.startsWith("https://")
+      ) {
         const res = await fetch(raw);
         if (!res.ok) {
-          throw new Error('Không tải được ảnh chữ ký để chuyển base64');
+          throw new Error("Không tải được ảnh chữ ký để chuyển base64");
         }
         const blob = await res.blob();
         raw = await blobToBase64(blob);
       }
 
-      if (!raw || raw.startsWith('/') || raw.startsWith('http')) {
-        throw new Error('Ảnh chữ ký MISA phải là chuỗi base64');
+      if (!raw || raw.startsWith("/") || raw.startsWith("http")) {
+        throw new Error("Ảnh chữ ký MISA phải là chuỗi base64");
       }
 
       const row: Record<string, string> = {
@@ -287,12 +298,12 @@ function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      const result = String(reader.result || '');
-      const base64 = result.replace(/^data:[^;]+;base64,/, '');
-      if (!base64) reject(new Error('Không đọc được ảnh'));
+      const result = String(reader.result || "");
+      const base64 = result.replace(/^data:[^;]+;base64,/, "");
+      if (!base64) reject(new Error("Không đọc được ảnh"));
       else resolve(base64);
     };
-    reader.onerror = () => reject(new Error('Không đọc được ảnh'));
+    reader.onerror = () => reject(new Error("Không đọc được ảnh"));
     reader.readAsDataURL(blob);
   });
 }
@@ -304,75 +315,81 @@ function fileToBase64(file: File): Promise<string> {
 /** Map Supplier GET /me → object dùng cho ProfilePage */
 export function mapSupplierMeToProfile(supplierUser: SupplierUser) {
   const profile =
-    supplierUser.profile && typeof supplierUser.profile === 'object'
+    supplierUser.profile && typeof supplierUser.profile === "object"
       ? supplierUser.profile
       : {};
-  const rawRole = supplierUser.roles?.[0] || 'EMPLOYEE';
+  const rawRole = supplierUser.roles?.[0] || "EMPLOYEE";
   const roleObj =
-    supplierUser.role && typeof supplierUser.role === 'object'
+    supplierUser.role && typeof supplierUser.role === "object"
       ? (supplierUser.role as Record<string, unknown>)
       : null;
   const roleCode = String(
-    (typeof roleObj?.code === 'string' && roleObj.code) || rawRole,
-  ).startsWith('ROLE_')
-    ? String((typeof roleObj?.code === 'string' && roleObj.code) || rawRole)
-    : `ROLE_${String((typeof roleObj?.code === 'string' && roleObj.code) || rawRole).toUpperCase()}`;
+    (typeof roleObj?.code === "string" && roleObj.code) || rawRole,
+  ).startsWith("ROLE_")
+    ? String((typeof roleObj?.code === "string" && roleObj.code) || rawRole)
+    : `ROLE_${String((typeof roleObj?.code === "string" && roleObj.code) || rawRole).toUpperCase()}`;
   const roleName =
-    (typeof roleObj?.name === 'string' && roleObj.name.trim()) ||
-    roleCode.replace(/^ROLE_/, '');
+    (typeof roleObj?.name === "string" && roleObj.name.trim()) ||
+    roleCode.replace(/^ROLE_/, "");
   const fullName =
-    pickString(profile, ['fullName', 'full_name', 'name', 'displayName', 'display_name']) ||
+    pickString(profile, [
+      "fullName",
+      "full_name",
+      "name",
+      "displayName",
+      "display_name",
+    ]) ||
     supplierUser.name?.trim() ||
     supplierUser.username ||
-    '';
+    "";
   const email =
-    pickString(profile, ['email', 'mail']) || supplierUser.email?.trim() || '';
-  const phone = pickString(profile, ['tel', 'phone', 'phoneNumber', 'mobile']);
+    pickString(profile, ["email", "mail"]) || supplierUser.email?.trim() || "";
+  const phone = pickString(profile, ["tel", "phone", "phoneNumber", "mobile"]);
   const avatarUrl = pickString(profile, [
-    'image',
-    'image_url',
-    'avatarUrl',
-    'avatar_url',
-    'avatar',
+    "image",
+    "image_url",
+    "avatarUrl",
+    "avatar_url",
+    "avatar",
   ]);
   const signatureImage =
-    (typeof supplierUser.signatureImage === 'string' &&
+    (typeof supplierUser.signatureImage === "string" &&
       supplierUser.signatureImage.trim()) ||
-    (typeof supplierUser.signature_image === 'string' &&
+    (typeof supplierUser.signature_image === "string" &&
       supplierUser.signature_image.trim()) ||
-    pickString(profile, ['signatureImage', 'signature_image']) ||
+    pickString(profile, ["signatureImage", "signature_image"]) ||
     null;
 
   const approvalSignatureImage =
-    (typeof supplierUser.approvalSignatureImage === 'string' &&
+    (typeof supplierUser.approvalSignatureImage === "string" &&
       supplierUser.approvalSignatureImage.trim()) ||
-    (typeof supplierUser.approval_signature_image === 'string' &&
+    (typeof supplierUser.approval_signature_image === "string" &&
       supplierUser.approval_signature_image.trim()) ||
     pickString(profile, [
-      'approvalSignatureImage',
-      'approval_signature_image',
+      "approvalSignatureImage",
+      "approval_signature_image",
     ]) ||
     null;
 
   const digitalSignatureProvider =
     pickString(supplierUser as unknown as Record<string, unknown>, [
-      'digitalSignatureProvider',
-      'digital_signature_provider',
+      "digitalSignatureProvider",
+      "digital_signature_provider",
     ]) ||
     pickString(profile, [
-      'digitalSignatureProvider',
-      'digital_signature_provider',
+      "digitalSignatureProvider",
+      "digital_signature_provider",
     ]) ||
     null;
 
   const digitalSignatureUsername =
     pickString(supplierUser as unknown as Record<string, unknown>, [
-      'digitalSignatureUsername',
-      'digital_signature_username',
+      "digitalSignatureUsername",
+      "digital_signature_username",
     ]) ||
     pickString(profile, [
-      'digitalSignatureUsername',
-      'digital_signature_username',
+      "digitalSignatureUsername",
+      "digital_signature_username",
     ]) ||
     null;
 
@@ -385,17 +402,17 @@ export function mapSupplierMeToProfile(supplierUser: SupplierUser) {
 
   const statusRaw =
     pickString(supplierUser as unknown as Record<string, unknown>, [
-      'status',
+      "status",
     ]) ||
-    pickString(profile, ['status']) ||
+    pickString(profile, ["status"]) ||
     null;
 
   return {
     id: Number(supplierUser.id) || supplierUser.id,
-    username: supplierUser.username || '',
+    username: supplierUser.username || "",
     fullName,
     displayName:
-      pickString(profile, ['displayName', 'display_name', 'name']) || fullName,
+      pickString(profile, ["displayName", "display_name", "name"]) || fullName,
     email,
     phone: phone || null,
     avatarUrl: avatarUrl || null,
@@ -407,72 +424,76 @@ export function mapSupplierMeToProfile(supplierUser: SupplierUser) {
     misaSignatureImages,
     departmentName:
       pickString(profile, [
-        'dept_name',
-        'departmentName',
-        'department_name',
-        'deptName',
-        'DeptName0',
+        "dept_name",
+        "departmentName",
+        "department_name",
+        "deptName",
+        "DeptName0",
       ]) ||
       pickString(supplierUser as unknown as Record<string, unknown>, [
-        'dept_name',
-        'departmentName',
+        "dept_name",
+        "departmentName",
       ]) ||
       null,
     positionName:
       pickString(profile, [
-        'job_position_name',
-        'positionName',
-        'position_name',
-        'jobTitleName',
-        'JobTitleName0',
-        'title',
+        "job_position_name",
+        "positionName",
+        "position_name",
+        "jobTitleName",
+        "JobTitleName0",
+        "title",
       ]) ||
       pickString(supplierUser as unknown as Record<string, unknown>, [
-        'job_position_name',
-        'positionName',
+        "job_position_name",
+        "positionName",
       ]) ||
       null,
     roleCode,
     roleName,
     roles: supplierUser.roles ?? [roleCode],
     status: statusRaw,
-    language: supplierUser.language ?? 'vi',
+    language: supplierUser.language ?? "vi",
     mustChangePassword: Boolean(supplierUser.must_change_password),
     isTwoFactorEnabled: Boolean(supplierUser.is_two_factor_enabled),
     profile,
     Department:
-      pickString(profile, ['dept_name', 'departmentName', 'deptName']) ||
+      pickString(profile, ["dept_name", "departmentName", "deptName"]) ||
       pickString(supplierUser as unknown as Record<string, unknown>, [
-        'dept_name',
+        "dept_name",
       ])
         ? {
             name:
-              pickString(profile, ['dept_name', 'departmentName', 'deptName']) ||
+              pickString(profile, [
+                "dept_name",
+                "departmentName",
+                "deptName",
+              ]) ||
               pickString(supplierUser as unknown as Record<string, unknown>, [
-                'dept_name',
+                "dept_name",
               ]),
           }
         : null,
     Position:
       pickString(profile, [
-        'job_position_name',
-        'positionName',
-        'jobTitleName',
-        'title',
+        "job_position_name",
+        "positionName",
+        "jobTitleName",
+        "title",
       ]) ||
       pickString(supplierUser as unknown as Record<string, unknown>, [
-        'job_position_name',
+        "job_position_name",
       ])
         ? {
             name:
               pickString(profile, [
-                'job_position_name',
-                'positionName',
-                'jobTitleName',
-                'title',
+                "job_position_name",
+                "positionName",
+                "jobTitleName",
+                "title",
               ]) ||
               pickString(supplierUser as unknown as Record<string, unknown>, [
-                'job_position_name',
+                "job_position_name",
               ]),
           }
         : null,
@@ -488,14 +509,14 @@ async function refreshSupplierAccessToken(): Promise<string> {
     const refreshToken = getRefreshToken();
     const { rememberMe, token: eofficeToken } = loadAuthTokens();
     const body = refreshToken ? { refresh_token: refreshToken } : {};
-    const res = await supplierAuthClient.post('/api/auth/refresh', body);
+    const res = await supplierAuthClient.post("/api/auth/refresh", body);
     const data = res.data as {
       access_token?: string;
       refresh_token?: string;
       expires_at?: string;
       refresh_expires_at?: string;
     };
-    if (!data.access_token) throw new Error('Refresh token thất bại');
+    if (!data.access_token) throw new Error("Refresh token thất bại");
 
     saveAuthTokens({
       token: eofficeToken || data.access_token,
@@ -532,7 +553,7 @@ supplierAuthClient.interceptors.response.use(
     const original = error?.config as
       | { _retry?: boolean; headers?: Record<string, string>; url?: string }
       | undefined;
-    const url = String(original?.url ?? '');
+    const url = String(original?.url ?? "");
     const isAuthBootstrap =
       /\/(refresh|login|forgot-password|reset-password)$/i.test(url);
 
@@ -557,7 +578,7 @@ const authService = {
   /** Đăng nhập local — giữ để tương thích; SSO là luồng chính */
   login: (username: string, password: string): Promise<any> =>
     apiClient
-      .post('/api/v1/auth/login', { username, password })
+      .post("/api/v1/auth/login", { username, password })
       .then((r) => r.data),
 
   /** Đổi mã SSO Supplier thành phiên đăng nhập B-Office */
@@ -566,12 +587,36 @@ const authService = {
     options?: { remember_me?: boolean; device_label?: string },
   ): Promise<any> =>
     apiClient
-      .post('/api/v1/auth/sso/exchange', {
+      .post("/api/v1/auth/sso/exchange", {
         code,
         remember_me: options?.remember_me ?? false,
-        device_label: options?.device_label ?? 'B-Office Web',
+        device_label: options?.device_label ?? "B-Office Web",
       })
       .then((r) => r.data),
+
+  /** POST Auth Gateway sso-switch — chuyển sang app khác bằng phiên SSO hiện tại */
+  ssoSwitch: (
+    appCode: SsoSwitchAppCode,
+    options?: { redirect_path?: string },
+  ): Promise<SsoSwitchResponse> =>
+    supplierAuthClient
+      .post(
+        resolveSupplierSsoSwitchUrl(),
+        {
+          app_code: appCode,
+          ...(options?.redirect_path
+            ? { redirect_path: options.redirect_path }
+            : {}),
+        },
+        supplierAuthConfig(),
+      )
+      .then((r) => {
+        const body = unwrapBody<SsoSwitchResponse>(r.data);
+        if (!body?.redirect_url) {
+          throw new Error("Máy chủ SSO chưa trả về đường dẫn chuyển hệ thống");
+        }
+        return body;
+      }),
 
   /** GET /api/auth/me */
   getMe: async (): Promise<SupplierUser> => {
@@ -584,9 +629,12 @@ const authService = {
       }
     }
 
-    const res = await supplierAuthClient.get('/api/auth/me', supplierAuthConfig());
+    const res = await supplierAuthClient.get(
+      "/api/auth/me",
+      supplierAuthConfig(),
+    );
     const body = res.data as { user?: SupplierUser } | SupplierUser;
-    if (body && typeof body === 'object' && 'user' in body && body.user) {
+    if (body && typeof body === "object" && "user" in body && body.user) {
       return body.user;
     }
     return body as SupplierUser;
@@ -613,35 +661,35 @@ const authService = {
   /** PATCH Supplier /api/auth/profile */
   updateProfile: async (data: UpdateProfilePayload) => {
     const current = await authService.getProfile();
-    const email = String(data.email ?? current.email ?? '').trim();
+    const email = String(data.email ?? current.email ?? "").trim();
     const name = String(
       data.name ??
         data.fullName ??
         data.displayName ??
         current.fullName ??
         current.displayName ??
-        '',
+        "",
     ).trim();
-    const tel = String(data.tel ?? data.phone ?? current.phone ?? '').trim();
+    const tel = String(data.tel ?? data.phone ?? current.phone ?? "").trim();
 
     // Supplier validate field `image` bằng rule file ảnh → phải multipart, không gửi path string.
     if (data.imageFile instanceof File) {
       const form = new FormData();
-      form.append('email', email);
-      form.append('name', name);
-      form.append('tel', tel);
-      form.append('image', data.imageFile);
+      form.append("email", email);
+      form.append("name", name);
+      form.append("tel", tel);
+      form.append("image", data.imageFile);
       if (data.signatureImage !== undefined && data.signatureImage !== null) {
-        form.append('signature_image', data.signatureImage);
+        form.append("signature_image", data.signatureImage);
       }
       if (
         data.approvalSignatureImage !== undefined &&
         data.approvalSignatureImage !== null
       ) {
-        form.append('approval_signature_image', data.approvalSignatureImage);
+        form.append("approval_signature_image", data.approvalSignatureImage);
       }
 
-      await supplierAuthClient.patch('/api/auth/profile', form, {
+      await supplierAuthClient.patch("/api/auth/profile", form, {
         headers: {
           Authorization: `Bearer ${getSupplierAccessToken()}`,
           // Để axios tự set multipart boundary — không set Content-Type tay
@@ -649,7 +697,7 @@ const authService = {
         transformRequest: [
           (body, headers) => {
             if (body instanceof FormData && headers) {
-              delete headers['Content-Type'];
+              delete headers["Content-Type"];
             }
             return body;
           },
@@ -686,12 +734,16 @@ const authService = {
     // Supplier DigitalSignatureRule: misa_signature_images bắt buộc và phải là chuỗi JSON.
     const misaSource =
       data.misaSignatureImages !== undefined
-        ? data.misaSignatureImages ?? []
-        : current.misaSignatureImages ?? [];
+        ? (data.misaSignatureImages ?? [])
+        : (current.misaSignatureImages ?? []);
     const misaItems = await toSupplierMisaImagesPayload(misaSource);
     payload.misa_signature_images = JSON.stringify(misaItems);
 
-    await supplierAuthClient.patch('/api/auth/profile', payload, supplierAuthConfig());
+    await supplierAuthClient.patch(
+      "/api/auth/profile",
+      payload,
+      supplierAuthConfig(),
+    );
     return authService.getProfile();
   },
 
@@ -699,7 +751,7 @@ const authService = {
   changePassword: (currentPassword: string, newPassword: string) =>
     supplierAuthClient
       .post(
-        '/api/auth/change-password',
+        "/api/auth/change-password",
         {
           current_password: currentPassword,
           new_password: newPassword,
@@ -716,7 +768,11 @@ const authService = {
   logout: async () => {
     try {
       if (getSupplierAccessToken()) {
-        await supplierAuthClient.post('/api/auth/logout', {}, supplierAuthConfig());
+        await supplierAuthClient.post(
+          "/api/auth/logout",
+          {},
+          supplierAuthConfig(),
+        );
       }
     } catch {
       /* ignore */
@@ -728,7 +784,11 @@ const authService = {
   /** POST /api/auth/logout-all — thu hồi mọi phiên (kể cả hiện tại) */
   logoutAll: async () => {
     try {
-      await supplierAuthClient.post('/api/auth/logout-all', {}, supplierAuthConfig());
+      await supplierAuthClient.post(
+        "/api/auth/logout-all",
+        {},
+        supplierAuthConfig(),
+      );
     } finally {
       clearAuthTokens();
     }
@@ -736,13 +796,16 @@ const authService = {
 
   /** GET /api/auth/sessions */
   getSessions: async (): Promise<SupplierSession[]> => {
-    const res = await supplierAuthClient.get('/api/auth/sessions', supplierAuthConfig());
+    const res = await supplierAuthClient.get(
+      "/api/auth/sessions",
+      supplierAuthConfig(),
+    );
     const body = unwrapBody<
       SupplierSession[] | { sessions?: SupplierSession[] }
     >(res.data);
     let list: SupplierSession[] = [];
     if (Array.isArray(body)) list = body;
-    else if (body && typeof body === 'object' && Array.isArray(body.sessions)) {
+    else if (body && typeof body === "object" && Array.isArray(body.sessions)) {
       list = body.sessions;
     }
     return list.map((s) => ({
@@ -758,15 +821,15 @@ const authService = {
       .then((r) => r.data),
 
   /** PATCH /api/auth/language */
-  updateLanguage: (language: 'vi' | 'en') =>
+  updateLanguage: (language: "vi" | "en") =>
     supplierAuthClient
-      .patch('/api/auth/language', { language }, supplierAuthConfig())
+      .patch("/api/auth/language", { language }, supplierAuthConfig())
       .then((r) => r.data),
 
   /** POST /api/auth/2fa/setup — tạo secret + otpauth_url (chưa bật đến khi confirm) */
   setupTwoFactor: async () => {
     const res = await supplierAuthClient.post(
-      '/api/auth/2fa/setup',
+      "/api/auth/2fa/setup",
       {},
       supplierAuthConfig(),
     );
@@ -777,16 +840,16 @@ const authService = {
     const pick = (keys: string[]) => {
       for (const k of keys) {
         const v = d?.[k];
-        if (typeof v === 'string' && v.trim()) return v.trim();
+        if (typeof v === "string" && v.trim()) return v.trim();
       }
       return undefined;
     };
     const codes = d?.recovery_codes ?? d?.backup_codes;
     return {
-      secret: pick(['secret', 'totp_secret', 'manual_entry_key']),
-      qrCodeUrl: pick(['qr_code_url', 'qr_url', 'qr_code', 'qr_image_url']),
-      qrCodeSvg: pick(['qr_code_svg', 'qr_svg']),
-      otpauthUrl: pick(['otpauth_url', 'provisioning_uri', 'otp_auth_url']),
+      secret: pick(["secret", "totp_secret", "manual_entry_key"]),
+      qrCodeUrl: pick(["qr_code_url", "qr_url", "qr_code", "qr_image_url"]),
+      qrCodeSvg: pick(["qr_code_svg", "qr_svg"]),
+      otpauthUrl: pick(["otpauth_url", "provisioning_uri", "otp_auth_url"]),
       recoveryCodes: Array.isArray(codes) ? codes.map(String) : undefined,
     };
   },
@@ -794,14 +857,18 @@ const authService = {
   /** POST /api/auth/2fa/confirm — body: { code } */
   confirmTwoFactor: (code: string) =>
     supplierAuthClient
-      .post('/api/auth/2fa/confirm', { code: code.trim() }, supplierAuthConfig())
+      .post(
+        "/api/auth/2fa/confirm",
+        { code: code.trim() },
+        supplierAuthConfig(),
+      )
       .then((r) => unwrapBody(r.data)),
 
   /** POST /api/auth/2fa/disable — body: { password, totp_code } */
   disableTwoFactor: (password: string, totpCode: string) =>
     supplierAuthClient
       .post(
-        '/api/auth/2fa/disable',
+        "/api/auth/2fa/disable",
         { password, totp_code: totpCode.trim() },
         supplierAuthConfig(),
       )
@@ -814,16 +881,18 @@ const authService = {
   },
 
   forgotPassword: (email: string) =>
-    apiClient.post('/api/v1/auth/forgot-password', { email }).then((r) => r.data),
+    apiClient
+      .post("/api/v1/auth/forgot-password", { email })
+      .then((r) => r.data),
 
   verifyOtp: (payload: { email: string; otp: string }) =>
-    apiClient.post('/api/v1/auth/verify-otp', payload).then((r) => r.data),
+    apiClient.post("/api/v1/auth/verify-otp", payload).then((r) => r.data),
 
   resetPassword: (payload: any) =>
-    apiClient.post('/api/v1/auth/reset-password', payload).then((r) => r.data),
+    apiClient.post("/api/v1/auth/reset-password", payload).then((r) => r.data),
 
   getMyPermissions: (): Promise<string[]> =>
-    apiClient.get('/api/v1/auth/my-permissions').then((r) => {
+    apiClient.get("/api/v1/auth/my-permissions").then((r) => {
       const body = r.data;
       if (Array.isArray(body)) return body;
       if (Array.isArray(body?.data)) return body.data;
@@ -842,7 +911,9 @@ const authService = {
         : undefined;
     const payload: Record<string, unknown> = {};
     if (deptId != null && deptId > 0) payload.dept_id = deptId;
-    const deptName = String(profile.dept_name ?? profile.departmentName ?? "").trim();
+    const deptName = String(
+      profile.dept_name ?? profile.departmentName ?? "",
+    ).trim();
     if (deptName) payload.dept_name = deptName;
     const rowId = String(
       profile.row_id_job_position ?? profile.rowId_JobPosition0 ?? "",
@@ -856,24 +927,36 @@ const authService = {
       return Promise.resolve(null);
     }
     return apiClient
-      .post('/api/v1/auth/sync-supplier-org', payload)
+      .post("/api/v1/auth/sync-supplier-org", payload)
       .then((r) => r.data);
   },
 
-  /** Cấu hình ký số — đọc từ Supplier GET /me */
+  /** Cấu hình ký số — đọc từ Supplier GET /me + credential E-Office (hasPassword) */
   getDigitalSignatureConfig: async () => {
     const profile = await authService.getProfile();
+    let hasPassword = false;
+    let eofficeUsername: string | null = null;
+    let eofficeProvider: string | null = null;
+    try {
+      const local = await apiClient
+        .get("/api/v1/users/me/digital-signature-config")
+        .then((r) => r.data?.data ?? r.data);
+      hasPassword = Boolean(local?.hasPassword);
+      eofficeUsername = local?.username ?? null;
+      eofficeProvider = local?.provider ?? null;
+    } catch {
+      /* E-Office chưa có credential — vẫn dùng Supplier */
+    }
     return {
-      provider: profile.digitalSignatureProvider || null,
-      username: profile.digitalSignatureUsername || null,
-      // /me luôn trả password = null (bảo mật); không suy ra hasPassword từ đó
-      hasPassword: false,
+      provider: profile.digitalSignatureProvider || eofficeProvider || null,
+      username: profile.digitalSignatureUsername || eofficeUsername || null,
+      hasPassword,
       misaSignatureImages: profile.misaSignatureImages ?? [],
     };
   },
 
   /**
-   * Cấu hình ký số — PATCH Supplier /profile (snake_case khớp DigitalSignatureRule).
+   * Cấu hình ký số — PATCH Supplier /profile + lưu credential E-Office (auto-login khi ký).
    */
   updateDigitalSignatureConfig: async (
     provider: string,
@@ -887,7 +970,17 @@ const authService = {
     if (password?.trim()) {
       payload.digitalSignaturePassword = password.trim();
     }
-    return authService.updateProfile(payload);
+    const profile = await authService.updateProfile(payload);
+    try {
+      await apiClient.post("/api/v1/users/me/digital-signature-config", {
+        provider,
+        username,
+        ...(password?.trim() ? { password: password.trim() } : {}),
+      });
+    } catch {
+      /* Không chặn nếu E-Office lỗi — Supplier đã lưu */
+    }
+    return profile;
   },
 
   /** Danh sách ảnh chữ ký MISA từ Supplier /me */
@@ -929,7 +1022,7 @@ const authService = {
       currentList ?? (await authService.listMisaSignatureImages());
     const next = current.filter((item) => item.id !== id);
     if (next.length === current.length) {
-      throw new Error('Không tìm thấy ảnh chữ ký để xóa');
+      throw new Error("Không tìm thấy ảnh chữ ký để xóa");
     }
 
     await authService.updateProfile({
@@ -950,8 +1043,7 @@ const authService = {
         const target = current.find((item) => item.id === id);
         const match = localItems.find(
           (row: { id?: string; name?: string }) =>
-            row.id === id ||
-            (target?.name && row.name === target.name),
+            row.id === id || (target?.name && row.name === target.name),
         );
         if (match?.id) {
           await signatureService.deleteMisaSignatureImage(match.id);

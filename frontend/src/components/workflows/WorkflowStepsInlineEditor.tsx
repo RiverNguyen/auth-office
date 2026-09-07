@@ -79,6 +79,13 @@ const ACTION_CFG: Record<
     border: "#a7f3d0",
     icon: <CheckCircleOutlined />,
   },
+  initial_sign: {
+    label: "Ký nháy",
+    color: "#d97706",
+    bg: "#fffbeb",
+    border: "#fcd34d",
+    icon: <CheckCircleOutlined />,
+  },
   sign: {
     label: "Ký số",
     color: "#4f46e5",
@@ -168,7 +175,8 @@ export const WorkflowStepsInlineEditor = forwardRef<
 
   const moveStep = (id: string, dir: "up" | "down") => {
     const idx = steps.findIndex((s) => s.id === id);
-    if (dir === "up" && idx <= 0) return;
+    // Bước đầu là bước hệ thống bắt buộc, luôn giữ ở vị trí đầu tiên.
+    if (idx <= 0 || (dir === "up" && idx <= 1)) return;
     if (dir === "down" && idx >= steps.length - 1) return;
     const arr = [...steps];
     const swap = dir === "up" ? idx - 1 : idx + 1;
@@ -177,6 +185,8 @@ export const WorkflowStepsInlineEditor = forwardRef<
   };
 
   const deleteStep = (id: string) => {
+    const idx = steps.findIndex((s) => s.id === id);
+    if (idx <= 0) return;
     onChange(
       steps.filter((s) => s.id !== id).map((s, i) => ({ ...s, order: i + 1 })),
     );
@@ -503,7 +513,14 @@ export const WorkflowStepsInlineEditor = forwardRef<
       )}
 
       {visibleSteps.map((step, idx) => {
-        const cfg = ACTION_CFG[step.action] || ACTION_CFG.review;
+        const isRequiredFirstStep =
+          steps.findIndex((candidate) => candidate.id === step.id) === 0;
+        const isInitialSignOnly = onInitialSignOnlyChange
+          ? (initialSignOverrides?.[step.id] ?? !!step.initialSignOnly)
+          : !!step.initialSignOnly;
+        const cfg = isInitialSignOnly
+          ? ACTION_CFG.initial_sign
+          : ACTION_CFG[step.action] || ACTION_CFG.review;
         const displayOrder = idx + 1;
         const assigneeLabel =
           resolveAssigneeDisplayLabel?.(step) ??
@@ -585,20 +602,24 @@ export const WorkflowStepsInlineEditor = forwardRef<
                     </Checkbox>
                   </Tooltip>
                 )}
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<ArrowUpOutlined />}
-                  disabled={idx === 0 || stepFormBusy}
-                  onClick={() => moveStep(step.id, "up")}
-                />
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<ArrowDownOutlined />}
-                  disabled={idx === steps.length - 1 || stepFormBusy}
-                  onClick={() => moveStep(step.id, "down")}
-                />
+                {!isRequiredFirstStep && (
+                  <>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<ArrowUpOutlined />}
+                      disabled={stepFormBusy}
+                      onClick={() => moveStep(step.id, "up")}
+                    />
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<ArrowDownOutlined />}
+                      disabled={idx === steps.length - 1 || stepFormBusy}
+                      onClick={() => moveStep(step.id, "down")}
+                    />
+                  </>
+                )}
                 <Button
                   type="text"
                   size="small"
@@ -606,14 +627,16 @@ export const WorkflowStepsInlineEditor = forwardRef<
                   disabled={stepFormBusy}
                   onClick={() => openEdit(step)}
                 />
-                <Button
-                  type="text"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  disabled={stepFormBusy}
-                  onClick={() => deleteStep(step.id)}
-                />
+                {!isRequiredFirstStep && (
+                  <Button
+                    type="text"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    disabled={stepFormBusy}
+                    onClick={() => deleteStep(step.id)}
+                  />
+                )}
               </div>
             </div>
             {renderInlineForm(step.id)}

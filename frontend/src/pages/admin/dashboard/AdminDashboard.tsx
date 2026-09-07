@@ -1,381 +1,1039 @@
-import React, { useEffect, useState } from 'react';
-import { Row, Col, Tag, Spin, Alert, Card } from 'antd';
-import { TeamOutlined, FileTextOutlined, ClockCircleOutlined, ApartmentOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import React, { useEffect, useMemo, useState } from "react";
+import { Row, Col, Tag, Spin, Alert, Progress, Button } from "antd";
 import {
-    BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid,
-    Tooltip, ResponsiveContainer, Legend,
-} from 'recharts';
-import apiClient from '../../../services/apiClient';
-import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { EOFFICE_DOCUMENTS_REFRESH } from '@/constants/events';
+  TeamOutlined,
+  FileTextOutlined,
+  ClockCircleOutlined,
+  CheckCircleOutlined,
+  ApartmentOutlined,
+  PartitionOutlined,
+  LockOutlined,
+  ArrowRightOutlined,
+} from "@ant-design/icons";
+import {
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} from "recharts";
+import { useNavigate } from "react-router-dom";
+import apiClient from "../../../services/apiClient";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { EOFFICE_DOCUMENTS_REFRESH } from "@/constants/events";
 
 interface AdminStats {
-    users: { total: number; active: number; locked: number };
-    departments: { total: number };
-    documents: { total: number; pending: number; signed: number; published: number };
-    roles: { total: number };
-    workflows: { total: number };
+  users: { total: number; active: number; locked: number };
+  departments: { total: number };
+  documents: {
+    total: number;
+    pending: number;
+    signed: number;
+    published: number;
+  };
+  roles: { total: number };
+  workflows: { total: number };
 }
 
 interface ChartData {
-    monthlyDocs: { month: string; count: number }[];
-    statusDist: { status: string; count: number }[];
-    deptDist: { name: string; count: number }[];
+  monthlyDocs: { month: string; count: number }[];
+  statusDist: { status: string; count: number }[];
+  deptDist: { name: string; count: number }[];
+  urgencyDist?: { urgency: string; count: number }[];
+  typeDist?: { name: string; count: number }[];
 }
 
 interface ActivityLog {
-    id: number;
-    action: string;
-    module: string;
-    description?: string;
-    createdAt: string;
-    User?: { id?: number | string; fullName?: string } | null;
-    UserOrg?: { username?: string; fullName?: string } | null;
+  id: number;
+  action: string;
+  module: string;
+  description?: string;
+  createdAt: string;
+  username?: string;
+  User?: { id?: number | string; fullName?: string; username?: string } | null;
+  UserOrg?: { username?: string; fullName?: string } | null;
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  draft: "Bản nháp",
+  submitted: "Đã trình",
+  reviewing: "Đang duyệt",
+  approved: "Đã duyệt",
+  initial_signing: "Ký nháy",
+  signing: "Đang ký",
+  signed: "Đã ký",
+  publishing: "Đang ban hành",
+  published: "Đã ban hành",
+  rejected: "Từ chối",
+  cancelled: "Đã hủy",
+  withdrawn: "Thu hồi",
+  overdue: "Quá hạn",
+  uploaded: "Đã tải lên",
+};
+
+const STATUS_COLORS: Record<string, string> = {
+  draft: "#94a3b8",
+  submitted: "#3b82f6",
+  reviewing: "#f59e0b",
+  approved: "#8b5cf6",
+  initial_signing: "#a855f7",
+  signing: "#7c3aed",
+  signed: "#06b6d4",
+  publishing: "#6366f1",
+  published: "#10b981",
+  rejected: "#ef4444",
+  cancelled: "#64748b",
+  withdrawn: "#94a3b8",
+  overdue: "#0f172a",
+  uploaded: "#0ea5e9",
+};
+
+const DEPT_COLORS = [
+  "#6366f1",
+  "#8b5cf6",
+  "#ec4899",
+  "#f97316",
+  "#10b981",
+  "#06b6d4",
+  "#3b82f6",
+  "#eab308",
+];
+
+const URGENCY_LABELS: Record<string, string> = {
+  thuong: "Thường",
+  khan: "Khẩn",
+  hoa_toc: "Hỏa tốc",
+  normal: "Thường",
+  urgent: "Khẩn",
+  express: "Hỏa tốc",
+};
+
+const URGENCY_COLORS: Record<string, string> = {
+  thuong: "#94a3b8",
+  khan: "#f97316",
+  hoa_toc: "#ef4444",
+  normal: "#94a3b8",
+  urgent: "#f97316",
+  express: "#ef4444",
+};
+
+const CARD_SHADOW = "0 10px 28px rgba(15, 23, 42, 0.06)";
+const PANEL: React.CSSProperties = {
+  background: "#fff",
+  borderRadius: 16,
+  border: "1px solid #eef2f7",
+  boxShadow: CARD_SHADOW,
+  height: "100%",
+};
+
+const actionTagColor = (action: string) => {
+  const key = action.toUpperCase();
+  if (key.includes("DELETE") || key.includes("LOCK") || key.includes("REJECT"))
+    return "red";
+  if (key.includes("LOGIN") || key.includes("AUTH")) return "blue";
+  if (key.includes("CREATE") || key.includes("PUBLISH")) return "green";
+  if (key.includes("UPDATE") || key.includes("EDIT")) return "geekblue";
+  return "default";
+};
+
 const AdminDashboard: React.FC = () => {
-    const isMobile = useMediaQuery('(max-width: 768px)');
-    const [stats, setStats] = useState<AdminStats | null>(null);
+  const navigate = useNavigate();
+  const isMobile = useMediaQuery("(max-width: 768px)");
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [charts, setCharts] = useState<ChartData | null>(null);
+  const [activities, setActivities] = useState<ActivityLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-    const STATUS_LABELS: Record<string, string> = {
-        draft: 'Bản nháp',
-        submitted: 'Đã trình',
-        reviewing: 'Đang duyệt',
-        approved: 'Đã duyệt',
-        signing: 'Đang ký',
-        signed: 'Đã ký',
-        publishing: 'Đang ban hành',
-        published: 'Đã ban hành',
-        rejected: 'Từ chối',
-        overdue: 'Quá hạn',
+  const fetchData = React.useCallback((options?: { silent?: boolean }) => {
+    const silent = options?.silent ?? false;
+    if (!silent) setLoading(true);
+    Promise.all([
+      apiClient.get("/api/v1/admin/dashboard"),
+      apiClient.get("/api/v1/admin/dashboard/charts"),
+      apiClient.get("/api/v1/admin/dashboard/activities"),
+    ])
+      .then(([statsRes, chartsRes, actRes]) => {
+        setStats(statsRes.data?.data ?? statsRes.data);
+        const cd = chartsRes.data?.data ?? chartsRes.data;
+        if (cd) setCharts(cd);
+        const al = actRes.data?.data ?? actRes.data;
+        if (Array.isArray(al)) setActivities(al);
+        setError(null);
+      })
+      .catch((err) => {
+        const msg =
+          err?.response?.data?.message ?? "Không thể tải dữ liệu Dashboard";
+        setError(msg);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {
+    const handler = () => {
+      fetchData({ silent: true });
     };
+    window.addEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
+    return () =>
+      window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
+  }, [fetchData]);
 
-    const STATUS_COLORS: Record<string, string> = {
-        draft: '#94a3b8',      // Gray
-        submitted: '#3b82f6',  // Blue
-        reviewing: '#f59e0b',  // Orange
-        approved: '#8b5cf6',   // Purple
-        signing: '#a855f7',    // Light Purple
-        signed: '#06b6d4',     // Cyan
-        publishing: '#6366f1',   // Indigo/Blue
-        published: '#10b981',  // Green
-        rejected: '#ef4444',   // Red
-        overdue: '#0f172a',    // Dark/Black
+  const completionRate = useMemo(() => {
+    const total = stats?.documents.total ?? 0;
+    const done = stats?.documents.published ?? 0;
+    return {
+      total,
+      done,
+      percent: total > 0 ? Math.round((done / total) * 100) : 0,
     };
+  }, [stats]);
 
-    const DEPT_COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#f97316', '#10b981', '#06b6d4', '#3b82f6'];
-    const [charts, setCharts] = useState<ChartData | null>(null);
-    const [activities, setActivities] = useState<ActivityLog[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+  const statusPieData = useMemo(
+    () =>
+      (charts?.statusDist ?? []).map((d) => ({
+        ...d,
+        name: STATUS_LABELS[d.status] || d.status,
+        fill: STATUS_COLORS[d.status] || "#cbd5e1",
+      })),
+    [charts?.statusDist],
+  );
 
-    const fetchData = React.useCallback((options?: { silent?: boolean }) => {
-        const silent = options?.silent ?? false;
-        if (!silent) setLoading(true);
-        Promise.all([
-            apiClient.get('/api/v1/admin/dashboard'),
-            apiClient.get('/api/v1/admin/dashboard/charts'),
-            apiClient.get('/api/v1/admin/dashboard/activities'),
-        ])
-            .then(([statsRes, chartsRes, actRes]) => {
-                setStats(statsRes.data?.data ?? statsRes.data);
-                const cd = chartsRes.data?.data ?? chartsRes.data;
-                if (cd) setCharts(cd);
-                const al = actRes.data?.data ?? actRes.data;
-                if (Array.isArray(al)) setActivities(al);
-                setError(null);
-            })
-            .catch((err) => {
-                const msg = err?.response?.data?.message ?? 'Không thể tải dữ liệu Dashboard';
-                setError(msg);
-            })
-            .finally(() => setLoading(false));
-    }, []);
-
-    useEffect(() => {
-        fetchData();
-    }, [fetchData]);
-
-    useEffect(() => {
-        const handler = () => { fetchData({ silent: true }); };
-        window.addEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
-        return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
-    }, [fetchData]);
-
-    if (loading) {
-        return <div style={{ textAlign: 'center', paddingTop: 80 }}><Spin size="large" /></div>;
-    }
-
-    if (error) {
-        return (
-            <div>
-                <div className="page-header">
-                    <h1 className="page-title">Dashboard</h1>
-                </div>
-                <Alert type="error" message={error} style={{ marginTop: 24 }} />
-            </div>
-        );
-    }
-
-    const statCards = [
-        { icon: <TeamOutlined />, color: 'blue', value: stats?.users.total ?? 0, label: 'Tổng người dùng', sub: `${stats?.users.active ?? 0} đang hoạt động` },
-        { icon: <FileTextOutlined />, color: 'green', value: stats?.documents.total ?? 0, label: 'Tổng văn bản', sub: `${stats?.documents.published ?? 0} đã ban hành` },
-        { icon: <ClockCircleOutlined />, color: 'orange', value: stats?.documents.pending ?? 0, label: 'Chờ xử lý', sub: 'Đang trong quy trình' },
-        { icon: <CheckCircleOutlined />, color: 'cyan', value: stats?.documents.signed ?? 0, label: 'Đã ký', sub: 'Chờ ban hành hoặc lưu ký' },
-        { icon: <ApartmentOutlined />, color: 'purple', value: stats?.departments.total ?? 0, label: 'Phòng ban', sub: `${stats?.roles.total ?? 0} vai trò` },
+  const processingOverview = useMemo(() => {
+    const dist = charts?.statusDist ?? [];
+    const count = (keys: string[]) =>
+      dist
+        .filter((d) => keys.includes(d.status))
+        .reduce((sum, d) => sum + d.count, 0);
+    return [
+      {
+        name: "Đang xử lý",
+        value: count([
+          "submitted",
+          "reviewing",
+          "approved",
+          "initial_signing",
+          "signing",
+          "publishing",
+        ]),
+        color: "#f59e0b",
+      },
+      {
+        name: "Hoàn tất / Đã ký",
+        value: count(["signed", "published", "uploaded"]),
+        color: "#10b981",
+      },
+      {
+        name: "Từ chối / Hủy",
+        value: count(["rejected", "cancelled", "withdrawn"]),
+        color: "#ef4444",
+      },
     ];
+  }, [charts?.statusDist]);
 
-    const renderBarTooltip = (labelKey: 'month' | 'dept') => (props: any) => {
-        if (!props.active || !props.payload?.length) return null;
-        const { payload, label } = props;
-        const value = payload[0].value as number;
-        return (
-            <div
-                style={{
-                    background: '#fff',
-                    borderRadius: 12,
-                    boxShadow: '0 8px 20px rgba(15,23,42,0.18)',
-                    padding: '8px 12px',
-                    border: '1px solid #e2e8f0',
-                    fontSize: 12,
-                }}
-            >
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                    {labelKey === 'month' ? `Tháng ${label}` : label}
-                </div>
-                <div style={{ color: '#4b5563' }}>
-                    {value.toLocaleString('vi-VN')} văn bản
-                </div>
-            </div>
-        );
-    };
+  const urgencyPieData = useMemo(
+    () =>
+      (charts?.urgencyDist ?? []).map((d) => ({
+        name: URGENCY_LABELS[d.urgency] || d.urgency,
+        value: d.count,
+        fill: URGENCY_COLORS[d.urgency] || "#94a3b8",
+      })),
+    [charts?.urgencyDist],
+  );
 
-    const renderPieTooltip = (props: any) => {
-        if (!props.active || !props.payload?.length || !charts?.statusDist) return null;
-        const { name, value } = props.payload[0];
-        const total = charts.statusDist.reduce((acc, curr) => acc + curr.count, 0);
-        const percent = total > 0 ? (value / total) * 100 : 0;
-        
-        return (
-            <div
-                style={{
-                    background: '#fff',
-                    borderRadius: 12,
-                    boxShadow: '0 8px 20px rgba(15,23,42,0.18)',
-                    padding: '8px 12px',
-                    border: '1px solid #e2e8f0',
-                    fontSize: 12,
-                    color: '#1e293b'
-                }}
-            >
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>{name}</div>
-                <div style={{ color: '#475569' }}>
-                    {value.toLocaleString('vi-VN')} văn bản · <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{percent.toFixed(1)}%</span>
-                </div>
-            </div>
-        );
-    };
+  const topDepts = useMemo(
+    () => (charts?.deptDist ?? []).slice(0, 6),
+    [charts?.deptDist],
+  );
 
+  const topTypes = useMemo(
+    () => (charts?.typeDist ?? []).slice(0, 6),
+    [charts?.typeDist],
+  );
+
+  if (loading) {
     return (
-        <div>
-            <div className="page-header">
-                <div>
-                    <h1 className="page-title">Dashboard</h1>
-                    <p className="page-subtitle">Tổng quan hệ thống</p>
-                </div>
-            </div>
-
-            <div className="stat-cards">
-                {statCards.map((s, i) => (
-                    <div className="stat-card" key={i}>
-                        <div className={`stat-card-icon ${s.color}`}>{s.icon}</div>
-                        <div>
-                            <div className="stat-card-value">{s.value.toLocaleString('vi-VN')}</div>
-                            <div className="stat-card-label">{s.label}</div>
-                            <div style={{ fontSize: 12, color: 'var(--gray-500)', marginTop: 2 }}>{s.sub}</div>
-                        </div>
-                    </div>
-                ))}
-            </div>
-
-            <Row gutter={[16, 16]} style={{ marginTop: 24 }}>
-                {/* Monthly document bar chart */}
-                <Col xs={24} md={12}>
-                    <Card
-                        size="small"
-                        title={<span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>📊 Văn bản theo tháng</span>}
-                        style={{ borderRadius: 16, boxShadow: '0 8px 30px rgba(15,23,42,0.12)' }}
-                        styles={{ body: { padding: 16 } }}
-                    >
-                        {charts?.monthlyDocs?.length ? (
-                            <ResponsiveContainer width="100%" height={isMobile ? 220 : 260}>
-                                <BarChart data={charts.monthlyDocs}>
-                                    <defs>
-                                        <linearGradient id="monthlyBar" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="0%" stopColor="#4f46e5" stopOpacity={0.95} />
-                                            <stop offset="100%" stopColor="#6366f1" stopOpacity={0.75} />
-                                        </linearGradient>
-                                    </defs>
-                                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                                    <XAxis
-                                        dataKey="month"
-                                        tick={{ fontSize: 11, fill: '#64748b' }}
-                                        tickLine={false}
-                                        axisLine={{ stroke: '#e2e8f0' }}
-                                    />
-                                    <YAxis
-                                        allowDecimals={false}
-                                        tick={{ fontSize: 11, fill: '#64748b' }}
-                                        tickLine={false}
-                                        axisLine={{ stroke: '#e2e8f0' }}
-                                    />
-                                    <Tooltip content={renderBarTooltip('month')} cursor={{ fill: 'rgba(148,163,184,0.12)' }} />
-                                    <Bar
-                                        dataKey="count"
-                                        name="Văn bản"
-                                        fill="url(#monthlyBar)"
-                                        radius={[8, 8, 0, 0]}
-                                    />
-                                </BarChart>
-                            </ResponsiveContainer>
-                        ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>Chưa có dữ liệu</div>
-                        )}
-                    </Card>
-                </Col>
-
-                {/* Status distribution pie chart */}
-                <Col xs={24} md={12}>
-                    <Card
-                        size="small"
-                        title={<span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>🔖 Phân loại văn bản đã ban hành</span>}
-                        style={{ borderRadius: 16, boxShadow: '0 8px 30px rgba(15,23,42,0.12)' }}
-                        styles={{ body: { padding: 16 } }}
-                    >
-                        {charts?.statusDist?.length ? (
-                            <ResponsiveContainer width="100%" height={isMobile ? 240 : 260}>
-                                <PieChart>
-                                    <Pie
-                                        data={charts.statusDist.map(d => ({ 
-                                            ...d, 
-                                            name: STATUS_LABELS[d.status] || d.status,
-                                            fill: STATUS_COLORS[d.status] || '#cbd5e1'
-                                        }))}
-                                        dataKey="count"
-                                        nameKey="name"
-                                        cx={isMobile ? '50%' : '35%'}
-                                        cy="50%"
-                                        innerRadius={isMobile ? 48 : 60}
-                                        outerRadius={isMobile ? 78 : 90}
-                                        paddingAngle={5}
-                                        stroke="none"
-                                    >
-                                        {charts.statusDist.map((entry, i) => (
-                                            <Cell key={i} fill={STATUS_COLORS[entry.status] || '#cbd5e1'} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip content={renderPieTooltip} />
-                                    {!isMobile && (
-                                        <Legend 
-                                            layout="vertical" 
-                                            verticalAlign="middle" 
-                                            align="right" 
-                                            iconType="circle"
-                                            wrapperStyle={{ paddingLeft: 20, fontSize: 12, lineHeight: '24px' }}
-                                        />
-                                    )}
-                                </PieChart>
-                            </ResponsiveContainer>
-                        ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>Không có dữ liệu</div>
-                        )}
-                    </Card>
-                </Col>
-            </Row>
-
-            <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-                {/* Docs by department pie chart */}
-                <Col xs={24} lg={14}>
-                    <Card
-                        size="small"
-                        title={<span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>🏢 Văn bản theo phòng ban</span>}
-                        style={{ borderRadius: 16, boxShadow: '0 8px 30px rgba(15,23,42,0.12)', height: '100%' }}
-                        styles={{ body: { padding: '24px 16px' } }}
-                    >
-                        {charts?.deptDist?.length ? (
-                            <ResponsiveContainer width="100%" height={isMobile ? 260 : 300}>
-                                <PieChart>
-                                    <Pie
-                                        data={charts.deptDist}
-                                        dataKey="count"
-                                        nameKey="name"
-                                        cx={isMobile ? '50%' : '35%'}
-                                        cy="50%"
-                                        innerRadius={isMobile ? 48 : 60}
-                                        outerRadius={isMobile ? 82 : 95}
-                                        paddingAngle={2}
-                                        stroke="none"
-                                    >
-                                        {charts.deptDist.map((_, i) => (
-                                            <Cell key={i} fill={DEPT_COLORS[i % DEPT_COLORS.length]} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip 
-                                        content={(props: any) => {
-                                            if (!props.active || !props.payload?.length) return null;
-                                            const { name, value } = props.payload[0];
-                                            const total = charts.deptDist.reduce((acc, curr) => acc + curr.count, 0);
-                                            const percent = total > 0 ? (value / total) * 100 : 0;
-                                            return (
-                                                <div style={{ background: '#fff', borderRadius: 12, boxShadow: '0 8px 20px rgba(0,0,0,0.1)', padding: '8px 12px', border: '1px solid #e2e8f0', fontSize: 12 }}>
-                                                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{name}</div>
-                                                    <div style={{ color: '#475569' }}>{value} văn bản · <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{percent.toFixed(1)}%</span></div>
-                                                </div>
-                                            );
-                                        }} 
-                                    />
-                                    {!isMobile && (
-                                        <Legend 
-                                            layout="vertical" 
-                                            verticalAlign="middle" 
-                                            align="right" 
-                                            iconType="circle"
-                                            wrapperStyle={{ paddingLeft: 20, fontSize: 12, lineHeight: '22px' }}
-                                        />
-                                    )}
-                                </PieChart>
-                            </ResponsiveContainer>
-                        ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>Không có dữ liệu</div>
-                        )}
-                    </Card>
-                </Col>
-
-                {/* Recent activities */}
-                <Col xs={24} lg={10}>
-                    <Card
-                        title={`🕓 Hoạt động gần đây`}
-                        size="small"
-                        style={{ borderRadius: 16, boxShadow: '0 8px 30px rgba(15,23,42,0.12)', height: '100%' }}
-                        styles={{ body: { maxHeight: 350, overflowY: 'auto', padding: 16 } }}
-                    >
-                        {activities.length ? (
-                            <div>
-                                {activities.map(a => (
-                                    <div key={a.id} style={{ padding: '8px 0', borderBottom: '1px solid #f0f0f0', fontSize: 13 }}>
-                                        <div><strong>{a.UserOrg?.fullName ?? a.User?.fullName ?? 'Hệ thống'}</strong> — <Tag color="blue" style={{ margin: 0 }}>{a.action}</Tag></div>
-                                        <div style={{ color: '#888', marginTop: 2 }}>{a.description ?? a.module} · {new Date(a.createdAt).toLocaleString('vi-VN')}</div>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>Không có dữ liệu</div>
-                        )}
-                    </Card>
-                </Col>
-            </Row>
-        </div>
+      <div style={{ textAlign: "center", paddingTop: 80 }}>
+        <Spin size="large" />
+      </div>
     );
+  }
+
+  if (error) {
+    return (
+      <div>
+        <div className="page-header">
+          <h1 className="page-title">Dashboard quản trị</h1>
+        </div>
+        <Alert type="error" message={error} style={{ marginTop: 24 }} />
+      </div>
+    );
+  }
+
+  const kpiCards = [
+    {
+      key: "users",
+      label: "NGƯỜI DÙNG",
+      value: stats?.users.total ?? 0,
+      sub: `${stats?.users.active ?? 0} đang hoạt động`,
+      icon: <TeamOutlined />,
+      accent: "#3b82f6",
+      soft: "#eff6ff",
+    },
+    {
+      key: "docs",
+      label: "TỔNG VĂN BẢN",
+      value: stats?.documents.total ?? 0,
+      sub: `${stats?.documents.published ?? 0} đã ban hành`,
+      icon: <FileTextOutlined />,
+      accent: "#10b981",
+      soft: "#ecfdf5",
+    },
+    {
+      key: "pending",
+      label: "CHỜ XỬ LÝ",
+      value: stats?.documents.pending ?? 0,
+      sub: "Đang trong quy trình",
+      icon: <ClockCircleOutlined />,
+      accent: "#f59e0b",
+      soft: "#fffbeb",
+    },
+    {
+      key: "signed",
+      label: "ĐÃ KÝ",
+      value: stats?.documents.signed ?? 0,
+      sub: "Chờ ban hành hoặc lưu trữ",
+      icon: <CheckCircleOutlined />,
+      accent: "#06b6d4",
+      soft: "#ecfeff",
+    },
+  ];
+
+  const renderBarTooltip = (props: any) => {
+    if (!props.active || !props.payload?.length) return null;
+    const { payload, label } = props;
+    return (
+      <div
+        style={{
+          background: "#fff",
+          borderRadius: 12,
+          boxShadow: "0 8px 20px rgba(15,23,42,0.18)",
+          padding: "8px 12px",
+          border: "1px solid #e2e8f0",
+          fontSize: 12,
+        }}
+      >
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>{label}</div>
+        <div style={{ color: "#4b5563" }}>
+          {(payload[0].value as number).toLocaleString("vi-VN")} văn bản
+        </div>
+      </div>
+    );
+  };
+
+  const renderPieTooltip = (props: any) => {
+    if (!props.active || !props.payload?.length) return null;
+    const item = props.payload[0];
+    return (
+      <div
+        style={{
+          background: "#fff",
+          borderRadius: 12,
+          boxShadow: "0 8px 20px rgba(15,23,42,0.18)",
+          padding: "8px 12px",
+          border: "1px solid #e2e8f0",
+          fontSize: 12,
+        }}
+      >
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>{item.name}</div>
+        <div style={{ color: "#475569" }}>
+          {Number(item.value).toLocaleString("vi-VN")}
+        </div>
+      </div>
+    );
+  };
+
+  const maxDept = Math.max(...topDepts.map((d) => d.count), 1);
+  const maxType = Math.max(...topTypes.map((d) => d.count), 1);
+  const maxProcess = Math.max(...processingOverview.map((d) => d.value), 1);
+
+  return (
+    <div style={{ paddingBottom: 28 }}>
+      {/* Hero */}
+      <div
+        style={{
+          background:
+            "linear-gradient(135deg, #312e81 0%, #4c1d95 48%, #6d28d9 100%)",
+          borderRadius: 20,
+          padding: isMobile ? "20px 18px" : "26px 28px",
+          color: "#fff",
+          marginBottom: 18,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 16,
+          flexWrap: "wrap",
+          boxShadow: "0 18px 40px rgba(76, 29, 149, 0.28)",
+        }}
+      >
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div
+            style={{
+              fontSize: isMobile ? 22 : 28,
+              fontWeight: 800,
+              letterSpacing: -0.3,
+              lineHeight: 1.2,
+            }}
+          >
+            Dashboard quản trị
+          </div>
+          <div
+            style={{
+              marginTop: 8,
+              opacity: 0.88,
+              fontSize: 14,
+              maxWidth: 560,
+              lineHeight: 1.5,
+            }}
+          >
+            Theo dõi người dùng, văn bản, luồng trình ký và hoạt động hệ thống
+            theo thời gian thực.
+          </div>
+        </div>
+        <div
+          style={{
+            background: "rgba(255,255,255,0.12)",
+            border: "1px solid rgba(255,255,255,0.18)",
+            borderRadius: 16,
+            padding: "12px 16px 12px 12px",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            backdropFilter: "blur(8px)",
+            minWidth: isMobile ? "100%" : 220,
+          }}
+        >
+          <Progress
+            type="circle"
+            percent={completionRate.percent}
+            size={68}
+            strokeWidth={9}
+            strokeColor="#a78bfa"
+            trailColor="rgba(255,255,255,0.18)"
+            format={(p) => (
+              <span style={{ color: "#fff", fontWeight: 800, fontSize: 16 }}>
+                {p}%
+              </span>
+            )}
+          />
+          <div>
+            <div style={{ fontSize: 12, opacity: 0.85 }}>
+              Tỷ lệ hoàn tất văn bản
+            </div>
+            <div style={{ fontWeight: 700, fontSize: 18, marginTop: 2 }}>
+              {completionRate.done}/{completionRate.total}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* KPI row */}
+      <Row gutter={[14, 14]}>
+        {kpiCards.map((card) => (
+          <Col xs={24} sm={12} xl={6} key={card.key}>
+            <div
+              style={{
+                ...PANEL,
+                padding: "18px 18px 14px",
+                position: "relative",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      letterSpacing: 0.6,
+                      color: "#64748b",
+                    }}
+                  >
+                    {card.label}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 32,
+                      fontWeight: 800,
+                      color: "#0f172a",
+                      lineHeight: 1.15,
+                      marginTop: 6,
+                    }}
+                  >
+                    {card.value.toLocaleString("vi-VN")}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "#64748b",
+                      marginTop: 6,
+                    }}
+                  >
+                    {card.sub}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: card.soft,
+                    color: card.accent,
+                    display: "grid",
+                    placeItems: "center",
+                    fontSize: 18,
+                    flexShrink: 0,
+                  }}
+                >
+                  {card.icon}
+                </div>
+              </div>
+              <div
+                style={{
+                  height: 4,
+                  borderRadius: 999,
+                  background: card.accent,
+                  marginTop: 14,
+                  opacity: 0.9,
+                }}
+              />
+            </div>
+          </Col>
+        ))}
+      </Row>
+
+      {/* Secondary metrics */}
+      <Row gutter={[14, 14]} style={{ marginTop: 14 }}>
+        <Col xs={24} md={8}>
+          <div
+            style={{
+              ...PANEL,
+              padding: "14px 16px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 11,
+                  background: "#f5f3ff",
+                  color: "#7c3aed",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                <ApartmentOutlined />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>Phòng ban</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+                  {stats?.departments.total ?? 0}
+                </div>
+              </div>
+            </div>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => navigate("/admin/departments")}
+              style={{ paddingInline: 0, fontWeight: 600 }}
+            >
+              Xem tất cả <ArrowRightOutlined />
+            </Button>
+          </div>
+        </Col>
+        <Col xs={24} md={8}>
+          <div
+            style={{
+              ...PANEL,
+              padding: "14px 16px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 11,
+                  background: "#eff6ff",
+                  color: "#2563eb",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                <PartitionOutlined />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>
+                  Luồng trình ký
+                </div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+                  {stats?.workflows.total ?? 0}
+                </div>
+              </div>
+            </div>
+            <Tag color="blue" style={{ margin: 0, borderRadius: 999 }}>
+              Đang cấu hình
+            </Tag>
+          </div>
+        </Col>
+        <Col xs={24} md={8}>
+          <div
+            style={{
+              ...PANEL,
+              padding: "14px 16px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 11,
+                  background: "#fff1f2",
+                  color: "#e11d48",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                <LockOutlined />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>
+                  Tài khoản khóa
+                </div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+                  {stats?.users.locked ?? 0}
+                </div>
+              </div>
+            </div>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => navigate("/admin/users")}
+              style={{ paddingInline: 0, fontWeight: 600 }}
+            >
+              Cần kiểm tra
+            </Button>
+          </div>
+        </Col>
+      </Row>
+
+      {/* Main charts */}
+      <Row gutter={[14, 14]} style={{ marginTop: 14 }}>
+        <Col xs={24} lg={14}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>
+              Văn bản theo tháng
+            </div>
+            {charts?.monthlyDocs?.length ? (
+              <ResponsiveContainer width="100%" height={isMobile ? 220 : 260}>
+                <BarChart data={charts.monthlyDocs}>
+                  <defs>
+                    <linearGradient id="adminMonthlyBar" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#7c3aed" stopOpacity={0.95} />
+                      <stop offset="100%" stopColor="#6366f1" stopOpacity={0.75} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="#e2e8f0"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="month"
+                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tickLine={false}
+                    axisLine={{ stroke: "#e2e8f0" }}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tickLine={false}
+                    axisLine={{ stroke: "#e2e8f0" }}
+                  />
+                  <Tooltip
+                    content={renderBarTooltip}
+                    cursor={{ fill: "rgba(148,163,184,0.12)" }}
+                  />
+                  <Bar
+                    dataKey="count"
+                    name="Văn bản"
+                    fill="url(#adminMonthlyBar)"
+                    radius={[8, 8, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div style={{ textAlign: "center", padding: 48, color: "#94a3b8" }}>
+                Chưa có dữ liệu
+              </div>
+            )}
+          </div>
+        </Col>
+        <Col xs={24} lg={10}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>
+              Phân loại trạng thái
+            </div>
+            {statusPieData.length ? (
+              <ResponsiveContainer width="100%" height={isMobile ? 240 : 260}>
+                <PieChart>
+                  <Pie
+                    data={statusPieData}
+                    dataKey="count"
+                    nameKey="name"
+                    cx="50%"
+                    cy="46%"
+                    innerRadius={isMobile ? 48 : 58}
+                    outerRadius={isMobile ? 78 : 90}
+                    paddingAngle={3}
+                    stroke="none"
+                  >
+                    {statusPieData.map((entry, i) => (
+                      <Cell key={i} fill={entry.fill} />
+                    ))}
+                  </Pie>
+                  <Tooltip content={renderPieTooltip} />
+                  <Legend
+                    iconType="circle"
+                    wrapperStyle={{ fontSize: 11, paddingTop: 4 }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <div style={{ textAlign: "center", padding: 48, color: "#94a3b8" }}>
+                Không có dữ liệu
+              </div>
+            )}
+          </div>
+        </Col>
+      </Row>
+
+      {/* Dept + activity */}
+      <Row gutter={[14, 14]} style={{ marginTop: 14 }}>
+        <Col xs={24} lg={12}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 14 }}>
+              Top phòng ban phát sinh văn bản
+            </div>
+            {topDepts.length ? (
+              <div style={{ display: "grid", gap: 12 }}>
+                {topDepts.map((dept, index) => (
+                  <div key={`${dept.name}-${index}`}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        marginBottom: 6,
+                        fontSize: 13,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          color: "#1e293b",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {dept.name}
+                      </span>
+                      <span style={{ color: "#64748b", flexShrink: 0 }}>
+                        {dept.count}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        height: 10,
+                        borderRadius: 999,
+                        background: "#f1f5f9",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.max(8, (dept.count / maxDept) * 100)}%`,
+                          height: "100%",
+                          borderRadius: 999,
+                          background: DEPT_COLORS[index % DEPT_COLORS.length],
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ textAlign: "center", padding: 40, color: "#94a3b8" }}>
+                Không có dữ liệu
+              </div>
+            )}
+          </div>
+        </Col>
+        <Col xs={24} lg={12}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>
+              Hoạt động gần đây
+            </div>
+            {activities.length ? (
+              <div
+                style={{
+                  maxHeight: isMobile ? 320 : 360,
+                  overflowY: "auto",
+                  display: "grid",
+                  gap: 2,
+                }}
+              >
+                {activities.map((a) => {
+                  const actor =
+                    a.UserOrg?.fullName ||
+                    a.User?.fullName ||
+                    a.User?.username ||
+                    a.username ||
+                    "Hệ thống";
+                  return (
+                    <div
+                      key={a.id}
+                      style={{
+                        padding: "10px 4px",
+                        borderBottom: "1px solid #f1f5f9",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        alignItems: "flex-start",
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 13,
+                            color: "#0f172a",
+                          }}
+                        >
+                          {actor}
+                        </div>
+                        <div
+                          style={{
+                            color: "#64748b",
+                            fontSize: 12,
+                            marginTop: 2,
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          {a.description ?? a.module}
+                        </div>
+                        <div
+                          style={{
+                            color: "#94a3b8",
+                            fontSize: 11,
+                            marginTop: 4,
+                          }}
+                        >
+                          {new Date(a.createdAt).toLocaleString("vi-VN")}
+                        </div>
+                      </div>
+                      <Tag
+                        color={actionTagColor(a.action)}
+                        style={{ margin: 0, flexShrink: 0, borderRadius: 999 }}
+                      >
+                        {a.action}
+                      </Tag>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ textAlign: "center", padding: 40, color: "#94a3b8" }}>
+                Không có dữ liệu
+              </div>
+            )}
+          </div>
+        </Col>
+      </Row>
+
+      {/* Bottom summary */}
+      <Row gutter={[14, 14]} style={{ marginTop: 14 }}>
+        <Col xs={24} lg={8}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 14 }}>
+              Tổng quan xử lý
+            </div>
+            <div style={{ display: "grid", gap: 12 }}>
+              {processingOverview.map((item) => (
+                <div key={item.name}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 12,
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span style={{ color: "#475569", fontWeight: 600 }}>
+                      {item.name}
+                    </span>
+                    <span style={{ color: "#64748b" }}>{item.value}</span>
+                  </div>
+                  <div
+                    style={{
+                      height: 8,
+                      borderRadius: 999,
+                      background: "#f1f5f9",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${Math.max(6, (item.value / maxProcess) * 100)}%`,
+                        height: "100%",
+                        borderRadius: 999,
+                        background: item.color,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Col>
+        <Col xs={24} lg={8}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>
+              Phân bổ độ khẩn
+            </div>
+            {urgencyPieData.length ? (
+              <ResponsiveContainer width="100%" height={200}>
+                <PieChart>
+                  <Pie
+                    data={urgencyPieData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="45%"
+                    innerRadius={42}
+                    outerRadius={68}
+                    paddingAngle={3}
+                    stroke="none"
+                  >
+                    {urgencyPieData.map((entry, i) => (
+                      <Cell key={i} fill={entry.fill} />
+                    ))}
+                  </Pie>
+                  <Tooltip content={renderPieTooltip} />
+                  <Legend iconType="circle" wrapperStyle={{ fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <div style={{ textAlign: "center", padding: 40, color: "#94a3b8" }}>
+                Không có dữ liệu
+              </div>
+            )}
+          </div>
+        </Col>
+        <Col xs={24} lg={8}>
+          <div style={{ ...PANEL, padding: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 14 }}>
+              Top loại văn bản
+            </div>
+            {topTypes.length ? (
+              <div style={{ display: "grid", gap: 12 }}>
+                {topTypes.map((item, index) => (
+                  <div key={`${item.name}-${index}`}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        marginBottom: 6,
+                        fontSize: 12,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          color: "#1e293b",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {item.name}
+                      </span>
+                      <span style={{ color: "#64748b", flexShrink: 0 }}>
+                        {item.count}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        height: 8,
+                        borderRadius: 999,
+                        background: "#f1f5f9",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.max(8, (item.count / maxType) * 100)}%`,
+                          height: "100%",
+                          borderRadius: 999,
+                          background: DEPT_COLORS[index % DEPT_COLORS.length],
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ textAlign: "center", padding: 40, color: "#94a3b8" }}>
+                Không có dữ liệu
+              </div>
+            )}
+          </div>
+        </Col>
+      </Row>
+    </div>
+  );
 };
 
 export default AdminDashboard;

@@ -520,7 +520,11 @@ export class PublishingService {
           emailSentAt: emailResult.sent ? new Date() : null,
         },
       });
-    })();
+    })().catch((error) => {
+      this.logger.error(
+        `Document #${documentId}: cập nhật trạng thái email ban hành thất bại: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
 
     return { published: true };
   }
@@ -579,8 +583,69 @@ export class PublishingService {
     };
   }
 
+  async addPublishRecipients(
+    documentId: number,
+    username: string,
+    requestedUsernames: string[],
+  ) {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: {
+        id: true,
+        status: true,
+        createdByUsername: true,
+        title: true,
+        documentNumber: true,
+        branchId: true,
+        specificAssignees: true,
+        DocPublish: { select: { publishedByUsername: true } },
+      },
+    });
+    if (!doc) throw new NotFoundException('Không tìm thấy văn bản');
+    if (doc.status !== 'published' || !doc.DocPublish) {
+      throw new BadRequestException('Chỉ được thêm người nhận cho văn bản đã ban hành');
+    }
+    if (username !== doc.createdByUsername && username !== doc.DocPublish.publishedByUsername) {
+      throw new ForbiddenException('Bạn không có quyền thêm người nhận');
+    }
+
+    const tokens = Array.from(
+      new Set(requestedUsernames.map((value) => String(value).trim()).filter(Boolean)),
+    );
+    if (!tokens.length) throw new BadRequestException('Chưa chọn người nhận');
+    const resolved = await this.resolvePublishRecipientTokens(tokens);
+    const existing = doc.specificAssignees && typeof doc.specificAssignees === 'object'
+      ? (doc.specificAssignees as Record<string, unknown>)
+      : {};
+    const current = Array.isArray(existing.__uploadRecipientUsernames)
+      ? existing.__uploadRecipientUsernames.map(String)
+      : Array.isArray(existing.__uploadRecipientUserIds)
+        ? existing.__uploadRecipientUserIds.map(String)
+        : [];
+    const added = Array.from(new Set([...current, ...resolved]));
+
+    await this.prisma.document.update({
+      where: { id: documentId },
+      data: { specificAssignees: jsonInput({ ...existing, __uploadRecipientUsernames: added }) },
+    });
+    await this.prisma.notification.createMany({
+      data: resolved.map((recipient) => ({
+        branchId: doc.branchId ?? 0,
+        username: recipient,
+        title: `Văn bản đã ban hành: ${doc.documentNumber}`,
+        message: `Văn bản "${doc.title}" đã được thêm bạn vào danh sách nơi nhận.`,
+        type: 'publish',
+        referenceType: 'document',
+        referenceId: documentId,
+      })),
+      skipDuplicates: true,
+    } as any);
+    void this.notificationsService.dispatchPushForUsers(resolved);
+    return { message: 'Đã thêm người nhận', usernames: added };
+  }
+
   /**
-   * Tổng hợp danh sách UserID nhận thông báo khi Ban hành dựa trên cấp bậc người ban hành:
+   * Danh sách người nhận theo nơi nhận / phạm vi ban hành (không gồm người tham gia luồng ký):
    * 1. TGD / PTGD (Ban điều hành): Ban hành tới toàn bộ nhân viên trong chi nhánh (scope=branch).
    * 2. Trưởng khối: Ban hành tới toàn bộ nhân viên trong khối đó (scope=block).
    * 3. Trưởng phòng: Ban hành tới riêng nhân viên trong phòng ban đó (scope=department).
@@ -749,38 +814,35 @@ export class PublishingService {
       }
     }
 
-    // Luôn gồm mọi người đã tham gia / được gán trong luồng trình ký.
-    const [approvalUsers, signatureUsers, waitingApprovals] = await Promise.all(
-      [
-        this.prisma.docApproval.findMany({
-          where: { documentId },
-          select: { approverUsername: true, delegatedToUsername: true },
-        }),
-        this.prisma.docSignature.findMany({
-          where: { documentId },
-          select: { signerUsername: true },
-        }),
-        this.prisma.docApproval.findMany({
-          where: { documentId, status: 'waiting' },
-          select: { approverUsername: true },
-        }),
-      ],
+    // Người tham gia luồng ký/duyệt cũng là người nhận văn bản sau khi ban hành.
+    // Không dùng danh sách email ở đây vì email chỉ phục vụ gửi thông báo.
+    const [workflowApprovals, workflowSignatures] = await Promise.all([
+      this.prisma.docApproval.findMany({
+        where: { documentId },
+        select: { approverUsername: true, delegatedToUsername: true },
+      }),
+      this.prisma.docSignature.findMany({
+        where: { documentId },
+        select: { signerUsername: true },
+      }),
+    ]);
+    const workflowParticipants = [
+      ...workflowApprovals.flatMap((approval) => [
+        approval.approverUsername,
+        approval.delegatedToUsername,
+      ]),
+      ...workflowSignatures.map((signature) => signature.signerUsername),
+    ].filter((username): username is string => Boolean(username?.trim()));
+    recipientUsernames = Array.from(
+      new Set([...recipientUsernames, ...workflowParticipants]),
     );
+
+    void publishedByUsername;
 
     return {
       usernames: Array.from(
         new Set(
-          [
-            ...recipientUsernames,
-            ...approvalUsers.flatMap((u) => [
-              u.approverUsername,
-              u.delegatedToUsername,
-            ]),
-            ...signatureUsers.map((u) => u.signerUsername),
-            ...waitingApprovals.map((u) => u.approverUsername),
-            publishedByUsername,
-            doc.createdByUsername,
-          ].filter((u): u is string => Boolean(u && String(u).trim())),
+          recipientUsernames.filter((u) => Boolean(u && String(u).trim())),
         ),
       ),
       scope,

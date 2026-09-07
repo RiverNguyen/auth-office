@@ -38,8 +38,8 @@ export const WORKFLOW_ACTION_CFG: Record<
   },
   /** @deprecated Chỉ để hiển thị bước cũ — thiết kế mới dùng approve + checkbox Ký nháy */
   initial_sign: {
-    label: "Ký duyệt (ký nháy)",
-    color: "#10b981",
+    label: "Ký nháy",
+    color: "#d97706",
     icon: React.createElement(CheckCircleOutlined),
   },
   publish: {

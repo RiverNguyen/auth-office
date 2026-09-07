@@ -242,7 +242,7 @@ const signatureService = {
 
   getMisaCertificates: (userName?: string, password?: string) =>
     apiClient
-      .get(`/api/v1/misa-esign/certificates`, { params: { userName, password } })
+      .post(`/api/v1/misa-esign/certificates`, { userName, password })
       .then((r) => {
         const data = unwrapResponse<any>(r.data);
         const list = Array.isArray(data) ? data : (data?.data ?? []);

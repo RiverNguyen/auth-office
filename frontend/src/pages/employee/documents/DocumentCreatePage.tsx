@@ -180,10 +180,12 @@ const DocumentCreatePage: React.FC = () => {
   const watchedTitle = Form.useWatch("title", form);
   const watchedUploadAudience = Form.useWatch("uploadAudience", form);
   const watchedReceiverAudience = Form.useWatch("receiverAudience", form);
+  const watchedViewerEnabled = Form.useWatch("viewerEnabled", form);
   const watchedViewerAudience = Form.useWatch("viewerAudience", form);
   const watchedSecurity = Form.useWatch("security", form);
   const requiresDesignatedAudience =
     watchedSecurity === "secret" || watchedSecurity === "top_secret";
+  const requiresPeopleOnlyAudience = watchedSecurity === "top_secret";
   const [currentStep, setCurrentStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -239,9 +241,24 @@ const DocumentCreatePage: React.FC = () => {
       ...(uploadOnly
         ? { uploadAudience: "custom" }
         : { receiverAudience: "custom" }),
-      viewerAudience: "custom",
     });
   }, [form, uploadOnly, requiresDesignatedAudience]);
+
+  useEffect(() => {
+    if (!requiresPeopleOnlyAudience) return;
+    form.setFieldsValue({
+      ...(uploadOnly
+        ? { uploadAudience: "custom" }
+        : { receiverAudience: "custom" }),
+      receiverBravoDepartmentId: undefined,
+      receiverBravoDepartmentIds: [],
+      receiverDepartmentId: undefined,
+      viewerBravoDepartmentIds: [],
+      ...(form.getFieldValue("viewerEnabled")
+        ? { viewerAudience: "custom" }
+        : {}),
+    });
+  }, [form, uploadOnly, requiresPeopleOnlyAudience]);
 
   useEffect(() => {
     if (uploadOnly) return;
@@ -267,19 +284,19 @@ const DocumentCreatePage: React.FC = () => {
   }, [form, uploadOnly, watchedUploadAudience]);
 
   useEffect(() => {
+    if (!watchedViewerEnabled) return;
     if (watchedViewerAudience === "public") {
       form.setFieldsValue({
         viewerBravoDepartmentIds: [],
         viewerUserIds: [],
       });
     }
-  }, [form, watchedViewerAudience]);
+  }, [form, watchedViewerEnabled, watchedViewerAudience]);
 
   const [officeDraftLoading, setOfficeDraftLoading] = useState(false);
   const [showSuccessAnim, setShowSuccessAnim] = useState(false);
   const [successAnimTitle, setSuccessAnimTitle] = useState("");
   const [successAnimDesc, setSuccessAnimDesc] = useState("");
-  const [publishing, setPublishing] = useState(false);
   const [zoneEditorOpen, setZoneEditorOpen] = useState(false);
   const [selectedAttachmentUrl, setSelectedAttachmentUrl] = useState<
     string | null
@@ -757,11 +774,26 @@ const DocumentCreatePage: React.FC = () => {
 
   useEffect(() => {
     setLoadingOpts(true);
+    documentTypeService
+      .getDocTypes({ limit: 100 })
+      .then((dtRes) => {
+        const dtList = Array.isArray(dtRes)
+          ? dtRes
+          : ((dtRes as any).data ?? []);
+        setDocTypes(dtList.filter((d: DocumentType) => d.status === "active"));
+      })
+      .catch(() => setDocTypes([]));
+    departmentService.getDepartments().then(setDepartments).catch(() => setDepartments([]));
+    departmentService
+      .getBravoTree()
+      .then((result) => {
+        const tree = result.data ?? [];
+        setBravoDepartmentTree(tree);
+        setBravoDepartmentOptions(flattenBravoDepartmentOptions(tree));
+      })
+      .catch(() => setBravoDepartmentTree([]));
     Promise.all([
       workflowService.getWorkflows({ limit: 1000 }),
-      documentTypeService.getDocTypes({ limit: 100 }),
-      departmentService.getDepartments(),
-      departmentService.getBravoTree().catch(() => ({ data: [] })),
       roleService.getRoles().catch(() => []),
       userService.getUsers({ limit: 1000 }).catch(() => ({ data: [] })),
       positionService.getPositions({ includeInactive: true }).catch(() => []),
@@ -772,9 +804,6 @@ const DocumentCreatePage: React.FC = () => {
       .then(
         ([
           wfs,
-          dtRes,
-          depts,
-          bravoTreeRes,
           roleRes,
           userRes,
           positionRes,
@@ -782,17 +811,6 @@ const DocumentCreatePage: React.FC = () => {
         ]) => {
           const wfList = Array.isArray(wfs) ? wfs : ((wfs as any).data ?? []);
           setWorkflows(wfList.filter((w: any) => w.status === "active"));
-          const dtList = Array.isArray(dtRes)
-            ? dtRes
-            : ((dtRes as any).data ?? []);
-          setDocTypes(
-            dtList.filter((d: DocumentType) => d.status === "active"),
-          );
-          setDepartments(depts);
-          setBravoDepartmentTree(bravoTreeRes.data ?? []);
-          setBravoDepartmentOptions(
-            flattenBravoDepartmentOptions(bravoTreeRes.data ?? []),
-          );
           setRoles(Array.isArray(roleRes) ? roleRes : []);
           const userList = userRes.data || [];
           setUsers(userList);
@@ -825,7 +843,10 @@ const DocumentCreatePage: React.FC = () => {
       if (!selectedDocTypeId) return true;
       // Show workflows that are generic (no documentTypeId) or mapped to selected doc type.
       const docTypeMatch =
-        !wf.documentTypeId || wf.documentTypeId === selectedDocTypeId;
+        (!wf.documentTypeId && !(wf.documentTypeIds?.length)) ||
+        (wf.documentTypeIds?.length
+          ? wf.documentTypeIds.includes(selectedDocTypeId)
+          : wf.documentTypeId === selectedDocTypeId);
       if (!docTypeMatch) return false;
 
       // If receiver Bravo department isn't selected yet, don't restrict by domain.
@@ -882,6 +903,29 @@ const DocumentCreatePage: React.FC = () => {
     }
     return resolveUserLocalDepartment(user as any, departments);
   }, [currentBackendUser, user, departments]);
+
+  const availableDocTypes = useMemo(() => {
+    const userBravoDeptIds = Array.isArray((currentBackendUser as any)?.bravoDepartmentIds)
+      ? ((currentBackendUser as any).bravoDepartmentIds as unknown[])
+          .map(Number)
+          .filter(Number.isFinite)
+      : Array.isArray((user as any)?.bravoDepartmentIds)
+        ? ((user as any).bravoDepartmentIds as unknown[])
+            .map(Number)
+            .filter(Number.isFinite)
+        : [];
+    return docTypes.filter((dt) => {
+      const scopedIds =
+        Array.isArray(dt.departmentIds) && dt.departmentIds.length > 0
+          ? dt.departmentIds.map(Number)
+          : dt.departmentId != null
+            ? [Number(dt.departmentId)]
+            : [];
+      if (scopedIds.length === 0) return true;
+      if (userBravoDeptIds.length === 0) return false;
+      return scopedIds.some((id) => userBravoDeptIds.includes(id));
+    });
+  }, [currentBackendUser, docTypes, user]);
 
   const draftingUnitName = useMemo(() => {
     const bravoParentName = formatNearestParentBravoDepartmentName(
@@ -1545,24 +1589,31 @@ const DocumentCreatePage: React.FC = () => {
     values: any,
   ): Partial<CreateDocumentPayload> => {
     const formAudience = values.receiverAudience ?? "public";
-    const deptIds = Array.isArray(values.receiverBravoDepartmentIds)
-      ? values.receiverBravoDepartmentIds.map(Number).filter((id: number) => id > 0)
-      : [];
+    const peopleOnly = values.security === "top_secret";
+    const deptIds = peopleOnly
+      ? []
+      : Array.isArray(values.receiverBravoDepartmentIds)
+        ? values.receiverBravoDepartmentIds
+            .map(Number)
+            .filter((id: number) => id > 0)
+        : [];
     const peopleIds = Array.isArray(values.uploadRecipientUserIds)
       ? values.uploadRecipientUserIds.map(String).filter(Boolean)
       : [];
 
     let audience: "public" | "department" | "private" | "mixed" = "public";
     if (formAudience !== "public") {
-      if (deptIds.length && peopleIds.length) audience = "mixed";
+      if (peopleOnly) audience = "private";
+      else if (deptIds.length && peopleIds.length) audience = "mixed";
       else if (deptIds.length) audience = "department";
       else if (peopleIds.length) audience = "private";
       else audience = "department";
     }
 
     const includeDepartments =
-      audience === "department" || audience === "mixed";
-    const includePeople = audience === "private" || audience === "mixed";
+      !peopleOnly && (audience === "department" || audience === "mixed");
+    const includePeople =
+      audience === "private" || audience === "mixed" || peopleOnly;
 
     return {
       uploadAudience: audience,
@@ -1580,20 +1631,30 @@ const DocumentCreatePage: React.FC = () => {
   const buildViewerPayload = (
     values: any,
   ): Partial<CreateDocumentPayload> => {
-    const viewerAudience = values.viewerAudience ?? "public";
-    const viewerBravoDepartmentIds = Array.isArray(values.viewerBravoDepartmentIds)
-      ? values.viewerBravoDepartmentIds
-          .map(Number)
-          .filter((id: number) => id > 0)
-      : [];
+    const viewerEnabled = values.viewerEnabled === true;
+    const peopleOnly = values.security === "top_secret";
+    const viewerAudience = viewerEnabled
+      ? peopleOnly
+        ? "custom"
+        : (values.viewerAudience ?? "public")
+      : "public";
+    const viewerBravoDepartmentIds =
+      peopleOnly || !Array.isArray(values.viewerBravoDepartmentIds)
+        ? []
+        : values.viewerBravoDepartmentIds
+            .map(Number)
+            .filter((id: number) => id > 0);
     const viewerUserIds = Array.isArray(values.viewerUserIds)
       ? values.viewerUserIds.map(String).filter(Boolean)
       : [];
 
     return {
       viewerBravoDepartmentIds:
-        viewerAudience === "custom" ? viewerBravoDepartmentIds : [],
-      viewerUserIds: viewerAudience === "custom" ? viewerUserIds : [],
+        viewerEnabled && viewerAudience === "custom"
+          ? viewerBravoDepartmentIds
+          : [],
+      viewerUserIds:
+        viewerEnabled && viewerAudience === "custom" ? viewerUserIds : [],
     };
   };
 
@@ -1610,8 +1671,6 @@ const DocumentCreatePage: React.FC = () => {
   });
 
   const validateFirstStep = async () => {
-    const security = form.getFieldValue("security");
-    const restricted = security === "secret" || security === "top_secret";
     await form.validateFields(
       uploadOnly
         ? [
@@ -1620,13 +1679,6 @@ const DocumentCreatePage: React.FC = () => {
             "uploadAudience",
             "receiverBravoDepartmentIds",
             "uploadRecipientUserIds",
-            ...(restricted
-              ? ([
-                  "viewerAudience",
-                  "viewerBravoDepartmentIds",
-                  "viewerUserIds",
-                ] as const)
-              : []),
           ]
         : [
             "title",
@@ -1634,13 +1686,6 @@ const DocumentCreatePage: React.FC = () => {
             "receiverAudience",
             "receiverBravoDepartmentIds",
             "uploadRecipientUserIds",
-            ...(restricted
-              ? ([
-                  "viewerAudience",
-                  "viewerBravoDepartmentIds",
-                  "viewerUserIds",
-                ] as const)
-              : []),
           ],
     );
     const title = String(form.getFieldValue("title") ?? "").trim();
@@ -1852,23 +1897,20 @@ const DocumentCreatePage: React.FC = () => {
           setCurrentStep(0);
           return;
         }
-        if (
+        if (values.security === "top_secret") {
+          if (!values.uploadRecipientUserIds?.length) {
+            messageApi.warning(
+              "Văn bản Tối mật phải Chỉ định ít nhất 1 người nhận cụ thể.",
+            );
+            setCurrentStep(0);
+            return;
+          }
+        } else if (
           !values.receiverBravoDepartmentIds?.length &&
           !values.uploadRecipientUserIds?.length
         ) {
           messageApi.warning(
             "Vui lòng chọn ít nhất 1 phòng ban hoặc 1 người nhận.",
-          );
-          setCurrentStep(0);
-          return;
-        }
-        if (
-          values.viewerAudience === "public" ||
-          (!values.viewerBravoDepartmentIds?.length &&
-            !values.viewerUserIds?.length)
-        ) {
-          messageApi.warning(
-            "Văn bản Mật/Tối mật phải Chỉ định Viewer (phòng ban hoặc người được xem).",
           );
           setCurrentStep(0);
           return;
@@ -2145,122 +2187,6 @@ const DocumentCreatePage: React.FC = () => {
     }
   };
 
-  const handlePublishDirectly = async () => {
-    const values = form.getFieldsValue();
-
-    if (!values.title?.trim()) {
-      messageApi.warning("Vui lòng nhập tiêu đề văn bản");
-      return;
-    }
-
-    if (!values.docType) {
-      await form.validateFields(["docType"]).catch(() => undefined);
-      messageApi.warning("Vui lòng chọn loại văn bản");
-      return;
-    }
-
-    if (contentTab === "pdf") {
-      const hasPdf = fileList.some(
-        (f) =>
-          f.name?.toLowerCase().endsWith(".pdf") ||
-          f.fileName?.toLowerCase().endsWith(".pdf"),
-      );
-      if (!hasPdf) {
-        messageApi.warning("Vui lòng tải lên ít nhất 1 file PDF để ban hành.");
-        return;
-      }
-    }
-
-    if (contentTab === "template" && !officeDraftKey) {
-      messageApi.warning("Vui lòng chọn loại văn bản có biểu mẫu ONLYOFFICE.");
-      return;
-    }
-
-    setPublishing(true);
-    let createdDocId: number | null = null;
-    try {
-      const officeSaved = await forceSaveCurrentOfficeDraft();
-      if (!officeSaved) return;
-
-      const draftPayload = {
-        title: values.title,
-        documentNumber: values.number?.trim() || undefined,
-        documentTypeId: Number(values.docType),
-        workflowId: undefined,
-        content: contentTab === "template" ? "" : (values.content ?? ""),
-        officeDraftKey:
-          contentTab === "template" ? (officeDraftKey ?? undefined) : undefined,
-        urgency: (URGENCY_MAP[values.urgency] ?? "thuong") as
-          | "thuong"
-          | "khan"
-          | "hoa_toc",
-        confidentiality: (SECURITY_MAP[values.security] ?? "cong_khai") as
-          | "cong_khai"
-          | "mat"
-          | "toi_mat",
-        ...buildEffectiveWindowPayload(values),
-        notes: values.note,
-        ...buildReceiverPayload(values),
-        ...buildViewerPayload(values),
-        contractValue: values.contractValue
-          ? Number(values.contractValue)
-          : undefined,
-      };
-
-      if (contentTab === "template") {
-        createdDocId = await ensureTemplateZoneDraft(draftPayload);
-      } else {
-        const draft = await documentService.createDraft(draftPayload);
-        createdDocId =
-          (draft as { id?: number })?.id ??
-          (draft as { data?: { id?: number } })?.data?.id ??
-          null;
-      }
-
-      if (createdDocId) {
-        if (contentTab === "template" && officeDraftKey) {
-          await documentService.ensureOfficeDraftPdfAttachment(
-            createdDocId,
-            officeDraftKey,
-          );
-        }
-        if (contentTab === "pdf" && fileList.length > 0) {
-          const filesToUpload = fileList
-            .map((f) => f.originFileObj as File)
-            .filter(Boolean);
-          if (filesToUpload.length > 0) {
-            await documentService.uploadAttachments(
-              createdDocId,
-              filesToUpload,
-              pendingSignatureZones,
-            );
-          }
-        }
-        await documentService.publishDirectlyDoc(createdDocId);
-      }
-
-      setSuccessAnimTitle("Ban hành thành công!");
-      setSuccessAnimDesc("Văn bản đã được ban hành và gửi đến người nhận.");
-      setShowSuccessAnim(true);
-      setTimeout(() => {
-        messageApi.success("Đã ban hành văn bản thành công");
-        setTimeout(() => navigate("/documents/" + createdDocId), 1200);
-      }, 1500);
-    } catch (err: any) {
-      if (createdDocId) {
-        try {
-          await documentService.deleteDocument(createdDocId);
-        } catch {
-          // ignore rollback failures
-        }
-      }
-      const rawMsg = err?.response?.data?.message ?? "Ban hành thất bại";
-      showErrorModal(rawMsg);
-    } finally {
-      setPublishing(false);
-    }
-  };
-
   const STEPS = [
     {
       title: "Thông tin",
@@ -2314,6 +2240,13 @@ const DocumentCreatePage: React.FC = () => {
       border: "#a7f3d0",
       icon: <CheckCircleOutlined />,
     },
+    initial_sign: {
+      label: "Ký nháy",
+      color: "#d97706",
+      bg: "#fffbeb",
+      border: "#fcd34d",
+      icon: <CheckCircleOutlined />,
+    },
     sign: {
       label: "Ký số",
       color: "#4f46e5",
@@ -2334,6 +2267,7 @@ const DocumentCreatePage: React.FC = () => {
     submit: "Trình ký",
     review: "Xét duyệt",
     approve: user?.role === "MANAGER" ? "Ký duyệt" : "Phê duyệt",
+    initial_sign: "Ký nháy",
     sign: "Ký số",
     publish: "Ban hành",
   };
@@ -3342,7 +3276,7 @@ const DocumentCreatePage: React.FC = () => {
                         .includes(input.trim().toLowerCase())
                     }
                     onChange={(val: number) => {
-                      const dt = docTypes.find((d) => d.id === val);
+                      const dt = availableDocTypes.find((d) => d.id === val);
 
                       // Auto-set default workflow
                       if (dt?.defaultWorkflowId) {
@@ -3362,7 +3296,7 @@ const DocumentCreatePage: React.FC = () => {
                       setOfficeDraftConfig(null);
                     }}
                   >
-                    {docTypes.map((dt) => (
+                    {availableDocTypes.map((dt) => (
                       <Select.Option key={dt.id} value={dt.id}>
                         {dt.name}
                       </Select.Option>
@@ -3442,9 +3376,11 @@ const DocumentCreatePage: React.FC = () => {
                   name="security"
                   initialValue="public"
                   extra={
-                    requiresDesignatedAudience
-                      ? "Mật/Tối mật bắt buộc Chỉ định nơi nhận và Viewer (không gửi Tất cả)."
-                      : undefined
+                    requiresPeopleOnlyAudience
+                      ? "Tối mật bắt buộc Chỉ định người nhận cụ thể (không chọn phòng ban)."
+                      : requiresDesignatedAudience
+                        ? "Mật bắt buộc Chỉ định nơi nhận (không gửi Tất cả)."
+                        : undefined
                   }
                 >
                   <Select
@@ -3454,7 +3390,17 @@ const DocumentCreatePage: React.FC = () => {
                           ...(uploadOnly
                             ? { uploadAudience: "custom" }
                             : { receiverAudience: "custom" }),
-                          viewerAudience: "custom",
+                          ...(value === "top_secret"
+                            ? {
+                                receiverBravoDepartmentId: undefined,
+                                receiverBravoDepartmentIds: [],
+                                receiverDepartmentId: undefined,
+                                viewerBravoDepartmentIds: [],
+                                ...(form.getFieldValue("viewerEnabled")
+                                  ? { viewerAudience: "custom" }
+                                  : {}),
+                              }
+                            : {}),
                         });
                       }
                     }}
@@ -3617,79 +3563,100 @@ const DocumentCreatePage: React.FC = () => {
                 {((uploadOnly && watchedUploadAudience === "custom") ||
                   (!uploadOnly && watchedReceiverAudience === "custom")) && (
                   <>
-                    <Form.Item
-                      label="Phòng ban nhận"
-                      name="receiverBravoDepartmentIds"
-                      style={{ gridColumn: "span 1", minWidth: 0 }}
-                      rules={[
-                        {
-                          validator: async (_, value) => {
-                            const people =
-                              form.getFieldValue("uploadRecipientUserIds") ??
-                              [];
-                            if (
-                              (!Array.isArray(value) || value.length === 0) &&
-                              (!Array.isArray(people) || people.length === 0)
-                            ) {
-                              throw new Error(
-                                "Chọn ít nhất 1 phòng ban hoặc 1 người nhận",
-                              );
-                            }
+                    {!requiresPeopleOnlyAudience && (
+                      <Form.Item
+                        label="Phòng ban nhận"
+                        name="receiverBravoDepartmentIds"
+                        style={{ gridColumn: "span 1", minWidth: 0 }}
+                        rules={[
+                          {
+                            validator: async (_, value) => {
+                              const people =
+                                form.getFieldValue("uploadRecipientUserIds") ??
+                                [];
+                              if (
+                                (!Array.isArray(value) || value.length === 0) &&
+                                (!Array.isArray(people) || people.length === 0)
+                              ) {
+                                throw new Error(
+                                  "Chọn ít nhất 1 phòng ban hoặc 1 người nhận",
+                                );
+                              }
+                            },
                           },
-                        },
-                      ]}
-                      help={
-                        uploadOnly
-                          ? "Gửi tới user thuộc phòng ban đã chọn và phòng ban con."
-                          : "Khi ban hành, gửi tới user thuộc phòng ban đã chọn và phòng ban con."
-                      }
-                    >
-                      <Select
-                        mode="multiple"
-                        placeholder="Chọn một hoặc nhiều phòng ban nhận"
-                        allowClear
-                        showSearch
-                        maxTagCount="responsive"
-                        optionFilterProp="label"
-                        filterOption={(input, option) =>
-                          normalizeSelectSearchText(option?.label).includes(
-                            normalizeSelectSearchText(input),
-                          )
+                        ]}
+                        help={
+                          uploadOnly
+                            ? "Gửi tới user thuộc phòng ban đã chọn và phòng ban con."
+                            : "Khi ban hành, gửi tới user thuộc phòng ban đã chọn và phòng ban con."
                         }
-                        onChange={(values: number[]) => {
-                          form.setFieldValue(
-                            "receiverBravoDepartmentId",
-                            values?.[0],
-                          );
-                          form.validateFields([
-                            "receiverBravoDepartmentIds",
-                            "uploadRecipientUserIds",
-                          ]);
-                        }}
                       >
-                        <Select.OptGroup label="Tất cả phòng ban Bravo">
-                          {bravoDepartmentOptions.map((dept) => (
-                            <Option
-                              key={dept.value}
-                              value={dept.value}
-                              label={dept.label}
-                            >
-                              {dept.label}
-                            </Option>
-                          ))}
-                        </Select.OptGroup>
-                      </Select>
-                    </Form.Item>
+                        <Select
+                          mode="multiple"
+                          placeholder="Chọn một hoặc nhiều phòng ban nhận"
+                          allowClear
+                          showSearch
+                          maxTagCount="responsive"
+                          optionFilterProp="label"
+                          filterOption={(input, option) =>
+                            normalizeSelectSearchText(option?.label).includes(
+                              normalizeSelectSearchText(input),
+                            )
+                          }
+                          onChange={(values: number[]) => {
+                            form.setFieldValue(
+                              "receiverBravoDepartmentId",
+                              values?.[0],
+                            );
+                            form.validateFields([
+                              "receiverBravoDepartmentIds",
+                              "uploadRecipientUserIds",
+                            ]);
+                          }}
+                        >
+                          <Select.OptGroup label="Tất cả phòng ban Bravo">
+                            {bravoDepartmentOptions.map((dept) => (
+                              <Option
+                                key={dept.value}
+                                value={dept.value}
+                                label={dept.label}
+                              >
+                                {dept.label}
+                              </Option>
+                            ))}
+                          </Select.OptGroup>
+                        </Select>
+                      </Form.Item>
+                    )}
                     <Form.Item
                       label="Người nhận cụ thể"
                       name="uploadRecipientUserIds"
-                      style={{ gridColumn: "span 1", minWidth: 0 }}
+                      style={{
+                        gridColumn: requiresPeopleOnlyAudience
+                          ? isMobile
+                            ? "span 1"
+                            : "span 2"
+                          : "span 1",
+                        minWidth: 0,
+                      }}
                       rules={[
                         {
                           validator: async (_, value) => {
+                            if (requiresPeopleOnlyAudience) {
+                              if (
+                                !Array.isArray(value) ||
+                                value.length === 0
+                              ) {
+                                throw new Error(
+                                  "Tối mật phải chọn ít nhất 1 người nhận cụ thể",
+                                );
+                              }
+                              return;
+                            }
                             const depts =
-                              form.getFieldValue("receiverBravoDepartmentIds") ??
-                              [];
+                              form.getFieldValue(
+                                "receiverBravoDepartmentIds",
+                              ) ?? [];
                             if (
                               (!Array.isArray(value) || value.length === 0) &&
                               (!Array.isArray(depts) || depts.length === 0)
@@ -3701,7 +3668,11 @@ const DocumentCreatePage: React.FC = () => {
                           },
                         },
                       ]}
-                      help="Có thể chọn thêm người ngoài các phòng ban trên."
+                      help={
+                        requiresPeopleOnlyAudience
+                          ? "Tối mật chỉ được chọn người nhận cụ thể."
+                          : "Có thể chọn thêm người ngoài các phòng ban trên."
+                      }
                     >
                       <Select
                         mode="multiple"
@@ -3750,104 +3721,103 @@ const DocumentCreatePage: React.FC = () => {
                 )}
                 <Form.Item
                   label="Viewer"
-                  name="viewerAudience"
+                  name="viewerEnabled"
+                  valuePropName="checked"
                   style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
-                  initialValue="public"
+                  initialValue={false}
                 >
-                  <Radio.Group optionType="button" buttonStyle="solid">
-                    <Radio.Button
-                      value="public"
-                      disabled={requiresDesignatedAudience}
-                    >
-                      Tất cả
-                    </Radio.Button>
-                    <Radio.Button value="custom">Chỉ định</Radio.Button>
-                  </Radio.Group>
-                </Form.Item>
-                {watchedViewerAudience === "custom" && (
-                  <>
-                    <Form.Item
-                      label="Phòng ban được xem"
-                      name="viewerBravoDepartmentIds"
-                      style={{ gridColumn: "span 1", minWidth: 0 }}
-                      rules={
-                        requiresDesignatedAudience
-                          ? [
-                              {
-                                validator: async (_, value) => {
-                                  const people =
-                                    form.getFieldValue("viewerUserIds") ?? [];
-                                  if (
-                                    (!Array.isArray(value) ||
-                                      value.length === 0) &&
-                                    (!Array.isArray(people) ||
-                                      people.length === 0)
-                                  ) {
-                                    throw new Error(
-                                      "Chọn ít nhất 1 phòng ban hoặc 1 người được xem",
-                                    );
-                                  }
-                                },
-                              },
-                            ]
-                          : undefined
+                  <Checkbox
+                    onChange={(event) => {
+                      if (!event.target.checked) {
+                        form.setFieldsValue({
+                          viewerAudience: undefined,
+                          viewerBravoDepartmentIds: [],
+                          viewerUserIds: [],
+                        });
+                        return;
                       }
-                      help="Phòng ban được phép xem văn bản này."
-                    >
-                      <Select
-                        mode="multiple"
-                        placeholder="Chọn phòng ban được xem"
-                        allowClear
-                        showSearch
-                        maxTagCount="responsive"
-                        optionFilterProp="label"
-                        filterOption={(input, option) =>
-                          normalizeSelectSearchText(option?.label).includes(
-                            normalizeSelectSearchText(input),
-                          )
-                        }
-                        onChange={() => {
-                          if (requiresDesignatedAudience) {
-                            form.validateFields([
-                              "viewerBravoDepartmentIds",
-                              "viewerUserIds",
-                            ]);
-                          }
-                        }}
+                      form.setFieldsValue({
+                        viewerAudience: requiresPeopleOnlyAudience
+                          ? "custom"
+                          : (form.getFieldValue("viewerAudience") ?? "public"),
+                      });
+                    }}
+                  >
+                    Có sử dụng
+                  </Checkbox>
+                </Form.Item>
+                {watchedViewerEnabled && !requiresPeopleOnlyAudience && (
+                  <Form.Item
+                    name="viewerAudience"
+                    style={{ gridColumn: isMobile ? "span 1" : "span 2" }}
+                    initialValue="public"
+                  >
+                    <Radio.Group optionType="button" buttonStyle="solid">
+                      <Radio.Button value="public">Tất cả</Radio.Button>
+                      <Radio.Button value="custom">Chỉ định</Radio.Button>
+                    </Radio.Group>
+                  </Form.Item>
+                )}
+                {watchedViewerEnabled &&
+                  (requiresPeopleOnlyAudience ||
+                    watchedViewerAudience === "custom") && (
+                  <>
+                    {!requiresPeopleOnlyAudience && (
+                      <Form.Item
+                        label="Phòng ban được xem"
+                        name="viewerBravoDepartmentIds"
+                        style={{ gridColumn: "span 1", minWidth: 0 }}
+                        help="Phòng ban được phép xem văn bản này."
                       >
-                        <Select.OptGroup label="Tất cả phòng ban Bravo">
-                          {bravoDepartmentOptions.map((dept) => (
-                            <Option
-                              key={`viewer-dept-${dept.value}`}
-                              value={dept.value}
-                              label={dept.label}
-                            >
-                              {dept.label}
-                            </Option>
-                          ))}
-                        </Select.OptGroup>
-                      </Select>
-                    </Form.Item>
+                        <Select
+                          mode="multiple"
+                          placeholder="Chọn phòng ban được xem"
+                          allowClear
+                          showSearch
+                          maxTagCount="responsive"
+                          optionFilterProp="label"
+                          filterOption={(input, option) =>
+                            normalizeSelectSearchText(option?.label).includes(
+                              normalizeSelectSearchText(input),
+                            )
+                          }
+                        >
+                          <Select.OptGroup label="Tất cả phòng ban Bravo">
+                            {bravoDepartmentOptions.map((dept) => (
+                              <Option
+                                key={`viewer-dept-${dept.value}`}
+                                value={dept.value}
+                                label={dept.label}
+                              >
+                                {dept.label}
+                              </Option>
+                            ))}
+                          </Select.OptGroup>
+                        </Select>
+                      </Form.Item>
+                    )}
                     <Form.Item
                       label="Người được xem"
                       name="viewerUserIds"
-                      style={{ gridColumn: "span 1", minWidth: 0 }}
+                      style={{
+                        gridColumn: requiresPeopleOnlyAudience
+                          ? isMobile
+                            ? "span 1"
+                            : "span 2"
+                          : "span 1",
+                        minWidth: 0,
+                      }}
                       rules={
-                        requiresDesignatedAudience
+                        requiresPeopleOnlyAudience
                           ? [
                               {
                                 validator: async (_, value) => {
-                                  const depts =
-                                    form.getFieldValue(
-                                      "viewerBravoDepartmentIds",
-                                    ) ?? [];
                                   if (
-                                    (!Array.isArray(value) ||
-                                      value.length === 0) &&
-                                    (!Array.isArray(depts) || depts.length === 0)
+                                    !Array.isArray(value) ||
+                                    value.length === 0
                                   ) {
                                     throw new Error(
-                                      "Chọn ít nhất 1 phòng ban hoặc 1 người được xem",
+                                      "Tối mật phải chọn ít nhất 1 người được xem",
                                     );
                                   }
                                 },
@@ -3855,7 +3825,11 @@ const DocumentCreatePage: React.FC = () => {
                             ]
                           : undefined
                       }
-                      help="Cá nhân được phép xem văn bản này."
+                      help={
+                        requiresPeopleOnlyAudience
+                          ? "Tối mật chỉ được chọn người được xem cụ thể."
+                          : "Cá nhân được phép xem văn bản này."
+                      }
                     >
                       <Select
                         mode="multiple"
@@ -3869,14 +3843,6 @@ const DocumentCreatePage: React.FC = () => {
                             normalizeSelectSearchText(input),
                           )
                         }
-                        onChange={() => {
-                          if (requiresDesignatedAudience) {
-                            form.validateFields([
-                              "viewerBravoDepartmentIds",
-                              "viewerUserIds",
-                            ]);
-                          }
-                        }}
                       >
                         {users
                           .filter(
@@ -4459,8 +4425,14 @@ const DocumentCreatePage: React.FC = () => {
                     )}
 
                     {visibleSortedWfSteps.map((step, idx, arr) => {
+                      const stepIsInitialSign =
+                        stepInitialSignOverrides[String(step.id)] ??
+                        isWorkflowStepInitialSignOnly(step);
+                      const actionKey = stepIsInitialSign
+                        ? "initial_sign"
+                        : step.actionType;
                       const cfg =
-                        ACTION_CFG[step.actionType] || ACTION_CFG.review;
+                        ACTION_CFG[actionKey] || ACTION_CFG.review;
                       const assigneeLabel = getAssigneeLabel(
                         step.assigneeType || "",
                         step.assigneeId,
@@ -4537,7 +4509,7 @@ const DocumentCreatePage: React.FC = () => {
                                     }}
                                   >
                                     {cfg.icon}{" "}
-                                    {STEP_ACTION_LABEL[step.actionType] ??
+                                    {STEP_ACTION_LABEL[actionKey] ??
                                       step.actionType}
                                   </Tag>
                                   {hasSubs && (
@@ -5006,23 +4978,6 @@ const DocumentCreatePage: React.FC = () => {
             </Button>
           ) : (
             <>
-              <Button
-                type="primary"
-                size="middle"
-                icon={<CheckCircleOutlined />}
-                loading={publishing}
-                onClick={handlePublishDirectly}
-                block={isMobile}
-                style={{
-                  background: "#10b981",
-                  border: "none",
-                  borderRadius: 6,
-                  padding: "0 24px",
-                  fontWeight: 700,
-                }}
-              >
-                {"Ban hành"}
-              </Button>
               <Button
                 type="primary"
                 size="middle"

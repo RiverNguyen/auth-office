@@ -124,15 +124,6 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
             }
         }
 
-        // 3. Phân quyền chi tiết cho Ký văn bản (Lãnh đạo, TP)
-        if (permCode === 'DOC_SIGN') {
-            const allowedRoles = ['ROLE_ADMIN', 'ROLE_DIRECTOR', 'ROLE_MANAGER'];
-            if (!allowedRoles.includes(roleCode)) {
-                message.error(`Quyền "Ký duyệt" chỉ dành cho Lãnh đạo và Trưởng phòng. Không thể gán cho vai trò này.`);
-                return;
-            }
-        }
-
         setAssignments(prev => {
             const next = { ...prev };
             const set = new Set(prev[roleId] ?? []);

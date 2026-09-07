@@ -1,6 +1,7 @@
 import { jsonInput } from '../../utils/prisma-json.util';
 import {
   Injectable,
+  Logger,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
@@ -73,6 +74,8 @@ const STEP_INCLUDE = {
 
 @Injectable()
 export class ApprovalsService {
+  private readonly logger = new Logger(ApprovalsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflowStepMail: WorkflowStepMailService,
@@ -824,7 +827,11 @@ export class ApprovalsService {
                 emailSentAt: emailResult.sent ? new Date() : null,
               },
             });
-          })();
+          })().catch((error) => {
+            this.logger.error(
+              `Document #${documentId}: cập nhật trạng thái email ban hành thất bại: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          });
         }
       }
 

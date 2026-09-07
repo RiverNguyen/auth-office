@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 
 /** Seeded / protected E-Office admin usernames (case-insensitive). */
-const KEEP_ADMIN_USERNAMES = ['admin', 'GIANGDG'];
+const KEEP_ADMIN_USERNAMES = ['TUANDH', 'GIANGDG'];
 
 export async function purgeNonAdminUsers(prisma: PrismaClient) {
   const keepLower = new Set(
@@ -26,7 +26,7 @@ export async function purgeNonAdminUsers(prisma: PrismaClient) {
 
   const keepUsernames = keepAdmins.map((u) => u.username);
   const primaryAdmin =
-    keepUsernames.find((u) => u.toLowerCase() === 'admin') ||
+    keepUsernames.find((u) => u.toLowerCase() === 'tuandh') ||
     keepUsernames[0];
 
   const nonAdminUsernames = (

@@ -65,6 +65,11 @@ export async function navigateFromDocumentNotification(
     return;
   }
 
+  if (item.type === "publish") {
+    navigate(`/archive/incoming/${docId}`);
+    return;
+  }
+
   try {
     const res = await documentService.getDocumentById(docId);
     const doc = (res as any)?.data ?? res;

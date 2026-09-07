@@ -23,9 +23,13 @@ export interface DocumentType {
   docCount?: number;
   defaultWorkflow?: string;
   createdBy?: number | null;
+  createdByUsername?: string | null;
   creatorName?: string | null;
   departmentId?: number | null;
   departmentName?: string | null;
+  departmentIds?: number[];
+  departmentNames?: string[];
+  departmentScopeLabel?: string | null;
 }
 
 export interface DocTypeListResponse {
@@ -42,6 +46,7 @@ export interface CreateDocTypePayload {
   color?: string;
   template?: string;
   status?: 'active' | 'inactive';
+  departmentIds?: number[];
 }
 
 const documentTypeService = {

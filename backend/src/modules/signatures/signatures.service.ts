@@ -459,9 +459,18 @@ export class SignaturesService {
     };
   }
 
-  async initSigning(dto: InitSigningDto, username: string, branchId: number) {
+  async initSigning(
+    dto: InitSigningDto,
+    username: string,
+    branchId: number,
+    userId?: string,
+  ) {
     const { documentId } = dto;
     const initProvider = (dto.provider || 'VNPT_SMARTCA').toUpperCase();
+    const resolvedUserId =
+      userId != null && String(userId).trim()
+        ? String(userId).trim()
+        : String(username);
 
     await this.checkSignPermission(documentId, username);
 
@@ -534,6 +543,8 @@ export class SignaturesService {
       documentId: String(documentId),
       provider: initProvider,
       username: String(username),
+      // Admin CA config dùng {userId} trong initApiBody / URL template
+      userId: resolvedUserId,
     };
     const configVars = Object.fromEntries(
       Object.entries(appConfig).map(([k, v]) => {
@@ -994,7 +1005,7 @@ export class SignaturesService {
     if (!doc) throw new NotFoundException(`Document #${documentId} not found`);
 
     const steps = doc.Workflow?.WorkflowSteps ?? [];
-    const activeActions = ['sign', 'approve', 'review'];
+    const activeActions = ['sign', 'approve', 'review', 'initial_sign'];
     const currentStep = steps.find(
       (s) =>
         s.stepOrder === doc.currentStep && activeActions.includes(s.actionType),
@@ -1034,7 +1045,27 @@ export class SignaturesService {
       if (prevApproval) sendBackToUserId = prevApproval.approverUsername;
     }
 
-    const reason = dto.reason || 'Từ chối ký số';
+    const rejectMeta =
+      currentStep.actionType === 'initial_sign'
+        ? {
+            action: 'reject_initial',
+            label: 'Từ chối ký nháy',
+            notificationLabel: 'từ chối ký nháy',
+          }
+        : currentStep.actionType === 'approve' ||
+            currentStep.actionType === 'review'
+          ? {
+              action: 'reject_approve',
+              label: 'Từ chối ký duyệt',
+              notificationLabel: 'từ chối ký duyệt',
+            }
+          : {
+              action: 'reject_sign',
+              label: 'Từ chối ký số',
+              notificationLabel: 'từ chối ký số',
+            };
+
+    const reason = dto.reason || rejectMeta.label;
     if (currentStep.sendBackToStep) {
       const res = await this.approvalsService.sendBack(
         documentId,
@@ -1073,8 +1104,8 @@ export class SignaturesService {
           branchId: doc.branchId,
           documentId,
           username: signerUsername,
-          action: 'reject_sign',
-          description: `Từ chối ký số tại bước "${currentStep?.stepName ?? ''}": ${reason}`,
+          action: rejectMeta.action,
+          description: `${rejectMeta.label} tại bước "${currentStep?.stepName ?? ''}": ${reason}`,
         },
       }),
       this.prisma.docApproval.update({
@@ -1090,8 +1121,8 @@ export class SignaturesService {
         data: {
           branchId: doc.branchId,
           username: sendBackToUserId,
-          title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã bị ${signerUsername} từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+          title: `Văn bản bị ${rejectMeta.notificationLabel}: ${doc.documentNumber}`,
+          message: `Văn bản "${doc.title}" đã bị ${signerUsername} ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
           type: 'rejection',
           referenceType: 'document',
           referenceId: documentId,
@@ -1105,8 +1136,8 @@ export class SignaturesService {
           data: {
             branchId: doc.branchId,
             username: doc.createdByUsername,
-            title: `Văn bản bị từ chối ký: ${doc.documentNumber}`,
-            message: `Văn bản "${doc.title}" đã bị từ chối ký tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+            title: `Văn bản bị ${rejectMeta.notificationLabel}: ${doc.documentNumber}`,
+            message: `Văn bản "${doc.title}" đã bị ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
             type: 'rejection',
             referenceType: 'document',
             referenceId: documentId,
@@ -1123,14 +1154,14 @@ export class SignaturesService {
         branchId: doc.branchId ?? undefined,
         action: 'DOC_SIGN_REJECT',
         module: 'signatures',
-        description: `Từ chối ký số văn bản #${documentId}: ${reason}`,
+        description: `${rejectMeta.label} văn bản #${documentId}: ${reason}`,
         severity: 'warning',
         requestMethod: 'POST',
         requestUrl: `/api/v1/signatures/${documentId}/reject`,
       })
       .catch(() => undefined);
 
-    return { message: 'Từ chối ký số thành công' };
+    return { message: `${rejectMeta.label} thành công` };
   }
 
   async downloadAllAttachments(documentId: number, username: string, res: any) {
@@ -1243,10 +1274,8 @@ export class SignaturesService {
 
   private isInitialSignStep(step: any, doc: any) {
     if (!step) return false;
-    return (
-      this.isInitialSignConfiguredStep(step, doc) ||
-      doc?.status === 'initial_signing'
-    );
+    // Chỉ dựa cấu hình bước / override — không suy từ status (tránh ép nhầm ký duyệt → ký nháy).
+    return this.isInitialSignConfiguredStep(step, doc);
   }
 
   private isInitialSignConfiguredStep(step: any, doc: any) {
@@ -1369,8 +1398,10 @@ export class SignaturesService {
     const rotation = this.getPageRotationAngle(page);
     const xPercent = draft.xPercent ?? 0;
     const yPercent = draft.yPercent ?? 0;
-    const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-    const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
+    const wPercent = draft.wPercent || (isInitial ? 0.14 : 0.55);
+    const hPercent =
+      draft.hPercent ||
+      (isInitial ? 0.14 * (48 / 100) : 0.55 * (112 / 280));
 
     // Viewer size after /Rotate (matches pdf.js viewport).
     // Map top-left viewer percents → unrotated media-box AABB for drawImage.

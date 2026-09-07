@@ -7,6 +7,7 @@ import {
   Get,
   Put,
   Delete,
+  Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AiChatService } from './ai-chat.service';
@@ -29,8 +30,17 @@ export class AiChatController {
 
   @Post('summarize/:id')
   @ApiOperation({ summary: 'Tóm tắt nội dung văn bản bằng AI' })
-  summarize(@Param('id', ParseIntPipe) id: number) {
-    return this.service.summarizeDocument(id);
+  summarize(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('attachmentId') attachmentId?: string,
+  ) {
+    const parsedAttachmentId = Number(attachmentId);
+    return this.service.summarizeDocument(
+      id,
+      Number.isFinite(parsedAttachmentId) && parsedAttachmentId > 0
+        ? parsedAttachmentId
+        : undefined,
+    );
   }
 
   @Get('history')

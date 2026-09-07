@@ -71,6 +71,15 @@ export class PositionsController {
     return this.positionsService.remove(id);
   }
 
+  @Get(':id/users')
+  @ApiOperation({ summary: 'Danh sách nhân viên theo chức danh' })
+  findUsers(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('rowId') rowId?: string,
+  ) {
+    return this.positionsService.findUsers(id, rowId);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết chức danh' })
   findOne(@Param('id', ParseIntPipe) id: number) {

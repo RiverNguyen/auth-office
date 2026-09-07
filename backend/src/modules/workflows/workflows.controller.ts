@@ -66,6 +66,13 @@ export class WorkflowsController {
     );
   }
 
+  @Post(':id/clone')
+  @RequirePermissions('WORKFLOW_MANAGE')
+  @ApiOperation({ summary: 'Sao chép luồng trình ký thành bản nháp' })
+  clone(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
+    return this.workflowsService.clone(id, user);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết luồng trình ký kèm các bước' })
   findOne(@Param('id', ParseIntPipe) id: number) {

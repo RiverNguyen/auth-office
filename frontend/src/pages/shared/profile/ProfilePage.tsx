@@ -2129,7 +2129,7 @@ const ProfilePage: React.FC = () => {
                   color="indigo"
                   icon={<IdcardOutlined />}
                   title="Cấu hình Chữ ký số CA"
-                  sub="Cấu hình tài khoản chữ ký số (MISA eSign, VNPT CA,...) để ký văn bản tự động không cần đăng nhập lại."
+                  sub="Cấu hình tài khoản chữ ký số (MISA eSign, VNPT CA,...) và lưu mật khẩu để ký văn bản không cần đăng nhập lại mỗi lần."
                 />
 
                 <Spin spinning={loading}>

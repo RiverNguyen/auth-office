@@ -215,14 +215,39 @@ export class MisaEsignController {
       throw new BadRequestException('Không tìm thấy chứng thư số tương ứng.');
     }
 
-    const certAlias = String(targetCert.keyAlias || targetCert.certAlias || dto.certificateId);
-    const certUserId = String(targetCert.username || '');
-    const certValue = targetCert.certificate;
-    const certChainRaw = targetCert.certificateChain || targetCert.certiticateChain || [];
-    const certChain = Array.isArray(certChainRaw) ? certChainRaw : [certChainRaw];
+    const certAlias = String(
+      targetCert.keyAlias ||
+        targetCert.certAlias ||
+        targetCert.certKey ||
+        dto.certificateId ||
+        '',
+    );
+    const certUserId = String(
+      targetCert.userId ||
+        targetCert.username ||
+        targetCert.userName ||
+        targetCert.cspUserId ||
+        '',
+    );
+    const certValue =
+      targetCert.certificate ||
+      targetCert.certValue ||
+      targetCert.certData ||
+      targetCert.publicKey ||
+      null;
+    const certChainRaw =
+      targetCert.certificateChain ||
+      targetCert.certiticateChain ||
+      targetCert.chain ||
+      [];
+    const certChain = Array.isArray(certChainRaw)
+      ? certChainRaw.filter(Boolean)
+      : [certChainRaw].filter(Boolean);
 
     if (!certAlias || !certUserId || !certValue) {
-      throw new BadRequestException('Chứng thư số thiếu dữ liệu bắt buộc.');
+      throw new BadRequestException(
+        `Chứng thư số thiếu dữ liệu bắt buộc (alias=${Boolean(certAlias)}, userId=${Boolean(certUserId)}, certificate=${Boolean(certValue)}).`,
+      );
     }
 
     const transaction = await this.service.initiateSigning({
@@ -240,6 +265,9 @@ export class MisaEsignController {
       certificateChain: certChain,
       signerUsername: user.sub,
       signatureImageBase64: dto.signatureImageBase64,
+      reason: document.title?.trim()
+        ? `Xác nhận ký: ${document.title.trim()}`
+        : undefined,
     });
 
     return {

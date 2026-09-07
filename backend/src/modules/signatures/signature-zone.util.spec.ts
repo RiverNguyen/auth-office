@@ -82,7 +82,7 @@ describe('signature-zone.util', () => {
       signatureZones: [{ assigneeName: 'Ký nháy 2', page: 1 }],
     };
     expect(attachmentRequiresInitialSign(attachment, 2)).toBe(true);
-    expect(attachmentRequiresInitialSign(attachment, 1)).toBe(true);
+    expect(attachmentRequiresInitialSign(attachment, 1)).toBe(false);
   });
 
   it('does not require sign step for initial-only zones', () => {

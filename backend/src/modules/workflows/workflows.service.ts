@@ -470,6 +470,20 @@ export class WorkflowsService {
     }
   }
 
+  private validateRequiredFirstStep(steps: CreateWorkflowDto['steps']) {
+    const firstStep = [...steps].sort((a, b) => a.stepOrder - b.stepOrder)[0];
+    if (
+      !firstStep ||
+      firstStep.stepOrder !== 1 ||
+      firstStep.actionType !== 'submit' ||
+      firstStep.stepName !== 'Trình ký văn bản'
+    ) {
+      throw new BadRequestException(
+        'Bước 1 phải là "Trình ký văn bản" và không thể thay đổi.',
+      );
+    }
+  }
+
   async findAll(
     currentUser: JwtUser,
     query?: {
@@ -516,7 +530,11 @@ export class WorkflowsService {
 
     if (!Number.isNaN(documentTypeId) && documentTypeId > 0) {
       this.appendAndWhere(where, {
-        OR: [{ documentTypeId }, { documentTypeId: null }],
+        OR: [
+          { documentTypeId },
+          { documentTypeId: null, documentTypeIds: { isEmpty: true } },
+          { documentTypeIds: { has: documentTypeId } },
+        ],
       });
     }
 
@@ -631,8 +649,10 @@ export class WorkflowsService {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
     }
 
+    this.validateRequiredFirstStep(dto.steps);
     await this.validateStepAssignees(dto.steps, branchId);
 
+    const documentTypeIds = [...new Set((dto.documentTypeIds ?? []).filter((id) => id > 0))];
     const bravoPayload = await this.buildWorkflowBravoPayload(
       dto,
       currentUser.sub,
@@ -644,7 +664,8 @@ export class WorkflowsService {
         name: dto.name,
         code,
         description: dto.description,
-        documentTypeId: dto.documentTypeId,
+        documentTypeId: documentTypeIds[0] ?? dto.documentTypeId ?? null,
+        documentTypeIds,
         ...bravoPayload,
         status: (dto.status as any) ?? 'draft',
         createdByUsername: currentUser.sub,
@@ -707,6 +728,7 @@ export class WorkflowsService {
       throw new BadRequestException('Luồng trình ký phải có ít nhất 1 bước');
     }
 
+    this.validateRequiredFirstStep(dto.steps);
     await this.validateStepAssignees(dto.steps, currentUser.branchId);
 
     const inProgressDocs = await this.prisma.document.count({
@@ -757,6 +779,7 @@ export class WorkflowsService {
         );
       }
 
+      const documentTypeIds = [...new Set((dto.documentTypeIds ?? []).filter((id) => id > 0))];
       const bravoPayload = await this.buildWorkflowBravoPayload(dto);
 
       return tx.workflow.update({
@@ -765,7 +788,8 @@ export class WorkflowsService {
           name: dto.name,
           code,
           description: dto.description,
-          documentTypeId: dto.documentTypeId,
+          documentTypeId: documentTypeIds[0] ?? dto.documentTypeId ?? null,
+          documentTypeIds,
           ...bravoPayload,
           ...(dto.status ? { status: dto.status as any } : {}),
           version: { increment: 1 },
@@ -856,6 +880,7 @@ export class WorkflowsService {
         code,
         description: DOCUMENT_INSTANCE_DISPLAY_DESCRIPTION,
         documentTypeId: source.documentTypeId,
+        documentTypeIds: source.documentTypeIds,
         DomainId: null,
         bravoDepartmentIds: jsonInput(source.bravoDepartmentIds ?? []),
         bravoDepartmentNames: jsonInput(source.bravoDepartmentNames ?? []),
@@ -897,6 +922,72 @@ export class WorkflowsService {
       message: 'Tạo luồng riêng cho văn bản thành công',
       data: workflow,
     };
+  }
+
+  /** Nhân bản mẫu luồng trong màn quản trị, giữ nguyên toàn bộ bước/phân công. */
+  async clone(id: number, currentUser: JwtUser) {
+    const source = await this.prisma.workflow.findUnique({
+      where: { id },
+      include: {
+        WorkflowSteps: {
+          where: { stepOrder: { gt: 0 } },
+          orderBy: { stepOrder: 'asc' },
+          include: { Assignees: { orderBy: { signOrder: 'asc' } } },
+        },
+      },
+    });
+    if (!source) throw new NotFoundException('Luồng trình ký không tồn tại');
+    if (currentUser.branchId == null) {
+      throw new BadRequestException('Thiếu thông tin chi nhánh của người dùng');
+    }
+
+    const code = await this.generateWorkflowCode(currentUser.branchId);
+    const workflow = await this.prisma.workflow.create({
+      data: {
+        branchId: currentUser.branchId,
+        name: `${source.name} (sao chép)`.slice(0, 200),
+        code,
+        description: source.description,
+        documentTypeId: source.documentTypeId,
+        documentTypeIds: source.documentTypeIds,
+        DomainId: source.DomainId,
+        bravoDepartmentIds: jsonInput(source.bravoDepartmentIds ?? []),
+        bravoDepartmentNames: jsonInput(source.bravoDepartmentNames ?? []),
+        status: 'draft',
+        createdByUsername: currentUser.sub,
+        WorkflowSteps: {
+          create: source.WorkflowSteps.map((step) => ({
+            stepOrder: step.stepOrder,
+            stepName: step.stepName,
+            actionType: step.actionType,
+            assigneeType: step.assigneeType,
+            assigneeId: step.assigneeId,
+            deadlineHours: step.deadlineHours,
+            allowDelegate: step.allowDelegate,
+            sendBackToStep: step.sendBackToStep,
+            conditions: jsonInput(step.conditions ?? null),
+            ...(step.Assignees.length
+              ? {
+                  Assignees: {
+                    create: step.Assignees.map((assignee) => ({
+                      signOrder: assignee.signOrder,
+                      assigneeType: assignee.assigneeType,
+                      assigneeId: assignee.assigneeId,
+                      deadlineHours: assignee.deadlineHours,
+                      allowDelegate: assignee.allowDelegate,
+                    })),
+                  },
+                }
+              : {}),
+          })),
+        },
+      },
+      include: {
+        WorkflowSteps: { ...STEP_INCLUDE },
+      },
+    });
+
+    return { message: 'Sao chép quy trình thành công', data: workflow };
   }
 
   async remove(id: number, currentUser: JwtUser) {

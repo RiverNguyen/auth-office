@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import * as crypto from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -266,15 +267,6 @@ export class UsersService {
       }
     }
     return names;
-  }
-
-  private async assertUsernameNotReservedInBravo(username: string) {
-    const exists = await this.bravoEmployees.usernameExistsInBravo(username);
-    if (exists) {
-      throw new BadRequestException(
-        'Tên truy cập đã tồn tại trên Bravo. Vui lòng dùng Đồng bộ Bravo thay vì tạo thủ công.',
-      );
-    }
   }
 
   private async resolveDefaultEmployeeRoleId(branchId: number) {
@@ -937,8 +929,6 @@ export class UsersService {
       );
     }
 
-    await this.assertUsernameNotReservedInBravo(dto.username);
-
     const roleId =
       dto.roleId ?? (await this.resolveDefaultEmployeeRoleId(branchId));
 
@@ -1257,14 +1247,6 @@ export class UsersService {
         continue;
       }
 
-      if (await this.bravoEmployees.usernameExistsInBravo(username)) {
-        results.failed++;
-        results.errors.push(
-          `Dòng ${rowNumber} (${username}): Tên đăng nhập đã tồn tại trên Bravo`,
-        );
-        continue;
-      }
-
       if (departmentId) {
         const dept = await this.prisma.department.findUnique({
           where: { id: departmentId },
@@ -1358,15 +1340,6 @@ export class UsersService {
 
   // ─── Digital Signature Configuration ───
 
-  async updateSignatureConfig(
-    _username: string,
-    _provider: string,
-    _dsUsername: string,
-    _password?: string,
-  ) {
-    throw new BadRequestException(SIGNATURE_MANAGED_ON_SUPPLIER);
-  }
-
   public readSignatureFileBase64(filePath: string): string | null {
     const normalized = String(filePath || '')
       .replace(/^\/+/, '')
@@ -1422,19 +1395,111 @@ export class UsersService {
     throw new BadRequestException(SIGNATURE_MANAGED_ON_SUPPLIER);
   }
 
-  async getSignatureConfig(username: string, _decryptPassword = false) {
+  private getEncryptionKey(): Buffer {
+    const secret = process.env.JWT_SECRET || 'default_super_secret_key_123';
+    return crypto.createHash('sha256').update(String(secret)).digest();
+  }
+
+  private encrypt(text: string): string {
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv(
+      'aes-256-cbc',
+      this.getEncryptionKey(),
+      iv,
+    );
+    let encrypted = cipher.update(text, 'utf8', 'hex');
+    encrypted += cipher.final('hex');
+    return `${iv.toString('hex')}:${encrypted}`;
+  }
+
+  private decrypt(text: string): string {
+    const textParts = text.split(':');
+    const iv = Buffer.from(textParts.shift()!, 'hex');
+    const encryptedText = Buffer.from(textParts.join(':'), 'hex');
+    const decipher = crypto.createDecipheriv(
+      'aes-256-cbc',
+      this.getEncryptionKey(),
+      iv,
+    );
+    let decrypted = decipher.update(encryptedText);
+    decrypted = Buffer.concat([decrypted, decipher.final()]);
+    return decrypted.toString('utf8');
+  }
+
+  async updateSignatureConfig(
+    username: string,
+    provider: string,
+    dsUsername: string,
+    password?: string,
+  ) {
     const user = await this.prisma.userRole.findFirst({
       where: { username, deletedAt: null },
       select: { username: true },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
+    const existing =
+      await this.prisma.userDigitalSignatureCredential.findUnique({
+        where: { username },
+      });
+
+    const nextPasswordEnc =
+      password && password.trim()
+        ? this.encrypt(password.trim())
+        : existing?.dsPasswordEncrypted ?? null;
+
+    await this.prisma.userDigitalSignatureCredential.upsert({
+      where: { username },
+      create: {
+        username,
+        provider,
+        dsUsername,
+        dsPasswordEncrypted: nextPasswordEnc,
+      },
+      update: {
+        provider,
+        dsUsername,
+        dsPasswordEncrypted: nextPasswordEnc,
+      },
+    });
+
     return {
-      message: SIGNATURE_MANAGED_ON_SUPPLIER,
+      message: 'Cập nhật cấu hình chữ ký số thành công',
       data: {
-        provider: null,
-        username: null,
-        hasPassword: false,
+        provider,
+        username: dsUsername,
+        hasPassword: Boolean(nextPasswordEnc),
+      },
+    };
+  }
+
+  async getSignatureConfig(username: string, decryptPassword = false) {
+    const user = await this.prisma.userRole.findFirst({
+      where: { username, deletedAt: null },
+      select: { username: true },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    const row = await this.prisma.userDigitalSignatureCredential.findUnique({
+      where: { username },
+    });
+
+    let password: string | undefined;
+    if (decryptPassword && row?.dsPasswordEncrypted) {
+      try {
+        password = this.decrypt(row.dsPasswordEncrypted);
+      } catch {
+        password = undefined;
+      }
+    }
+
+    return {
+      message: 'OK',
+      data: {
+        provider: row?.provider ?? null,
+        username: row?.dsUsername ?? null,
+        hasPassword: Boolean(row?.dsPasswordEncrypted),
+        ...(decryptPassword ? { password } : {}),
       },
     };
   }

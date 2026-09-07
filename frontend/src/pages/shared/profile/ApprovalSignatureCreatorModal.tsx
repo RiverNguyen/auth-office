@@ -5,6 +5,7 @@ import {
   Input,
   Modal,
   Segmented,
+  Slider,
   Space,
   Tabs,
   Typography,
@@ -89,11 +90,15 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
   const [penColor, setPenColor] = useState("#1d4ed8");
   const [italic, setItalic] = useState(false);
   const [includeFullName, setIncludeFullName] = useState(true);
+  const [fullNameOffsetX, setFullNameOffsetX] = useState(0);
+  const [fullNameOffsetY, setFullNameOffsetY] = useState(0);
   const [uploadedSrc, setUploadedSrc] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const drawCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const uploadedImageRef = useRef<HTMLImageElement | null>(null);
+  const previewRafRef = useRef<number | null>(null);
   const drawingRef = useRef(false);
   const lastPointRef = useRef({ x: 0, y: 0 });
 
@@ -118,11 +123,23 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (!visible) return;
-    const rafId = requestAnimationFrame(drawPreview);
-    const timeoutId = window.setTimeout(drawPreview, 120);
-    void document.fonts?.ready.then(drawPreview);
+    const schedulePreview = () => {
+      if (previewRafRef.current != null) {
+        cancelAnimationFrame(previewRafRef.current);
+      }
+      previewRafRef.current = requestAnimationFrame(() => {
+        previewRafRef.current = null;
+        drawPreview();
+      });
+    };
+    schedulePreview();
+    const timeoutId = window.setTimeout(schedulePreview, 120);
+    void document.fonts?.ready.then(schedulePreview);
     return () => {
-      cancelAnimationFrame(rafId);
+      if (previewRafRef.current != null) {
+        cancelAnimationFrame(previewRafRef.current);
+        previewRafRef.current = null;
+      }
       window.clearTimeout(timeoutId);
     };
   }, [
@@ -133,6 +150,8 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
     penColor,
     italic,
     includeFullName,
+    fullNameOffsetX,
+    fullNameOffsetY,
     uploadedSrc,
     visible,
   ]);
@@ -293,41 +312,110 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
     return `${style}${weight} ${sizePx}px ${stack}`;
   };
 
+  /** Thu nhỏ canvas về bounding box nội dung + pad — tránh PNG dư khoảng trắng. */
+  const trimCanvasToContent = (
+    canvas: HTMLCanvasElement,
+    ctx: CanvasRenderingContext2D,
+    pad = 12,
+  ) => {
+    const { width, height } = canvas;
+    if (width < 2 || height < 2) return;
+    const data = ctx.getImageData(0, 0, width, height).data;
+    let minX = width;
+    let minY = height;
+    let maxX = 0;
+    let maxY = 0;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (data[(y * width + x) * 4 + 3] > 8) {
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
+        }
+      }
+    }
+    if (minX > maxX || minY > maxY) return;
+    minX = Math.max(0, minX - pad);
+    minY = Math.max(0, minY - pad);
+    maxX = Math.min(width - 1, maxX + pad);
+    maxY = Math.min(height - 1, maxY + pad);
+    const tw = Math.max(1, maxX - minX + 1);
+    const th = Math.max(1, maxY - minY + 1);
+    const cropped = ctx.getImageData(minX, minY, tw, th);
+    canvas.width = tw;
+    canvas.height = th;
+    ctx.putImageData(cropped, 0, 0);
+  };
+
+  const fitFontSize = (
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    maxWidth: number,
+    preferred: number,
+    minSize: number,
+  ) => {
+    let size = preferred;
+    ctx.font = canvasFont(700, size);
+    while (size > minSize && ctx.measureText(text).width > maxWidth) {
+      size -= 2;
+      ctx.font = canvasFont(700, size);
+    }
+    return size;
+  };
+
   const drawPreview = () => {
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const W = 520;
-    const H = 210;
+    // Canvas tạm rộng hơn để vẽ thoải mái, rồi trim sát chữ.
+    const W = 720;
+    const H = 280;
     canvas.width = W;
     canvas.height = H;
     ctx.clearRect(0, 0, W, H);
 
-    const drawTypedName = (topY = 82) => {
+    const fullNameText = (fullName || userFullName).trim();
+
+    const drawTypedName = () => {
       ctx.fillStyle = penColor;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const nameY = includeFullName ? topY : topY + 36;
-      ctx.font = canvasFont(700, 66);
-      ctx.fillText(previewLabel, W / 2, nameY);
-      if (includeFullName) {
-        ctx.font = canvasFont(700, 34);
-        ctx.fillText(fullName || userFullName, W / 2, topY + 72);
+      const maxTextW = W - 48;
+      const displaySize = fitFontSize(ctx, previewLabel, maxTextW, 104, 56);
+      const nameSize = includeFullName
+        ? fitFontSize(ctx, fullNameText, maxTextW, 48, 28)
+        : 0;
+      const gap = includeFullName ? Math.round(displaySize * 0.22) : 0;
+      const blockH = displaySize + (includeFullName ? gap + nameSize : 0);
+      const startY = (H - blockH) / 2 + displaySize / 2;
+
+      ctx.font = canvasFont(700, displaySize);
+      ctx.fillText(previewLabel, W / 2, startY);
+      if (includeFullName && fullNameText) {
+        ctx.font = canvasFont(700, nameSize);
+        ctx.fillText(
+          fullNameText,
+          W / 2 + fullNameOffsetX,
+          startY + displaySize / 2 + gap + nameSize / 2 + fullNameOffsetY,
+        );
       }
     };
 
-    const drawFullNameOnly = (y = 165) => {
-      if (!includeFullName) return;
+    const drawFullNameOnly = (y: number) => {
+      if (!includeFullName || !fullNameText) return;
       ctx.fillStyle = penColor;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = canvasFont(700, 34);
-      ctx.fillText(fullName || userFullName, W / 2, y);
+      const size = fitFontSize(ctx, fullNameText, W - 48, 48, 28);
+      ctx.font = canvasFont(700, size);
+      ctx.fillText(fullNameText, W / 2 + fullNameOffsetX, y + fullNameOffsetY);
     };
 
     if (activeTab === "type") {
-      drawTypedName(74);
+      drawTypedName();
+      trimCanvasToContent(canvas, ctx, 10);
       return;
     }
 
@@ -335,33 +423,33 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
       const drawing = drawCanvasRef.current;
       if (drawing) {
         drawStrokeContent(ctx, drawing, {
-          x: 45,
-          y: includeFullName ? 18 : 40,
-          w: 430,
-          h: includeFullName ? 105 : 130,
+          x: 24,
+          y: includeFullName ? 12 : 20,
+          w: W - 48,
+          h: includeFullName ? 150 : 200,
         });
       }
-      drawFullNameOnly(165);
+      drawFullNameOnly(includeFullName ? H - 36 : H / 2);
+      trimCanvasToContent(canvas, ctx, 10);
       return;
     }
 
     if (activeTab === "upload" && uploadedSrc) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.clearRect(0, 0, W, H);
-        drawImageContain(ctx, img, {
-          x: 45,
-          y: includeFullName ? 22 : 40,
-          w: 430,
-          h: includeFullName ? 105 : 130,
-        });
-        drawFullNameOnly(165);
-      };
-      img.src = uploadedSrc;
+      const img = uploadedImageRef.current;
+      if (!img) return;
+      drawImageContain(ctx, img, {
+        x: 24,
+        y: includeFullName ? 12 : 20,
+        w: W - 48,
+        h: includeFullName ? 150 : 200,
+      });
+      drawFullNameOnly(includeFullName ? H - 36 : H / 2);
+      trimCanvasToContent(canvas, ctx, 10);
       return;
     }
 
-    drawTypedName(74);
+    drawTypedName();
+    trimCanvasToContent(canvas, ctx, 10);
   };
 
   const handleUpload = (file: File) => {
@@ -373,6 +461,12 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
         const { blob: cleaned, removedBackground } =
           await processSignatureBackground(file);
         const url = URL.createObjectURL(cleaned);
+        const img = new Image();
+        img.onload = () => {
+          uploadedImageRef.current = img;
+          drawPreview();
+        };
+        img.src = url;
         setUploadedSrc((prev) => {
           if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
           return url;
@@ -567,6 +661,50 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
           </Checkbox>
         </div>
 
+        {includeFullName && (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr auto",
+              gap: 12,
+              alignItems: "end",
+            }}
+          >
+            <div>
+              <Typography.Text strong>
+                Vị trí họ tên X: {fullNameOffsetX}
+              </Typography.Text>
+              <Slider
+                min={-160}
+                max={160}
+                step={2}
+                value={fullNameOffsetX}
+                onChange={setFullNameOffsetX}
+              />
+            </div>
+            <div>
+              <Typography.Text strong>
+                Vị trí họ tên Y: {fullNameOffsetY}
+              </Typography.Text>
+              <Slider
+                min={-80}
+                max={80}
+                step={2}
+                value={fullNameOffsetY}
+                onChange={setFullNameOffsetY}
+              />
+            </div>
+            <Button
+              onClick={() => {
+                setFullNameOffsetX(0);
+                setFullNameOffsetY(0);
+              }}
+            >
+              Đặt giữa
+            </Button>
+          </div>
+        )}
+
         <Tabs
           activeKey={activeTab}
           onChange={(key) => setActiveTab(key as typeof activeTab)}
@@ -650,7 +788,12 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
           >
             <canvas
               ref={previewCanvasRef}
-              style={{ width: 520, maxWidth: "100%", height: "auto" }}
+              style={{
+                maxWidth: "100%",
+                width: "auto",
+                height: "auto",
+                maxHeight: 220,
+              }}
             />
           </div>
         </div>

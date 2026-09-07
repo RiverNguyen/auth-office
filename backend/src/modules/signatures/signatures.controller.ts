@@ -27,7 +27,6 @@ import { InitSigningDto } from './dto/init-signing.dto';
 import { FinalizeSigningDto } from './dto/finalize-signing.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
-import { Roles } from '../../core/decorators/roles.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
@@ -76,13 +75,20 @@ export class SignaturesController {
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Khởi tạo deep link ký số theo nhà cung cấp' })
   initSigning(@Body() dto: InitSigningDto, @CurrentUser() user: JwtUser) {
-    return this.service.initSigning(dto, user.sub, user.branchId ?? 0);
+    return this.service.initSigning(
+      dto,
+      user.sub,
+      user.branchId ?? 0,
+      user.supplierUserId != null && String(user.supplierUserId).trim()
+        ? String(user.supplierUserId)
+        : user.sub,
+    );
   }
 
   // ─── 2-Step Commit Endpoints ───
 
   @Post(':documentId/save-draft')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Lưu tạm tọa độ chữ ký (Draft)' })
   saveDraft(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -101,7 +107,7 @@ export class SignaturesController {
   }
 
   @Get(':documentId/coords')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Lấy danh sách tọa độ chữ ký và trạng thái file' })
   getCoords(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -111,7 +117,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/finalize')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({
     summary: 'Chốt ký số (Final Commit) và chuyển luồng trình ký',
   })
@@ -132,7 +138,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/send-otp')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Gửi mã OTP xác thực ký số qua email' })
   sendOtp(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -142,7 +148,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/finalize-otp')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Xác thực mã OTP và hoàn tất ký số văn bản' })
   finalizeWithOtp(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -209,7 +215,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/confirm/:attachmentId')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Xác nhận tọa độ chữ ký' })
   confirm(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -297,7 +303,7 @@ export class SignaturesController {
   // ─── Legacy Endpoints ───
 
   @Post(':documentId/sign')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Thực hiện ký số bằng CA / Token' })
   sign(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -316,7 +322,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/reject')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Từ chối ký số' })
   reject(
     @Param('documentId', ParseIntPipe) id: number,
@@ -327,7 +333,7 @@ export class SignaturesController {
   }
 
   @Get(':documentId/download-all')
-  @Roles('ROLE_MANAGER', 'ROLE_DIRECTOR', 'ROLE_ADMIN')
+  @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Tải về toàn bộ tệp tin đã ký (ZIP)' })
   async downloadAll(
     @Param('documentId', ParseIntPipe) documentId: number,

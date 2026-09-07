@@ -70,9 +70,13 @@ const WorkflowCreatePage: React.FC = () => {
                     const wf = await workflowService.getWorkflowById(Number(id));
                     form.setFieldsValue({
                         name: wf.name,
-                        code: wf.code,
+                        code: wf.code ?? '',
                         description: wf.description,
-                        docType: wf.documentTypeId,
+                        docTypes: wf.documentTypeIds?.length
+                            ? wf.documentTypeIds.map(Number).filter(value => value > 0)
+                            : wf.documentTypeId
+                                ? [wf.documentTypeId]
+                                : [],
                         status: wf.status,
                     });
                     const mappedSteps: LocalStep[] = (wf.WorkflowSteps || []).map(s => ({
@@ -179,9 +183,10 @@ const WorkflowCreatePage: React.FC = () => {
             setSaving(true);
             const payload = {
                 name: values.name,
-                code: values.code || `WF-${Date.now()}`,
+                code: values.code?.trim() || undefined,
                 description: values.description,
-                documentTypeId: values.docType,
+                documentTypeIds: Array.isArray(values.docTypes) ? values.docTypes : [],
+                documentTypeId: Array.isArray(values.docTypes) ? values.docTypes[0] : undefined,
                 status: values.status,
                 steps: steps.map(s => ({
                     stepOrder: s.stepOrder,
@@ -298,8 +303,12 @@ const WorkflowCreatePage: React.FC = () => {
                                 </Form.Item>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <Form.Item name="docType" label="Loại tài liệu" rules={[{ required: true }]}>
-                                    <Select placeholder="Chọn loại tài liệu">
+                                <Form.Item
+                                    name="docTypes"
+                                    label="Loại văn bản"
+                                    extra="Để trống = luồng dùng cho tất cả loại văn bản"
+                                >
+                                    <Select mode="multiple" placeholder="Tất cả loại văn bản" allowClear>
                                         {docTypes.map(dt => <Select.Option key={dt.id} value={dt.id}>{dt.name}</Select.Option>)}
                                     </Select>
                                 </Form.Item>

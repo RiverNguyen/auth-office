@@ -4,6 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DocumentsService } from '../documents/documents.service';
 import { DepartmentsService } from '../departments/departments.service';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { resolveUserDepartmentId } from '../../utils/user-org.util';
 import { ChatMessageDto } from './dto/chat-message.dto';
 import OpenAI from 'openai';
 import { existsSync } from 'fs';
@@ -144,8 +146,9 @@ export class AiChatService {
     return [
       'Bạn tóm tắt văn bản hành chính tiếng Việt cho cán bộ đọc nhanh.',
       'Chỉ trả danh sách đánh số "1." "2." ... (không "*", "-", markdown).',
-      'Tối đa 5 ý, mỗi ý một câu ngắn.',
-      'Ưu tiên: mục đích → nội dung chính → yêu cầu/trách nhiệm → thời hạn → lưu ý (nếu có).',
+      'Trả 6–10 ý khi văn bản có nhiều nội dung; không gộp hoặc bỏ qua các ý quan trọng chỉ để ngắn hơn.',
+      'Ưu tiên giữ đầy đủ: mục đích → căn cứ/quyết định → nội dung chính → yêu cầu/trách nhiệm → số liệu → thời hạn → lưu ý.',
+      'Mỗi ý phải nêu thông tin cụ thể có trong văn bản; giữ nguyên tên, số hiệu, con số và mốc thời gian quan trọng.',
       'Không bịa; thiếu thông tin thì ghi "không thấy nêu".',
     ].join('\n');
   }
@@ -750,7 +753,14 @@ export class AiChatService {
         'ROLE_DIRECTOR',
         'ROLE_ADMIN',
       ].includes(role),
-      canSign: ['ROLE_DIRECTOR', 'ROLE_ADMIN'].includes(role),
+      canSign: [
+        'ROLE_EMPLOYEE',
+        'ROLE_SECRETARY',
+        'ROLE_MANAGER',
+        'ROLE_DIRECTOR',
+        'ROLE_ADMIN',
+        'ROLE_CUSTOMER',
+      ].includes(role),
       canPublish: [
         'ROLE_SECRETARY',
         'ROLE_MANAGER',
@@ -3203,7 +3213,8 @@ export class AiChatService {
           .replace(/^\d+[\.)]\s+/, '')
           .trim(),
       )
-      .filter(Boolean);
+      .filter(Boolean)
+      .filter((line) => !/^#?\s*tóm tắt văn bản\s*:?[.!]?$/i.test(line));
 
     const candidates =
       bulletLike.length >= 2
@@ -3445,13 +3456,13 @@ export class AiChatService {
     }
   }
 
-  private async collectPdfSources(documentId: number): Promise<{
+  private async collectPdfSources(documentId: number, attachmentId?: number): Promise<{
     all: PdfSource[];
     active: PdfSource[];
   }> {
     const [attachments, signatures] = await Promise.all([
       this.prisma.docAttachment.findMany({
-        where: { documentId },
+        where: { documentId, ...(attachmentId ? { id: attachmentId } : {}) },
         select: {
           id: true,
           filePath: true,
@@ -3463,7 +3474,10 @@ export class AiChatService {
         orderBy: { id: 'desc' },
       }),
       this.prisma.docSignature.findMany({
-        where: { documentId, attachmentId: { not: null } },
+        where: {
+          documentId,
+          attachmentId: attachmentId ? attachmentId : { not: null },
+        },
         select: {
           attachmentId: true,
           Attachment: {
@@ -3502,8 +3516,10 @@ export class AiChatService {
     return { all, active };
   }
 
-  private async extractTextFromPdfAttachments(documentId: number): Promise<{
+  private async extractTextFromPdfAttachments(documentId: number, attachmentId?: number): Promise<{
     text: string;
+    attachmentId?: number;
+    fileName?: string;
     totalPdfCandidates: number;
     existingFileCount: number;
     textReadableCount: number;
@@ -3511,7 +3527,7 @@ export class AiChatService {
     ocrSucceededCount: number;
     ocrLastError?: string;
   }> {
-    const { active, all } = await this.collectPdfSources(documentId);
+    const { active, all } = await this.collectPdfSources(documentId, attachmentId);
     const preferred = active.length > 0 ? active : all;
 
     const parts: string[] = [];
@@ -3586,8 +3602,11 @@ export class AiChatService {
     }
 
     const text = parts.join('\n\n').replace(/\s+\n/g, '\n').trim();
+    const selectedSource = preferred[0];
     return {
       text,
+      attachmentId: selectedSource?.id,
+      fileName: selectedSource?.fileName,
       totalPdfCandidates: preferred.length,
       existingFileCount,
       textReadableCount,
@@ -3602,6 +3621,7 @@ export class AiChatService {
     private readonly configService: ConfigService,
     private readonly documentsService: DocumentsService,
     private readonly departmentsService: DepartmentsService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {
     const apiKey = this.normalizeEnvValue(
       this.configService.get<string>('OPENROUTER_API_KEY'),
@@ -4343,7 +4363,7 @@ export class AiChatService {
     }
   }
 
-  async summarizeDocument(id: number) {
+  async summarizeDocument(id: number, attachmentId?: number) {
     try {
       try {
         await this.documentsService.syncPdfTextToDocument(id);
@@ -4384,12 +4404,12 @@ export class AiChatService {
 
       const fromExtracted = doc.contentText?.trim() ?? '';
       const fromHtml = this.htmlToPlainText(doc.content ?? '');
-      const pdfInfo = await this.extractTextFromPdfAttachments(id);
+      const pdfInfo = await this.extractTextFromPdfAttachments(id, attachmentId);
       const fromPdfAttachments = pdfInfo.text;
 
       // Prefer the richest text source so uploaded PDF-only documents are summarized reliably.
       const body =
-        [fromExtracted, fromPdfAttachments, fromHtml]
+        (attachmentId ? [fromPdfAttachments] : [fromExtracted, fromPdfAttachments, fromHtml])
           .map((s) => s.trim())
           .sort((a, b) => b.length - a.length)[0] ?? '';
       const compactBody = body.replace(/\s+/g, ' ').trim();
@@ -4450,7 +4470,35 @@ export class AiChatService {
         ),
       ]);
 
-      const senderDepartment = undefined;
+      const localSenderDepartmentId = doc.createdByUsername
+        ? await resolveUserDepartmentId(this.prisma, doc.createdByUsername)
+        : null;
+      const localSenderDepartment = localSenderDepartmentId
+        ? await this.prisma.department.findUnique({
+            where: { id: localSenderDepartmentId },
+            select: { name: true },
+          })
+        : null;
+      const [senderContacts, bravoSenderOrg] = await Promise.all([
+        doc.createdByUsername
+          ? this.bravoEmployees.findContactsByUsernames([
+              doc.createdByUsername,
+            ])
+          : Promise.resolve(new Map()),
+        !localSenderDepartment?.name && doc.createdByUsername
+          ? this.bravoEmployees.findOrgByUsernameOrEmail(
+              doc.createdByUsername,
+            )
+          : Promise.resolve(null),
+      ]);
+      const senderContact = doc.createdByUsername
+        ? senderContacts.get(doc.createdByUsername.toLowerCase())
+        : null;
+      const senderName = senderContact?.fullName?.trim() || doc.createdByUsername;
+      const senderDepartment =
+        localSenderDepartment?.name?.trim() ||
+        bravoSenderOrg?.departmentName?.trim() ||
+        undefined;
       const receiverDepartmentNames = Array.from(
         new Set([
           ...receiverDepts.map((d) => d.name),
@@ -4496,7 +4544,7 @@ export class AiChatService {
               : receiverDepartmentNames;
 
       const metaBlock = this.buildSummaryMetadataBlock({
-        senderName: doc.createdByUsername ?? undefined,
+        senderName: senderName ?? undefined,
         senderDepartment,
         documentType: doc.DocumentType?.name,
         urgency: this.urgencyLabel(doc.urgency),
@@ -4516,6 +4564,8 @@ export class AiChatService {
             ? ` (PDF tìm thấy: ${pdfInfo.totalPdfCandidates}, file tồn tại: ${pdfInfo.existingFileCount}, đọc được chữ: ${pdfInfo.textReadableCount}, OCR thử: ${pdfInfo.ocrAttemptedCount}, OCR thành công: ${pdfInfo.ocrSucceededCount}${pdfInfo.ocrLastError ? `, lỗi OCR gần nhất: ${pdfInfo.ocrLastError}` : ''})`
             : '';
         return {
+          attachmentId: pdfInfo.attachmentId,
+          fileName: pdfInfo.fileName,
           summary:
             'Không thể tóm tắt: chưa có nội dung chữ từ soạn thảo HTML hoặc từ file PDF. ' +
             'Nếu bạn chỉ tải PDF, hãy đảm bảo file PDF có lớp chữ (không phải bản scan ảnh). ' +
@@ -4526,6 +4576,8 @@ export class AiChatService {
       // For very short self-drafted content, return deterministic summary instead of model refusal.
       if (compactBody.length > 0 && compactBody.length < 80) {
         return {
+          attachmentId: pdfInfo.attachmentId,
+          fileName: pdfInfo.fileName,
           format: 'checklist',
           summary:
             `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
@@ -4545,7 +4597,7 @@ export class AiChatService {
 
       try {
         // Giới hạn ngữ cảnh để giảm token/cost (Haiku vẫn đủ cho tóm tắt hành chính).
-        const detailBody = body.substring(0, 12000);
+        const detailBody = body.substring(0, 24000);
         const docHeader = `Văn bản: ${doc.title || 'Không tiêu đề'} (${doc.documentNumber || 'không số'})\nLoại: ${doc.DocumentType?.name || '—'}`;
 
         if (this.shouldPreferChartSummary(detailBody)) {
@@ -4562,7 +4614,7 @@ export class AiChatService {
               },
             ],
             temperature: 0,
-            max_tokens: 500,
+            max_tokens: 900,
           });
 
           const rawChart = String(
@@ -4581,6 +4633,8 @@ export class AiChatService {
             const overview = String(parsed?.overview ?? '').trim();
 
             return {
+              attachmentId: pdfInfo.attachmentId,
+              fileName: pdfInfo.fileName,
               format: 'chart',
               summary:
                 `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
@@ -4606,7 +4660,7 @@ export class AiChatService {
             },
           ],
           temperature: 0.1,
-          max_tokens: 500,
+          max_tokens: 900,
         });
 
         const rawSummary =
@@ -4615,6 +4669,8 @@ export class AiChatService {
 
         if (compactBody && this.isAiNoContentSummary(rawSummary)) {
           return {
+            attachmentId: pdfInfo.attachmentId,
+            fileName: pdfInfo.fileName,
             format: 'checklist',
             summary:
               `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +
@@ -4623,6 +4679,8 @@ export class AiChatService {
         }
 
         return {
+          attachmentId: pdfInfo.attachmentId,
+          fileName: pdfInfo.fileName,
           format: 'checklist',
           summary:
             `Thông tin văn bản:\n${metaBlock}\n\nNội dung chính:\n` +

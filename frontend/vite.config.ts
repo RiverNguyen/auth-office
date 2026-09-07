@@ -18,14 +18,14 @@ export default defineConfig({
     dedupe: ["react", "react-dom", "pdfjs-dist", "eventemitter3"],
   },
   server: {
-    port: Number(process.env.VITE_PORT) || 3001,
+    port: Number(process.env.VITE_PORT) || 3000,
     proxy: {
       "/api": {
-        target: "http://localhost:4001",
+        target: "http://localhost:4000",
         changeOrigin: true,
       },
       "/uploads": {
-        target: "http://localhost:4001",
+        target: "http://localhost:4000",
         changeOrigin: true,
       },
     },

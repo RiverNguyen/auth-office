@@ -1,5 +1,13 @@
-import { IsString, IsOptional, IsInt, IsEnum } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsInt,
+  IsEnum,
+  IsArray,
+  ArrayUnique,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 
 export class CreateDocumentTypeDto {
   @ApiProperty({ description: 'Tên loại văn bản', example: 'Quyết định' })
@@ -19,6 +27,18 @@ export class CreateDocumentTypeDto {
   @IsOptional()
   @IsInt()
   defaultWorkflowId?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Danh sách phòng ban được phép sử dụng loại văn bản. Để trống = dùng cho tất cả phòng ban',
+    type: [Number],
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsArray()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  departmentIds?: number[];
 
   @ApiPropertyOptional({ description: 'Template HTML mặc định' })
   @IsOptional()

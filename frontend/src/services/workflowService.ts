@@ -56,6 +56,7 @@ export interface Workflow {
   code: string;
   description?: string;
   documentTypeId?: number;
+  documentTypeIds?: number[];
   DomainId?: number | null;
   bravoDepartmentIds?: number[];
   bravoDepartmentNames?: string[];
@@ -101,9 +102,10 @@ export interface WorkflowStepPayload {
 
 export interface WorkflowPayload {
   name: string;
-  code: string;
+  code?: string;
   description?: string;
   documentTypeId?: number;
+  documentTypeIds?: number[];
   /** Backend DTO: domainId (camelCase) — legacy */
   domainId?: number | null;
   bravoDepartmentIds?: number[];
@@ -176,6 +178,12 @@ const workflowService = {
   /** Cập nhật luồng trình ký */
   updateWorkflow: (id: number, dto: WorkflowPayload) =>
     apiClient.put(`/api/v1/workflows/${id}`, dto).then((r) => r.data),
+
+  cloneWorkflow: (id: number) =>
+    apiClient.post(`/api/v1/workflows/${id}/clone`).then((r) => {
+      const body = r.data;
+      return (body?.data ?? body) as Workflow;
+    }),
 
   /** Nhân bản luồng riêng cho một văn bản (không sửa mẫu gốc) */
   cloneWorkflowForDocument: (payload: {

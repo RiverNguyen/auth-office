@@ -400,7 +400,13 @@ export const WorkflowStepDesignModal: React.FC<
                   rules={[{ required: true, message: "Nhập tên bước" }]}
                   style={{ marginBottom: 12 }}
                 >
-                  <Input placeholder="VD: Xét duyệt, Ký số..." />
+                  <Input
+                    placeholder="VD: Xét duyệt, Ký số..."
+                    disabled={
+                      !!editingStep &&
+                      steps.findIndex((step) => step.id === editingStep.id) === 0
+                    }
+                  />
                 </Form.Item>
                 <Form.Item
                   label="Thứ tự"
@@ -411,6 +417,10 @@ export const WorkflowStepDesignModal: React.FC<
                   <InputNumber
                     min={1}
                     max={steps.length + 1}
+                    disabled={
+                      !!editingStep &&
+                      steps.findIndex((step) => step.id === editingStep.id) === 0
+                    }
                     style={{ width: "100%" }}
                   />
                 </Form.Item>
@@ -431,6 +441,10 @@ export const WorkflowStepDesignModal: React.FC<
                 >
                   <Select
                     placeholder="Chọn hành động"
+                    disabled={
+                      !!editingStep &&
+                      steps.findIndex((step) => step.id === editingStep.id) === 0
+                    }
                     onChange={(v: string) => {
                       setModalAction(v);
                       stepForm.setFieldsValue({

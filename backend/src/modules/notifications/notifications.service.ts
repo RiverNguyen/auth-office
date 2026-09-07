@@ -264,7 +264,6 @@ export class NotificationsService implements OnModuleInit {
         const bravo = bravoContacts.get(user.username.toLowerCase());
         const email = bravo?.email?.trim() || null;
         if (!email) continue;
-        if (user.Role?.code === 'ROLE_ADMIN') continue;
         const effectiveBranchId = branchId;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
           user.username,
@@ -358,7 +357,6 @@ export class NotificationsService implements OnModuleInit {
         const bravo = bravoContacts.get(user.username.toLowerCase());
         const email = bravo?.email?.trim() || null;
         if (!email) continue;
-        if (user.Role?.code === 'ROLE_ADMIN') continue;
         const emailEnabled = await this.isStepArrivalEmailEnabled(
           user.username,
           opts?.branchId ?? 0,

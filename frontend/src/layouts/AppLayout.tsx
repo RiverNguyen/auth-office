@@ -8,6 +8,7 @@ import {
   Breadcrumb,
   Drawer,
   Button,
+  message,
 } from "antd";
 import {
   BellOutlined,
@@ -19,6 +20,7 @@ import {
   RightOutlined,
   BookOutlined,
   MenuOutlined,
+  SwapOutlined,
 } from "@ant-design/icons";
 import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
@@ -79,8 +81,10 @@ const AppLayout: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [switchingApp, setSwitchingApp] = useState<"portal" | "supplier" | null>(
+    null,
+  );
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT_QUERY);
-  const isTablet = useMediaQuery("(max-width: 1024px)");
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout, setUser } = useAuthStore();
@@ -171,9 +175,7 @@ const AppLayout: React.FC = () => {
         setUser({
           ...latest,
           fullName:
-            p?.fullName ??
-            (supplierProfile as any).name ??
-            latest.fullName,
+            p?.fullName ?? (supplierProfile as any).name ?? latest.fullName,
           displayName:
             p?.displayName ??
             (supplierProfile as any).displayName ??
@@ -201,8 +203,8 @@ const AppLayout: React.FC = () => {
           profile: p?.profile ?? latest.profile,
           mustChangePassword: Boolean(
             p?.mustChangePassword ??
-              (p as any)?.must_change_password ??
-              latest.mustChangePassword,
+            (p as any)?.must_change_password ??
+            latest.mustChangePassword,
           ),
         });
       } catch {
@@ -258,19 +260,14 @@ const AppLayout: React.FC = () => {
 
   if (!user) return null;
 
-  const menuItems = getMenuByRole(user.role, user.permissions);
+  const menuItems = getMenuByRole(
+    user.role,
+    user.permissions,
+    user.username || user.employeeId,
+  );
 
   const antMenuItems = menuItems
     .filter((item) => !item.divider)
-    .filter((item) => {
-      // Restore mobile/tablet UX restrictions for high-level roles
-      if (isTablet && (user.role === "DIRECTOR" || user.role === "MANAGER")) {
-        if (item.key === "my-docs" || item.key === "create-doc") {
-          return false;
-        }
-      }
-      return true;
-    })
     .map((item) => ({
       key: item.key,
       icon: item.icon,
@@ -303,6 +300,23 @@ const AppLayout: React.FC = () => {
     return matched[0]?.key || "dashboard";
   })();
 
+  const handleSsoSwitch = async (appCode: "portal" | "supplier") => {
+    if (switchingApp) return;
+    setSwitchingApp(appCode);
+    try {
+      const res = await authService.ssoSwitch(appCode);
+      window.location.assign(res.redirect_url);
+    } catch (err: any) {
+      const apiMessage =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        err?.message ||
+        "Không thể chuyển hệ thống. Vui lòng thử lại.";
+      message.error(apiMessage);
+      setSwitchingApp(null);
+    }
+  };
+
   const userMenuItems = [
     {
       key: "profile",
@@ -324,6 +338,25 @@ const AppLayout: React.FC = () => {
     },
     { type: "divider" as const },
     {
+      key: "switch-supplier",
+      icon: <SwapOutlined />,
+      label:
+        switchingApp === "supplier"
+          ? "Đang chuyển Supplier..."
+          : "Chuyển sang Supplier",
+      disabled: Boolean(switchingApp),
+      onClick: () => handleSsoSwitch("supplier"),
+    },
+    {
+      key: "switch-portal",
+      icon: <SwapOutlined />,
+      label:
+        switchingApp === "portal" ? "Đang chuyển Portal..." : "Chuyển sang Portal",
+      disabled: Boolean(switchingApp),
+      onClick: () => handleSsoSwitch("portal"),
+    },
+    { type: "divider" as const },
+    {
       key: "logout",
       icon: <LogoutOutlined />,
       label: "Đăng xuất",
@@ -339,15 +372,6 @@ const AppLayout: React.FC = () => {
       },
     },
   ];
-
-  // Compute upload base URL from API base (strip /api or /api/v1)
-  const apiBase =
-    (import.meta as ImportMeta & { env: Record<string, string> }).env
-      .VITE_API_URL || "";
-  const uploadBase = apiBase
-    .replace(/\/api\/v1\/?$/i, "")
-    .replace(/\/api\/?$/i, "")
-    .replace(/\/$/, "");
 
   // Generate breadcrumb from path
   const pathSegments = location.pathname.split("/").filter(Boolean);
@@ -416,33 +440,16 @@ const AppLayout: React.FC = () => {
             minWidth: 0,
           }}
         >
-          {companyLogoUrl ? (
-            <img
-              src={
-                companyLogoUrl.startsWith("http")
-                  ? companyLogoUrl
-                  : `${uploadBase}${companyLogoUrl}`
-              }
-              alt="Logo"
-              style={{
-                height: sidebarLogoCollapsed ? 36 : 42,
-                width: "auto",
-                objectFit: "contain",
-                flex: "0 0 auto",
-              }}
-            />
-          ) : (
-            <img
-              src={logoImg}
-              alt="Bateco Logo"
-              style={{
-                height: sidebarLogoCollapsed ? 36 : 42,
-                width: "auto",
-                objectFit: "contain",
-                flex: "0 0 auto",
-              }}
-            />
-          )}
+          <img
+            src={logoImg}
+            alt="Bateco Logo"
+            style={{
+              height: sidebarLogoCollapsed ? 36 : 42,
+              width: "auto",
+              objectFit: "contain",
+              flex: "0 0 auto",
+            }}
+          />
           {!sidebarLogoCollapsed && (
             <h2
               style={{

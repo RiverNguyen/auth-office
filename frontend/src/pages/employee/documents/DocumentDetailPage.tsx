@@ -14,6 +14,8 @@ import {
   Select,
   DatePicker,
   Drawer,
+  InputNumber,
+  Radio,
 } from "antd";
 import dayjs from "dayjs";
 import {
@@ -24,6 +26,7 @@ import {
   DownloadOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  FieldTimeOutlined,
   UserOutlined,
   LockOutlined,
   ExclamationCircleOutlined,
@@ -33,6 +36,7 @@ import {
   SwapOutlined,
   FilePdfOutlined,
   RobotOutlined,
+  PlusOutlined,
 } from "@ant-design/icons";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import documentService from "@/services/documentService";
@@ -98,7 +102,8 @@ const getActionLabel = (action: string) => {
     publish: "Ban hành",
     reject: "Từ chối",
     reject_review: "Từ chối xét duyệt",
-    reject_approve: "Từ chối phê duyệt",
+    reject_approve: "Từ chối ký duyệt",
+    reject_initial: "Từ chối ký nháy",
     reject_sign: "Từ chối ký số",
     recall: "Thu hồi",
     update: "Cập nhật",
@@ -158,6 +163,14 @@ const DocumentDetailPage: React.FC = () => {
     null,
   );
   const [recalling, setRecalling] = useState(false);
+  const [extendModal, setExtendModal] = useState(false);
+  const [extendApprovalId, setExtendApprovalId] = useState<number | null>(
+    null,
+  );
+  const [extendMode, setExtendMode] = useState<"hours" | "date">("hours");
+  const [extendHours, setExtendHours] = useState<number | null>(24);
+  const [extendNewDeadline, setExtendNewDeadline] = useState<any>(null);
+  const [extending, setExtending] = useState(false);
   const [doc, setDoc] = useState<any>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -185,11 +198,18 @@ const DocumentDetailPage: React.FC = () => {
   const [summaryVisible, setSummaryVisible] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [docSummary, setDocSummary] = useState("");
+  const [docFileSummaries, setDocFileSummaries] = useState<
+    Array<{ fileName: string; summary: string }>
+  >([]);
   const [selectedPreviewAttachmentId, setSelectedPreviewAttachmentId] =
     useState<number | null>(null);
   const [bravoDeptNameById, setBravoDeptNameById] = useState<
     Map<number, string>
   >(new Map());
+  const [addRecipientsVisible, setAddRecipientsVisible] = useState(false);
+  const [additionalRecipientUsernames, setAdditionalRecipientUsernames] =
+    useState<string[]>([]);
+  const [addingRecipients, setAddingRecipients] = useState(false);
 
   const currentUser = useAuthStore((s) => s.user);
 
@@ -434,6 +454,96 @@ const DocumentDetailPage: React.FC = () => {
       .join(", ");
   }, [doc, bravoDeptNameById]);
 
+  const renderEmailRecipientBadges = (
+    recipients: unknown,
+    allRecipients: boolean,
+  ) => {
+    if (allRecipients) {
+      return <Tag color="blue">Tất cả mọi người</Tag>;
+    }
+    const emails = Array.isArray(recipients)
+      ? recipients
+          .map((value) => String(value ?? "").trim())
+          .filter(Boolean)
+      : [];
+    if (!emails.length) return "—";
+    const visibleEmails = emails.slice(0, isCompact ? 3 : 6);
+    const hiddenEmails = emails.slice(visibleEmails.length);
+    return (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {visibleEmails.map((email) => (
+          <Tag
+            key={email}
+            color="blue"
+            style={{
+              margin: 0,
+              maxWidth: 260,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={email}
+          >
+            {email}
+          </Tag>
+        ))}
+        {hiddenEmails.length > 0 && (
+          <Tooltip
+            title={
+              <div style={{ maxWidth: 360 }}>
+                {hiddenEmails.map((email) => (
+                  <div key={email}>{email}</div>
+                ))}
+              </div>
+            }
+          >
+            <Tag color="default" style={{ margin: 0, cursor: "help" }}>
+              +{hiddenEmails.length}
+            </Tag>
+          </Tooltip>
+        )}
+      </div>
+    );
+  };
+
+  const renderRecipientBadges = (value: unknown) => {
+    const items = String(value ?? "")
+      .split(/\s*[·,]\s*/)
+      .map((item) => item.trim())
+      .filter((item) => item && item !== "—");
+    if (!items.length) return "—";
+
+    const visibleItems = items.slice(0, isCompact ? 3 : 6);
+    const hiddenItems = items.slice(visibleItems.length);
+    return (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {visibleItems.map((item) => (
+          <Tag
+            key={item}
+            color="blue"
+            style={{ margin: 0, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            title={item}
+          >
+            {item}
+          </Tag>
+        ))}
+        {hiddenItems.length > 0 && (
+          <Tooltip
+            title={
+              <div style={{ maxWidth: 360 }}>
+                {hiddenItems.map((item) => <div key={item}>{item}</div>)}
+              </div>
+            }
+          >
+            <Tag color="default" style={{ margin: 0, cursor: "help" }}>
+              +{hiddenItems.length}
+            </Tag>
+          </Tooltip>
+        )}
+      </div>
+    );
+  };
+
   const viewerUserLabel = useMemo(() => {
     if (!doc) return "";
     const raw = Array.isArray((doc.specificAssignees as any)?.__viewerUserIds)
@@ -549,7 +659,16 @@ const DocumentDetailPage: React.FC = () => {
   const visibleWorkflowSteps = workflowSteps.filter(
     (s) => !isSubmitterRoleDuplicateStep(s, submitterFilterCtx),
   );
+  const isAdminOrOwner =
+    isDocumentOwner ||
+    ["ADMIN", "ROLE_ADMIN"].includes(currentUser?.role as any);
+  const canAddPublishRecipients =
+    doc?.status === "published" && isAdminOrOwner;
   const docApprovals: any[] = doc.DocApprovals ?? [];
+  const waitingApprovals = docApprovals.filter(
+    (a: any) => a.status === "waiting",
+  );
+  const canExtendDeadline = isAdminOrOwner && waitingApprovals.length > 0;
   const docSignatures: any[] = doc.DocSignatures ?? [];
   const docHistories: any[] = doc.DocHistories ?? [];
   const attachments: any[] = doc.DocAttachments ?? [];
@@ -579,12 +698,16 @@ const DocumentDetailPage: React.FC = () => {
     ? uploadNotifyData.recipients
     : [];
   const uploadRecipientUserIds = Array.isArray(
-    (doc.specificAssignees as any)?.__uploadRecipientUserIds,
+    (doc.specificAssignees as any)?.__uploadRecipientUsernames,
   )
-    ? ((doc.specificAssignees as any).__uploadRecipientUserIds as unknown[])
+    ? ((doc.specificAssignees as any).__uploadRecipientUsernames as unknown[])
         .map((value) => String(value ?? "").trim())
         .filter((value) => !!value)
-    : [];
+    : Array.isArray((doc.specificAssignees as any)?.__uploadRecipientUserIds)
+      ? ((doc.specificAssignees as any).__uploadRecipientUserIds as unknown[])
+          .map((value) => String(value ?? "").trim())
+          .filter((value) => !!value)
+      : [];
   const uploadRecipientLabel = uploadRecipientUserIds.length
     ? uploadRecipientUserIds
         .map((userId) => {
@@ -614,6 +737,40 @@ const DocumentDetailPage: React.FC = () => {
           )
           .join(", ")
       : "";
+  const workflowParticipantLabel = Array.from(
+    new Set(
+      [
+        doc.Creator?.fullName?.trim() || doc.createdByUsername,
+        ...docApprovals.map((approval: any) =>
+          approval.Approver?.fullName?.trim() || approval.approverUsername,
+        ),
+        ...docSignatures.map((signature: any) =>
+          signature.Signer?.fullName?.trim() || signature.signerUsername,
+        ),
+      ].filter(Boolean),
+    ),
+  ).join(", ");
+  const publishedRecipientNameLabel = Array.isArray(
+    doc.DocPublish?.emailRecipients,
+  )
+    ? doc.DocPublish.emailRecipients
+        .map((email: unknown) => {
+          const normalizedEmail = String(email ?? "").trim().toLowerCase();
+          return users.find(
+            (user) => user.email?.trim().toLowerCase() === normalizedEmail,
+          )?.fullName?.trim();
+        })
+        .filter(Boolean)
+        .join(", ")
+    : "";
+  const recipientAndWorkflowLabel = Array.from(
+    new Set(
+      `${uploadRecipientLabel}, ${publishedRecipientNameLabel}, ${workflowParticipantLabel}`
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ).join(", ");
   const uploadEmailEligibleTotal =
     uploadNotifyData?.emailEligible ??
     (uploadNotifyRecipients.filter((recipient) => recipient.emailEligible === true)
@@ -643,16 +800,42 @@ const DocumentDetailPage: React.FC = () => {
                 : "Tất cả mọi người"
               : "—";
   const uploadStorageLabel =
-    uploadAudienceType === "private"
-      ? uploadRecipientLabel || "Người nhận cụ thể"
+    uploadAudienceType === "public"
+      ? "Tất cả mọi người"
+      : uploadAudienceType === "private"
+      ? recipientAndWorkflowLabel || "Người nhận cụ thể"
       : uploadAudienceType === "mixed"
-        ? [receiverDepartmentLabel, uploadRecipientLabel]
+        ? [receiverDepartmentLabel, recipientAndWorkflowLabel]
             .filter(Boolean)
             .join(" · ") || "Phòng ban + người cụ thể"
+        : (receiverDepartmentLabel === "Người nhận cụ thể" ||
+            !hasUploadReceiver) &&
+            recipientAndWorkflowLabel
+          ? recipientAndWorkflowLabel
         : doc?.status === "uploaded" &&
-            (uploadAudienceType === "public" || !hasUploadReceiver)
+            !hasUploadReceiver
           ? "Tất cả mọi người"
           : receiverDepartmentLabel;
+
+  const handleAddPublishRecipients = async () => {
+    if (!doc?.id || !additionalRecipientUsernames.length) return;
+    setAddingRecipients(true);
+    try {
+      await publishingService.addPublishRecipients(
+        Number(doc.id),
+        additionalRecipientUsernames,
+      );
+      message.success("Đã thêm người nhận vào văn bản");
+      setAddRecipientsVisible(false);
+      setAdditionalRecipientUsernames([]);
+      const refreshed = await documentService.getDocumentById(Number(doc.id));
+      setDoc(refreshed.data ?? refreshed);
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || "Không thể thêm người nhận");
+    } finally {
+      setAddingRecipients(false);
+    }
+  };
   const isPublicAudience = storedUploadAudience === "public";
   const visibleUploadNotifyRecipients = uploadNotifyRecipients.slice(0, 12);
   const hiddenUploadNotifyCount = Math.max(
@@ -825,6 +1008,49 @@ const DocumentDetailPage: React.FC = () => {
       message.error(err?.response?.data?.message ?? "Thu hồi văn bản thất bại");
     } finally {
       setRecalling(false);
+    }
+  };
+
+  const handleExtendDeadline = async () => {
+    if (extendApprovalId == null) {
+      message.error("Vui lòng chọn bước ký cần gia hạn");
+      return;
+    }
+    const payload: { newDeadline?: string; extendHours?: number } = {};
+    if (extendMode === "hours") {
+      if (!extendHours || extendHours < 1) {
+        message.error("Vui lòng nhập số giờ gia hạn hợp lệ");
+        return;
+      }
+      payload.extendHours = extendHours;
+    } else {
+      if (!extendNewDeadline) {
+        message.error("Vui lòng chọn thời hạn mới");
+        return;
+      }
+      payload.newDeadline = extendNewDeadline.toISOString();
+    }
+    setExtending(true);
+    try {
+      await documentService.extendApprovalDeadline(
+        Number(id),
+        extendApprovalId,
+        payload,
+      );
+      message.success("Gia hạn deadline thành công");
+      setExtendModal(false);
+      setExtendApprovalId(null);
+      setExtendNewDeadline(null);
+      const res: any = await documentService.getDocumentById(Number(id));
+      setDoc(res.data ?? res);
+      window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
+      window.dispatchEvent(new Event("notification-updated"));
+    } catch (err: any) {
+      message.error(
+        err?.response?.data?.message ?? "Gia hạn deadline thất bại",
+      );
+    } finally {
+      setExtending(false);
     }
   };
 
@@ -1029,9 +1255,30 @@ const DocumentDetailPage: React.FC = () => {
   const handleSummarize = async () => {
     setIsSummarizing(true);
     setSummaryVisible(true);
+    setDocFileSummaries([]);
     try {
-      const res = await aiService.summarize(Number(id));
-      setDocSummary(res.summary);
+      const pdfAttachments = attachments.filter((file: any) => {
+        const name = String(file.fileName ?? "").toLowerCase();
+        return String(file.fileType ?? "").toLowerCase() === "pdf" || name.endsWith(".pdf");
+      });
+      if (pdfAttachments.length > 1) {
+        const results = await Promise.all(
+          pdfAttachments.map((file: any) => aiService.summarize(Number(id), Number(file.id))),
+        );
+        setDocFileSummaries(
+          results.map((res, index) => ({
+            fileName: res.fileName || pdfAttachments[index].fileName || `Tệp ${index + 1}`,
+            summary: res.summary || "Không có nội dung tóm tắt.",
+          })),
+        );
+        setDocSummary("");
+      } else {
+        const res = await aiService.summarize(
+          Number(id),
+          pdfAttachments.length === 1 ? Number(pdfAttachments[0].id) : undefined,
+        );
+        setDocSummary(res.summary);
+      }
     } catch (err: any) {
       const errorMessage =
         err?.response?.data?.message ||
@@ -1061,7 +1308,8 @@ const DocumentDetailPage: React.FC = () => {
         initial_signing: "Ký nháy",
         reject: "Từ chối",
         reject_review: "Từ chối xét duyệt",
-        reject_approve: "Từ chối phê duyệt",
+        reject_approve: "Từ chối ký duyệt",
+        reject_initial: "Từ chối ký nháy",
         reject_sign: "Từ chối ký số",
         sign: "Ký số",
         publish: "Ban hành",
@@ -1072,9 +1320,11 @@ const DocumentDetailPage: React.FC = () => {
         delegate: "Chuyển ký hộ",
         send_back: "Trả lại/Từ chối",
         overdue: "Quá hạn",
+        resubmit_overdue: "Trình lại văn bản quá hạn",
         confirm_coords: "Xác nhận tọa độ",
         delegate_confirm: "Xác nhận ký hộ",
         update_publish_info: "Cập nhật thông tin ban hành",
+        extend_deadline: "Gia hạn deadline",
         upload_notify: "Gửi thông báo upload",
         upload_attachment: "Tải tệp bổ sung",
         delete_attachment: "Xóa tệp bổ sung",
@@ -1089,6 +1339,7 @@ const DocumentDetailPage: React.FC = () => {
         reject: "red",
         reject_review: "red",
         reject_approve: "red",
+        reject_initial: "red",
         reject_sign: "red",
         sign: "purple",
         publish: "green",
@@ -1099,6 +1350,7 @@ const DocumentDetailPage: React.FC = () => {
         delegate: "orange",
         send_back: "orange",
         overdue: "red",
+        resubmit_overdue: "blue",
         confirm_coords: "blue",
         delegate_confirm: "green",
         upload_attachment: "#06b6d4",
@@ -1106,15 +1358,35 @@ const DocumentDetailPage: React.FC = () => {
         comment: "#3b82f6",
         upload_notify: "blue",
         update_publish_info: "blue",
+        extend_deadline: "orange",
       };
       const actionKey = String(h.action ?? "")
         .trim()
         .toLowerCase();
+      const descText = String(h.description ?? "");
+      const displayActionKey =
+        actionKey === "reject_sign" &&
+        /bước\s+"[^"]*(xét duyệt|ký duyệt|phê duyệt)/i.test(descText)
+          ? "reject_approve"
+          : actionKey === "reject_sign" &&
+              /bước\s+"[^"]*ký nháy/i.test(descText)
+            ? "reject_initial"
+            : actionKey;
+      const displayDescription =
+        displayActionKey === "reject_approve"
+          ? descText
+              .replace(/Từ chối ký số/g, "Từ chối ký duyệt")
+              .replace(/từ chối ký số/g, "từ chối ký duyệt")
+          : displayActionKey === "reject_initial"
+            ? descText
+                .replace(/Từ chối ký số/g, "Từ chối ký nháy")
+                .replace(/từ chối ký số/g, "từ chối ký nháy")
+            : descText;
       items.push({
         time: h.createdAt,
-        color: colorMap[actionKey] ?? "gray",
-        title: actionMap[actionKey] ?? (actionKey || "Thao tác"),
-        desc: `${historyActorFullName(h)} — ${h.description ?? ""}`,
+        color: colorMap[displayActionKey] ?? "gray",
+        title: actionMap[displayActionKey] ?? (displayActionKey || "Thao tác"),
+        desc: `${historyActorFullName(h)} — ${displayDescription}`,
       });
     });
 
@@ -1173,7 +1445,12 @@ const DocumentDetailPage: React.FC = () => {
         new Date(a.actedAt ?? 0).getTime() - new Date(b.actedAt ?? 0).getTime(),
     );
   const isSearchView = location.pathname.startsWith("/archive");
-  const renderAiSummary = (summary: string) => {
+  const renderAiSummary = (
+    summary: string,
+    options: { showMetadata?: boolean; showContent?: boolean } = {},
+  ) => {
+    const showMetadata = options.showMetadata !== false;
+    const showContent = options.showContent !== false;
     const [metaRaw = "", contentRaw = ""] = String(summary ?? "").split(
       /\n\s*Nội dung chính:\s*\n/i,
     );
@@ -1182,15 +1459,16 @@ const DocumentDetailPage: React.FC = () => {
       .split("\n")
       .map((line) => line.replace(/^[-•]\s*/, "").trim())
       .filter(Boolean);
-    const contentLines = (contentRaw || metaRaw)
+    const contentLines = (contentRaw || (showMetadata ? metaRaw : ""))
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
-      .map((line) => line.replace(/^\d+[.)]\s*/, ""));
+      .map((line) => line.replace(/^\d+[.)]\s*/, ""))
+      .filter((line) => !/^#?\s*tóm tắt văn bản\s*:?[.!]?$/i.test(line));
 
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        {metaLines.length > 0 && (
+        {showMetadata && metaLines.length > 0 && (
           <div
             style={{
               border: "1px solid #dbeafe",
@@ -1227,12 +1505,12 @@ const DocumentDetailPage: React.FC = () => {
           </div>
         )}
 
-        {contentLines.length > 0 && (
+        {showContent && contentLines.length > 0 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={{ fontWeight: 700, color: "#1e293b" }}>
               Nội dung chính
             </div>
-            {contentLines.slice(0, 6).map((line, index) => (
+            {contentLines.slice(0, 10).map((line, index) => (
               <div
                 key={index}
                 style={{
@@ -1429,15 +1707,32 @@ const DocumentDetailPage: React.FC = () => {
               {"Thu hồi"}
             </Button>
           )}
+          {canExtendDeadline && (
+            <Button
+              block={isCompact}
+              icon={<FieldTimeOutlined />}
+              onClick={() => {
+                const defaultApproval =
+                  waitingApprovals.length === 1 ? waitingApprovals[0] : null;
+                setExtendApprovalId(
+                  defaultApproval ? Number(defaultApproval.id) : null,
+                );
+                setExtendMode("hours");
+                setExtendHours(24);
+                setExtendNewDeadline(null);
+                setExtendModal(true);
+              }}
+            >
+              {"Gia hạn deadline"}
+            </Button>
+          )}
           {(((status === "draft" || status === "uploaded") &&
             isDocumentOwner) ||
-            (status === "rejected" &&
-              isDocumentOwner &&
-              doc.currentStep === 0)) && (
+            (status === "rejected" && isDocumentOwner)) && (
             <Button
               block={isCompact}
               icon={<EditOutlined />}
-              onClick={() => navigate(`/documents/${doc.id}/edit`)}
+              onClick={() => navigate(`/documents/${doc.id}/edit?step=content`)}
             >
               {"Chỉnh sửa"}
             </Button>
@@ -1923,7 +2218,19 @@ const DocumentDetailPage: React.FC = () => {
                 label={"Nơi nhận / Lưu trữ"}
                 span={isCompact ? 1 : 2}
               >
-                <strong>{uploadStorageLabel}</strong>
+                <Space size={8} wrap>
+                  {renderRecipientBadges(uploadStorageLabel)}
+                  {canAddPublishRecipients && (
+                    <Tooltip title="Thêm người nhận">
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<PlusOutlined />}
+                        onClick={() => setAddRecipientsVisible(true)}
+                      />
+                    </Tooltip>
+                  )}
+                </Space>
               </Descriptions.Item>
               <Descriptions.Item label={"Viewer"} span={isCompact ? 1 : 2}>
                 {[viewerDepartmentLabel, viewerUserLabel].filter(Boolean).join(" · ") ||
@@ -2075,15 +2382,11 @@ const DocumentDetailPage: React.FC = () => {
                     label={"Người nhận Email"}
                     span={isCompact ? 1 : 2}
                   >
-                    {Array.isArray(doc.DocPublish.emailRecipients) &&
-                    doc.DocPublish.emailRecipients.length
-                      ? isPublicAudience ||
-                        doc.DocPublish.distributionScope === "branch"
-                        ? "Tất cả mọi người"
-                        : (doc.DocPublish.emailRecipients as string[]).join(
-                            ", ",
-                          )
-                      : "—"}
+                    {renderEmailRecipientBadges(
+                      doc.DocPublish.emailRecipients,
+                      isPublicAudience ||
+                        doc.DocPublish.distributionScope === "branch",
+                    )}
                   </Descriptions.Item>
                   {doc.DocPublish.emailSentAt && (
                     <Descriptions.Item
@@ -2404,6 +2707,76 @@ const DocumentDetailPage: React.FC = () => {
         </div>
       </Modal>
 
+      {/* Extend Deadline Modal */}
+      <Modal
+        title={<span className="font-bold">{"Gia hạn deadline bước ký"}</span>}
+        open={extendModal}
+        onOk={handleExtendDeadline}
+        onCancel={() => {
+          if (extending) return;
+          setExtendModal(false);
+          setExtendApprovalId(null);
+        }}
+        okText={"Đồng ý"}
+        cancelText={"Hủy"}
+        okButtonProps={{ loading: extending }}
+        confirmLoading={extending}
+      >
+        <div className="mt-4 space-y-3">
+          <div>
+            <p className="text-sm text-gray-600 mb-2">{"Bước ký:"}</p>
+            <Select
+              style={{ width: "100%" }}
+              placeholder="Chọn bước ký đang chờ"
+              value={extendApprovalId ?? undefined}
+              onChange={(value) => setExtendApprovalId(Number(value))}
+              options={waitingApprovals.map((a: any) => {
+                const step = workflowSteps.find(
+                  (s: any) => Number(s.id) === Number(a.stepId),
+                );
+                return {
+                  value: Number(a.id),
+                  label: `Bước ${step?.stepOrder ?? "?"}: ${
+                    step?.stepName ?? a.WorkflowStep?.stepName ?? "Bước"
+                  }`,
+                };
+              })}
+            />
+          </div>
+          <div>
+            <p className="text-sm text-gray-600 mb-2">
+              {"Cách gia hạn:"}
+            </p>
+            <Radio.Group
+              value={extendMode}
+              onChange={(e) => setExtendMode(e.target.value)}
+            >
+              <Radio value="hours">{"Cộng thêm số giờ"}</Radio>
+              <Radio value="date">{"Chọn thời hạn mới"}</Radio>
+            </Radio.Group>
+          </div>
+          {extendMode === "hours" ? (
+            <InputNumber
+              style={{ width: "100%" }}
+              min={1}
+              value={extendHours ?? undefined}
+              onChange={(value) => setExtendHours(value as number | null)}
+              addonAfter="giờ"
+            />
+          ) : (
+            <DatePicker
+              style={{ width: "100%" }}
+              showTime
+              value={extendNewDeadline}
+              onChange={(value) => setExtendNewDeadline(value)}
+              disabledDate={(current) =>
+                current && current < dayjs().startOf("day")
+              }
+            />
+          )}
+        </div>
+      </Modal>
+
       <Modal
         title={
           <span
@@ -2624,6 +2997,36 @@ const DocumentDetailPage: React.FC = () => {
         </div>
       </Modal>
 
+      <Modal
+        title="Thêm người nhận"
+        open={addRecipientsVisible}
+        onOk={handleAddPublishRecipients}
+        onCancel={() => {
+          setAddRecipientsVisible(false);
+          setAdditionalRecipientUsernames([]);
+        }}
+        okText="Thêm người nhận"
+        cancelText="Hủy"
+        confirmLoading={addingRecipients}
+        okButtonProps={{ disabled: additionalRecipientUsernames.length === 0 }}
+      >
+        <Select
+          mode="multiple"
+          style={{ width: "100%" }}
+          placeholder="Chọn một hoặc nhiều người nhận"
+          value={additionalRecipientUsernames}
+          onChange={setAdditionalRecipientUsernames}
+          showSearch
+          optionFilterProp="label"
+          options={users
+            .filter((user) => user.status === "active")
+            .map((user) => ({
+              value: user.username,
+              label: `${user.fullName} (${user.username})`,
+            }))}
+        />
+      </Modal>
+
       <Drawer
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -2653,7 +3056,42 @@ const DocumentDetailPage: React.FC = () => {
             <div>AI đang đọc và tổng hợp nội dung...</div>
           </div>
         ) : (
-          renderAiSummary(docSummary)
+            docFileSummaries.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                {renderAiSummary(docFileSummaries[0].summary, { showContent: false })}
+                {docFileSummaries.map((file, index) => (
+                  <section
+                    key={`${file.fileName}-${index}`}
+                    style={{
+                      border: "1px solid #dbe4f0",
+                      borderRadius: 14,
+                      padding: 14,
+                      background: "#ffffff",
+                      boxShadow: "0 4px 14px rgba(30, 64, 175, 0.06)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        color: "#1e293b",
+                        fontWeight: 700,
+                        marginBottom: 12,
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      <FilePdfOutlined style={{ color: "#ef4444", fontSize: 18 }} />
+                      <span>{file.fileName}</span>
+                      <Tag color="blue" style={{ marginLeft: "auto", marginRight: 0 }}>
+                        File {index + 1}/{docFileSummaries.length}
+                      </Tag>
+                    </div>
+                    {renderAiSummary(file.summary, { showMetadata: false })}
+                  </section>
+                ))}
+              </div>
+            ) : renderAiSummary(docSummary)
         )}
       </Drawer>
     </div>

@@ -202,6 +202,7 @@ model DocumentType {
   id                Int         @id @default(autoincrement())
   branchId          Int?        @map("branch_id")
   departmentId      Int?        @map("department_id")
+  departmentIds     Int[]       @default([]) @map("department_ids")
   createdByUsername String?     @map("created_by_username") @db.VarChar(50)
   name              String      @db.VarChar(200)
   code              String      @db.VarChar(20)
@@ -231,6 +232,7 @@ model Workflow {
   code                 String         @db.VarChar(20)
   description          String?
   documentTypeId       Int?           @map("document_type_id")
+  documentTypeIds      Int[]          @default([]) @map("document_type_ids")
   status               String         @default("active")
   version              Int            @default(1)
   createdByUsername    String?        @map("created_by_username") @db.VarChar(50)
@@ -629,6 +631,20 @@ model UserCertificate {
   @@index([status])
   @@index([validTo])
   @@map("user_certificates")
+}
+
+/// Credential CA (MISA/VNPT...) lưu phía E-Office để ký lại không cần nhập password mỗi lần.
+/// Identity hồ sơ vẫn trên Supplier; bảng này chỉ phục vụ auto-login khi ký văn bản.
+model UserDigitalSignatureCredential {
+  username            String   @id @db.VarChar(50)
+  provider            String   @db.VarChar(50)
+  dsUsername          String   @map("ds_username") @db.VarChar(100)
+  dsPasswordEncrypted String?  @map("ds_password_enc") @db.VarChar(500)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([provider])
+  @@map("user_digital_signature_credentials")
 }
 
 model SignDelegation {

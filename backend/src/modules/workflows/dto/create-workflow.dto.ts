@@ -150,6 +150,15 @@ export class CreateWorkflowDto {
   documentTypeId?: number;
 
   @ApiPropertyOptional({
+    description: 'Danh sách loại văn bản áp dụng; để trống = tất cả',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  documentTypeIds?: number[];
+
+  @ApiPropertyOptional({
     enum: ['active', 'draft', 'inactive'],
     description: 'Trạng thái luồng',
   })

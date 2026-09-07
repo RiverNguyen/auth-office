@@ -114,6 +114,9 @@ const DocumentListPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { hasPermission } = usePermissions();
   const canCreate = hasPermission("DOC_CREATE");
+  const isAdmin = ["ADMIN", "ROLE_ADMIN"].includes(
+    String((currentUser as any)?.roleCode ?? currentUser?.role ?? "").toUpperCase(),
+  );
   const isMobile = useMediaQuery(MOBILE_MAX);
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
   const isCompact = isMobile || isTablet;
@@ -144,13 +147,14 @@ const DocumentListPage: React.FC = () => {
   const fetchDocs = useCallback(async () => {
     try {
       setLoading(true);
+      const documentFetchLimit = isAdmin ? 1000 : 100;
       const [myRes, incomingRes, outgoingRes] = await Promise.all([
         documentService.getDocuments({
-          limit: 100,
+          limit: documentFetchLimit,
           filterType: "my_documents",
         }),
-        documentService.getDocuments({ limit: 100, filterType: "incoming" }),
-        documentService.getDocuments({ limit: 100, filterType: "outgoing" }),
+        documentService.getDocuments({ limit: documentFetchLimit, filterType: "incoming" }),
+        documentService.getDocuments({ limit: documentFetchLimit, filterType: "outgoing" }),
       ]);
       setMyDocs(myRes.data);
       setLookupDocs(mergeDocs(incomingRes.data, outgoingRes.data));
@@ -159,7 +163,7 @@ const DocumentListPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [messageApi]);
+  }, [isAdmin, messageApi]);
 
   useEffect(() => {
     void fetchDocs();
@@ -317,7 +321,7 @@ const DocumentListPage: React.FC = () => {
           onClick={() => openDocument(r.id)}
         />
         {!isLookupTab &&
-          isOwner &&
+          (isAdmin || isOwner) &&
           (r.status === "draft" || r.status === "uploaded") && (
             <>
               <Button
@@ -325,7 +329,7 @@ const DocumentListPage: React.FC = () => {
                 size="small"
                 icon={<EditOutlined />}
                 title={"Sửa nội dung"}
-                onClick={() => navigate(`/documents/${r.id}/edit`)}
+                onClick={() => navigate(`/documents/${r.id}/edit?step=content`)}
               />
               {r.status === "draft" && (
                 <Button
@@ -353,13 +357,24 @@ const DocumentListPage: React.FC = () => {
               </Popconfirm>
             </>
           )}
+        {!isLookupTab && isAdmin && r.status !== "draft" && r.status !== "uploaded" && (
+          <Popconfirm
+            title={"Bạn có chắc chắn muốn xóa văn bản này?"}
+            okText={"Xóa"}
+            cancelText={"Hủy"}
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleDelete(r.id)}
+          >
+            <Button type="text" size="small" icon={<DeleteOutlined />} danger />
+          </Popconfirm>
+        )}
         {!isLookupTab && isOwner && r.status === "rejected" && (
           <Button
             type="text"
             size="small"
             icon={<EditOutlined />}
             title={"Sửa lại"}
-            onClick={() => navigate(`/documents/${r.id}/edit`)}
+            onClick={() => navigate(`/documents/${r.id}/edit?step=content`)}
           />
         )}
       </Space>

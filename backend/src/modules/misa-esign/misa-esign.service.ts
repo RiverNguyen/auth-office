@@ -6,8 +6,11 @@ import { UsersService } from '../users/users.service';
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
-import { PDFDocument } from 'pdf-lib';
-import { appendSigningTimeToSignaturePng } from '../../utils/signature-signing-time.util';
+import { PDFDocument, degrees, type PDFPage } from 'pdf-lib';
+import {
+  appendSigningTimeToSignaturePng,
+  layoutSignatureImageContainCentered,
+} from '../../utils/signature-signing-time.util';
 
 export type MisaHashDocPayload = {
   documentId?: string;
@@ -37,7 +40,7 @@ const TRANSPARENT_PNG_BASE64 =
  * CONFIRMED từ test ngày 18/05/2026:
  * - Login URL: {baseURL}/webdev/api/auth/api/v1/auth/login-api
  *   + Không bắt buộc truyền clientID và clientKey (chỉ cần userName + password trong body)
- * - Certificates: {baseURL}/esrm/service/public/general/api/v1/Certificates/by-username
+ * - Certificates: {baseURL}/esrm/service/public/general/api/v1/Certificates/by-userId
  *   + Cần x-clientId và x-clientKey trong header
  */
 
@@ -443,7 +446,13 @@ export class MisaEsignService {
         '[MISA] accessToken client không phải JWT remote_signing — dùng đăng nhập server (profile/refresh)',
       );
     }
-    return this.getAccessToken(clientId, clientKey, userName, password, username);
+    return this.getAccessToken(
+      clientId,
+      clientKey,
+      userName,
+      password,
+      username,
+    );
   }
 
   private isInvalidMisaTokenResponse(
@@ -1008,7 +1017,7 @@ export class MisaEsignService {
       );
     }
 
-    const url = `${config.esrmApiUrl}/api/v1/Certificates/by-username`;
+    const url = `${config.esrmApiUrl}/api/v1/Certificates/by-userId`;
     this.logger.log(`[MISA] getUserCertificates → GET ${url}`);
 
     try {
@@ -1185,6 +1194,7 @@ export class MisaEsignService {
     filePath: string;
     signatureImageBase64?: string;
     logoImageBase64?: string;
+    reason?: string;
   }) {
     const drafts = await this.prisma.docSignature.findMany({
       where: {
@@ -1200,93 +1210,186 @@ export class MisaEsignService {
       throw new BadRequestException('Chưa có tọa độ chữ ký nháp để gửi MISA.');
     }
 
-    const pdfPath = join(process.cwd(), params.filePath.replace(/^\/+/, ''));
-    const pdfBytes = readFileSync(pdfPath);
-    const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-    const pages = pdfDoc.getPages();
-
-    const toPosInfo = (draft: any) => {
-      const pageIndex = (draft.page ?? 1) - 1;
-      const page = pages[pageIndex];
-      if (!page) return null;
-      const size = page.getSize();
-      const isInitial = draft.signatureType === 'INITIAL';
-      const clientSource = String(draft.clientSource ?? 'web');
-
-      let width: number;
-      let height: number;
-      if (clientSource === 'mobile') {
-        const wPercent = draft.wPercent || (isInitial ? 100 / 800 : 180 / 800);
-        const hPercent = draft.hPercent || (isInitial ? 48 / 1100 : 72 / 1100);
-        width = wPercent * size.width;
-        height = hPercent * size.height;
-      } else {
-        width = isInitial ? 100 : 180;
-        height = isInitial ? 48 : 72;
-      }
-
-      const x = (draft.xPercent ?? 0) * size.width;
-      const y = size.height - (draft.yPercent ?? 0) * size.height - height;
-
-      return {
-        positionX: Math.round(x),
-        positionY: Math.round(y),
-        width: Math.round(width),
-        height: Math.round(height),
-        page: draft.page ?? 1,
-      };
-    };
-
-    const positions = drafts.map(toPosInfo).filter(Boolean) as Array<{
-      positionX: number;
-      positionY: number;
-      width: number;
-      height: number;
-      page: number;
-    }>;
-
-    if (positions.length === 0) {
-      throw new BadRequestException('Tọa độ chữ ký nháp không hợp lệ.');
-    }
-
-    const primary = positions[0];
-    const config = await this.getMisaAppConfig();
-    const signatureImage = await this.resolveSignatureImageBase64(
-      params.signerUsername,
-      params.signatureImageBase64,
-    );
-    const logoImage =
-      params.logoImageBase64 || this.resolveLogoImageBase64(config.apiConfig);
+    const primaryPage = drafts[0]?.page ?? 1;
     const signerDisplay = params.signerUsername || 'Nguoi ky';
+    const reasonText =
+      String(params.reason || '').trim() ||
+      'Xác nhận ký văn bản trên hệ thống E-Office';
 
+    // Ảnh chữ ký thật đóng bằng pdf-lib trước hash (overlayDraftSignatureVisuals).
+    // Appearance MISA: PNG trong suốt + ô 12×12 góc trang — chỉ gắn PAdES, không vẽ lại chữ ký.
+    // Tránh full-size trong suốt → PDF viewer tô xanh đè lên chữ ký thật.
     return {
       TextColor: 0,
-      PositionX: primary.positionX,
-      PositionY: primary.positionY,
-      Width: primary.width,
-      Height: primary.height,
+      PositionX: 0,
+      PositionY: 0,
+      Width: 12,
+      Height: 12,
       FontSize: 12,
-      Page: primary.page,
+      Page: primaryPage,
       SignatureName: signerDisplay,
       HashAlgorithm: 'SHA256',
-      SignatureImage: signatureImage,
-      LogoImage: logoImage,
+      SignatureImage: TRANSPARENT_PNG_BASE64,
+      LogoImage: TRANSPARENT_PNG_BASE64,
       RenderingMode: 2,
       SignatureDescription: {
         SignedBy: signerDisplay,
-        ShowSignedDate: true,
+        ShowSignedDate: false,
         Location: 'E-Office',
-        Reason: 'Ky van ban E-Office',
+        Reason: reasonText,
         Contact: 'N/A',
       },
-      SignaturePosInfos: positions.slice(1).map((pos) => ({
-        positionX: pos.positionX,
-        positionY: pos.positionY,
-        width: pos.width,
-        height: pos.height,
-        page: pos.page,
-      })),
+      SignaturePosInfos: [],
     };
+  }
+
+  /**
+   * Đóng dấu ảnh chữ ký đúng % preview lên PDF (trước khi hash MISA).
+   * Appearance MISA dùng ảnh trong suốt — visual lấy từ bước này, khớp preview.
+   */
+  private async overlayDraftSignatureVisuals(params: {
+    signedPdfBytes: Buffer;
+    documentId: number;
+    attachmentId: number;
+    signerUsername: string;
+    signatureImageBase64?: string | null;
+  }): Promise<Buffer> {
+    const drafts = await this.prisma.docSignature.findMany({
+      where: {
+        documentId: params.documentId,
+        attachmentId: params.attachmentId,
+        signerUsername: params.signerUsername,
+        isDraft: true,
+      },
+      orderBy: { id: 'asc' },
+    });
+    if (drafts.length === 0) {
+      this.logger.warn(
+        `[MISA] overlay: không có nháp cho attachment #${params.attachmentId}`,
+      );
+      return params.signedPdfBytes;
+    }
+
+    const imageBase64 = await this.resolveSignatureImageBase64(
+      params.signerUsername,
+      params.signatureImageBase64 || undefined,
+    );
+    const pngBytes = Buffer.from(imageBase64, 'base64');
+
+    const pdfDoc = await PDFDocument.load(params.signedPdfBytes, {
+      ignoreEncryption: true,
+    });
+    const pages = pdfDoc.getPages();
+
+    const getPageRotationAngle = (page: PDFPage) => {
+      const raw = page.getRotation()?.angle ?? 0;
+      return (((Math.round(raw / 90) * 90) % 360) + 360) % 360;
+    };
+    const getVisualPageSize = (page: PDFPage) => {
+      const media = page.getSize();
+      const angle = getPageRotationAngle(page);
+      if (angle === 90 || angle === 270) {
+        return {
+          media,
+          angle,
+          visualWidth: media.height,
+          visualHeight: media.width,
+        };
+      }
+      return {
+        media,
+        angle,
+        visualWidth: media.width,
+        visualHeight: media.height,
+      };
+    };
+    const visualBoxToDrawOptions = (
+      page: PDFPage,
+      box: { x: number; y: number; width: number; height: number },
+    ) => {
+      const { media, angle } = getVisualPageSize(page);
+      let x = box.x;
+      let y = media.height - box.height - box.y;
+      let imgRotation = 0;
+      if (angle === 90) {
+        x = box.height + box.y;
+        y = box.x;
+        imgRotation = 90;
+      } else if (angle === 180) {
+        x = media.width - box.x;
+        y = box.height + box.y;
+        imgRotation = 180;
+      } else if (angle === 270) {
+        x = media.width - box.height - box.y;
+        y = media.height - box.x;
+        imgRotation = -90;
+      }
+      return {
+        x,
+        y,
+        width: box.width,
+        height: box.height,
+        rotate: degrees(imgRotation),
+      };
+    };
+
+    for (const draft of drafts) {
+      const pageIndex = (draft.page ?? 1) - 1;
+      const page = pages[pageIndex];
+      if (!page) continue;
+
+      const { visualWidth, visualHeight } = getVisualPageSize(page);
+      const isInitial = draft.signatureType === 'INITIAL';
+      const isInternal =
+        String(draft.signatureType ?? 'INTERNAL').toUpperCase() === 'INTERNAL';
+      const defaultW = isInitial ? 0.14 : isInternal ? 0.55 : 0.28;
+      const defaultH = isInitial
+        ? 0.14 * (48 / 100)
+        : isInternal
+          ? 0.55 * (112 / 280) // ~22% cao — khớp INTERNAL_PAGE_FRAC FE
+          : 0.28 * (72 / 180);
+      const wPercent =
+        Number(draft.wPercent) > 0 && Number(draft.wPercent) <= 1
+          ? Number(draft.wPercent)
+          : defaultW;
+      const hPercent =
+        Number(draft.hPercent) > 0 && Number(draft.hPercent) <= 1
+          ? Number(draft.hPercent)
+          : defaultH;
+      const xPercent = Math.max(0, Math.min(1, Number(draft.xPercent) || 0));
+      const yPercent = Math.max(0, Math.min(1, Number(draft.yPercent) || 0));
+
+      const visualBox = {
+        x: xPercent * visualWidth,
+        y: yPercent * visualHeight,
+        width: Math.min(wPercent, Math.max(0.01, 1 - xPercent)) * visualWidth,
+        height: Math.min(hPercent, Math.max(0.01, 1 - yPercent)) * visualHeight,
+      };
+
+      const layout = await layoutSignatureImageContainCentered(
+        pngBytes,
+        visualBox.width,
+        visualBox.height,
+      );
+      const embedded = await pdfDoc.embedPng(layout.png);
+      page.drawImage(
+        embedded,
+        visualBoxToDrawOptions(page, {
+          x: visualBox.x + layout.offsetX,
+          y: visualBox.y + layout.offsetY,
+          width: layout.drawWidth,
+          height: layout.drawHeight,
+        }),
+      );
+
+      this.logger.log(
+        `[MISA] overlay visual page=${draft.page} ` +
+          `pct=(${xPercent.toFixed(3)},${yPercent.toFixed(3)},${wPercent.toFixed(3)},${hPercent.toFixed(3)}) ` +
+          `box=${visualBox.width.toFixed(1)}x${visualBox.height.toFixed(1)}`,
+      );
+    }
+
+    return Buffer.from(await pdfDoc.save());
   }
 
   private async hashPdfWithMisa(params: {
@@ -1299,6 +1402,7 @@ export class MisaEsignService {
     attachmentId: number;
     signerUsername: string;
     signatureImageBase64?: string;
+    reason?: string;
   }) {
     const config = await this.getMisaAppConfig();
     const esrmDocumentUrl = config.esrmApiUrl.replace(
@@ -1314,11 +1418,20 @@ export class MisaEsignService {
       signerUsername: params.signerUsername,
       filePath: params.filePath,
       signatureImageBase64: params.signatureImageBase64,
+      reason: params.reason,
     });
 
     const fullPath = join(process.cwd(), params.filePath.replace(/^\/+/, ''));
-    const fileBytes = readFileSync(fullPath);
-    const fileBase64 = fileBytes.toString('base64');
+    const originalBytes = readFileSync(fullPath);
+    // Đóng dấu ảnh đúng % preview TRƯỚC khi hash — MISA chỉ gắn PAdES (appearance trong suốt).
+    const stampedBytes = await this.overlayDraftSignatureVisuals({
+      signedPdfBytes: originalBytes,
+      documentId: params.documentId,
+      attachmentId: params.attachmentId,
+      signerUsername: params.signerUsername,
+      signatureImageBase64: params.signatureImageBase64,
+    });
+    const fileBase64 = stampedBytes.toString('base64');
 
     const chain = (params.certificateChain || []).filter(
       (c) => typeof c === 'string' && c.trim().length > 0,
@@ -1368,9 +1481,15 @@ export class MisaEsignService {
       throw new BadRequestException('MISA hash không trả về digest hợp lệ.');
     }
 
+    // Luôn giữ PDF đã overlay (ảnh chữ ký thật) để bước attachment PAdES khớp hash.
+    const documentBytes =
+      String(hashDoc.documentBytes || hashDoc.DocumentBytes || '').trim() ||
+      fileBase64;
+
     return {
       ...hashDoc,
       documentId: hashDoc.documentId || hashDoc.DocumentId,
+      documentBytes,
       digest,
     };
   }
@@ -1419,6 +1538,10 @@ export class MisaEsignService {
     const url = `${esrmSigningUrl}/api/v1/Signing/hash`;
     this.logger.log(`[MISA] initiateSigning → POST ${url}`);
 
+    const displayReason =
+      String(reason || '').trim() ||
+      'Xác nhận ký văn bản trên hệ thống E-Office';
+
     const hashDoc = await this.hashPdfWithMisa({
       clientId,
       clientKey,
@@ -1429,6 +1552,7 @@ export class MisaEsignService {
       attachmentId,
       signerUsername,
       signatureImageBase64,
+      reason: displayReason,
     });
 
     const misaUserName = await this.resolveMisaUserName(signerUsername);
@@ -1441,7 +1565,7 @@ export class MisaEsignService {
         accessToken,
         userName: misaUserName,
         body: JSON.stringify({
-          DataToBeDisplayed: reason || 'Ky van ban E-Office',
+          DataToBeDisplayed: displayReason,
           UserId: username,
           CertAlias: certAlias,
           Documents: [

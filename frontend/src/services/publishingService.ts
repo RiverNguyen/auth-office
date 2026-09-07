@@ -33,6 +33,9 @@ const publishingService = {
   /** Cập nhật thông tin ban hành (Ngày, số, ghi chú) sau khi đã ban hành */
   updatePublishInfo: (documentId: number, payload: Partial<PublishPayload>) =>
     apiClient.patch(`/api/v1/publishing/${documentId}/info`, payload).then(r => r.data),
+
+  addPublishRecipients: (documentId: number, usernames: string[]) =>
+    apiClient.patch(`/api/v1/publishing/${documentId}/recipients`, { usernames }).then(r => r.data),
 };
 
 export default publishingService;

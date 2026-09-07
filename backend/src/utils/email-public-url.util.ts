@@ -4,10 +4,7 @@
  * cho OnlyOffice, client mail bên ngoài không truy cập được.
  */
 export function emailPublicBaseUrl(): string {
-  const raw =
-    process.env.FRONTEND_URL ||
-    process.env.EMAIL_PUBLIC_URL ||
-    '';
+  const raw = process.env.FRONTEND_URL || process.env.EMAIL_PUBLIC_URL || '';
   return raw.replace(/\/+$/, '');
 }
 

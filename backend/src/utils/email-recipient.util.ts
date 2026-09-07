@@ -5,7 +5,6 @@ export function isValidInternalEmailRecipient(user: {
   const email = String(user.email ?? '').trim().toLowerCase();
   if (!email || !email.includes('@')) return false;
   if (email.endsWith('@bravo.local')) return false;
-  if (user.Role?.code === 'ROLE_ADMIN') return false;
   return true;
 }
 

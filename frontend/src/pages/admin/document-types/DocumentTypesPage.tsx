@@ -41,6 +41,8 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePermissions } from "@/hooks/usePermissions";
 import { showErrorNotification } from "../../../utils/notificationUtils";
 import settingsService from "@/services/settingsService";
+import departmentService from "@/services/departmentService";
+import type { BravoDeptTreeNode } from "@/services/departmentService";
 import onlyOfficeTemplateService, {
   OnlyOfficeTemplateConfig,
 } from "@/services/onlyOfficeTemplateService";
@@ -48,6 +50,11 @@ import {
   formatExtList,
   getAllowedTemplateExtensions,
 } from "@/utils/allowedFileExtensions";
+import {
+  buildBravoDepartmentNameMap,
+  flattenBravoDepartmentSelectOptions,
+} from "@/utils/bravoDepartment";
+import { useAuthStore } from "@/store/authStore";
 const { Option } = Select;
 
 type AdminTabKey = "types" | "templates";
@@ -68,9 +75,19 @@ const DocumentTypesPage: React.FC = () => {
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
   const isCompact = isMobile || isTablet;
   const { hasPermission } = usePermissions();
+  const currentUser = useAuthStore((s) => s.user);
   const canCreateDocType = hasPermission("DOC_TYPE_CREATE");
   const canUpdateDocType = hasPermission("DOC_TYPE_UPDATE");
   const canDeleteDocType = hasPermission("DOC_TYPE_DELETE");
+  const isDocTypeOwner = (r: DocumentType) => {
+    const me = String(currentUser?.username ?? currentUser?.id ?? "").trim();
+    const creator = String(r.createdByUsername ?? "").trim();
+    return !!me && !!creator && me.toLowerCase() === creator.toLowerCase();
+  };
+  const canEditDocType = (r: DocumentType) =>
+    canUpdateDocType && isDocTypeOwner(r);
+  const canRemoveDocType = (r: DocumentType) =>
+    canDeleteDocType && isDocTypeOwner(r) && !r.isSystem;
   const [adminTab, setAdminTab] = React.useState<AdminTabKey>("types");
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -92,6 +109,17 @@ const DocumentTypesPage: React.FC = () => {
   const [workflowOptions, setWorkflowOptions] = useState<
     { value: string; label: string }[]
   >([]);
+  const [bravoDepartmentTree, setBravoDepartmentTree] = useState<
+    BravoDeptTreeNode[]
+  >([]);
+  const bravoDepartmentOptions = useMemo(
+    () => flattenBravoDepartmentSelectOptions(bravoDepartmentTree),
+    [bravoDepartmentTree],
+  );
+  const bravoDepartmentNameMap = useMemo(
+    () => buildBravoDepartmentNameMap(bravoDepartmentTree),
+    [bravoDepartmentTree],
+  );
   const [templateTypeId, setTemplateTypeId] = useState<number | null>(null);
   const [searchInput, setSearchInput] = useState(search);
   const [isSearchComposing, setIsSearchComposing] = useState(false);
@@ -140,11 +168,13 @@ const DocumentTypesPage: React.FC = () => {
   const fetchTypes = async () => {
     try {
       setLoading(true);
-      const [typesRes, wfData] = await Promise.all([
+      const [typesRes, wfData, bravoTreeRes] = await Promise.all([
         documentTypeService.getDocTypes({ limit: 100 }),
         workflowService.getWorkflows({ limit: 1000 }),
+        departmentService.getBravoTree().catch(() => ({ data: [] })),
       ]);
       setTypes(typesRes.data);
+      setBravoDepartmentTree(bravoTreeRes.data ?? []);
       const wfList = Array.isArray(wfData)
         ? wfData
         : ((wfData as any).data ?? []);
@@ -168,7 +198,11 @@ const DocumentTypesPage: React.FC = () => {
   useEffect(() => {
     if (templateTypeId != null) return;
     if (types.length === 0) return;
-    const first = types.find((t) => t.status === "active") ?? types[0];
+    const owned =
+      types.find((t) => t.status === "active" && isDocTypeOwner(t)) ??
+      types.find((t) => isDocTypeOwner(t));
+    const first =
+      owned ?? types.find((t) => t.status === "active") ?? types[0];
     setTemplateTypeId(first?.id ?? null);
   }, [types, templateTypeId]);
 
@@ -217,6 +251,22 @@ const DocumentTypesPage: React.FC = () => {
     setOpen(true);
   };
 
+  const departmentScopeLabel = (docType?: Partial<DocumentType> | null) => {
+    if (!docType) return "Tất cả phòng ban";
+    const scopedIds =
+      Array.isArray(docType.departmentIds) && docType.departmentIds.length > 0
+        ? docType.departmentIds
+        : docType.departmentId != null
+          ? [docType.departmentId]
+          : [];
+    const names = scopedIds
+      .map((id) => bravoDepartmentNameMap.get(Number(id)))
+      .filter(Boolean);
+    if (names.length > 0) return names.join(", ");
+    if (docType.departmentName) return docType.departmentName;
+    return "Tất cả phòng ban";
+  };
+
   const openEdit = (r: DocumentType) => {
     setEditing(r);
     setOpen(true);
@@ -235,11 +285,26 @@ const DocumentTypesPage: React.FC = () => {
         defaultWorkflow: editing.defaultWorkflowId
           ? String(editing.defaultWorkflowId)
           : undefined,
+        scopeMode:
+          Array.isArray(editing.departmentIds) && editing.departmentIds.length > 0
+            ? "selected"
+            : "all",
+        departmentIds:
+          Array.isArray(editing.departmentIds) && editing.departmentIds.length > 0
+            ? editing.departmentIds
+            : editing.departmentId != null
+              ? [editing.departmentId]
+              : [],
         color: editing.color ?? undefined,
         isActive: editing.status !== "inactive",
       });
     } else {
-      form.setFieldsValue({ isActive: true, template: "" });
+      form.setFieldsValue({
+        isActive: true,
+        template: "",
+        scopeMode: "all",
+        departmentIds: [],
+      });
     }
   };
 
@@ -341,6 +406,10 @@ const DocumentTypesPage: React.FC = () => {
         status: (values.isActive ? "active" : "inactive") as
           | "active"
           | "inactive",
+        departmentIds:
+          values.scopeMode === "selected"
+            ? ((values.departmentIds as number[] | undefined) ?? []).map(Number)
+            : [],
       };
       try {
         if (editing) {
@@ -433,7 +502,7 @@ const DocumentTypesPage: React.FC = () => {
             {r.creatorName || "—"}
           </span>
           <span style={{ color: "#94a3b8", fontSize: 11 }}>
-            {r.departmentName || "Dùng chung"}
+            {departmentScopeLabel(r)}
           </span>
         </div>
       ),
@@ -478,7 +547,7 @@ const DocumentTypesPage: React.FC = () => {
               style={{ borderRadius: 8 }}
             />
           </Tooltip>
-          {canUpdateDocType && (
+          {canEditDocType(r) && (
             <Tooltip title="Chỉnh sửa">
               <Button
                 type="text"
@@ -493,7 +562,7 @@ const DocumentTypesPage: React.FC = () => {
               />
             </Tooltip>
           )}
-          {canDeleteDocType && !r.isSystem && (
+          {canRemoveDocType(r) && (
             <Tooltip title="Xóa">
               <Popconfirm
                 title="Xóa loại văn bản?"
@@ -677,7 +746,7 @@ const DocumentTypesPage: React.FC = () => {
                                 }}
                               >
                                 Người tạo: <strong>{r.creatorName || "—"}</strong>
-                                {r.departmentName ? ` · ${r.departmentName}` : " · Dùng chung"}
+                                {` · ${departmentScopeLabel(r)}`}
                               </div>
                               <div
                                 style={{
@@ -703,7 +772,7 @@ const DocumentTypesPage: React.FC = () => {
                               >
                                 Xem
                               </Button>
-                              {canUpdateDocType && (
+                              {canEditDocType(r) && (
                                 <Button
                                   type="text"
                                   icon={<EditOutlined />}
@@ -712,7 +781,7 @@ const DocumentTypesPage: React.FC = () => {
                                   Sửa
                                 </Button>
                               )}
-                              {canDeleteDocType && !r.isSystem && (
+                              {canRemoveDocType(r) && (
                                 <Popconfirm
                                   title="Xóa loại văn bản?"
                                   description={`Xóa "${r.name}"?`}
@@ -827,12 +896,20 @@ const DocumentTypesPage: React.FC = () => {
                     beforeUpload={handleUploadWord}
                     showUploadList={false}
                     accept=".docx"
-                    disabled={templateUploadLoading || !canUpdateDocType}
+                    disabled={
+                      templateUploadLoading ||
+                      !selectedTemplateType ||
+                      !canEditDocType(selectedTemplateType)
+                    }
                   >
                     <Button
                       icon={<CloudUploadOutlined />}
                       style={{ borderRadius: 8 }}
-                      disabled={templateUploadLoading || !canUpdateDocType}
+                      disabled={
+                        templateUploadLoading ||
+                        !selectedTemplateType ||
+                        !canEditDocType(selectedTemplateType)
+                      }
                       loading={templateUploadLoading}
                     >
                       {templateUploadLoading
@@ -845,7 +922,11 @@ const DocumentTypesPage: React.FC = () => {
                     style={{ borderRadius: 8 }}
                     loading={templateUploadLoading}
                     onClick={openOnlyOfficeTemplate}
-                    disabled={templateTypeId == null || !canUpdateDocType}
+                    disabled={
+                      templateTypeId == null ||
+                      !selectedTemplateType ||
+                      !canEditDocType(selectedTemplateType)
+                    }
                   >
                     Tải lại ONLYOFFICE
                   </Button>
@@ -858,7 +939,8 @@ const DocumentTypesPage: React.FC = () => {
                     disabled={
                       templateTypeId == null ||
                       !onlyOfficeConfig ||
-                      !canUpdateDocType ||
+                      !selectedTemplateType ||
+                      !canEditDocType(selectedTemplateType) ||
                       !!selectedTemplateType?.isSystem
                     }
                   >
@@ -877,6 +959,9 @@ const DocumentTypesPage: React.FC = () => {
                     ? "Loại hệ thống: chỉ xem, không chỉnh sửa."
                     : !canUpdateDocType
                       ? "Bạn chưa có quyền chỉnh sửa biểu mẫu loại văn bản."
+                      : selectedTemplateType &&
+                          !isDocTypeOwner(selectedTemplateType)
+                        ? "Chỉ người tạo loại văn bản này mới được chỉnh sửa biểu mẫu."
                     : "Có thể soạn mới trực tiếp bằng ONLYOFFICE hoặc tải file .docx có sẵn để chỉnh sửa."}
                 </div>
 
@@ -1012,6 +1097,59 @@ const DocumentTypesPage: React.FC = () => {
                 </Select>
               </Form.Item>
 
+              <Form.Item
+                name="scopeMode"
+                label="Phạm vi sử dụng"
+                rules={[{ required: true, message: "Chọn phạm vi sử dụng" }]}
+              >
+                <Select
+                  options={[
+                    { value: "all", label: "Dùng cho tất cả phòng ban" },
+                    { value: "selected", label: "Chỉ dùng cho một hoặc nhiều phòng ban" },
+                  ]}
+                />
+              </Form.Item>
+
+              <Form.Item noStyle shouldUpdate={(prev, curr) => prev.scopeMode !== curr.scopeMode}>
+                {({ getFieldValue }) =>
+                  getFieldValue("scopeMode") === "selected" ? (
+                    <Form.Item
+                      name="departmentIds"
+                      label="Phòng ban được sử dụng"
+                      rules={[
+                        {
+                          validator: async (_, value) => {
+                            if (getFieldValue("scopeMode") !== "selected") return;
+                            if (Array.isArray(value) && value.length > 0) return;
+                            throw new Error("Chọn ít nhất một phòng ban");
+                          },
+                        },
+                      ]}
+                    >
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        showSearch
+                        optionFilterProp="label"
+                        placeholder="Chọn một hoặc nhiều phòng ban"
+                      >
+                        <Select.OptGroup label="Tất cả phòng ban Bravo">
+                          {bravoDepartmentOptions.map((dept) => (
+                            <Option
+                              key={dept.value}
+                              value={dept.value}
+                              label={dept.label}
+                            >
+                              {dept.label}
+                            </Option>
+                          ))}
+                        </Select.OptGroup>
+                      </Select>
+                    </Form.Item>
+                  ) : null
+                }
+              </Form.Item>
+
               <Form.Item name="color" label="Màu nhãn">
                 <Select>
                   {COLOR_OPTIONS.map((c) => (
@@ -1126,7 +1264,7 @@ const DocumentTypesPage: React.FC = () => {
               {viewing.creatorName || "—"}
             </Descriptions.Item>
             <Descriptions.Item label="Phòng ban áp dụng">
-              {viewing.departmentName || "Dùng chung"}
+              {departmentScopeLabel(viewing)}
             </Descriptions.Item>
             <Descriptions.Item label="Văn bản đã dùng">
               <Badge

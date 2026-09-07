@@ -27,7 +27,11 @@ const FONTS = [
     { name: 'Caveat', label: 'Caveat (Viết tay thân thiện)' },
 ];
 
-const DEFAULT_SIGNATURE_OFFSET_Y = -50;
+const DEFAULT_SIGNATURE_OFFSET_Y = -40;
+/** Canvas logic coords — export 2x để ảnh ký số sắc nét hơn khi đóng dấu PDF. */
+const PREVIEW_BASE_W = 800;
+const PREVIEW_BASE_H = 340;
+const PREVIEW_EXPORT_SCALE = 2;
 
 /** Normalise cert date fields that MISA API returns with various names */
 function pickCertDate(raw: any, prefer: 'from' | 'to'): string | undefined {
@@ -46,6 +50,31 @@ function pickTaxCode(raw: any): string | undefined {
     const m = /(?:^|,\s*)T=([^,/]+)/i.exec(dn) || /(?:^|,\s*)MST=([^,/]+)/i.exec(dn);
     return m?.[1]?.trim() || undefined;
 }
+
+function pickOrganization(raw: any): string | undefined {
+    // Tổ chức xác thực = nhà cung cấp CA (issuer), không phải O= của người ký
+    const fromIssuer =
+        raw?.issuerOrganization ??
+        raw?.issuerOrg ??
+        raw?.caName ??
+        raw?.providerName ??
+        raw?.tspName;
+    if (fromIssuer) return String(fromIssuer).trim() || undefined;
+
+    const issuerDn: string =
+        raw?.issuerName ?? raw?.issuerDN ?? raw?.issuer ?? '';
+    if (issuerDn) {
+        const m = /(?:^|,\s*)O=([^,/]+)/i.exec(issuerDn);
+        if (m?.[1]?.trim()) return m[1].trim();
+        // Một số API chỉ trả tên issuer dạng "MISA eSign CA"
+        const plain = issuerDn.trim();
+        if (plain && !plain.includes('=')) return plain;
+    }
+
+    return undefined;
+}
+
+const DEFAULT_AUTH_ORG = 'MISA eSign';
 
 function formatCertDate(raw: string | undefined): string {
     if (!raw) return '';
@@ -87,15 +116,19 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     const [timeText, setTimeText] = useState<string>('');
     const [showCert, setShowCert] = useState<boolean>(true);
     const [certText, setCertText] = useState<string>(`CN=${userFullName || 'User'}, O=BATECO, C=VN`);
+    const [showOrg, setShowOrg] = useState<boolean>(true);
+    const [orgText, setOrgText] = useState<string>(DEFAULT_AUTH_ORG);
 
     // Watermark: 'misa' | 'tick' | 'none' — chọn 1 trong 2 (mutual exclusive)
     const [watermarkMode, setWatermarkMode] = useState<'misa' | 'tick' | 'none'>('misa');
 
     // Scale and font settings
-    const [fontSize, setFontSize] = useState<number>(12);
-    const [sigScale, setSigScale] = useState<number>(1.0);
+    const [fontSize, setFontSize] = useState<number>(14);
+    const [sigScale, setSigScale] = useState<number>(1.3);
     const [sigOffsetX, setSigOffsetX] = useState<number>(0);
     const [sigOffsetY, setSigOffsetY] = useState<number>(DEFAULT_SIGNATURE_OFFSET_Y);
+    const [contentOffsetX, setContentOffsetX] = useState<number>(0);
+    const [contentOffsetY, setContentOffsetY] = useState<number>(0);
     const [imageName, setImageName] = useState<string>(initialName || 'Chữ ký MISA eSign');
 
     const [saving, setSaving] = useState(false);
@@ -167,6 +200,8 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
         setImageName(initialName || 'Chữ ký MISA eSign');
         setSigOffsetX(0);
         setSigOffsetY(DEFAULT_SIGNATURE_OFFSET_Y);
+        setContentOffsetX(0);
+        setContentOffsetY(0);
         const load = async () => {
             setLoadingCerts(true);
             try {
@@ -200,6 +235,9 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
 
         setSelectedCertMeta({ validFrom, validTo, taxCode });
 
+        const org = pickOrganization(cert);
+        setOrgText(org || DEFAULT_AUTH_ORG);
+
         // Build cert text for canvas
         let text = `CN=${subject}`;
         if (serial) text += `, S/N=${serial}`;
@@ -225,19 +263,26 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
     }, [
         visible, activeTab, layout, lang, penColor, typedText, selectedFont, uploadedImgSrc,
         showLabel, labelText, showOwner, ownerText, showTime, timeText, showCert, certText,
-        watermarkMode, fontSize, sigScale, sigOffsetX, sigOffsetY, misaLogoImg, greenTickImg,
+        showOrg, orgText, watermarkMode, fontSize, sigScale, sigOffsetX, sigOffsetY,
+        contentOffsetX, contentOffsetY, misaLogoImg, greenTickImg,
     ]);
 
-    // ─── Init draw canvas ───
+    // ─── Init draw canvas (độ phân giải cao hơn để nét khi đưa vào preview) ───
     useEffect(() => {
         if (visible && activeTab === 'draw') {
             const canvas = drawCanvasRef.current;
             if (canvas) {
                 const ctx = canvas.getContext('2d');
                 if (ctx) {
-                    canvas.width = canvas.offsetWidth || 400;
-                    canvas.height = canvas.offsetHeight || 160;
-                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    const cssW = canvas.offsetWidth || 400;
+                    const cssH = canvas.offsetHeight || 180;
+                    const dpr = Math.min(window.devicePixelRatio || 2, 2);
+                    canvas.width = Math.round(cssW * dpr);
+                    canvas.height = Math.round(cssH * dpr);
+                    canvas.style.width = `${cssW}px`;
+                    canvas.style.height = `${cssH}px`;
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    ctx.clearRect(0, 0, cssW, cssH);
                     ctx.lineCap = 'round';
                     ctx.lineJoin = 'round';
                 }
@@ -259,9 +304,10 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             clientX = e.clientX;
             clientY = e.clientY;
         }
+        // Canvas dùng setTransform(dpr) → tọa độ CSS, không nhân theo pixel buffer
         return {
-            x: (clientX - rect.left) * (canvas.width / rect.width),
-            y: (clientY - rect.top) * (canvas.height / rect.height),
+            x: clientX - rect.left,
+            y: clientY - rect.top,
         };
     };
 
@@ -323,9 +369,17 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
         const ctx = previewCanvas.getContext('2d');
         if (!ctx) return;
 
-        const W = 600, H = 240;
-        previewCanvas.width = W;
-        previewCanvas.height = H;
+        const W = PREVIEW_BASE_W;
+        const H = PREVIEW_BASE_H;
+        const exportScale = PREVIEW_EXPORT_SCALE;
+        previewCanvas.width = W * exportScale;
+        previewCanvas.height = H * exportScale;
+        previewCanvas.style.width = '100%';
+        previewCanvas.style.maxWidth = `${W}px`;
+        previewCanvas.style.height = 'auto';
+        ctx.setTransform(exportScale, 0, 0, exportScale, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.clearRect(0, 0, W, H);
 
         // Build signature image
@@ -338,19 +392,25 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             }
         } else if (activeTab === 'type') {
             const off = document.createElement('canvas');
-            off.height = 120;
+            const typeScale = 2;
+            const logicalH = 140;
             const offCtx = off.getContext('2d');
             if (offCtx) {
-                offCtx.font = `italic 38px '${selectedFont}', cursive`;
+                offCtx.font = `italic 48px '${selectedFont}', cursive`;
                 const signatureText = typedText || userFullName;
                 const textWidth = Math.ceil(offCtx.measureText(signatureText).width);
-                off.width = Math.max(300, textWidth + 80);
-                offCtx.font = `italic 38px '${selectedFont}', cursive`;
+                const logicalW = Math.max(360, textWidth + 100);
+                off.width = logicalW * typeScale;
+                off.height = logicalH * typeScale;
+                offCtx.setTransform(typeScale, 0, 0, typeScale, 0, 0);
+                offCtx.imageSmoothingEnabled = true;
+                offCtx.imageSmoothingQuality = 'high';
+                offCtx.font = `italic 48px '${selectedFont}', cursive`;
                 offCtx.fillStyle = penColor;
                 offCtx.textAlign = 'center';
                 offCtx.textBaseline = 'middle';
-                offCtx.clearRect(0, 0, off.width, off.height);
-                offCtx.fillText(signatureText, off.width / 2, 60);
+                offCtx.clearRect(0, 0, logicalW, logicalH);
+                offCtx.fillText(signatureText, logicalW / 2, logicalH / 2);
                 sigImg = off;
             }
         } else if (activeTab === 'upload' && uploadedImgSrc) {
@@ -367,127 +427,264 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             if (!img) return;
             ctx.save();
             ctx.globalAlpha = alpha;
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
             ctx.restore();
         };
 
+        /** Vẽ chữ ký/ảnh trong khung maxW×maxH, giữ nguyên tỷ lệ (không méo). */
+        const drawSignatureContained = (
+            img: HTMLCanvasElement | HTMLImageElement,
+            centerX: number,
+            centerY: number,
+            maxW: number,
+            maxH: number,
+        ) => {
+            const natW =
+                'naturalWidth' in img && img.naturalWidth
+                    ? img.naturalWidth
+                    : img.width;
+            const natH =
+                'naturalHeight' in img && img.naturalHeight
+                    ? img.naturalHeight
+                    : img.height;
+            const srcW = Math.max(1, natW);
+            const srcH = Math.max(1, natH);
+            const scale = Math.min(maxW / srcW, maxH / srcH);
+            const dw = srcW * scale;
+            const dh = srcH * scale;
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, centerX - dw / 2, centerY - dh / 2, dw, dh);
+        };
+
         if (layout === 'horizontal') {
-            // Left (0-240): signature | Right (240-600): text
+            const splitX = Math.round(W * 0.42);
+            const leftCx = Math.round(splitX / 2);
+            const midY = Math.round(H / 2);
+            const textAreaLeft = splitX + 20;
+            const textAreaRight = W - 24;
+            const textAreaW = Math.max(180, textAreaRight - textAreaLeft);
+
             if (sigImg) {
                 ctx.save();
-                const sigW = 220 * sigScale, sigH = 100 * sigScale;
-                ctx.drawImage(sigImg, 120 + sigOffsetX - sigW / 2, 120 + sigOffsetY - sigH / 2, sigW, sigH);
+                drawSignatureContained(
+                    sigImg,
+                    leftCx + sigOffsetX,
+                    midY + sigOffsetY,
+                    Math.round(splitX * 0.9) * sigScale,
+                    Math.round(H * 0.8) * sigScale,
+                );
                 ctx.restore();
             } else {
                 ctx.save();
                 ctx.fillStyle = '#94A3B8';
                 ctx.font = "italic 13px 'Inter', sans-serif";
                 ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText('[ Vẽ / Nhập / Tải chữ ký ]', 120, 120);
+                ctx.fillText('[ Vẽ / Nhập / Tải chữ ký ]', leftCx, midY);
                 ctx.restore();
             }
 
-            // Divider
             ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(240, 40); ctx.lineTo(240, 200); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(splitX, Math.round(H * 0.12));
+            ctx.lineTo(splitX, Math.round(H * 0.88));
+            ctx.stroke();
 
-            // Watermark behind text
-            const wX = 420, wY = 120, wSz = 110;
+            const wX = Math.round((splitX + W) / 2);
+            const wY = midY;
+            const wSz = Math.round(H * 0.43);
             if (watermarkMode === 'misa') drawWatermark(misaLogoImg, wX, wY, wSz);
             else if (watermarkMode === 'tick') drawWatermark(greenTickImg, wX, wY, wSz);
 
-            // Text details
-            ctx.save();
-            ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-            ctx.fillStyle = '#334155';
-            let cY = 50;
             const ls = fontSize + 8;
-
+            type TextLine = { text: string; font: string; color: string; gapAfter: number };
+            const lines: TextLine[] = [];
             if (showLabel || showOwner) {
-                ctx.font = `600 ${fontSize}px 'Inter', sans-serif`;
                 let s = '';
                 if (showLabel) s += labelText + ' ';
                 if (showOwner) s += ownerText;
-                ctx.fillText(s, 260, cY);
-                cY += ls;
+                lines.push({
+                    text: s,
+                    font: `600 ${fontSize}px 'Inter', sans-serif`,
+                    color: '#334155',
+                    gapAfter: ls,
+                });
+            }
+            if (showOrg && orgText.trim()) {
+                lines.push({
+                    text: `${lang === 'vi' ? 'Tổ chức xác thực:' : 'Organization:'} ${orgText}`,
+                    font: `${fontSize - 1}px 'Inter', sans-serif`,
+                    color: '#475569',
+                    gapAfter: ls,
+                });
             }
             if (includeSigningTime) {
-                ctx.font = `${fontSize - 1}px 'Inter', sans-serif`;
-                ctx.fillText(`${lang === 'vi' ? 'Thời gian ký:' : 'Signing time:'} ${timeText}`, 260, cY);
-                cY += ls;
+                lines.push({
+                    text: `${lang === 'vi' ? 'Thời gian ký:' : 'Signing time:'} ${timeText}`,
+                    font: `${fontSize - 1}px 'Inter', sans-serif`,
+                    color: '#334155',
+                    gapAfter: ls,
+                });
             } else if (showTime) {
-                // Khi lưu mẫu, chừa đúng dòng này để backend điền thời gian ký realtime.
-                cY += ls;
+                lines.push({ text: '', font: '', color: '', gapAfter: ls });
             }
             if (showCert) {
+                ctx.save();
                 ctx.font = `${fontSize - 1}px 'Inter', sans-serif`;
-                ctx.fillStyle = '#64748B';
-                const maxW = 320;
                 const words = certText.split(', ');
                 let line = '';
                 for (let i = 0; i < words.length; i++) {
                     const test = line + (line ? ', ' : '') + words[i];
-                    if (ctx.measureText(test).width > maxW && i > 0) {
-                        ctx.fillText(line, 260, cY);
-                        cY += ls - 2;
+                    if (ctx.measureText(test).width > textAreaW && i > 0) {
+                        lines.push({
+                            text: line,
+                            font: `${fontSize - 1}px 'Inter', sans-serif`,
+                            color: '#64748B',
+                            gapAfter: ls - 2,
+                        });
                         line = words[i];
-                    } else { line = test; }
+                    } else {
+                        line = test;
+                    }
                 }
-                if (line) ctx.fillText(line, 260, cY);
+                if (line) {
+                    lines.push({
+                        text: line,
+                        font: `${fontSize - 1}px 'Inter', sans-serif`,
+                        color: '#64748B',
+                        gapAfter: ls - 2,
+                    });
+                }
+                ctx.restore();
+            }
+
+            const blockH = lines.reduce((sum, l, i) => {
+                if (!l.text && !l.font) return sum + l.gapAfter;
+                return sum + (i === lines.length - 1 ? fontSize : l.gapAfter);
+            }, 0);
+            let cY = Math.round((H - blockH) / 2) + contentOffsetY;
+            const textX = textAreaLeft + contentOffsetX;
+
+            ctx.save();
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            for (const l of lines) {
+                if (l.text) {
+                    ctx.font = l.font;
+                    ctx.fillStyle = l.color;
+                    ctx.fillText(l.text, textX, cY);
+                }
+                cY += l.gapAfter;
             }
             ctx.restore();
 
         } else {
-            // Top (0-120): signature | Bottom (120-240): text
+            // Top: signature | Bottom: text — toạ độ theo W/H để căn giữa
+            const midX = Math.round(W / 2);
+            const topCy = Math.round(H * 0.23);
+            const dividerY = Math.round(H * 0.44);
+            const bottomTop = dividerY + 14;
+            const bottomBottom = H - 18;
+            const bottomMidY = Math.round((bottomTop + bottomBottom) / 2);
+
             if (sigImg) {
                 ctx.save();
-                const sigW = 260 * sigScale, sigH = 90 * sigScale;
-                ctx.drawImage(sigImg, 300 + sigOffsetX - sigW / 2, 60 + sigOffsetY - sigH / 2, sigW, sigH);
+                drawSignatureContained(
+                    sigImg,
+                    midX + sigOffsetX,
+                    topCy + sigOffsetY,
+                    Math.round(W * 0.5) * sigScale,
+                    Math.round(H * 0.38) * sigScale,
+                );
                 ctx.restore();
             } else {
                 ctx.save();
                 ctx.fillStyle = '#94A3B8';
                 ctx.font = "italic 13px 'Inter', sans-serif";
                 ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText('[ Vẽ / Nhập / Tải chữ ký ]', 300, 60);
+                ctx.fillText('[ Vẽ / Nhập / Tải chữ ký ]', midX, topCy);
                 ctx.restore();
             }
 
-            ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(100, 120); ctx.lineTo(500, 120); ctx.stroke();
+            // Không vẽ đường kẻ ngang — dễ cắt xuyên ảnh chữ ký/con dấu khi layout dọc.
 
-            const wX = 300, wY = 175, wSz = 80;
-            if (watermarkMode === 'misa') drawWatermark(misaLogoImg, wX, wY, wSz);
-            else if (watermarkMode === 'tick') drawWatermark(greenTickImg, wX, wY, wSz);
+            const wSz = Math.round(H * 0.3);
+            if (watermarkMode === 'misa') drawWatermark(misaLogoImg, midX, bottomMidY, wSz);
+            else if (watermarkMode === 'tick') drawWatermark(greenTickImg, midX, bottomMidY, wSz);
 
-            ctx.save();
-            ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-            ctx.fillStyle = '#334155';
-            let cY = 135;
             const ls = fontSize + 6;
-
+            type TextLine = { text: string; font: string; color: string; gapAfter: number };
+            const lines: TextLine[] = [];
             if (showLabel || showOwner) {
-                ctx.font = `600 ${fontSize}px 'Inter', sans-serif`;
                 let s = '';
                 if (showLabel) s += labelText + ' ';
                 if (showOwner) s += ownerText;
-                ctx.fillText(s, 300, cY);
-                cY += ls;
+                lines.push({
+                    text: s,
+                    font: `600 ${fontSize}px 'Inter', sans-serif`,
+                    color: '#334155',
+                    gapAfter: ls,
+                });
+            }
+            if (showOrg && orgText.trim()) {
+                lines.push({
+                    text: `${lang === 'vi' ? 'Tổ chức xác thực:' : 'Organization:'} ${orgText}`,
+                    font: `${fontSize - 1}px 'Inter', sans-serif`,
+                    color: '#475569',
+                    gapAfter: ls,
+                });
             }
             if (includeSigningTime) {
-                ctx.font = `${fontSize - 1}px 'Inter', sans-serif`;
-                ctx.fillText(`${lang === 'vi' ? 'Thời gian ký:' : 'Signing time:'} ${timeText}`, 300, cY);
-                cY += ls;
+                lines.push({
+                    text: `${lang === 'vi' ? 'Thời gian ký:' : 'Signing time:'} ${timeText}`,
+                    font: `${fontSize - 1}px 'Inter', sans-serif`,
+                    color: '#334155',
+                    gapAfter: ls,
+                });
             } else if (showTime) {
-                // Khi lưu mẫu, chừa đúng dòng này để backend điền thời gian ký realtime.
-                cY += ls;
+                lines.push({ text: '', font: '', color: '', gapAfter: ls });
             }
             if (showCert) {
-                ctx.font = `${fontSize - 2}px 'Inter', sans-serif`;
-                ctx.fillStyle = '#64748B';
-                ctx.fillText(certText, 300, cY);
+                lines.push({
+                    text: certText,
+                    font: `${fontSize - 2}px 'Inter', sans-serif`,
+                    color: '#64748B',
+                    gapAfter: ls,
+                });
+            }
+
+            const blockH = lines.reduce((sum, l, i) => {
+                if (!l.text && !l.font) return sum + l.gapAfter;
+                return sum + (i === lines.length - 1 ? fontSize : l.gapAfter);
+            }, 0);
+            let cY = Math.round(bottomMidY - blockH / 2) + contentOffsetY;
+            const textX = midX + contentOffsetX;
+
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            for (const l of lines) {
+                if (l.text) {
+                    ctx.font = l.font;
+                    ctx.fillStyle = l.color;
+                    ctx.fillText(l.text, textX, cY);
+                }
+                cY += l.gapAfter;
             }
             ctx.restore();
+        }
+
+        // Marker 1px góc dưới-trái: lúc ký nhận đúng layout (1=ngang, 2=dọc).
+        if (options?.forSave) {
+            const py = previewCanvas.height;
+            const marker = ctx.createImageData(1, 1);
+            marker.data[0] = layout === 'vertical' ? 2 : 1;
+            marker.data[1] = 0x4d;
+            marker.data[2] = 0x53;
+            marker.data[3] = 255;
+            ctx.putImageData(marker, 0, py - 1);
         }
     };
 
@@ -522,7 +719,9 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
             await updateCombinedPreview({ forSave: true });
             const previewCanvas = previewCanvasRef.current;
             if (!previewCanvas) return;
-            const blob = await new Promise<Blob | null>((resolve) => previewCanvas.toBlob(b => resolve(b), 'image/png'));
+            const blob = await new Promise<Blob | null>((resolve) =>
+                previewCanvas.toBlob((b) => resolve(b), 'image/png'),
+            );
             if (!blob) throw new Error('Lỗi tạo ảnh chữ ký');
             const finalFile = new File([blob], `${imageName.trim().replace(/\s+/g, '_')}.png`, { type: 'image/png' });
             await onSave(finalFile, imageName.trim(), selectedCertId !== 'default' ? selectedCertId : undefined);
@@ -587,11 +786,11 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                             backgroundImage: 'conic-gradient(#e2e8f0 25%, transparent 25% 50%, #e2e8f0 50% 75%, transparent 75%)',
                             backgroundSize: '18px 18px',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            minHeight: 150, boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.03)',
+                            minHeight: 240, boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.03)',
                         }}>
                             <canvas
                                 ref={previewCanvasRef}
-                                style={{ maxWidth: '100%', height: 'auto', borderRadius: 4, background: 'transparent', display: 'block' }}
+                                style={{ maxWidth: '100%', width: '100%', height: 'auto', minHeight: 220, borderRadius: 4, background: 'transparent', display: 'block' }}
                             />
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 5 }}>
@@ -619,7 +818,7 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                                 children: (
                                     <div>
                                         <div style={{
-                                            width: '100%', height: 155,
+                                            width: '100%', height: 200,
                                             border: '1px solid #cbd5e1', borderRadius: 8,
                                             background: '#ffffff', position: 'relative',
                                             cursor: 'crosshair', touchAction: 'none',
@@ -709,11 +908,11 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                                             )}
                                         </div>
                                         <Typography.Paragraph type="secondary" style={{ marginTop: 10, fontSize: 12, marginBottom: 0 }}>
-                                            Hệ thống tự động tách nền trắng → trong suốt.
+                                            Ảnh có dấu/mực màu: chỉ tách nền giấy trắng, giữ nguyên nét. Ảnh chữ ký đen trắng: tự xóa nền bằng AI.
                                         </Typography.Paragraph>
                                         {uploadedImgSrc && (
                                             <div style={{ marginTop: 10, display: 'inline-block', padding: 8, border: '1px solid #cbd5e1', borderRadius: 8, background: '#f8fafc' }}>
-                                                <img src={uploadedImgSrc} alt="Uploaded preview" style={{ maxHeight: 80, maxWidth: '100%', objectFit: 'contain' }} />
+                                                <img src={uploadedImgSrc} alt="Uploaded preview" style={{ maxHeight: 140, maxWidth: '100%', objectFit: 'contain' }} />
                                             </div>
                                         )}
                                     </div>
@@ -747,13 +946,13 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                     <Row gutter={12}>
                         <Col span={12}>
                             <Form.Item label="Cỡ hình vẽ" style={{ marginBottom: 10 }}>
-                                <Slider min={0.6} max={1.5} step={0.1} value={sigScale} onChange={setSigScale}
+                                <Slider min={0.8} max={2.5} step={0.1} value={sigScale} onChange={setSigScale}
                                     tooltip={{ formatter: v => `${Math.round((v || 0) * 100)}%` }} />
                             </Form.Item>
                         </Col>
                         <Col span={12}>
                             <Form.Item label="Cỡ chữ" style={{ marginBottom: 10 }}>
-                                <Slider min={10} max={16} value={fontSize} onChange={setFontSize}
+                                <Slider min={12} max={22} value={fontSize} onChange={setFontSize}
                                     tooltip={{ formatter: v => `${v || 0}px` }} />
                             </Form.Item>
                         </Col>
@@ -786,17 +985,49 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                         </Col>
                     </Row>
 
-                    {(sigOffsetX !== 0 || sigOffsetY !== DEFAULT_SIGNATURE_OFFSET_Y) && (
+                    <Row gutter={12}>
+                        <Col span={12}>
+                            <Form.Item label="Vị trí nội dung X" style={{ marginBottom: 10 }}>
+                                <Slider
+                                    min={-80}
+                                    max={120}
+                                    step={1}
+                                    value={contentOffsetX}
+                                    onChange={setContentOffsetX}
+                                    tooltip={{ formatter: v => `${v || 0}px` }}
+                                />
+                            </Form.Item>
+                        </Col>
+                        <Col span={12}>
+                            <Form.Item label="Vị trí nội dung Y" style={{ marginBottom: 10 }}>
+                                <Slider
+                                    min={-60}
+                                    max={80}
+                                    step={1}
+                                    value={contentOffsetY}
+                                    onChange={setContentOffsetY}
+                                    tooltip={{ formatter: v => `${v || 0}px` }}
+                                />
+                            </Form.Item>
+                        </Col>
+                    </Row>
+
+                    {(sigOffsetX !== 0 ||
+                        sigOffsetY !== DEFAULT_SIGNATURE_OFFSET_Y ||
+                        contentOffsetX !== 0 ||
+                        contentOffsetY !== 0) && (
                         <Button
                             size="small"
                             type="link"
                             onClick={() => {
                                 setSigOffsetX(0);
                                 setSigOffsetY(DEFAULT_SIGNATURE_OFFSET_Y);
+                                setContentOffsetX(0);
+                                setContentOffsetY(0);
                             }}
                             style={{ padding: 0, marginTop: -4, marginBottom: 8 }}
                         >
-                            Đưa chữ ký về vị trí mặc định
+                            Đưa chữ ký & nội dung về vị trí mặc định
                         </Button>
                     )}
 
@@ -846,6 +1077,11 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                         <Col span={12}><Checkbox checked={showLabel} onChange={e => setShowLabel(e.target.checked)}>Nhãn ("Ký bởi:")</Checkbox></Col>
                         <Col span={12}><Checkbox checked={showOwner} onChange={e => setShowOwner(e.target.checked)}>Tên người ký</Checkbox></Col>
                         <Col span={12}>
+                            <Checkbox checked={showOrg} onChange={e => setShowOrg(e.target.checked)}>
+                                Tổ chức xác thực
+                            </Checkbox>
+                        </Col>
+                        <Col span={12}>
                             <Checkbox checked={showTime} onChange={e => setShowTime(e.target.checked)}>
                                 Thời gian ký (xem trước)
                             </Checkbox>
@@ -876,23 +1112,38 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
                     <Divider style={{ margin: '0 0 12px' }} />
 
                     {/* Tùy chỉnh text chi tiết */}
-                    {(showLabel || showOwner || showCert) && (
+                    {(showLabel || showOwner || showOrg || showCert) && (
                         <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}>
                             <Typography.Text strong style={{ fontSize: 11, display: 'block', marginBottom: 8, color: '#475569' }}>
                                 Chỉnh nội dung văn bản chi tiết:
                             </Typography.Text>
                             {showLabel && (
-                                <Form.Item label="Nhãn ký" style={{ marginBottom: 8 }} labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
+                                <Form.Item label="Nhãn ký" style={{ marginBottom: 8 }} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }}>
                                     <Input size="small" value={labelText} onChange={e => setLabelText(e.target.value)} />
                                 </Form.Item>
                             )}
                             {showOwner && (
-                                <Form.Item label="Họ tên ký" style={{ marginBottom: 8 }} labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
+                                <Form.Item label="Họ tên ký" style={{ marginBottom: 8 }} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }}>
                                     <Input size="small" value={ownerText} onChange={e => setOwnerText(e.target.value)} />
                                 </Form.Item>
                             )}
+                            {showOrg && (
+                                <Form.Item label="Tổ chức XT" style={{ marginBottom: 8 }} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }}>
+                                    <Input
+                                        size="small"
+                                        value={orgText}
+                                        onChange={e => setOrgText(e.target.value)}
+                                        placeholder="VD: MISA eSign"
+                                    />
+                                </Form.Item>
+                            )}
+                            {showOrg && (
+                                <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: -4, marginBottom: 8 }}>
+                                    Nhà cung cấp dịch vụ chứng thực chữ ký số (CA), ví dụ MISA eSign — không phải đơn vị người ký.
+                                </Typography.Text>
+                            )}
                             {showCert && (
-                                <Form.Item label="Thông tin CTS" style={{ marginBottom: 0 }} labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
+                                <Form.Item label="Thông tin CTS" style={{ marginBottom: 0 }} labelCol={{ span: 7 }} wrapperCol={{ span: 17 }}>
                                     <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} size="small" value={certText} onChange={e => setCertText(e.target.value)} />
                                 </Form.Item>
                             )}

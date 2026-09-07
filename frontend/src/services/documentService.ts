@@ -185,6 +185,19 @@ const documentService = {
       .post(`/api/v1/documents/${id}/recall`, payload)
       .then((r) => r.data),
 
+  /** Gia hạn deadline cho một bước ký/duyệt đang chờ xử lý (người trình hoặc admin) */
+  extendApprovalDeadline: (
+    documentId: number,
+    approvalId: number,
+    payload: { newDeadline?: string; extendHours?: number },
+  ) =>
+    apiClient
+      .post(
+        `/api/v1/documents/${documentId}/approvals/${approvalId}/extend-deadline`,
+        payload,
+      )
+      .then((r) => r.data),
+
   /** Ban hành trực tiếp — chuyển trạng thái từ draft → published (không qua luồng ký) */
   publishDirectlyDoc: (id: number) =>
     apiClient

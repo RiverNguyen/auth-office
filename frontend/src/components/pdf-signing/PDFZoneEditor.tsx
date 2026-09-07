@@ -39,7 +39,7 @@ type Props = {
   embedded?: boolean;
   /** Độ rộng hiển thị trang PDF (px). Mặc định embedded 520, full 600. */
   pageWidth?: number;
-  /** Chỉ vẽ vùng ký nháy (ẩn Ký nội bộ). */
+  /** Chỉ vẽ vùng ký nháy (ẩn Ký số). */
   initialSignOnly?: boolean;
 };
 
@@ -78,13 +78,13 @@ const PDFZoneEditor: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [drawType, setDrawType] = useState<
     "signature" | "approval" | "initial"
-  >("initial");
+  >(initialSignOnly ? "initial" : "approval");
   const [pdfLoadError, setPdfLoadError] = useState<string | null>(null);
   const [zoneInteraction, setZoneInteraction] =
     useState<ZoneInteraction | null>(null);
 
   useEffect(() => {
-    if (initialSignOnly) setDrawType("initial");
+    setDrawType(initialSignOnly ? "initial" : "approval");
   }, [initialSignOnly]);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -201,10 +201,13 @@ const PDFZoneEditor: React.FC<Props> = ({
     if (drawType === "signature") {
       const hasExistingSignature = zones.some(
         (z) =>
-          z.assigneeName?.includes("Ký nội bộ") || z.assigneeName === "Vùng ký",
+          z.signatureType === "INTERNAL" ||
+          z.assigneeName?.includes("Ký số") ||
+          z.assigneeName?.includes("Ký nội bộ") ||
+          z.assigneeName === "Vùng ký",
       );
       if (hasExistingSignature) {
-        message.warning("Mỗi văn bản chỉ cho phép có 01 vùng Ký nội bộ.");
+        message.warning("Mỗi văn bản chỉ cho phép có 01 vùng Ký số.");
         return;
       }
     }
@@ -221,9 +224,8 @@ const PDFZoneEditor: React.FC<Props> = ({
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      // Clear canvas
-      ctx.fillStyle = "rgba(255, 255, 255, 0)";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Xóa thật — fill trong suốt không clear được, kéo sẽ loang chồng khung preview
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       zones
         .filter((zone) => zone.page === pageNumber)
@@ -430,14 +432,25 @@ const PDFZoneEditor: React.FC<Props> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    ctx.strokeStyle = "rgba(82, 196, 26, 0.5)";
+    const x = Math.min(startPos.x, currentX);
+    const y = Math.min(startPos.y, currentY);
+    const w = Math.abs(currentX - startPos.x);
+    const h = Math.abs(currentY - startPos.y);
+
+    ctx.strokeStyle =
+      drawType === "initial"
+        ? "#52c41a"
+        : drawType === "approval"
+          ? "#1677ff"
+          : "#7c3aed";
     ctx.lineWidth = 2;
-    ctx.strokeRect(
-      startPos.x,
-      startPos.y,
-      currentX - startPos.x,
-      currentY - startPos.y,
-    );
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(124, 58, 237, 0.08)";
+    if (drawType === "initial") ctx.fillStyle = "rgba(82, 196, 26, 0.08)";
+    if (drawType === "approval") ctx.fillStyle = "rgba(22, 119, 255, 0.08)";
+    ctx.fillRect(x, y, w, h);
   };
 
   // Handle mouse up
@@ -488,7 +501,7 @@ const PDFZoneEditor: React.FC<Props> = ({
           ? `Ký nháy ${signerSequence}`
           : drawType === "approval"
             ? `Ký duyệt ${signerSequence}`
-            : "Ký nội bộ";
+            : "Ký số";
 
       const signatureType: SignatureZoneType =
         drawType === "initial"
@@ -632,7 +645,7 @@ const PDFZoneEditor: React.FC<Props> = ({
                   icon: <AuditOutlined />,
                 },
                 {
-                  label: "Ký nội bộ",
+                  label: "Ký số",
                   value: "signature",
                   icon: <HighlightOutlined />,
                 },

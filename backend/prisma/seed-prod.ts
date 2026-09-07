@@ -821,7 +821,7 @@ async function main() {
 
   // 6. User profiles (E-Office local — identity on Supplier)
   const usersData = [
-    { username: 'admin', roleId: roleAdmin.id },
+    { username: 'TUANDH', roleId: roleAdmin.id },
   ];
 
   for (const u of usersData) {
@@ -839,10 +839,10 @@ async function main() {
       },
     });
   }
-  console.log('✅ Users: admin upserted');
+  console.log('✅ Users: TUANDH upserted');
 
   const adminUser = await prisma.userRole.findFirstOrThrow({
-    where: { username: 'admin' },
+    where: { username: { equals: 'TUANDH', mode: 'insensitive' } },
   });
 
   // 7. Document Types

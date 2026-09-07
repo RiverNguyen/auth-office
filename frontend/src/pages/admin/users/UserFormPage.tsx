@@ -25,7 +25,7 @@ import type {
 import roleService from "@/services/roleService";
 import type { Role } from "@/services/roleService";
 import userService from "@/services/userService";
-import type { UpdateUserPayload } from "@/services/userService";
+import type { CreateUserPayload, UpdateUserPayload } from "@/services/userService";
 import departmentService from "@/services/departmentService";
 import positionService from "@/services/positionService";
 import type { Position } from "@/services/positionService";
@@ -108,12 +108,34 @@ async function findLocalUserByUsername(username: string) {
   );
 }
 
-async function syncBofficeLocal(username: string, data: UpdateUserPayload) {
-  const local = await findLocalUserByUsername(username);
+async function syncBofficeLocal(
+  username: string,
+  data: UpdateUserPayload,
+  fallback?: Pick<
+    CreateUserPayload,
+    "employeeCode" | "fullName" | "email" | "phone" | "roleId" | "status"
+  >,
+) {
+  let local = await findLocalUserByUsername(username);
   if (!local) {
-    throw new Error(
-      "Chưa có tài khoản nội bộ B-Office tương ứng. Đồng bộ/tạo user B-Office trước.",
-    );
+    if (!fallback?.roleId) {
+      throw new Error(
+        "Chưa có tài khoản nội bộ B-Office tương ứng và chưa chọn vai trò để tạo mirror.",
+      );
+    }
+    await userService.createUser({
+      username,
+      employeeCode: fallback.employeeCode || username,
+      fullName: fallback.fullName || username,
+      email: fallback.email || `${username}@bateco.local`,
+      phone: fallback.phone,
+      roleId: fallback.roleId,
+      status: fallback.status ?? "active",
+    });
+    local = await findLocalUserByUsername(username);
+  }
+  if (!local) {
+    throw new Error("Không thể tạo/đồng bộ tài khoản B-Office tương ứng.");
   }
   const localKey = local.username || local.id;
   await userService.updateUser(localKey, data);
@@ -427,19 +449,42 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
         }
         await internalUserService.updateUser(supplierUserId, payload);
 
+        let localSyncWarning: string | null = null;
         if (Object.keys(localPayload).length > 0) {
           try {
-            await syncBofficeLocal(username, localPayload);
+            await syncBofficeLocal(username, localPayload, {
+              employeeCode:
+                values.employee_id_qltt == null ||
+                values.employee_id_qltt === ""
+                  ? username
+                  : String(values.employee_id_qltt),
+              fullName: String(values.name ?? "").trim() || username,
+              email:
+                String(values.email ?? "").trim() || `${username}@bateco.local`,
+              phone: String(values.tel ?? "").trim() || undefined,
+              roleId:
+                roleId != null && Number.isFinite(roleId)
+                  ? roleId
+                  : undefined,
+              status: "active",
+            });
+            setLocalUserMissing(false);
           } catch (err: unknown) {
-            message.warning(
+            setLocalUserMissing(true);
+            localSyncWarning =
               err instanceof Error
                 ? err.message
-                : "Đã cập nhật Supplier nhưng chưa đồng bộ vai trò / chức danh B-Office.",
-            );
+                : "Đã cập nhật Supplier nhưng chưa đồng bộ vai trò / chức danh B-Office.";
           }
         }
 
-        message.success("Cập nhật tài khoản nội bộ thành công");
+        if (localSyncWarning) {
+          message.warning(
+            `Đã cập nhật Supplier. ${localSyncWarning}`,
+          );
+        } else {
+          message.success("Cập nhật tài khoản nội bộ thành công");
+        }
       } else {
         await internalUserService.createUsers([
           {

@@ -18,12 +18,14 @@ const imglyConfig: Config = {
   debug: false,
 };
 
-/** Pixel sáng hơn mức này coi là giấy → trong suốt. */
-const PAPER_LUMA_CUTOFF = 175;
+/** Pixel gần trắng (nền giấy) → trong suốt. Không đụng mực màu (đỏ/xanh). */
+const PAPER_LUMA_CUTOFF = 248;
+/** Sai lệch RGB tối đa so với trắng để coi là giấy. */
+const PAPER_NEAR_WHITE_DELTA = 18;
 /** Alpha yếu hơn mức này sau AI → bỏ (viền mờ / hạt). */
-const MIN_MASK_ALPHA = 48;
+const MIN_MASK_ALPHA = 16;
 /** Hạt cô lập: số neighbor có mực tối thiểu để giữ. */
-const MIN_INK_NEIGHBORS = 2;
+const MIN_INK_NEIGHBORS = 1;
 
 export type SignatureProcessResult = {
   blob: Blob;
@@ -102,7 +104,8 @@ export const hasTransparentBackground = (imageData: ImageData): boolean => {
 };
 
 /**
- * Làm sạch PNG chữ ký sau AI: giữ nét mực đậm, bỏ nền giấy / hạt lem.
+ * Làm sạch PNG chữ ký sau AI: chỉ bỏ nền giấy gần trắng, giữ nguyên mực màu
+ * (dấu đỏ, bút xanh, nét mảnh) — không ép alpha theo độ tối.
  */
 export const cleanSignatureInk = (blob: Blob): Promise<Blob> =>
   new Promise((resolve, reject) => {
@@ -133,17 +136,19 @@ export const cleanSignatureInk = (blob: Blob): Promise<Blob> =>
             data[i + 3] = 0;
             continue;
           }
-          const L = luma(data[i], data[i + 1], data[i + 2]);
-          if (L >= PAPER_LUMA_CUTOFF) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const L = luma(r, g, b);
+          const nearWhite =
+            L >= PAPER_LUMA_CUTOFF &&
+            Math.max(255 - r, 255 - g, 255 - b) <= PAPER_NEAR_WHITE_DELTA;
+          if (nearWhite) {
             data[i + 3] = 0;
             continue;
           }
-          const strength = (PAPER_LUMA_CUTOFF - L) / PAPER_LUMA_CUTOFF;
-          const inkAlpha = Math.round(
-            Math.min(255, Math.max(0, strength * 1.35 * 255)),
-          );
-          data[i + 3] = Math.min(a, inkAlpha);
-          if (data[i + 3] >= MIN_MASK_ALPHA) inkMask[p] = 1;
+          // Giữ nguyên màu + alpha của mực (đỏ/xanh/đen)
+          if (a >= MIN_MASK_ALPHA) inkMask[p] = 1;
         }
 
         const cleaned = new Uint8ClampedArray(data);
@@ -188,7 +193,42 @@ export const cleanSignatureInk = (blob: Blob): Promise<Blob> =>
   });
 
 /**
+ * Ảnh có nhiều mực màu (dấu đỏ, bút xanh) — AI cutout dễ ăn mất nét.
+ * Chỉ tách nền giấy gần trắng, không chạy model.
+ */
+export const hasColorfulInk = (imageData: ImageData): boolean => {
+  const { data, width, height } = imageData;
+  const total = width * height;
+  if (total === 0) return false;
+  let colorful = 0;
+  let sampled = 0;
+  const step = Math.max(1, Math.floor(total / 4000));
+  for (let p = 0; p < total; p += step) {
+    const i = p * 4;
+    const a = data[i + 3];
+    if (a < 128) continue;
+    sampled++;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const sat = max === 0 ? 0 : (max - min) / max;
+    if (sat >= 0.22 && luma(r, g, b) <= 230) colorful++;
+  }
+  if (sampled === 0) return false;
+  return colorful / sampled >= 0.08;
+};
+
+/**
+ * Chỉ xóa nền giấy trắng gần-pure — giữ nguyên mực màu, không qua AI.
+ */
+export const keyOutNearWhitePaper = (blob: Blob): Promise<Blob> =>
+  cleanSignatureInk(blob);
+
+/**
  * Xóa nền nếu cần; ảnh đã cutout thì trả về nguyên bản.
+ * Ảnh dấu/chữ ký màu: chỉ key nền trắng, tránh AI làm mất nét.
  */
 export const processSignatureBackground = async (
   file: File | Blob,
@@ -196,6 +236,11 @@ export const processSignatureBackground = async (
   const imageData = await readImageData(file);
   if (hasTransparentBackground(imageData)) {
     return { blob: file, removedBackground: false };
+  }
+
+  if (hasColorfulInk(imageData)) {
+    const blob = await keyOutNearWhitePaper(file);
+    return { blob, removedBackground: true };
   }
 
   const removed = await removeBackground(file, imglyConfig);

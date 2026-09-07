@@ -25,6 +25,7 @@ import {
 } from "@ant-design/icons";
 import positionService, {
   Position,
+  type PositionUser,
   type PositionPayload,
 } from "@/services/positionService";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -44,6 +45,9 @@ const PositionListPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [viewing, setViewing] = useState<Position | null>(null);
+  const [viewingUsersOf, setViewingUsersOf] = useState<Position | null>(null);
+  const [positionUsers, setPositionUsers] = useState<PositionUser[]>([]);
+  const [positionUsersLoading, setPositionUsersLoading] = useState(false);
   const [editing, setEditing] = useState<Position | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [searchInput, setSearchInput] = useState(search);
@@ -153,6 +157,37 @@ const PositionListPage: React.FC = () => {
     }
   };
 
+  const openPositionUsers = async (position: Position) => {
+    setViewingUsersOf(position);
+    setPositionUsers([]);
+    setPositionUsersLoading(true);
+    try {
+      const users = await positionService.getPositionUsers(position);
+      setPositionUsers(Array.isArray(users) ? users : []);
+    } catch (error: any) {
+      message.error(
+        error.response?.data?.message ||
+          "Không thể tải danh sách nhân viên theo chức danh",
+      );
+    } finally {
+      setPositionUsersLoading(false);
+    }
+  };
+
+  const renderUserCount = (record: Position) => {
+    const count = record._count?.Users ?? 0;
+    return (
+      <Button
+        type="link"
+        size="small"
+        onClick={() => openPositionUsers(record)}
+        style={{ padding: 0, height: "auto", fontWeight: 700 }}
+      >
+        {count}
+      </Button>
+    );
+  };
+
   const filtered = positions.filter((p) => {
     if (!search) return true;
     const q = search.toLowerCase();
@@ -256,7 +291,7 @@ const PositionListPage: React.FC = () => {
     {
       title: "Số NV",
       width: 80,
-      render: (_: unknown, record: Position) => record._count?.Users ?? 0,
+      render: (_: unknown, record: Position) => renderUserCount(record),
     },
     {
       title: "Trạng thái",
@@ -380,7 +415,10 @@ const PositionListPage: React.FC = () => {
                               gap: 8,
                             }}
                           >
-                            <Tag style={{ margin: 0 }}>
+                            <Tag
+                              style={{ margin: 0, cursor: "pointer" }}
+                              onClick={() => openPositionUsers(record)}
+                            >
                               {record._count?.Users ?? 0} NV
                             </Tag>
                             {renderStatus(record)}
@@ -500,6 +538,91 @@ const PositionListPage: React.FC = () => {
             </Descriptions.Item>
           </Descriptions>
         )}
+      </Modal>
+
+      <Modal
+        title={
+          viewingUsersOf
+            ? `Nhân viên thuộc chức danh - ${viewingUsersOf.name}`
+            : "Nhân viên thuộc chức danh"
+        }
+        open={!!viewingUsersOf}
+        onCancel={() => {
+          setViewingUsersOf(null);
+          setPositionUsers([]);
+        }}
+        footer={null}
+        width="min(1180px, calc(100vw - 48px))"
+      >
+        <Table<PositionUser>
+          rowKey={(record) => record.username || record.employeeCode}
+          loading={positionUsersLoading}
+          dataSource={positionUsers}
+          size="small"
+          pagination={{ pageSize: 10, showSizeChanger: true }}
+          locale={{ emptyText: "Chưa có nhân viên nào thuộc chức danh này." }}
+          columns={[
+            {
+              title: "Mã NV",
+              dataIndex: "employeeCode",
+              width: 90,
+              render: (value: string) => (
+                <code className="code-primary">{value}</code>
+              ),
+            },
+            {
+              title: "Họ tên",
+              dataIndex: "fullName",
+              width: 190,
+              render: (value: string, record) => (
+                <div>
+                  <div style={{ fontWeight: 700 }}>{value}</div>
+                  <div style={{ color: "#94a3b8", fontSize: 12 }}>
+                    {record.username || "Chưa có username"}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              title: "Phòng ban",
+              dataIndex: "departmentName",
+              width: 210,
+              render: (value: string | null) => (
+                <span className="text-clamp-2">{value || "—"}</span>
+              ),
+            },
+            {
+              title: "Email",
+              dataIndex: "email",
+              width: 230,
+              render: (value: string | null) => (
+                <span style={{ wordBreak: "break-word" }}>{value || "—"}</span>
+              ),
+            },
+            {
+              title: "Tài khoản",
+              width: 125,
+              render: (_: unknown, record) =>
+                record.hasLocalAccount ? (
+                  <Tag color="green" style={{ margin: 0 }}>
+                    {record.localStatus === "active"
+                      ? "Hoạt động"
+                      : record.localStatus || "Có tài khoản"}
+                  </Tag>
+                ) : (
+                  <Tag style={{ margin: 0 }}>Chưa có</Tag>
+                ),
+            },
+            {
+              title: "Vai trò",
+              dataIndex: "roleName",
+              width: 180,
+              render: (value: string | null) => (
+                <span className="text-clamp-2">{value || "—"}</span>
+              ),
+            },
+          ]}
+        />
       </Modal>
     </div>
   );

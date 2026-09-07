@@ -14,6 +14,8 @@ export interface AIChatResponse {
 }
 
 export interface AISummaryResponse {
+    attachmentId?: number;
+    fileName?: string;
     format?: 'checklist' | 'chart';
     summary: string;
     chartTitle?: string;
@@ -39,8 +41,9 @@ const aiService = {
         return unwrapApiData<AIChatResponse>(response.data);
     },
 
-    summarize: async (documentId: number): Promise<AISummaryResponse> => {
-        const response = await apiClient.post(`/api/v1/ai/summarize/${documentId}`);
+    summarize: async (documentId: number, attachmentId?: number): Promise<AISummaryResponse> => {
+        const query = attachmentId ? `?attachmentId=${attachmentId}` : '';
+        const response = await apiClient.post(`/api/v1/ai/summarize/${documentId}${query}`);
         return unwrapApiData<AISummaryResponse>(response.data);
     },
 

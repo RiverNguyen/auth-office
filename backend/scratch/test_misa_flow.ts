@@ -14,7 +14,11 @@ function decrypt(text: string): string {
   const textParts = text.split(':');
   const iv = Buffer.from(textParts.shift()!, 'hex');
   const encryptedText = Buffer.from(textParts.join(':'), 'hex');
-  const decipher = crypto.createDecipheriv('aes-256-cbc', getEncryptionKey(), iv);
+  const decipher = crypto.createDecipheriv(
+    'aes-256-cbc',
+    getEncryptionKey(),
+    iv,
+  );
   let decrypted = decipher.update(encryptedText);
   decrypted = Buffer.concat([decrypted, decipher.final()]);
   return decrypted.toString('utf8');
@@ -39,13 +43,20 @@ async function main() {
 
   const apiConfig = (app.apiConfig || {}) as any;
   const clientId = apiConfig.clientId || apiConfig.xClientId;
-  const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
-  const baseURL = (apiConfig.initApiUrl || 'https://testesignappv1.misa.vn').replace(/\/+$/, '');
-  const authApiUrl = (apiConfig.authApiUrl || `${baseURL}/webdev/api/auth`).replace(/\/+$/, '');
-  const esrmApiUrl = (apiConfig.esrmApiUrl || `${baseURL}/external/esrm/service/general`).replace(/\/+$/, '');
+  const clientKey =
+    apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+  const baseURL = (
+    apiConfig.initApiUrl || 'https://testesignappv1.misa.vn'
+  ).replace(/\/+$/, '');
+  const authApiUrl = (
+    apiConfig.authApiUrl || `${baseURL}/webdev/api/auth`
+  ).replace(/\/+$/, '');
+  const esrmApiUrl = (
+    apiConfig.esrmApiUrl || `${baseURL}/external/esrm/service/general`
+  ).replace(/\/+$/, '');
 
   const userName = user.digitalSignatureUsername;
-  const password = decrypt(user.digitalSignaturePassword!);
+  const password = decrypt(user.digitalSignaturePassword);
 
   // 1. Login
   const loginUrl = `${authApiUrl}/api/v1/auth/login-api`;
@@ -55,7 +66,10 @@ async function main() {
     body: JSON.stringify({ userName, password }),
   });
   const loginData = await loginRes.json();
-  const accessToken = loginData?.data?.remoteSigningAccessToken || loginData?.data?.accessToken || loginData?.accessToken;
+  const accessToken =
+    loginData?.data?.remoteSigningAccessToken ||
+    loginData?.data?.accessToken ||
+    loginData?.accessToken;
 
   if (!accessToken) {
     console.error('Could not get access token from MISA login:', loginData);
@@ -74,9 +88,11 @@ async function main() {
     },
   });
   const certsData = await certsRes.json();
-  const certs = Array.isArray(certsData) ? certsData : (certsData?.data || []);
+  const certs = Array.isArray(certsData) ? certsData : certsData?.data || [];
   const activeCerts = certs.filter((c: any) => {
-    const status = String(c?.keyStatus || c?.certStatus || 'ACTIVE').toUpperCase();
+    const status = String(
+      c?.keyStatus || c?.certStatus || 'ACTIVE',
+    ).toUpperCase();
     return status === 'ACTIVE';
   });
 
@@ -89,7 +105,9 @@ async function main() {
   const certAlias = cert.keyAlias || cert.certAlias;
   const certUserId = cert.userId;
   const certValue = cert.certificate;
-  const certChain = Array.isArray(cert.certificateChain) ? cert.certificateChain : [cert.certificateChain].filter(Boolean);
+  const certChain = Array.isArray(cert.certificateChain)
+    ? cert.certificateChain
+    : [cert.certificateChain].filter(Boolean);
 
   // 3. Find a PDF attachment that actually exists on disk!
   const attachments = await prisma.docAttachment.findMany({
@@ -114,7 +132,9 @@ async function main() {
   }
 
   if (!attachment) {
-    console.error('No existing PDF attachment found on disk in any path candidate!');
+    console.error(
+      'No existing PDF attachment found on disk in any path candidate!',
+    );
     return;
   }
 
@@ -133,7 +153,8 @@ async function main() {
   const fileBytes = readFileSync(existingPath);
   const fileBase64 = fileBytes.toString('base64');
 
-  const signatureImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const signatureImage =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
   const signatureInfo = {
     TextColor: 0,
@@ -155,7 +176,7 @@ async function main() {
       Reason: 'Ky van ban E-Office',
       Contact: 'toanvm@bateco.vn',
     },
-    SignaturePosInfos: []
+    SignaturePosInfos: [],
   };
 
   const hashBody = {
@@ -207,7 +228,7 @@ async function main() {
   console.log(`\n--- Calling MISA initiate signing: ${signUrl} ---`);
 
   const signBody = {
-    DataToBeDisplayed: 'Ky van ban E-Office',
+    DataToBeDisplayed: 'Xác nhận ký văn bản trên hệ thống E-Office',
     UserId: certUserId,
     CertAlias: certAlias,
     Documents: [
@@ -237,7 +258,7 @@ async function main() {
   await prisma.$disconnect();
 }
 
-main().catch(err => {
+main().catch((err) => {
   console.error(err);
   process.exit(1);
 });

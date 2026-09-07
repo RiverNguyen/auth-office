@@ -23,6 +23,19 @@ export interface Position {
   _count?: { Users: number };
 }
 
+export interface PositionUser {
+  username: string | null;
+  employeeCode: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  departmentName: string | null;
+  positionName: string | null;
+  hasLocalAccount: boolean;
+  localStatus: string | null;
+  roleName: string | null;
+}
+
 export type PositionPayload = {
   code: string;
   name: string;
@@ -54,6 +67,13 @@ const positionService = {
   /** Mirror Bravo → local positions (UserOrg / workflow). */
   syncBravoPositions: () =>
     apiClient.post("/api/v1/positions/sync-bravo").then((r) => r.data),
+
+  getPositionUsers: (position: Pick<Position, "id" | "bravoRowId">) =>
+    apiClient
+      .get(`/api/v1/positions/${position.id}/users`, {
+        params: position.bravoRowId ? { rowId: position.bravoRowId } : undefined,
+      })
+      .then((r) => (r.data?.data ?? r.data) as PositionUser[]),
 };
 
 export default positionService;

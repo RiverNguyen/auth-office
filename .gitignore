@@ -80,6 +80,7 @@ frontend/src/assets/  <-- Handled by exception below
 .env.test
 .env.production
 .env.staging
+.env.deploy
 
 # OS/Debug
 vite.config.ts.timestamp-*

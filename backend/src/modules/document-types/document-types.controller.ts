@@ -108,8 +108,11 @@ export class DocumentTypesController {
   @Post(':id/office-template/forcesave')
   @RequirePermissions('DOC_TYPE_UPDATE')
   @ApiOperation({ summary: 'Yêu cầu ONLYOFFICE lưu ngay biểu mẫu DOCX' })
-  forceSaveOfficeTemplate(@Param('id', ParseIntPipe) id: number) {
-    return this.service.forceSaveOfficeTemplate(id);
+  forceSaveOfficeTemplate(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.forceSaveOfficeTemplate(id, user);
   }
 
   @Post()
@@ -121,18 +124,22 @@ export class DocumentTypesController {
 
   @Put(':id')
   @RequirePermissions('DOC_TYPE_UPDATE')
-  @ApiOperation({ summary: 'Cập nhật loại văn bản' })
+  @ApiOperation({ summary: 'Cập nhật loại văn bản (chỉ người tạo)' })
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateDocumentTypeDto,
+    @CurrentUser() user: JwtUser,
   ) {
-    return this.service.update(id, dto);
+    return this.service.update(id, dto, user);
   }
 
   @Delete(':id')
   @RequirePermissions('DOC_TYPE_DELETE')
-  @ApiOperation({ summary: 'Xóa loại văn bản' })
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  @ApiOperation({ summary: 'Xóa loại văn bản (chỉ người tạo)' })
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.remove(id, user);
   }
 }

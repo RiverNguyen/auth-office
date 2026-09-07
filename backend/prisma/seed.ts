@@ -889,7 +889,7 @@ async function main() {
 
   // 6. User profiles — seed E-Office admins (identity on Supplier)
   const usersData = [
-    { username: 'admin', roleId: roleAdmin.id },
+    { username: 'TUANDH', roleId: roleAdmin.id },
   ];
 
   for (const u of usersData) {
@@ -909,7 +909,7 @@ async function main() {
   }
   const purgeResult = await purgeNonAdminUsers(prisma);
   console.log(
-    `✅ Users: admin (ROLE_ADMIN); removed ${purgeResult.deletedUsers} other accounts`,
+    `✅ Users: TUANDH (ROLE_ADMIN); removed ${purgeResult.deletedUsers} other accounts`,
   );
   console.log('   Employee list: Bravo ERP (vB20Employee_HrmExplore)');
 
@@ -918,7 +918,7 @@ async function main() {
   console.log('✅ Department group members & managers cleared');
 
   const adminUser = await prisma.userRole.findFirstOrThrow({
-    where: { username: 'admin' },
+    where: { username: { equals: 'TUANDH', mode: 'insensitive' } },
   });
 
   // 7. Document Types (need workflows first — create without defaultWorkflowId, link later)

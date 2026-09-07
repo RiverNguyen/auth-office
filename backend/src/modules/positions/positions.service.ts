@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtUser } from '../../core/decorators/current-user.decorator';
 import { BravoAccountSyncService } from '../sync/bravo-account-sync.service';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 import { BravoPositionSyncService } from '../sync/bravo-position-sync.service';
 import {
   BravoHrmOtherService,
@@ -21,12 +22,26 @@ type PositionApiItem = BravoJobTitleItem & {
   _count?: { Users: number };
 };
 
+type PositionUserItem = {
+  username: string | null;
+  employeeCode: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  departmentName: string | null;
+  positionName: string | null;
+  hasLocalAccount: boolean;
+  localStatus: string | null;
+  roleName: string | null;
+};
+
 @Injectable()
 export class PositionsService {
   constructor(
     private prisma: PrismaService,
     private bravoPositionSync: BravoPositionSyncService,
     private bravoAccountSync: BravoAccountSyncService,
+    private bravoEmployees: BravoEmployeeService,
     private bravoHrmOther: BravoHrmOtherService,
   ) {}
 
@@ -132,8 +147,11 @@ export class PositionsService {
             name: local.name,
             bravoRowId: local.bravoRowId,
             status: 'inactive',
-            // UserRole no longer has positionId — cannot count assignees
-            _count: { Users: 0 },
+            _count: {
+              Users: await this.countActiveUsersByPositionRowId(
+                local.bravoRowId,
+              ),
+            },
           }
         : null,
     };
@@ -161,7 +179,103 @@ export class PositionsService {
     };
   }
 
-  /** Attach local mirror ids; user counts always 0 (no UserRoles↔Position relation). */
+  async findUsers(id: number, rowId?: string) {
+    const position = await this.resolvePositionForUsers(id, rowId);
+    if (!position) {
+      throw new NotFoundException('Chức danh không tồn tại');
+    }
+
+    const bravoRowId = position.bravoRowId?.trim();
+    if (!bravoRowId || !this.bravoEmployees.isConfigured()) {
+      return {
+        message: 'Lấy danh sách nhân viên theo chức danh thành công',
+        data: [],
+        metadata: { total: 0 },
+      };
+    }
+
+    const employeeCodes =
+      await this.bravoEmployees.findEmployeeCodesByJobPositionRowId(
+        bravoRowId,
+      );
+    const [employees, accounts] = await Promise.all([
+      this.bravoEmployees.findEmployeesByCodes(employeeCodes),
+      this.bravoEmployees.getUserAccounts(),
+    ]);
+
+    const accountByCode = new Map(
+      accounts
+        .map((account) => {
+          const code = account.Ma_CbNv?.trim().toLowerCase();
+          return code ? [code, account] : null;
+        })
+        .filter((entry): entry is [string, (typeof accounts)[number]] =>
+          Boolean(entry),
+        ),
+    );
+    const usernames = accounts
+      .filter((account) =>
+        employeeCodes.some(
+          (code) =>
+            code.trim().toLowerCase() ===
+            account.Ma_CbNv?.trim().toLowerCase(),
+        ),
+      )
+      .map((account) => account.UserName?.trim())
+      .filter((username): username is string => !!username);
+
+    const localUsers = usernames.length
+      ? await this.prisma.userRole.findMany({
+          where: {
+            username: { in: usernames },
+            deletedAt: null,
+          },
+          select: {
+            username: true,
+            status: true,
+            Role: { select: { name: true } },
+          },
+        })
+      : [];
+    const localByUsername = new Map(
+      localUsers.map((user) => [user.username.trim().toLowerCase(), user]),
+    );
+
+    const data: PositionUserItem[] = employees.map((employee) => {
+      const account = accountByCode.get(employee.Code.trim().toLowerCase());
+      const username = account?.UserName?.trim() || null;
+      const local = username
+        ? localByUsername.get(username.toLowerCase())
+        : undefined;
+      return {
+        username,
+        employeeCode: employee.Code.trim(),
+        fullName:
+          employee.Name?.trim() ||
+          account?.FullName?.trim() ||
+          username ||
+          employee.Code.trim(),
+        email: employee.email?.trim() || null,
+        phone: employee.tel?.trim() || null,
+        departmentName: employee.DeptName0?.trim() || null,
+        positionName:
+          employee.JobTitleName0?.trim() ||
+          employee.Name2?.trim() ||
+          position.name,
+        hasLocalAccount: Boolean(local),
+        localStatus: local?.status ?? null,
+        roleName: local?.Role?.name ?? null,
+      };
+    });
+
+    return {
+      message: 'Lấy danh sách nhân viên theo chức danh thành công',
+      data,
+      metadata: { total: data.length },
+    };
+  }
+
+  /** Attach local mirror ids and count active local users mapped from Bravo position RowId. */
   private async attachLocalMirrorIds(
     items: BravoJobTitleItem[],
   ): Promise<PositionApiItem[]> {
@@ -198,6 +312,8 @@ export class PositionsService {
       }
     }
 
+    const userCountByRowId = await this.countActiveUsersByPositionRowIds(rowIds);
+
     return items.map((item) => {
       const rowKey = item.bravoRowId.trim().toLowerCase();
       return {
@@ -206,7 +322,7 @@ export class PositionsService {
           localIdByBravoId.get(item.bravoId) ??
           localIdByRowId.get(rowKey) ??
           null,
-        _count: { Users: 0 },
+        _count: { Users: userCountByRowId.get(rowKey) ?? 0 },
       };
     });
   }
@@ -235,6 +351,12 @@ export class PositionsService {
       orderBy: [{ code: 'asc' }, { name: 'asc' }],
     });
 
+    const countByRowId = await this.countActiveUsersByPositionRowIds(
+      locals
+        .map((local) => local.bravoRowId?.trim())
+        .filter((rowId): rowId is string => !!rowId),
+    );
+
     return locals
       .filter((local) => {
         if (local.bravoId != null && seenBravoIds.has(local.bravoId)) {
@@ -254,8 +376,91 @@ export class PositionsService {
           | 'active'
           | 'inactive',
         localId: local.id,
-        _count: { Users: 0 },
+        _count: {
+          Users: countByRowId.get(local.bravoRowId?.trim().toLowerCase() ?? '') ?? 0,
+        },
       }));
+  }
+
+  private async countActiveUsersByPositionRowId(
+    bravoRowId?: string | null,
+  ): Promise<number> {
+    const rowId = bravoRowId?.trim();
+    if (!rowId) return 0;
+    return (
+      (await this.countActiveUsersByPositionRowIds([rowId])).get(
+        rowId.toLowerCase(),
+      ) ?? 0
+    );
+  }
+
+  private async countActiveUsersByPositionRowIds(
+    bravoRowIds: string[],
+  ): Promise<Map<string, number>> {
+    const result = new Map<string, number>();
+    const uniqueRowIds = [
+      ...new Set(
+        bravoRowIds
+          .map((rowId) => rowId.trim())
+          .filter(Boolean)
+          .map((rowId) => rowId.toLowerCase()),
+      ),
+    ];
+    if (!this.bravoEmployees.isConfigured() || uniqueRowIds.length === 0) {
+      return result;
+    }
+
+    for (const rowKey of uniqueRowIds) {
+      const employeeCodes =
+        await this.bravoEmployees.findEmployeeCodesByJobPositionRowId(rowKey);
+      const usernames =
+        await this.bravoEmployees.findUsernamesByEmployeeCodes(employeeCodes);
+      if (usernames.length === 0) {
+        result.set(rowKey, 0);
+        continue;
+      }
+
+      const count = await this.prisma.userRole.count({
+        where: {
+          username: { in: usernames },
+          status: 'active',
+          deletedAt: null,
+        },
+      });
+      result.set(rowKey, count);
+    }
+
+    return result;
+  }
+
+  private async resolvePositionForUsers(id: number, rowId?: string) {
+    const normalizedRowId = rowId?.trim();
+    const byRowId = normalizedRowId
+      ? await this.prisma.position.findFirst({
+          where: { bravoRowId: normalizedRowId },
+          select: { id: true, name: true, bravoRowId: true },
+        })
+      : null;
+    if (byRowId) return byRowId;
+
+    const byLocalId = await this.prisma.position.findUnique({
+      where: { id },
+      select: { id: true, name: true, bravoRowId: true },
+    });
+    if (byLocalId) return byLocalId;
+
+    if (!normalizedRowId) {
+      const bravoItem = await this.bravoHrmOther.findJobTitleById(id);
+      if (bravoItem) {
+        return {
+          id,
+          name: bravoItem.name,
+          bravoRowId: bravoItem.bravoRowId,
+        };
+      }
+    }
+
+    return null;
   }
 
   /** Giữ mirror local cho workflow / catalog. */

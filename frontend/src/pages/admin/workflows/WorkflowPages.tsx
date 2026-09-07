@@ -71,6 +71,7 @@ interface Workflow {
   description?: string;
   isDocumentInstance?: boolean;
   documentTypeId?: number;
+  documentTypeIds?: number[];
   bravoDepartmentIds?: number[];
   bravoDepartmentNames?: string[];
   WorkflowSteps?: WorkflowStep[];
@@ -123,6 +124,7 @@ export const WorkflowListPage: React.FC = () => {
   const [searchInput, setSearchInput] = useState(search);
   const [isSearchComposing, setIsSearchComposing] = useState(false);
   const [docTypeOptions, setDocTypeOptions] = useState<DocumentType[]>([]);
+  const [copyingWorkflowId, setCopyingWorkflowId] = useState<number | null>(null);
 
   const updateParams = (
     updates: Record<string, string | number | undefined>,
@@ -179,12 +181,19 @@ export const WorkflowListPage: React.FC = () => {
       const mapped = workflowsData.map((w) => {
         const creatorName =
           w.Creator?.fullName?.trim() || w.Creator?.username?.trim() || "—";
+        const documentTypeIds = w.documentTypeIds?.length
+          ? w.documentTypeIds
+          : w.documentTypeId
+            ? [w.documentTypeId]
+            : [];
         return {
           id: w.id,
           name: w.name,
           code: w.code,
-          docType: w.documentTypeId
-            ? (dtMap.get(w.documentTypeId) ?? "Không rõ")
+          docType: documentTypeIds.length
+            ? documentTypeIds
+                .map((id) => dtMap.get(id) ?? `#${id}`)
+                .join(", ")
             : "Tất cả loại VB",
           steps: w.WorkflowSteps?.length ?? 0,
           status: (w.status as WorkflowStatus) || "active",
@@ -281,17 +290,18 @@ export const WorkflowListPage: React.FC = () => {
       });
   };
 
-  const handleCopy = (r: Workflow) => {
-    const copied: Workflow = {
-      ...r,
-      id: Date.now(),
-      name: `${r.name} (sao chép)`,
-      status: "draft",
-      usedCount: 0,
-      createdAt: new Date().toLocaleDateString("vi-VN"),
-    };
-    setWorkflows((wfs) => [...wfs, copied]);
-    message.success("Đã sao chép quy trình");
+  const handleCopy = async (r: Workflow) => {
+    if (copyingWorkflowId != null) return;
+    setCopyingWorkflowId(r.id);
+    try {
+      await workflowService.cloneWorkflow(r.id);
+      message.success("Đã sao chép quy trình thành bản nháp");
+      await fetchWorkflows();
+    } catch (err: any) {
+      showErrorNotification(err?.response?.data?.message ?? "Sao chép quy trình thất bại");
+    } finally {
+      setCopyingWorkflowId(null);
+    }
   };
 
   const columns = [
@@ -322,14 +332,40 @@ export const WorkflowListPage: React.FC = () => {
       title: "Loại VB",
       dataIndex: "docType",
       width: 150,
-      render: (value: string) => (
-        <Tag
-          color={value === "Tất cả loại VB" ? "blue" : "geekblue"}
-          style={{ margin: 0 }}
-        >
-          {value}
-        </Tag>
-      ),
+      render: (value: string) => {
+        if (value === "Tất cả loại VB") {
+          return <Tag color="blue" style={{ margin: 0 }}>Tất cả loại VB</Tag>;
+        }
+        const names = value.split(", ").filter(Boolean);
+        const visibleName = names[0] || "Không rõ";
+        const hiddenCount = Math.max(0, names.length - 1);
+        const content = (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, maxWidth: 280 }}>
+            {names.map((name) => (
+              <Tag key={name} color="geekblue" style={{ margin: 0 }}>{name}</Tag>
+            ))}
+          </div>
+        );
+        return (
+          <Popover content={content} trigger="hover" placement="topLeft">
+            <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+              <Tag
+                color="geekblue"
+                style={{
+                  margin: 0,
+                  maxWidth: 112,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {visibleName}
+              </Tag>
+              {hiddenCount > 0 && <Tag style={{ margin: 0 }}>+{hiddenCount}</Tag>}
+            </div>
+          </Popover>
+        );
+      },
     },
     {
       title: "Phòng ban",
@@ -451,6 +487,8 @@ export const WorkflowListPage: React.FC = () => {
             icon={<CopyOutlined />}
             size="small"
             title="Sao chép"
+            loading={copyingWorkflowId === r.id}
+            disabled={copyingWorkflowId != null}
             onClick={() => handleCopy(r)}
           />
           {canManageWorkflow(r) && (
@@ -920,6 +958,8 @@ export const WorkflowCreatePage: React.FC = () => {
     { value: number; label: string }[]
   >([]);
   const [saving, setSaving] = useState(false);
+  const [referenceDataReady, setReferenceDataReady] = useState(!isEdit);
+  const [workflowLoading, setWorkflowLoading] = useState(isEdit);
   const [canManageCurrentWorkflow, setCanManageCurrentWorkflow] =
     useState(!isEdit);
 
@@ -1014,7 +1054,8 @@ export const WorkflowCreatePage: React.FC = () => {
           const dtData = Array.isArray(dtRes)
             ? dtRes
             : (dtRes as any).data || [];
-          setDocTypes(dtData.filter((d: any) => d.status === "active"));
+          // Giữ cả loại không còn active để form chỉnh sửa vẫn hiển thị tên thay vì raw ID.
+          setDocTypes(dtData);
 
           // Roles
           setRoles(Array.isArray(roleRes) ? roleRes : []);
@@ -1025,12 +1066,65 @@ export const WorkflowCreatePage: React.FC = () => {
           // Positions — gộp chức danh đang gán user (giống form user admin)
           const userList = userRes.data || [];
           setUsers(userList);
-          setPositions(
-            mergePositionCatalog(
-              Array.isArray(positionRes) ? positionRes : [],
-              userList,
-            ),
+          const positionCatalog = mergePositionCatalog(
+            Array.isArray(positionRes) ? positionRes : [],
+            userList,
           );
+          setPositions(positionCatalog);
+
+          // Bước 1 luôn giao cho chức danh của người tạo luồng.
+          if (!isEdit) {
+            const authKey = String(authUser?.id ?? authUser?.username ?? "")
+              .trim()
+              .toLowerCase();
+            const creator = userList.find(
+              (item) =>
+                String(item.id).trim().toLowerCase() === authKey ||
+                String(item.username).trim().toLowerCase() === authKey,
+            );
+            const creatorPositionRowId = String(
+              creator?.bravoJobPositionRowId ?? "",
+            )
+              .trim()
+              .toLowerCase();
+            const creatorPositionName = String(
+              creator?.bravoJobTitleName ??
+                creator?.Position?.name ??
+                authUser?.positionName ??
+                "",
+            )
+              .trim()
+              .toLowerCase();
+            const creatorPosition = positionCatalog.find((position) => {
+              const rowId = String(position.bravoRowId ?? "")
+                .trim()
+                .toLowerCase();
+              const name = String(position.name ?? "")
+                .trim()
+                .toLowerCase();
+              return (
+                (creatorPositionRowId && rowId === creatorPositionRowId) ||
+                (creatorPositionName && name === creatorPositionName)
+              );
+            });
+            const creatorPositionId =
+              creator?.Position?.id ??
+              creatorPosition?.localId ??
+              creatorPosition?.id;
+            if (creatorPositionId && Number(creatorPositionId) > 0) {
+              setSteps((current) =>
+                current.map((step, index) =>
+                  index === 0
+                    ? {
+                        ...step,
+                        assigneeType: "position",
+                        assigneeId: String(creatorPositionId),
+                      }
+                    : step,
+                ),
+              );
+            }
+          }
 
           // CRM Customers
           const custData = Array.isArray(custRes)
@@ -1045,7 +1139,8 @@ export const WorkflowCreatePage: React.FC = () => {
       )
       .catch((err) => {
         console.error("WorkflowCreatePage initial load error:", err);
-      });
+      })
+      .finally(() => setReferenceDataReady(true));
   }, []);
 
   useEffect(() => {
@@ -1058,7 +1153,7 @@ export const WorkflowCreatePage: React.FC = () => {
 
   // Load workflow when editing by ID
   useEffect(() => {
-    if (!isEdit || !id) return;
+    if (!isEdit || !id || !referenceDataReady) return;
     workflowService
       .getWorkflowById(Number(id))
       .then((wf) => {
@@ -1077,19 +1172,37 @@ export const WorkflowCreatePage: React.FC = () => {
         }
         form.setFieldsValue({
           name: wf.name,
-          code: wf.code,
+          code:
+            String(wf.code ?? "").trim().toLowerCase() === "undefined"
+              ? ""
+              : wf.code ?? "",
           description: wf.description,
-          documentTypeId: wf.documentTypeId,
+          documentTypeIds: wf.documentTypeIds?.length
+            ? wf.documentTypeIds.map(Number).filter((value) => value > 0)
+            : wf.documentTypeId
+              ? [wf.documentTypeId]
+              : [],
           status: wf.status,
-          bravoDepartmentIds: wf.bravoDepartmentIds ?? [],
+          bravoDepartmentIds: (wf.bravoDepartmentIds ?? [])
+            .map(Number)
+            .filter((value) => value > 0),
         });
         const mapped = mapWfStepsToFlowSteps(wf.WorkflowSteps || []);
         setSteps(mapped.length ? mapped : INIT_STEPS);
       })
       .catch(() => {
         message.error("Không thể tải dữ liệu quy trình");
-      });
-  }, [isEdit, id, form, mapWfStepsToFlowSteps, authUser?.id, navigate]);
+      })
+      .finally(() => setWorkflowLoading(false));
+  }, [
+    isEdit,
+    id,
+    form,
+    mapWfStepsToFlowSteps,
+    authUser?.id,
+    navigate,
+    referenceDataReady,
+  ]);
 
   const openAdd = () => {
     setEditingStep(null);
@@ -1231,9 +1344,14 @@ export const WorkflowCreatePage: React.FC = () => {
         : [];
       const payload = {
         name: values.name,
-        code: String(values.code).toUpperCase(),
+        code: String(values.code ?? "").trim().toUpperCase() || undefined,
         description: values.description,
-        documentTypeId: values.documentTypeId,
+        documentTypeIds: Array.isArray(values.documentTypeIds)
+          ? values.documentTypeIds
+          : [],
+        documentTypeId: Array.isArray(values.documentTypeIds)
+          ? values.documentTypeIds[0]
+          : undefined,
         bravoDepartmentIds:
           selectedBravoDepartmentIds.length > 0
             ? selectedBravoDepartmentIds
@@ -1307,6 +1425,22 @@ export const WorkflowCreatePage: React.FC = () => {
     () => steps.reduce((a, s) => a + (s.deadline || 0), 0),
     [steps],
   );
+
+  if (isEdit && workflowLoading) {
+    return (
+      <div
+        style={{
+          minHeight: "calc(100vh - 64px)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "#f8fafc",
+        }}
+      >
+        <Spin size="large" tip="Đang tải thông tin quy trình..." />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1449,11 +1583,12 @@ export const WorkflowCreatePage: React.FC = () => {
                 >
                   <Form.Item
                     label="Loại văn bản"
-                    name="documentTypeId"
+                    name="documentTypeIds"
                     style={{ marginBottom: 5 }}
                     extra="Để trống = luồng dùng cho tất cả loại văn bản"
                   >
                     <Select
+                      mode="multiple"
                       placeholder="Tất cả loại VB"
                       allowClear
                       style={{ width: "100%" }}

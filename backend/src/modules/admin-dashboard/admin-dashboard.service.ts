@@ -171,9 +171,44 @@ export class AdminDashboardService {
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 
+    const [docsByUrgency, docsByType] = await Promise.all([
+      this.prisma.document.groupBy({
+        by: ['urgency'],
+        where: { ...branchWhere, deletedAt: null },
+        _count: true,
+      }),
+      this.prisma.document.groupBy({
+        by: ['documentTypeId'],
+        where: { ...branchWhere, deletedAt: null },
+        _count: true,
+      }),
+    ]);
+
+    const typeIds = docsByType.map((r) => r.documentTypeId).filter(Boolean);
+    const typeRows =
+      typeIds.length > 0
+        ? await this.prisma.documentType.findMany({
+            where: { id: { in: typeIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const typeNameMap = new Map(typeRows.map((t) => [t.id, t.name]));
+
+    const urgencyDist = docsByUrgency.map((r) => ({
+      urgency: r.urgency,
+      count: r._count,
+    }));
+    const typeDist = docsByType
+      .map((r) => ({
+        name: typeNameMap.get(r.documentTypeId) ?? `Loại #${r.documentTypeId}`,
+        count: r._count,
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
     return {
       message: 'Lấy dữ liệu biểu đồ thành công',
-      data: { monthlyDocs, statusDist, deptDist },
+      data: { monthlyDocs, statusDist, deptDist, urgencyDist, typeDist },
     };
   }
 

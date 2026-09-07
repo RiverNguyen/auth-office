@@ -162,12 +162,19 @@ const WorkflowDetailPage: React.FC = () => {
             userList,
           ),
         );
+        const documentTypeIds = wf.documentTypeIds?.length
+          ? wf.documentTypeIds
+          : wf.documentTypeId
+            ? [wf.documentTypeId]
+            : [];
         setWorkflow({
           ...(fromState || wf),
           ...wf,
-          docTypeName: wf.documentTypeId
-            ? (dtMap.get(wf.documentTypeId) ?? fromState?.docTypeName)
-            : fromState?.docTypeName,
+          docTypeName: documentTypeIds.length
+            ? documentTypeIds
+                .map((id) => dtMap.get(id) ?? `#${id}`)
+                .join(", ")
+            : "Tất cả loại VB",
           usedCount:
             wf._count?.Documents ??
             fromState?.usedCount ??

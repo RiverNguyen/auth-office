@@ -32,6 +32,7 @@ export interface MenuItem {
 const ADMIN_MENU: MenuItem[] = [
     { key: 'dashboard-admin', icon: React.createElement(DashboardOutlined), label: 'Trang chủ', path: '/admin/dashboard', requiredPermissions: ['ADMIN_DASHBOARD'] },
     { key: 'divider-1', icon: null as never, label: '', path: '', divider: true },
+    { key: 'my-docs', icon: React.createElement(FileTextOutlined), label: 'Văn bản', path: '/documents', requiredPermissions: ['DOC_VIEW'] },
     { key: 'users', icon: React.createElement(UserOutlined), label: 'Quản lý người dùng', path: '/admin/users', requiredPermissions: ['USER_VIEW'] },
     { key: 'customers', icon: React.createElement(UserOutlined), label: 'Khách hàng', path: '/admin/customers', requiredPermissions: ['USER_VIEW'] },
     { key: 'departments', icon: React.createElement(ApartmentOutlined), label: 'Phòng ban', path: '/admin/departments', requiredPermissions: ['DEPT_VIEW'] },
@@ -113,8 +114,13 @@ function filterByPermissions(items: MenuItem[], permSet: Set<string>): MenuItem[
     });
 }
 
-export function getMenuByRole(role: Role, userPermissions?: string[]): MenuItem[] {
+export function getMenuByRole(
+    role: Role,
+    userPermissions?: string[],
+    username?: string,
+): MenuItem[] {
     const normalizedRole = role.toUpperCase();
+    const normalizedUsername = String(username ?? '').trim().toLowerCase();
     const permSet = new Set(userPermissions || []);
     const systemRoleMenus: Record<string, MenuItem[]> = {
         ADMIN: ADMIN_MENU,
@@ -138,7 +144,10 @@ export function getMenuByRole(role: Role, userPermissions?: string[]): MenuItem[
         const filteredSystemMenu = filterByPermissions(systemMenu, permSet);
         // Admin: menu đã gồm mục văn bản theo quyền — không gộp thêm MASTER (tránh trùng / lộn thứ tự).
         if (normalizedRole === 'ADMIN') {
-            return [...filteredSystemMenu, ...common];
+            const visibleMenu = normalizedUsername === 'tuandh'
+                ? filteredSystemMenu.filter((item) => item.key !== 'my-docs')
+                : filteredSystemMenu;
+            return [...visibleMenu, ...common];
         }
 
         const authorizedFunctionalItems = filterByPermissions(MASTER_FUNCTIONAL_MENU, permSet);

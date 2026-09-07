@@ -43,6 +43,10 @@ import type {
   SignatureZone,
   SignatureZoneType,
 } from "./types";
+import {
+  formatSigningTimestampVi,
+  paintSigningTimeOntoSignatureImage,
+} from "@/utils/signatureSigningTime";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -84,9 +88,14 @@ type Props = {
   approvalSignOnly?: boolean;
 };
 
-const INTERNAL_BOX_PX = { w: 180, h: 72 };
-const APPROVAL_BOX_PX = { w: 160, h: 64 };
+const INTERNAL_BOX_PX = { w: 280, h: 112 }; // tỉ lệ ảnh MISA — dùng khi resize
+const APPROVAL_BOX_PX = { w: 200, h: 80 };
 const INITIAL_BOX_PX = { w: 100, h: 48 };
+/** % trang cố định — khớp PDF (không phụ thuộc zoom / độ rộng màn hình). */
+const INTERNAL_PAGE_FRAC = { w: 0.55, h: 0.55 * (112 / 280) }; // ~55% × 22%
+/** Ký duyệt: ~36% ngang trang (trước 28% — chữ ký/tên dễ nhỏ trên A4). */
+const APPROVAL_PAGE_FRAC = { w: 0.36, h: 0.36 * (80 / 200) };
+const INITIAL_PAGE_FRAC = { w: 0.14, h: 0.14 * (48 / 100) };
 const DEFAULT_COORDS = { x: 0.72, y: 0.78 };
 const MOBILE_MAX = "(max-width: 768px)";
 const TABLET_MAX = "(max-width: 1024px)";
@@ -109,26 +118,6 @@ function sortZonesByVisualOrder<T extends Pick<SignatureZone, "page" | "xPercent
 
 function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n));
-}
-
-function formatSigningTimestampVi(value: Date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Ho_Chi_Minh",
-  }).formatToParts(value);
-
-  const get = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "00";
-
-  return `${get("day")}/${get("month")}/${get("year")} ${get("hour")}:${get(
-    "minute",
-  )}:${get("second")} +07:00`;
 }
 
 function isSignatureCenterInsideZone(
@@ -208,6 +197,7 @@ function pickFirstUnoccupiedZone(
     unoccupied.find(
       (z) =>
         z.signatureType === "INTERNAL" ||
+        z.assigneeName?.includes("Ký số") ||
         z.assigneeName?.includes("Ký nội bộ") ||
         z.assigneeName?.startsWith("Vùng ký"),
     ) ?? unoccupied[0]
@@ -321,7 +311,7 @@ const SignatureOverlay = memo(function SignatureOverlay({
   const scale = baseSize.w ? size.w / baseSize.w : 1;
   const typeLabel =
     type === "INTERNAL"
-      ? "Ký nội bộ"
+      ? "Ký số"
       : type === "APPROVAL"
         ? "Ký duyệt"
         : "Ký nháy";
@@ -372,48 +362,11 @@ const SignatureOverlay = memo(function SignatureOverlay({
     img.crossOrigin = "anonymous";
     img.onload = () => {
       if (cancelled) return;
-      const width = img.naturalWidth || 600;
-      const height = img.naturalHeight || 240;
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      const textX = width >= 500 ? 260 : Math.round(width * 0.433);
-      const lineTop = height >= 180 ? Math.round(height * 0.28) : Math.round(height * 0.26);
-      const fontSize = width >= 500 ? 11 : Math.max(7, Math.round(width * 0.018));
-      const lineShift = Math.max(fontSize + 9, Math.round(height * 0.085));
-      const splitX = Math.max(0, textX - 8);
-      const rightWidth = Math.max(1, width - splitX);
-      const lowerHeight = Math.max(1, height - lineTop - lineShift);
-
-      ctx.clearRect(0, 0, width, height);
-      // Insert a real row into the flattened MISA image so the timestamp
-      // does not overlap the certificate line in older saved templates.
-      ctx.drawImage(img, 0, 0, splitX, height, 0, 0, splitX, height);
-      ctx.drawImage(img, splitX, 0, rightWidth, lineTop, splitX, 0, rightWidth, lineTop);
-      ctx.drawImage(
+      const painted = paintSigningTimeOntoSignatureImage(
         img,
-        splitX,
-        lineTop,
-        rightWidth,
-        lowerHeight,
-        splitX,
-        lineTop + lineShift,
-        rightWidth,
-        lowerHeight,
+        previewSigningTime,
       );
-
-      ctx.save();
-      ctx.font = `${fontSize}px Inter, Arial, sans-serif`;
-      ctx.fillStyle = "#334155";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      ctx.fillText(`Thời gian ký: ${previewSigningTime}`, textX, lineTop);
-      ctx.restore();
-
-      setCanvasPreviewSrc(canvas.toDataURL("image/png"));
+      setCanvasPreviewSrc(painted);
     };
     img.onerror = () => setCanvasPreviewSrc(null);
     img.src = src;
@@ -1288,6 +1241,17 @@ function PDFSigningModal({
     return INTERNAL_BOX_PX;
   };
 
+  /** % khung mặc định theo trang PDF — không dùng px màn hình. */
+  const getDefaultBoxPercents = (type: SignatureZoneType) => {
+    if (type === "INITIAL") {
+      return { wPercent: INITIAL_PAGE_FRAC.w, hPercent: INITIAL_PAGE_FRAC.h };
+    }
+    if (type === "APPROVAL") {
+      return { wPercent: APPROVAL_PAGE_FRAC.w, hPercent: APPROVAL_PAGE_FRAC.h };
+    }
+    return { wPercent: INTERNAL_PAGE_FRAC.w, hPercent: INTERNAL_PAGE_FRAC.h };
+  };
+
   const getRenderedPageBox = (pageNo: number) => {
     const pageEl = pageRefs.current[pageNo];
     const canvas = pageEl?.querySelector(
@@ -1306,11 +1270,6 @@ function PDFSigningModal({
       canvasRect && pageRect ? canvasRect.left - pageRect.left : 0;
     const offsetY = canvasRect && pageRect ? canvasRect.top - pageRect.top : 0;
     return { width, height, offsetX, offsetY };
-  };
-
-  const getRenderedPageSize = (pageNo: number) => {
-    const { width, height } = getRenderedPageBox(pageNo);
-    return { width, height };
   };
 
   const getZoneBox = (zone: SignatureZone) => {
@@ -1342,13 +1301,14 @@ function PDFSigningModal({
     const sig = signatures.find((s) => s.id === id);
     if (!sig) return;
 
-    const size = getBoxSize(sig.type);
+    const defaults = getDefaultBoxPercents(sig.type);
     const xPercent = (xPx - offsetX) / w;
     const yPercent = (yPx - offsetY) / h;
     // Preserve the current signature size ratio (w/h are stored as relative ratios to page)
-    // Fallback to "baseSize * zoom" if the signature is missing w/h data.
-    const wPercent = typeof sig.w === "number" ? sig.w : (size.w * zoom) / 860;
-    const hPercent = typeof sig.h === "number" ? sig.h : (size.h * zoom) / 1216;
+    const wPercent =
+      typeof sig.w === "number" ? sig.w : defaults.wPercent;
+    const hPercent =
+      typeof sig.h === "number" ? sig.h : defaults.hPercent;
 
     // eslint-disable-next-line no-console
     console.log(
@@ -1419,19 +1379,19 @@ function PDFSigningModal({
     // If page is not yet rendered correctly, hide the signature off-screen
     if (w < 50 || h < 50) return { x: -3000, y: -3000, w: 0, h: 0 };
 
-    const baseSize = getBoxSize(sig.type);
+    const defaults = getDefaultBoxPercents(sig.type);
 
     // If we have signature size ratios (w/h) stored, use them so the signature scales correctly
     // with responsive page size changes on mobile/tablet.
     const boxW =
       typeof sig.w === "number" && typeof sig.h === "number"
         ? sig.w * w
-        : baseSize.w * zoom * (w / 860);
+        : defaults.wPercent * w;
 
     const boxH =
       typeof sig.w === "number" && typeof sig.h === "number"
         ? sig.h * h
-        : baseSize.h * zoom * (h / 1216);
+        : defaults.hPercent * h;
 
     const maxX = Math.max(0, w - boxW);
     const maxY = Math.max(0, h - boxH);
@@ -1590,59 +1550,67 @@ function PDFSigningModal({
   }, [open, active?.id, numPages, visibleSigningZones, draftSignatures]);
 
   const placeSignatureOnCurrentPage = (src: string) => {
-    setSignatures((prev) => {
-      const targetZone = pickFirstUnoccupiedZone(
-        visibleSigningZones,
-        occupiedSignatures,
-        signatureType,
-      );
-      if (initialSignOnly && !targetZone) {
-        message.warning("File này không có vùng ký nháy cần ký.");
-        return prev;
-      }
-      if (approvalSignOnly && !targetZone) {
-        message.warning("File này không có vùng ký duyệt cần ký.");
-        return prev;
-      }
-      const pageNo = targetZone?.page ?? currentPageRef.current;
+    const targetZone = pickFirstUnoccupiedZone(
+      visibleSigningZones,
+      occupiedSignatures,
+      signatureType,
+    );
+    if (initialSignOnly && !targetZone) {
+      message.warning("File này không có vùng ký nháy cần ký.");
+      return;
+    }
+    if (approvalSignOnly && !targetZone) {
+      message.warning("File này không có vùng ký duyệt cần ký.");
+      return;
+    }
+    const pageNo = targetZone?.page ?? currentPageRef.current;
+    const defaults = getDefaultBoxPercents(signatureType);
 
-      const { width: w, height: h } = getRenderedPageSize(pageNo);
-      const baseSize = getBoxSize(signatureType);
-      const sizePx = { w: baseSize.w * zoom, h: baseSize.h * zoom };
-      const boxW = sizePx.w * (w / 860);
-      const boxH = sizePx.h * (h / 1216);
-      const wP = targetZone?.wPercent ?? boxW / w;
-      const hP = targetZone?.hPercent ?? boxH / h;
-
-      let x = clamp(DEFAULT_COORDS.x - boxW / 2 / w, 0, 1);
-      let y = clamp(DEFAULT_COORDS.y - boxH / 2 / h, 0, 1);
-      if (targetZone) {
+    // Chữ ký số (INTERNAL): luôn dùng size lớn cố định — không bó theo khung vùng ký.
+    // Ký nháy / duyệt: vẫn khớp size vùng ký nếu có.
+    const snapToZoneSize =
+      !!targetZone &&
+      (signatureType === "INITIAL" || signatureType === "APPROVAL");
+    const wP = snapToZoneSize
+      ? (targetZone?.wPercent ?? defaults.wPercent)
+      : defaults.wPercent;
+    const hP = snapToZoneSize
+      ? (targetZone?.hPercent ?? defaults.hPercent)
+      : defaults.hPercent;
+    let x = clamp(DEFAULT_COORDS.x - wP / 2, 0, 1);
+    let y = clamp(DEFAULT_COORDS.y - hP / 2, 0, 1);
+    if (targetZone) {
+      if (snapToZoneSize) {
         x = clamp(targetZone.xPercent, 0, 1);
         y = clamp(targetZone.yPercent, 0, 1);
+      } else {
+        // Căn giữa ảnh chữ ký số quanh tâm vùng ký (có thể tràn khung cam).
+        const cx = targetZone.xPercent + (targetZone.wPercent || 0) / 2;
+        const cy = targetZone.yPercent + (targetZone.hPercent || 0) / 2;
+        x = clamp(cx - wP / 2, 0, 1 - wP);
+        y = clamp(cy - hP / 2, 0, 1 - hP);
       }
+    }
 
-      const next = [...prev];
-      const newId = `sig-${Date.now()}`;
-      setSelectedSignatureId(newId);
-      if (targetZone && pageNo !== currentPageRef.current) {
-        queueMicrotask(() => goToPage(pageNo));
-      }
-      setDirty(true);
-      return [
-        ...next,
-        {
-          id: newId,
-          src,
-          x,
-          y,
-          w: wP,
-          h: hP,
-          page: pageNo,
-          type: signatureType,
-        },
-      ];
-    });
+    const newId = `sig-${Date.now()}`;
+    setSelectedSignatureId(newId);
+    if (targetZone && pageNo !== currentPageRef.current) {
+      queueMicrotask(() => goToPage(pageNo));
+    }
     setDirty(true);
+    setSignatures((prev) => [
+      ...prev,
+      {
+        id: newId,
+        src,
+        x,
+        y,
+        w: wP,
+        h: hP,
+        page: pageNo,
+        type: signatureType,
+      },
+    ]);
   };
 
   const removeSignature = (id: string) => {
@@ -2497,21 +2465,13 @@ function PDFSigningModal({
                                       setSignatures((prev) =>
                                         prev.map((sig) => {
                                           if (sig.id === selectedSignatureId) {
-                                            const { width: w, height: h } =
-                                              getRenderedPageSize(sig.page);
-                                            const baseSize =
-                                              getBoxSize(newType);
-                                            const sizePx = {
-                                              w: baseSize.w * zoom,
-                                              h: baseSize.h * zoom,
-                                            };
-                                            const boxW = sizePx.w * (w / 860);
-                                            const boxH = sizePx.h * (h / 1216);
+                                            const defaults =
+                                              getDefaultBoxPercents(newType);
                                             return {
                                               ...sig,
                                               type: newType,
-                                              w: boxW / w,
-                                              h: boxH / h,
+                                              w: defaults.wPercent,
+                                              h: defaults.hPercent,
                                             };
                                           }
                                           return sig;
@@ -2520,7 +2480,7 @@ function PDFSigningModal({
                                     }
                                   }}
                                   options={[
-                                    { label: "Ký nội bộ", value: "INTERNAL" },
+                                    { label: "Ký số", value: "INTERNAL" },
                                     { label: "Ký nháy", value: "INITIAL" },
                                   ]}
                                   style={{
