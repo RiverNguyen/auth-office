@@ -8,9 +8,15 @@ import supplierAuthClient, {
   resolveSupplierSsoSwitchUrl,
 } from "./supplierAuthClient";
 import type { Role } from "@/types";
-import { clearAuthTokens } from "@/utils/authTokenStorage";
+import {
+  clearAuthTokens,
+  getRefreshToken,
+  getSupplierAccessToken,
+  isSupplierAccessTokenFresh,
+  loadAuthTokens,
+  saveAuthTokens,
+} from "@/utils/authTokenStorage";
 import { mapBackendAuthUser } from "@/utils/supplierSessionUser";
-import { redirectToSupplierLogin } from "@/utils/supplierAuth";
 
 export interface AuthUser {
   id: number;
@@ -133,7 +139,11 @@ export const ROLE_CODE_MAP: Record<string, Role> = {
 };
 
 function supplierAuthConfig() {
-  return { withCredentials: true as const };
+  const token = getSupplierAccessToken();
+  if (!token) {
+    throw new Error("Phiên Supplier đã hết — vui lòng đăng nhập lại");
+  }
+  return { headers: { Authorization: `Bearer ${token}` } };
 }
 
 function unwrapBody<T = unknown>(body: unknown): T {
@@ -490,22 +500,75 @@ export function mapSupplierMeToProfile(supplierUser: SupplierUser) {
   };
 }
 
+let refreshPromise: Promise<string> | null = null;
+
+async function refreshSupplierAccessToken(): Promise<string> {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const refreshToken = getRefreshToken();
+    const { rememberMe, token: eofficeToken } = loadAuthTokens();
+    const body = refreshToken ? { refresh_token: refreshToken } : {};
+    const res = await supplierAuthClient.post("/api/auth/refresh", body);
+    const data = res.data as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_at?: string;
+      refresh_expires_at?: string;
+    };
+    if (!data.access_token) throw new Error("Refresh token thất bại");
+
+    saveAuthTokens({
+      token: eofficeToken || data.access_token,
+      supplierAccessToken: data.access_token,
+      refreshToken: data.refresh_token ?? refreshToken,
+      accessExpiresAt: data.expires_at ?? null,
+      refreshExpiresAt: data.refresh_expires_at ?? null,
+      rememberMe,
+    });
+    return data.access_token;
+  })();
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
+  }
+}
+
+// Attach Supplier Bearer token; refresh once on 401 then retry.
+supplierAuthClient.interceptors.request.use((config) => {
+  const token = getSupplierAccessToken();
+  if (token && !config.headers?.Authorization) {
+    config.headers = config.headers ?? {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
 supplierAuthClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     const status = error?.response?.status;
-    const code = String(
-      error?.response?.data?.error_code ||
-        error?.response?.data?.errorCode ||
-        error?.response?.data?.code ||
-        "",
-    );
-    // BFF already refreshes once. 403 is not expiry — never refresh here.
-    if (status === 403 && code === "TOKEN_APP_MISMATCH") {
-      void apiClient.post("/api/v1/auth/sso/logout").finally(() => {
+    const original = error?.config as
+      | { _retry?: boolean; headers?: Record<string, string>; url?: string }
+      | undefined;
+    const url = String(original?.url ?? "");
+    const isAuthBootstrap =
+      /\/(refresh|login|forgot-password|reset-password)$/i.test(url);
+
+    if (status === 401 && original && !original._retry && !isAuthBootstrap) {
+      original._retry = true;
+      try {
+        const nextToken = await refreshSupplierAccessToken();
+        original.headers = {
+          ...(original.headers ?? {}),
+          Authorization: `Bearer ${nextToken}`,
+        };
+        return supplierAuthClient.request(original);
+      } catch {
         clearAuthTokens();
-        redirectToSupplierLogin();
-      });
+      }
     }
     return Promise.reject(error);
   },
@@ -555,19 +618,17 @@ const authService = {
         return body;
       }),
 
-  /** GET /api/v1/auth/session — user từ cookie HttpOnly, không có raw token */
-  getSession: async () => {
-    const res = await apiClient.get("/api/v1/auth/session");
-    const body = res.data as { data?: { user?: Record<string, unknown> }; user?: Record<string, unknown> };
-    const user = body?.data?.user || body?.user || body?.data;
-    if (!user || typeof user !== "object") {
-      throw new Error("Chưa đăng nhập");
-    }
-    return mapBackendAuthUser(user as Record<string, unknown>);
-  },
-
   /** GET /api/auth/me */
   getMe: async (): Promise<SupplierUser> => {
+    // F5: nếu access token hết hạn nhưng còn refresh → gia hạn trước
+    if (!isSupplierAccessTokenFresh() && getRefreshToken()) {
+      try {
+        await refreshSupplierAccessToken();
+      } catch {
+        /* để /me tự 401 + interceptor xử lý */
+      }
+    }
+
     const res = await supplierAuthClient.get(
       "/api/auth/me",
       supplierAuthConfig(),
@@ -629,8 +690,8 @@ const authService = {
       }
 
       await supplierAuthClient.patch("/api/auth/profile", form, {
-        withCredentials: true,
         headers: {
+          Authorization: `Bearer ${getSupplierAccessToken()}`,
           // Để axios tự set multipart boundary — không set Content-Type tay
         },
         transformRequest: [
@@ -700,22 +761,22 @@ const authService = {
       )
       .then((r) => r.data),
 
-  /** POST BFF refresh — rotation + single-flight nằm ở backend */
-  refreshSession: () =>
-    apiClient.post("/api/v1/auth/sso/refresh", {}).then((r) => r.data),
+  /** POST /api/auth/refresh */
+  refreshSession: refreshSupplierAccessToken,
 
   /** POST /api/auth/logout */
   logout: async () => {
     try {
-      await supplierAuthClient.post("/api/auth/logout", {}, supplierAuthConfig());
+      if (getSupplierAccessToken()) {
+        await supplierAuthClient.post(
+          "/api/auth/logout",
+          {},
+          supplierAuthConfig(),
+        );
+      }
     } catch {
       /* ignore */
     } finally {
-      try {
-        await apiClient.post("/api/v1/auth/sso/logout", {});
-      } catch {
-        /* ignore */
-      }
       clearAuthTokens();
     }
   },
@@ -729,11 +790,6 @@ const authService = {
         supplierAuthConfig(),
       );
     } finally {
-      try {
-        await apiClient.post("/api/v1/auth/sso/logout", {});
-      } catch {
-        /* ignore */
-      }
       clearAuthTokens();
     }
   },

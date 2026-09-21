@@ -2770,102 +2770,6 @@ export class DocumentsService {
     return matched;
   }
 
-  /**
-   * User có nằm trong "nơi nhận" của văn bản upload không (người nhận chỉ định,
-   * phòng ban nhận, hoặc gửi Tất cả). Mirror logic resolve người nhận trong
-   * `notifyUploadedDocument` để danh sách và chi tiết không lệch quyền.
-   */
-  private async isUserInUploadAudience(
-    doc: {
-      specificAssignees?: unknown;
-      receiverDepartmentId?: number | null;
-      receiverBravoDepartmentId?: number | null;
-      receiverDepartmentIds?: unknown;
-      receiverBravoDepartmentIds?: unknown;
-    },
-    normalizedUsername: string,
-  ): Promise<boolean> {
-    if (!normalizedUsername) return false;
-    const raw = (doc.specificAssignees ?? {}) as Record<string, unknown>;
-
-    if (String(raw.__uploadAudience ?? '').toLowerCase() === 'public') {
-      return true;
-    }
-
-    const matches = (list: string[]) =>
-      list.some((item) => item.trim().toLowerCase() === normalizedUsername);
-
-    // 1) Người nhận / người xem được chỉ định cụ thể (theo username hoặc id Bravo).
-    const explicitTokens = [
-      ...this.extractStringTokens(raw.__uploadRecipientUsernames),
-      ...this.extractStringTokens(raw.__uploadRecipientUserIds),
-      ...this.extractStringTokens(raw.__viewerUserIds),
-    ];
-    if (explicitTokens.length > 0) {
-      const usernames =
-        await this.resolveUploadRecipientUsernames(explicitTokens);
-      if (matches(usernames)) return true;
-    }
-
-    // 2) Phòng ban nhận (Bravo) + phòng ban người xem — tính cả phòng ban con.
-    let bravoDeptIds = Array.from(
-      new Set([
-        ...(doc.receiverBravoDepartmentId
-          ? [doc.receiverBravoDepartmentId]
-          : []),
-        ...parseNumberArray(doc.receiverBravoDepartmentIds),
-        ...this.normalizeReceiverIds(raw.__viewerBravoDepartmentIds),
-      ]),
-    );
-    if (bravoDeptIds.length > 0) {
-      bravoDeptIds =
-        await this.departments.expandBravoDepartmentIdsWithDescendants(
-          bravoDeptIds,
-        );
-      const deptUsernames =
-        await this.bravoEmployees.findUsernamesByDeptIds(bravoDeptIds);
-      if (matches(deptUsernames)) return true;
-    }
-
-    // 3) Phòng ban nhận (nội bộ) — thành viên nhóm phòng ban + trưởng phòng.
-    let localDeptIds = Array.from(
-      new Set([
-        ...(doc.receiverDepartmentId ? [doc.receiverDepartmentId] : []),
-        ...parseNumberArray(doc.receiverDepartmentIds),
-      ]),
-    );
-    if (localDeptIds.length > 0) {
-      localDeptIds =
-        await this.departments.expandLocalDepartmentIdsWithDescendants(
-          localDeptIds,
-        );
-      const [groupMembers, managedDepts] = await Promise.all([
-        this.prisma.departmentGroupMember.findMany({
-          where: {
-            Group: { status: 'active', departmentId: { in: localDeptIds } },
-          },
-          select: { username: true },
-        }),
-        this.prisma.department.findMany({
-          where: { id: { in: localDeptIds }, managerUsername: { not: null } },
-          select: { managerUsername: true },
-        }),
-      ]);
-      if (matches(groupMembers.map((m) => m.username))) return true;
-      if (
-        matches(
-          managedDepts
-            .map((d) => d.managerUsername)
-            .filter((u): u is string => Boolean(u)),
-        )
-      ) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
   private async canUserViewDocument(
     doc: {
       id: number;
@@ -2873,10 +2777,6 @@ export class DocumentsService {
       createdByUsername: string;
       specificAssignees?: unknown;
       status?: string;
-      receiverDepartmentId?: number | null;
-      receiverBravoDepartmentId?: number | null;
-      receiverDepartmentIds?: unknown;
-      receiverBravoDepartmentIds?: unknown;
     },
     username: string,
     roleCode?: string,
@@ -2895,14 +2795,6 @@ export class DocumentsService {
       viewerMeta.usernames.some(
         (item) => item.toLowerCase() === normalizedUsername,
       )
-    ) {
-      return true;
-    }
-    // Người nhận / phòng ban nhận khi upload (điều khiển thông báo) cũng được
-    // phép mở chi tiết — đồng bộ với danh sách và luồng notifyUploadedDocument.
-    if (
-      doc.status === 'uploaded' &&
-      (await this.isUserInUploadAudience(doc, normalizedUsername))
     ) {
       return true;
     }
@@ -2981,10 +2873,6 @@ export class DocumentsService {
           createdByUsername: doc.createdByUsername,
           specificAssignees: doc.specificAssignees,
           status: doc.status,
-          receiverDepartmentId: doc.receiverDepartmentId,
-          receiverBravoDepartmentId: doc.receiverBravoDepartmentId,
-          receiverDepartmentIds: doc.receiverDepartmentIds,
-          receiverBravoDepartmentIds: doc.receiverBravoDepartmentIds,
         },
         options.username,
         options.roleCode,

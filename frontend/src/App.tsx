@@ -6,14 +6,12 @@ import viVN from "antd/locale/vi_VN";
 import { lightTheme, darkTheme } from "@/config/theme";
 import { useAuthStore } from "@/store/authStore";
 import { useUIStore } from "@/store/uiStore";
-import authService from "@/services/authService";
-import { clearAuthTokens } from "@/utils/authTokenStorage";
+import { isTokenValid } from "@/services/jwtService";
 import AppLayout from "@/layouts/AppLayout";
 
 // ─── Auth (public) ───
 import RedirectToSupplierLogin from "@/pages/auth/RedirectToSupplierLogin";
 import SsoCallbackPage from "@/pages/auth/SsoCallbackPage";
-import SsoLeavePage from "@/pages/auth/SsoLeavePage";
 import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
 
 // ─── Admin pages ───
@@ -60,11 +58,10 @@ const ProtectedRoute: React.FC<{
   roles?: string[];
   permissions?: string[];
 }> = ({ children, roles, permissions }) => {
-  const { isAuthenticated, user, sessionReady } = useAuthStore();
+  const { isAuthenticated, user, token, logout } = useAuthStore();
 
-  if (!sessionReady) return null;
-
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !isTokenValid(token)) {
+    if (isAuthenticated) logout();
     return <Navigate to="/login" replace />;
   }
 
@@ -96,57 +93,12 @@ const ProtectedRoute: React.FC<{
 
 const A = ["ADMIN"]; // Admin only
 
-const HomeRedirect: React.FC = () => {
-  const { sessionReady, isAuthenticated, user } = useAuthStore();
-  if (!sessionReady) return null;
-  if (!isAuthenticated || !user) return <Navigate to="/login" replace />;
-  return (
-    <Navigate
-      to={user.role === "ADMIN" ? "/admin/dashboard" : "/dashboard"}
-      replace
-    />
-  );
-};
-
 const DashboardHome: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   if (user?.role === "DIRECTOR") {
     return <Navigate to="/archive/reports" replace />;
   }
   return <UserDashboard />;
-};
-
-const SessionBootstrap: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const setSessionReady = useAuthStore((s) => s.setSessionReady);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      clearAuthTokens();
-      try {
-        const user = await authService.getSession();
-        if (!cancelled) useAuthStore.getState().login(user);
-      } catch {
-        if (!cancelled) {
-          useAuthStore.setState({
-            user: null,
-            token: null,
-            isAuthenticated: false,
-            sessionReady: true,
-          });
-        }
-      } finally {
-        if (!cancelled) setSessionReady(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [setSessionReady]);
-
-  return <>{children}</>;
 };
 
 const App: React.FC = () => {
@@ -161,13 +113,10 @@ const App: React.FC = () => {
         <BrowserRouter
           future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
-          <SessionBootstrap>
           <Routes>
             {/* ─── Public ─── */}
             <Route path="/login" element={<RedirectToSupplierLogin />} />
             <Route path="/sso/callback" element={<SsoCallbackPage />} />
-            <Route path="/sso/error" element={<SsoCallbackPage />} />
-            <Route path="/sso/leave" element={<SsoLeavePage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
             {/* ─── Protected (with Layout) ─── */}
@@ -434,10 +383,9 @@ const App: React.FC = () => {
 
             {/* Default */}
             <Route path="/403" element={<Error403Page />} />
-            <Route path="/" element={<HomeRedirect />} />
+            <Route path="/" element={<Navigate to="/login" replace />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
-          </SessionBootstrap>
         </BrowserRouter>
       </AntApp>
     </ConfigProvider>

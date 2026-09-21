@@ -1,6 +1,6 @@
 /**
  * CRUD Internal Users — Supplier API /api/system/internal-users
- * Gọi qua BFF /api/v1/supplier-proxy — Bearer lấy từ cookie HttpOnly.
+ * Dùng access_token Supplier sau SSO (Bearer).
  */
 import supplierAuthClient from './supplierAuthClient';
 
