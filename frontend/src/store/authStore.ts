@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { AuthState, User } from '@/types';
-import { isTokenValid } from '@/services/jwtService';
 import { clearAuthTokens } from '@/utils/authTokenStorage';
 
 // Demo users for each role
@@ -74,24 +73,32 @@ export const useAuthStore = create<AuthState>()(
             user: null,
             token: null,
             isAuthenticated: false,
+            sessionReady: false,
             login: (user: User, token?: string) => {
-                set({ user, token: token ?? null, isAuthenticated: true });
+                set({
+                    user,
+                    token: token ?? null,
+                    isAuthenticated: true,
+                    sessionReady: true,
+                });
             },
             logout: () => {
                 clearAuthTokens();
-                set({ user: null, token: null, isAuthenticated: false });
+                set({
+                    user: null,
+                    token: null,
+                    isAuthenticated: false,
+                    sessionReady: true,
+                });
             },
             setUser: (user: User | null) => set({ user }),
-            checkAuth: (): boolean => {
-                const { token, isAuthenticated } = get();
-                if (!isAuthenticated || !token) return false;
-                if (!isTokenValid(token)) {
-                    set({ user: null, token: null, isAuthenticated: false });
-                    return false;
-                }
-                return true;
-            },
+            setSessionReady: (sessionReady: boolean) => set({ sessionReady }),
+            checkAuth: (): boolean => get().isAuthenticated && Boolean(get().user),
         }),
-        { name: 'dms-auth', version: 3 }
+        {
+            name: 'dms-auth',
+            version: 4,
+            partialize: (state) => ({ user: state.user }),
+        }
     )
 );

@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
+import { SupplierAuthProxyController } from './supplier-auth.proxy.controller';
 import { AuthService } from './auth.service';
 import { MailerModule } from '../mailer/mailer.module';
 import { JwtStrategy } from '../../core/strategies/jwt.strategy';
@@ -28,7 +29,7 @@ import { SyncModule } from '../sync/sync.module';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, SupplierAuthProxyController],
   providers: [AuthService, JwtStrategy],
   exports: [JwtModule, PassportModule, JwtStrategy],
 })

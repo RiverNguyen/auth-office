@@ -24,18 +24,27 @@ export function resolveSupplierSsoSwitchUrl(): string {
   return `${SUPPLIER_AUTH_PREFIX}/sso-switch`;
 }
 
+const PROXY_PREFIX = "/api/v1/supplier-proxy";
+
 const supplierAuthClient = axios.create({
-  baseURL: resolveSupplierBaseUrl(),
+  baseURL: PROXY_PREFIX,
   timeout: 60000, // base64 ảnh chữ ký có thể lớn
   headers: {
     "Content-Type": "application/json",
     Accept: "application/json",
     "Accept-Language": "vi",
   },
-  withCredentials: env.VITE_AUTH_WITH_CREDENTIALS === "true",
+  withCredentials: true,
 });
 
 supplierAuthClient.interceptors.request.use((config) => {
+  const url = String(config.url || "");
+  // Paths starting with / are origin-absolute and skip baseURL.
+  // Route them through the BFF so the browser never attaches a raw Bearer token.
+  if (url.startsWith("/api/") && !url.startsWith("/api/v1/")) {
+    config.baseURL = "";
+    config.url = `${PROXY_PREFIX}${url}`;
+  }
   if (typeof FormData !== "undefined" && config.data instanceof FormData) {
     // Để browser tự gắn multipart boundary
     if (config.headers) {

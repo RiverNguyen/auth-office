@@ -1,31 +1,28 @@
 /**
- * API Client — Axios instance with JWT Bearer token interceptor
+ * API Client — session via HttpOnly cookie (withCredentials), không gắn Bearer từ JS
  */
 import axios from "axios";
-import { getEofficeAccessToken } from "@/utils/authTokenStorage";
+import { redirectToSupplierLogin } from "@/utils/supplierAuth";
 
 const apiClient = axios.create({
   baseURL:
     (import.meta as ImportMeta & { env: Record<string, string> }).env
       .VITE_API_URL || "/api",
   timeout: 15000,
+  withCredentials: true,
   headers: { "Content-Type": "application/json" },
 });
 
 function readAuthFromStorage(): { token?: string; branchId?: number } {
-  const fromCookie = getEofficeAccessToken();
   const raw = localStorage.getItem("dms-auth");
-  if (!raw) return { token: fromCookie || undefined };
+  if (!raw) return {};
   try {
     const state = JSON.parse(raw) as {
-      state?: { token?: string; user?: { branchId?: number } };
+      state?: { user?: { branchId?: number } };
     };
-    return {
-      token: state?.state?.token || fromCookie || undefined,
-      branchId: state?.state?.user?.branchId,
-    };
+    return { branchId: state?.state?.user?.branchId };
   } catch {
-    return { token: fromCookie || undefined };
+    return {};
   }
 }
 
@@ -35,36 +32,83 @@ apiClient.interceptors.request.use(
     if (config.data instanceof FormData) {
       delete config.headers["Content-Type"];
     }
-    const url = String(config.url ?? "");
-    const isPublicSsoExchange = /\/auth\/sso\/exchange$/i.test(url);
-    if (!isPublicSsoExchange) {
-      const { token, branchId } = readAuthFromStorage();
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-      if (branchId) {
-        config.headers["X-Branch-Id"] = String(branchId);
-      }
+    const { branchId } = readAuthFromStorage();
+    if (branchId) {
+      config.headers["X-Branch-Id"] = String(branchId);
     }
     return config;
   },
   (error) => Promise.reject(error),
 );
 
-// ─── Response interceptor: handle 401 Unauthorized ──────────────────────────
+let refreshFlight: Promise<void> | null = null;
+
+function refreshOfficeSession(): Promise<void> {
+  if (!refreshFlight) {
+    refreshFlight = apiClient
+      .post("/api/v1/auth/sso/refresh", {})
+      .then(() => undefined)
+      .finally(() => {
+        refreshFlight = null;
+      });
+  }
+  return refreshFlight;
+}
+
+function isAuthBootstrap(url: string): boolean {
+  return /\/auth\/(sso\/refresh|sso\/logout|session|sso\/exchange)$/i.test(url);
+}
+
+function errorCodeOf(error: {
+  response?: { data?: { errorCode?: string; code?: string; data?: { errorCode?: string } } };
+}): string {
+  const data = error.response?.data;
+  return String(data?.errorCode || data?.data?.errorCode || data?.code || "");
+}
+
+// 401 access-expired → one refresh, then retry once.
+// 403 FORBIDDEN / TOKEN_APP_MISMATCH is not an expiry — do not refresh.
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      const path = window.location.pathname;
-      // Không xóa session khi đang exchange SSO — token mới có thể chưa kịp ghi
-      if (path !== "/login" && path !== "/sso/callback") {
-        localStorage.removeItem("dms-auth");
-        window.location.href = "/login";
+  async (error) => {
+    const status = error.response?.status;
+    const original = error.config as
+      | { _retry?: boolean; url?: string }
+      | undefined;
+    const url = String(original?.url ?? "");
+    const code = errorCodeOf(error);
+
+    if (
+      status === 403 &&
+      (code === "TOKEN_APP_MISMATCH" || code === "FORBIDDEN")
+    ) {
+      if (code === "TOKEN_APP_MISMATCH") {
+        void apiClient.post("/api/v1/auth/sso/logout").finally(() => {
+          localStorage.removeItem("dms-auth");
+          redirectToSupplierLogin();
+        });
+      }
+      return Promise.reject(error);
+    }
+
+    if (
+      status === 401 &&
+      original &&
+      !original._retry &&
+      !isAuthBootstrap(url)
+    ) {
+      original._retry = true;
+      try {
+        await refreshOfficeSession();
+        return apiClient.request(original);
+      } catch {
+        const path = window.location.pathname;
+        if (path !== "/login" && path !== "/sso/error") {
+          localStorage.removeItem("dms-auth");
+          window.location.href = "/login";
+        }
       }
     }
-    // 403 is NOT globally redirected — individual pages/components handle
-    // permission errors via ProtectedRoute guards and local error handling.
     return Promise.reject(error);
   },
 );

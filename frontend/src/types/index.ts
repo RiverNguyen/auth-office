@@ -37,10 +37,13 @@ export interface AuthState {
   user: User | null;
   token: string | null;
   isAuthenticated: boolean;
+  /** False until cookie session has been checked with the BFF. */
+  sessionReady: boolean;
   login: (user: User, token?: string) => void;
   logout: () => void;
   setUser: (user: User | null) => void;
-  /** Validate current JWT token; logs out if expired. Returns true if valid. */
+  setSessionReady: (ready: boolean) => void;
+  /** True when a cookie session is present. Tokens are not readable from JS. */
   checkAuth: () => boolean;
 }
 

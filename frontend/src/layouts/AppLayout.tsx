@@ -21,6 +21,8 @@ import {
   BookOutlined,
   MenuOutlined,
   SwapOutlined,
+  ShopOutlined,
+  AppstoreOutlined,
 } from "@ant-design/icons";
 import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
@@ -30,6 +32,11 @@ import notificationService from "@/services/notificationService";
 import { useWorkflowDesktopNotifications } from "@/hooks/useWorkflowDesktopNotifications";
 import settingsService from "@/services/settingsService";
 import authService from "@/services/authService";
+import {
+  firstReachableUrl,
+  gatewayRememberUrls,
+  redirectToSupplierLogin,
+} from "@/utils/supplierAuth";
 import {
   getSystemNotificationPermission,
   isSystemNotificationSupported,
@@ -304,6 +311,19 @@ const AppLayout: React.FC = () => {
     if (switchingApp) return;
     setSwitchingApp(appCode);
     try {
+      // Remember the new software on the hub when its session cookie can be sent.
+      // If that hop is missing, keep the working switch path.
+      const probe = await fetch("/api/v1/auth/sso/remember-go?probe=1", {
+        credentials: "include",
+        cache: "no-store",
+      }).catch(() => null);
+      if (probe?.ok) {
+        const hop = await firstReachableUrl(gatewayRememberUrls(appCode));
+        if (hop) {
+          window.location.assign(hop);
+          return;
+        }
+      }
       const res = await authService.ssoSwitch(appCode);
       window.location.assign(res.redirect_url);
     } catch (err: any) {
@@ -338,22 +358,27 @@ const AppLayout: React.FC = () => {
     },
     { type: "divider" as const },
     {
-      key: "switch-supplier",
+      key: "switch-system",
       icon: <SwapOutlined />,
-      label:
-        switchingApp === "supplier"
-          ? "Đang chuyển Supplier..."
-          : "Chuyển sang Supplier",
+      label: "Chuyển hệ thống",
       disabled: Boolean(switchingApp),
-      onClick: () => handleSsoSwitch("supplier"),
-    },
-    {
-      key: "switch-portal",
-      icon: <SwapOutlined />,
-      label:
-        switchingApp === "portal" ? "Đang chuyển Portal..." : "Chuyển sang Portal",
-      disabled: Boolean(switchingApp),
-      onClick: () => handleSsoSwitch("portal"),
+      children: [
+        {
+          key: "switch-supplier",
+          icon: <ShopOutlined />,
+          label:
+            switchingApp === "supplier" ? "Đang chuyển..." : "Supplier",
+          disabled: Boolean(switchingApp),
+          onClick: () => handleSsoSwitch("supplier"),
+        },
+        {
+          key: "switch-portal",
+          icon: <AppstoreOutlined />,
+          label: switchingApp === "portal" ? "Đang chuyển..." : "Portal",
+          disabled: Boolean(switchingApp),
+          onClick: () => handleSsoSwitch("portal"),
+        },
+      ],
     },
     { type: "divider" as const },
     {
@@ -368,7 +393,7 @@ const AppLayout: React.FC = () => {
           /* ignore */
         }
         logout();
-        navigate("/login");
+        redirectToSupplierLogin({ force: true });
       },
     },
   ];

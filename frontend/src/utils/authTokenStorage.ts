@@ -1,6 +1,7 @@
 /**
- * Lưu token auth Supplier + JWT B-Office vào cookie.
- * Cookie sống qua F5; chỉ mất khi hết max-age hoặc bị xóa.
+ * Legacy JS cookie cleanup only.
+ * Live SSO tokens are HttpOnly cookies set by the BFF (`boffice_access_token`,
+ * `boffice_refresh_token`, `boffice_session`) and must not be read or written here.
  */
 
 const COOKIE_REFRESH = 'refresh_token';
@@ -89,40 +90,9 @@ function deleteCookie(name: string) {
   }
 }
 
-/** Ghi token vào cookies sau SSO exchange / refresh. */
-export function saveAuthTokens(tokens: {
-  token: string;
-  supplierAccessToken: string;
-  refreshToken?: string | null;
-  accessExpiresAt?: string | null;
-  refreshExpiresAt?: string | null;
-  rememberMe?: boolean;
-}): void {
-  const rememberMe = tokens.rememberMe ?? false;
-  const accessMaxAge = maxAgeSecondsFromIso(
-    tokens.accessExpiresAt,
-    DEFAULT_ACCESS_MAX_AGE,
-  );
-  const refreshMaxAge = maxAgeSecondsFromIso(
-    tokens.refreshExpiresAt,
-    rememberMe ? DEFAULT_REFRESH_REMEMBER_MAX_AGE : DEFAULT_REFRESH_MAX_AGE,
-  );
-
-  setCookie(COOKIE_EOFFICE_TOKEN, tokens.token, accessMaxAge);
-  setCookie(COOKIE_SUPPLIER_TOKEN, tokens.supplierAccessToken, accessMaxAge);
-
-  if (tokens.refreshToken) {
-    setCookie(COOKIE_REFRESH, tokens.refreshToken, refreshMaxAge);
-  }
-
-  if (tokens.accessExpiresAt) {
-    setCookie(COOKIE_ACCESS_EXPIRES, tokens.accessExpiresAt, accessMaxAge);
-  }
-  if (tokens.refreshExpiresAt) {
-    setCookie(COOKIE_REFRESH_EXPIRES, tokens.refreshExpiresAt, refreshMaxAge);
-  }
-
-  setCookie(COOKIE_REMEMBER, rememberMe ? '1' : '0', refreshMaxAge);
+/** Không ghi token vào JS. Session sống trong cookie HttpOnly do BFF set. */
+export function saveAuthTokens(_tokens?: unknown): void {
+  clearAuthTokens();
 }
 
 export function loadAuthTokens(): StoredAuthTokens {

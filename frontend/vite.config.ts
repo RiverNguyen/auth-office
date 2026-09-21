@@ -18,8 +18,15 @@ export default defineConfig({
     dedupe: ["react", "react-dom", "pdfjs-dist", "eventemitter3"],
   },
   server: {
+    host: true,
     port: Number(process.env.VITE_PORT) || 3000,
     proxy: {
+      "/sso/callback": {
+        target: "http://localhost:4000",
+        changeOrigin: true,
+        rewrite: (path) =>
+          path.replace(/^\/sso\/callback/, "/api/v1/auth/sso/callback"),
+      },
       "/api": {
         target: "http://localhost:4000",
         changeOrigin: true,

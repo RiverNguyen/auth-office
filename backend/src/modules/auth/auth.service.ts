@@ -26,6 +26,15 @@ import { BravoDepartmentService } from '../sync/bravo-department.service';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
 import { SupplierUsersRepository } from '../sync/supplier-users.repository';
 import { jsonInput } from '../../utils/prisma-json.util';
+import type { Request, Response } from 'express';
+import {
+  BOFFICE_ACCESS_COOKIE,
+  BOFFICE_REFRESH_COOKIE,
+  BOFFICE_SESSION_COOKIE,
+  readCookie,
+  setBofficeSessionCookies,
+  type BofficeCookieSession,
+} from './sso-cookies';
 
 interface SupplierSsoUser {
   id: number | string;
@@ -71,6 +80,40 @@ export class AuthService {
     private supplierUsers: SupplierUsersRepository,
     private config: ConfigService,
   ) {}
+
+  private refreshFlight: Promise<BofficeCookieSession> | null = null;
+
+  private isBofficeApp(appCode: string, clientId: string): boolean {
+    const norm = (value: string) =>
+      value.trim().toLowerCase().replace(/-web$/, '');
+    return norm(appCode) === norm(clientId);
+  }
+
+  private getSsoClientId(): string {
+    return this.config.get<string>('SSO_CLIENT_ID')?.trim() || 'boffice-web';
+  }
+
+  private getSsoClientSecret(): string | undefined {
+    return (
+      this.config.get<string>('SSO_BOFFICE_CLIENT_SECRET')?.trim() ||
+      this.config.get<string>('SSO_CLIENT_SECRET')?.trim() ||
+      undefined
+    );
+  }
+
+  private supplierApiBase(): string {
+    const explicit = this.config.get<string>('SUPPLIER_API_BASE_URL')?.trim();
+    if (explicit) return explicit.replace(/\/$/, '');
+    const verifyUrl = this.config.get<string>('SUPPLIER_SSO_VERIFY_URL')?.trim();
+    if (verifyUrl) {
+      try {
+        return new URL(verifyUrl).origin;
+      } catch {
+        /* ignore malformed URL */
+      }
+    }
+    return (this.config.get<string>('PORTAL_API_URL') || '').replace(/\/$/, '');
+  }
 
   private normalizeSupplierRole(role?: string | null): string {
     const raw = String(role || 'EMPLOYEE')
@@ -439,8 +482,8 @@ export class AuthService {
 
   async ssoExchange(dto: SsoExchangeDto) {
     const verifyUrl = this.config.get<string>('SUPPLIER_SSO_VERIFY_URL');
-    const clientId = this.config.get<string>('SSO_CLIENT_ID') || 'boffice';
-    const clientSecret = this.config.get<string>('SSO_CLIENT_SECRET');
+    const clientId = this.getSsoClientId();
+    const clientSecret = this.getSsoClientSecret();
 
     if (!verifyUrl || !clientSecret) {
       throw new ForbiddenException('Cấu hình SSO chưa đầy đủ');
@@ -486,7 +529,7 @@ export class AuthService {
 
     if (
       supplierPayload.app_code &&
-      supplierPayload.app_code.toLowerCase() !== clientId.toLowerCase()
+      !this.isBofficeApp(supplierPayload.app_code, clientId)
     ) {
       this.throwSsoExchangeError(HttpStatus.UNAUTHORIZED, {
         ...supplierPayload,
@@ -666,6 +709,424 @@ export class AuthService {
         user,
       },
     };
+  }
+
+  userFromOfficePayload(payload: JwtPayload) {
+    return {
+      id: payload.sub,
+      username: payload.username,
+      supplierUserId: payload.supplierUserId ?? null,
+      fullName: payload.fullName,
+      email: payload.email ?? null,
+      phone: payload.phone ?? null,
+      displayName: payload.displayName ?? null,
+      avatarUrl: payload.avatarUrl ?? null,
+      branchId: payload.branchId,
+      roleCode: payload.roleCode,
+      roleName: payload.roleName ?? payload.roleCode,
+      roles: payload.roles ?? [payload.roleCode],
+      permissions: payload.permissions ?? [],
+      departmentName: payload.departmentName ?? null,
+      positionName: payload.positionName ?? null,
+      mustChangePassword: Boolean(payload.mustChangePassword),
+      type: payload.userType ?? null,
+      status: payload.status ?? 'active',
+    };
+  }
+
+  private reissueOfficeToken(payload: JwtPayload): string {
+    const raw = payload as JwtPayload & { exp?: number; iat?: number };
+    const { exp: _exp, iat: _iat, ...rest } = raw;
+    return this.jwtService.sign(rest);
+  }
+
+  private unwrapSupplierBody(body: unknown): Record<string, any> {
+    if (!body || typeof body !== 'object') return {};
+    const record = body as Record<string, any>;
+    if (record.data && typeof record.data === 'object') {
+      return { ...record, ...record.data };
+    }
+    return record;
+  }
+
+  /**
+   * Rotate refresh token. One flight at a time — a rotated token cannot be reused.
+   */
+  async refreshSsoSession(
+    refreshToken: string,
+    officePayload?: JwtPayload | null,
+  ): Promise<BofficeCookieSession & { user: ReturnType<AuthService['userFromOfficePayload']> }> {
+    if (this.refreshFlight) {
+      const shared = await this.refreshFlight;
+      const user = officePayload
+        ? this.userFromOfficePayload(officePayload)
+        : this.userFromOfficePayload(
+            this.jwtService.decode(shared.officeAccessToken) as JwtPayload,
+          );
+      return { ...shared, user };
+    }
+
+    this.refreshFlight = this.rotateSupplierSession(
+      refreshToken,
+      officePayload,
+    ).finally(() => {
+      this.refreshFlight = null;
+    });
+    const session = await this.refreshFlight;
+    const user = this.userFromOfficePayload(
+      this.jwtService.decode(session.officeAccessToken) as JwtPayload,
+    );
+    return { ...session, user };
+  }
+
+  private async rotateSupplierSession(
+    refreshToken: string,
+    officePayload?: JwtPayload | null,
+  ): Promise<BofficeCookieSession> {
+    const base = this.supplierApiBase();
+    if (!base) {
+      throw new ForbiddenException('Cấu hình SSO chưa đầy đủ');
+    }
+
+    let response: globalThis.Response;
+    try {
+      response = await fetch(`${base}/api/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+    } catch {
+      throw new HttpException(
+        'Không thể kết nối máy chủ xác thực SSO',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+
+    const payload = this.unwrapSupplierBody(await response.json().catch(() => ({})));
+    const errorCode = String(payload.error_code || payload.code || '');
+    if (
+      response.status === HttpStatus.FORBIDDEN ||
+      errorCode === 'TOKEN_APP_MISMATCH' ||
+      errorCode === 'FORBIDDEN'
+    ) {
+      throw new HttpException(
+        {
+          message: payload.message || 'Token không thuộc ứng dụng này',
+          errorCode: errorCode || 'TOKEN_APP_MISMATCH',
+        },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    if (!response.ok || !payload.access_token) {
+      throw new UnauthorizedException('Phiên đăng nhập đã hết hạn');
+    }
+
+    const accessToken = String(payload.access_token);
+    const nextRefresh = payload.refresh_token
+      ? String(payload.refresh_token)
+      : refreshToken;
+    const officeAccessToken = officePayload?.sub
+      ? this.reissueOfficeToken(officePayload)
+      : await this.officeTokenFromSupplierAccess(accessToken);
+
+    return {
+      officeAccessToken,
+      supplierAccessToken: accessToken,
+      supplierRefreshToken: nextRefresh,
+      accessExpiresAt: payload.expires_at ?? null,
+      refreshExpiresAt: payload.refresh_expires_at ?? null,
+      rememberMe: Boolean(payload.remember_me),
+    };
+  }
+
+  private async officeTokenFromSupplierAccess(accessToken: string): Promise<string> {
+    const base = this.supplierApiBase();
+    const response = await fetch(`${base}/api/auth/me`, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    const payload = this.unwrapSupplierBody(await response.json().catch(() => ({})));
+    const supplierUser = (payload.user || payload) as SupplierSsoUser;
+    const username = supplierUser.username?.trim();
+    if (!response.ok || !username) {
+      throw new UnauthorizedException('Không đọc được phiên SSO');
+    }
+    const localUser = await this.ensureUserRole({ username, supplierUser });
+    const branchId = await this.resolveDefaultBranchId();
+    const jwtPayload: JwtPayload = {
+      sub: localUser.username,
+      username: localUser.username,
+      branchId,
+      roleCode: localUser.Role.code,
+      roleId: localUser.roleId,
+      fullName: username,
+      roleName: localUser.Role.name,
+      roles: [localUser.Role.code],
+      supplierUserId: supplierUser.id,
+      mustChangePassword: Boolean(supplierUser.must_change_password),
+    };
+    return this.jwtService.sign(jwtPayload);
+  }
+
+  /**
+   * Raw `bateco_gateway` pair from the incoming Cookie header.
+   * Do not decode/re-encode — the hub session id is opaque.
+   */
+  gatewaySessionCookieHeader(req: Request): string | null {
+    const header = req.headers?.cookie;
+    const raw = Array.isArray(header) ? header.join('; ') : header;
+    if (!raw) return null;
+    const pairs = raw
+      .split(';')
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith('bateco_gateway='));
+    return pairs.length ? pairs.join('; ') : null;
+  }
+
+  /**
+   * Updates hub `last_app` via POST /api/auth/gateway/sso-login.
+   * Returns null when the browser did not send the hub session cookie.
+   */
+  async rememberGatewayApp(
+    req: Request,
+    appCode: string,
+  ): Promise<{ redirect_url: string; setCookies: string[] } | null> {
+    const cookie = this.gatewaySessionCookieHeader(req);
+    if (!cookie) return null;
+    const base = this.supplierApiBase();
+    if (!base) return null;
+    const normalized = appCode.trim().toLowerCase();
+    if (!['portal', 'supplier', 'boffice'].includes(normalized)) {
+      throw new BadRequestException('Hệ thống cần chuyển không hợp lệ');
+    }
+
+    const upstream = await fetch(`${base}/api/auth/gateway/sso-login`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+      },
+      body: JSON.stringify({ app_code: normalized }),
+      redirect: 'manual',
+    });
+    const setCookies =
+      typeof upstream.headers.getSetCookie === 'function'
+        ? upstream.headers.getSetCookie()
+        : [];
+    const location = upstream.headers.get('location')?.trim();
+    if (location && upstream.status >= 300 && upstream.status < 400) {
+      return { redirect_url: location, setCookies };
+    }
+    const payload = this.unwrapSupplierBody(
+      await upstream.json().catch(() => ({})),
+    );
+    const redirectUrl = String(
+      payload.redirect_url || payload.redirectUrl || '',
+    ).trim();
+    if (!upstream.ok || !redirectUrl) return null;
+    return { redirect_url: redirectUrl, setCookies };
+  }
+
+  /**
+   * Switch the remembered gateway app, then hand the browser a redirect
+   * for the new software. Prefer gateway/sso-login when the hub cookie is
+   * present — that is what updates the last selected system.
+   */
+  async switchSsoApp(
+    req: Request,
+    appCode: string,
+  ): Promise<{ redirect_url: string; mode?: string; setCookies: string[] }> {
+    const base = this.supplierApiBase();
+    if (!base) {
+      throw new ForbiddenException('Cấu hình SSO chưa đầy đủ');
+    }
+    const normalized = appCode.trim().toLowerCase();
+    if (!['portal', 'supplier', 'boffice'].includes(normalized)) {
+      throw new BadRequestException('Hệ thống cần chuyển không hợp lệ');
+    }
+
+    const gatewayCookie = this.gatewaySessionCookieHeader(req);
+    const accessToken = readCookie(req, BOFFICE_ACCESS_COOKIE);
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    };
+    if (gatewayCookie) {
+      headers.Cookie = gatewayCookie;
+    }
+
+    const call = async (path: string, withBearer: boolean) => {
+      const requestHeaders = { ...headers };
+      if (withBearer && accessToken) {
+        requestHeaders.Authorization = `Bearer ${accessToken}`;
+      }
+      return fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: JSON.stringify({ app_code: normalized }),
+      });
+    };
+
+    let upstream: globalThis.Response | null = null;
+    if (gatewayCookie) {
+      upstream = await call('/api/auth/gateway/sso-login', false);
+      if (!upstream.ok) upstream = null;
+    }
+    if (!upstream) {
+      if (!accessToken) {
+        throw new UnauthorizedException('Phiên đăng nhập đã hết hạn');
+      }
+      upstream = await call('/api/auth/sso-switch', true);
+    }
+
+    const payload = this.unwrapSupplierBody(
+      await upstream.json().catch(() => ({})),
+    );
+    const redirectUrl = String(
+      payload.redirect_url || payload.redirectUrl || '',
+    ).trim();
+    if (!upstream.ok || !redirectUrl) {
+      throw new HttpException(
+        {
+          message:
+            payload.message ||
+            'Không thể chuyển hệ thống. Vui lòng thử lại.',
+          errorCode: payload.error_code || payload.code || 'SSO_SWITCH_FAILED',
+        },
+        upstream.status >= 400 ? upstream.status : HttpStatus.BAD_GATEWAY,
+      );
+    }
+    const setCookies =
+      typeof upstream.headers.getSetCookie === 'function'
+        ? upstream.headers.getSetCookie()
+        : [];
+    return {
+      redirect_url: redirectUrl,
+      mode: payload.mode ? String(payload.mode) : undefined,
+      setCookies,
+    };
+  }
+
+  async revokeSupplierAccess(accessToken: string | null): Promise<void> {
+    if (!accessToken) return;
+    const base = this.supplierApiBase();
+    if (!base) return;
+    try {
+      await fetch(`${base}/api/auth/logout`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+    } catch {
+      /* session cookies are cleared regardless */
+    }
+  }
+
+  async proxySupplierAuth(req: Request, res: Response): Promise<void> {
+    const base = this.supplierApiBase();
+    if (!base) {
+      res.status(HttpStatus.FORBIDDEN).json({
+        message: 'Cấu hình SSO chưa đầy đủ',
+      });
+      return;
+    }
+
+    const prefix = '/api/v1/supplier-proxy';
+    const original = req.originalUrl || req.url || '/';
+    const upstreamPath = original.startsWith(prefix)
+      ? original.slice(prefix.length) || '/'
+      : original;
+    const target = `${base}${upstreamPath.startsWith('/') ? '' : '/'}${upstreamPath}`;
+    const pathOnly = upstreamPath.split('?')[0];
+    const skipRefresh =
+      /\/api\/auth\/(refresh|logout|logout-all|sso\/verify-code)$/i.test(
+        pathOnly,
+      );
+
+    const contentType = req.headers['content-type'];
+    const method = req.method.toUpperCase();
+    let rawBody: Buffer | string | undefined;
+    if (method !== 'GET' && method !== 'HEAD') {
+      if (contentType && String(contentType).includes('application/json')) {
+        rawBody = JSON.stringify(req.body ?? {});
+      } else {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        if (chunks.length) rawBody = Buffer.concat(chunks);
+      }
+    }
+
+    const send = async (accessToken: string | null) => {
+      const headers: Record<string, string> = {
+        Accept: String(req.headers.accept || 'application/json'),
+        'Accept-Language': String(req.headers['accept-language'] || 'vi'),
+      };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      if (contentType) headers['Content-Type'] = String(contentType);
+      const init: RequestInit = { method, headers };
+      if (typeof rawBody === 'string') init.body = rawBody;
+      else if (rawBody) init.body = new Uint8Array(rawBody);
+      return fetch(target, init);
+    };
+
+    let accessToken = readCookie(req, BOFFICE_ACCESS_COOKIE);
+    let upstream: globalThis.Response;
+    try {
+      upstream = await send(accessToken);
+    } catch {
+      res.status(HttpStatus.BAD_GATEWAY).json({
+        message: 'Không thể kết nối máy chủ xác thực SSO',
+      });
+      return;
+    }
+
+    if (upstream.status === HttpStatus.UNAUTHORIZED && !skipRefresh) {
+      const refreshToken = readCookie(req, BOFFICE_REFRESH_COOKIE);
+      const sessionCookie = readCookie(req, BOFFICE_SESSION_COOKIE);
+      const officePayload = sessionCookie
+        ? (this.jwtService.decode(sessionCookie) as JwtPayload | null)
+        : null;
+      if (refreshToken) {
+        try {
+          const rotated = await this.refreshSsoSession(
+            refreshToken,
+            officePayload,
+          );
+          setBofficeSessionCookies(res, rotated);
+          accessToken = rotated.supplierAccessToken;
+          upstream = await send(accessToken);
+        } catch (error) {
+          if (error instanceof HttpException && error.getStatus() === 403) {
+            const body = error.getResponse();
+            res.status(403).json(
+              typeof body === 'string' ? { message: body } : body,
+            );
+            return;
+          }
+        }
+      }
+    }
+
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+    const responseType = upstream.headers.get('content-type');
+    if (responseType) res.setHeader('Content-Type', responseType);
+    res.status(upstream.status).send(buffer);
+  }
+
+  frontendUrl(): string {
+    return (
+      this.config.get<string>('FRONTEND_URL')?.trim() || 'http://localhost:3000'
+    ).replace(/\/$/, '');
   }
 
   private normalizeBravoDepartmentIds(value: unknown): number[] {

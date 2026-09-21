@@ -31,7 +31,10 @@ export class TransformInterceptor<T> implements NestInterceptor<
 
     if (
       /\/office-template\/callback$/i.test(originalUrl) ||
-      /\/office-draft\/[^/]+\/callback$/i.test(originalUrl)
+      /\/office-draft\/[^/]+\/callback$/i.test(originalUrl) ||
+      /\/auth\/sso\/callback$/i.test(originalUrl) ||
+      /\/auth\/sso\/remember-go/i.test(originalUrl) ||
+      /\/supplier-proxy\//i.test(originalUrl)
     ) {
       return next.handle() as any;
     }
