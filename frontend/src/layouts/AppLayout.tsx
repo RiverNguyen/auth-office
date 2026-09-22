@@ -444,23 +444,14 @@ const AppLayout: React.FC = () => {
             src={logoImg}
             alt="Bateco Logo"
             style={{
-              height: sidebarLogoCollapsed ? 36 : 42,
-              width: "auto",
+              height: sidebarLogoCollapsed ? 28 : 36,
+              width: sidebarLogoCollapsed ? 28 : "auto",
+              maxWidth: sidebarLogoCollapsed ? 28 : 160,
               objectFit: "contain",
               flex: "0 0 auto",
+              borderRadius: 4,
             }}
           />
-          {!sidebarLogoCollapsed && (
-            <h2
-              style={{
-                margin: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              <span>BATECO</span>
-            </h2>
-          )}
           {sidebarLogoCollapsed && !companyLogoUrl && !logoImg && (
             <h2 style={{ margin: 0 }}>
               <span>B</span>

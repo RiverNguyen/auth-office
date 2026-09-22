@@ -20,6 +20,7 @@ export class QueryDocumentDto {
       'submitted',
       'reviewing',
       'approved',
+      'initial_signing',
       'signing',
       'signed',
       'publishing',
@@ -27,6 +28,9 @@ export class QueryDocumentDto {
       'uploaded',
       'rejected',
       'cancelled',
+      'withdrawn',
+      'recalled',
+      'overdue',
     ],
   })
   @IsOptional()
@@ -35,6 +39,7 @@ export class QueryDocumentDto {
     'submitted',
     'reviewing',
     'approved',
+    'initial_signing',
     'signing',
     'signed',
     'publishing',
@@ -42,6 +47,9 @@ export class QueryDocumentDto {
     'uploaded',
     'rejected',
     'cancelled',
+    'withdrawn',
+    'recalled',
+    'overdue',
   ])
   status?: string;
 

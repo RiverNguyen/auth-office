@@ -73,6 +73,7 @@ type DocStatus =
   | "rejected"
   | "cancelled"
   | "withdrawn"
+  | "recalled"
   | "overdue";
 
 const STATUS_MAP: Record<string, { color: string; label: string }> = {
@@ -89,6 +90,7 @@ const STATUS_MAP: Record<string, { color: string; label: string }> = {
   rejected: { color: "red", label: "Từ chối" },
   cancelled: { color: "default", label: "Đã hủy" },
   withdrawn: { color: "default", label: "Đã thu hồi" },
+  recalled: { color: "default", label: "Đã thu hồi" },
   overdue: { color: "magenta", label: "Quá hạn" },
 };
 

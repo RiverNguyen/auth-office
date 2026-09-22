@@ -451,7 +451,7 @@ body {
   margin-bottom: 32px;
 }
 
-/* SSO auth / redirect — logo pulse instead of spinner */
+/* SSO auth / redirect — logo-auth already has dark circle, keep page light */
 .sso-auth-page {
   min-height: 100vh;
   display: flex;
@@ -471,10 +471,12 @@ body {
 }
 
 .sso-auth-logo {
-  width: 200px;
+  width: min(168px, 42vw);
   height: auto;
+  aspect-ratio: 1;
   display: block;
   object-fit: contain;
+  border-radius: 50%;
 }
 
 .sso-auth-error .sso-auth-logo {

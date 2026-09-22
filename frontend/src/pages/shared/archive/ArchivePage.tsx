@@ -33,6 +33,7 @@ const STATUS_MAP: Record<DocStatus, { color: string; label: string; icon: React.
     rejected:   { color: 'red',      label: 'Từ chối',        icon: <CloseCircleOutlined /> },
     cancelled:  { color: 'default',  label: 'Đã hủy',         icon: <CloseCircleOutlined /> },
     withdrawn:  { color: 'default',  label: 'Thu hồi',        icon: <CloseCircleOutlined /> },
+    recalled:   { color: 'default',  label: 'Thu hồi',        icon: <CloseCircleOutlined /> },
     overdue:    { color: 'magenta',  label: 'Quá hạn',        icon: <ClockCircleOutlined /> },
 };
 

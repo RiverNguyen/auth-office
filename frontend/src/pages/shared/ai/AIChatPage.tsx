@@ -105,6 +105,7 @@ const STATUS_LABELS: Record<string, string> = {
     rejected: 'Bị từ chối',
     cancelled: 'Đã hủy',
     withdrawn: 'Thu hồi',
+    recalled: 'Thu hồi',
     overdue: 'Quá hạn',
 };
 

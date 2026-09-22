@@ -1,7 +1,8 @@
 import React, { useEffect } from "react";
 import { Button } from "antd";
 import { redirectToSupplierLogin } from "@/utils/supplierAuth";
-import logoImg from "@/assets/logo-bateco.png";
+
+const logoImg = "/logo-auth.png";
 
 const RedirectToSupplierLogin: React.FC = () => {
   useEffect(() => {

@@ -134,6 +134,7 @@ const UserDashboard: React.FC = () => {
         rejected: { color: 'red', label: 'Từ chối' },
         cancelled: { color: 'default', label: 'Đã hủy' },
         withdrawn: { color: 'default', label: 'Thu hồi' },
+        recalled: { color: 'default', label: 'Thu hồi' },
         overdue: { color: 'magenta', label: 'Quá hạn' },
     };
 

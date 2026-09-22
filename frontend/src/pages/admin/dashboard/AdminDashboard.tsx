@@ -73,6 +73,7 @@ const STATUS_LABELS: Record<string, string> = {
   rejected: "Từ chối",
   cancelled: "Đã hủy",
   withdrawn: "Thu hồi",
+  recalled: "Thu hồi",
   overdue: "Quá hạn",
   uploaded: "Đã tải lên",
 };
@@ -90,6 +91,7 @@ const STATUS_COLORS: Record<string, string> = {
   rejected: "#ef4444",
   cancelled: "#64748b",
   withdrawn: "#94a3b8",
+  recalled: "#94a3b8",
   overdue: "#0f172a",
   uploaded: "#0ea5e9",
 };

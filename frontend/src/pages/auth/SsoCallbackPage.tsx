@@ -7,7 +7,8 @@ import { useAuthStore } from "@/store/authStore";
 import { mapBackendAuthUser } from "@/utils/supplierSessionUser";
 import { redirectToSupplierLogin } from "@/utils/supplierAuth";
 import { saveAuthTokens } from "@/utils/authTokenStorage";
-import logoImg from "@/assets/logo-bateco.png";
+
+const logoImg = "/logo-auth.png";
 
 const SsoCallbackPage: React.FC = () => {
   const [searchParams] = useSearchParams();

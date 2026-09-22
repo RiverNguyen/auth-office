@@ -1909,6 +1909,9 @@ export class DocumentsService {
       : 'my_documents';
     const skip = (page - 1) * limit;
 
+    // Văn bản thu hồi bằng API cũ vẫn giữ signing/initial_signing — chuẩn hóa sang withdrawn.
+    await this.repairLegacyRecalledDocuments();
+
     const where: any = { deletedAt: null };
     if (branchId) where.branchId = branchId;
     if (status) where.status = status;
@@ -2882,8 +2885,9 @@ export class DocumentsService {
       }
     }
     if (!options?.skipRepair) {
+      const repairedRecalled = await this.repairLegacyRecalledDocument(id);
       const repaired = await this.repairSubmitterDuplicateWaitingStep(id);
-      if (repaired) {
+      if (repairedRecalled || repaired) {
         return this.findOne(id, {
           skipRepair: true,
           username: options?.username,
@@ -4061,7 +4065,7 @@ export class DocumentsService {
     }
 
     if (isSubmitTarget) {
-      // Full restart: clear remaining signatures and return to draft
+      // Full withdraw: clear signatures/approvals and mark as withdrawn
       txOps.push(
         this.prisma.docSignature.deleteMany({ where: { documentId: id } }),
         this.prisma.docApproval.deleteMany({ where: { documentId: id } }),
@@ -4074,7 +4078,7 @@ export class DocumentsService {
         this.prisma.document.update({
           where: { id },
           data: {
-            status: 'draft',
+            status: 'withdrawn',
             currentStep: 0,
             submittedAt: null,
             rejectionReason: null,
@@ -4086,7 +4090,7 @@ export class DocumentsService {
             documentId: id,
             username,
             action: 'recall',
-            description: `Thu hồi về bước "${targetStep.stepName}": ${reason}`,
+            description: `Thu hồi văn bản về bước "${targetStep.stepName}": ${reason}`,
           },
         }),
       );
@@ -4100,7 +4104,6 @@ export class DocumentsService {
       });
       const returnApproverId =
         latestTargetDone?.approverUsername ?? null;
-      const forcedDeadline = latestTargetDone?.deadline ?? null;
 
       // Xóa hẳn chữ ký của người/các người từng gắn với bước đích
       // (không để lại draft — nếu chỉ reset isDraft, UI vẫn hiện "đã đặt").
@@ -4150,21 +4153,19 @@ export class DocumentsService {
         );
       }
 
-      const targetStatus =
-        STATUS_MAP[
-          resolveSigningStatusKey(
-            targetStep.actionType,
-            targetStep.conditions,
-            getDocumentStepInitialSignOverrides(doc),
-            targetStep.id,
-          )
-        ] ?? 'reviewing';
-
+      // Thu hồi = đóng văn bản (withdrawn), không mở lại bước chờ xử lý.
+      // Tránh giữ status kiểu signing khiến danh sách hiện "Đang ký" và nút Thu hồi vẫn còn.
       txOps.push(
+        this.prisma.docApproval.deleteMany({
+          where: {
+            documentId: id,
+            status: { in: ['waiting', 'processing'] },
+          },
+        }),
         this.prisma.document.update({
           where: { id },
           data: {
-            status: targetStatus,
+            status: 'withdrawn',
             currentStep: targetStep.stepOrder,
             rejectionReason: null,
           },
@@ -4175,21 +4176,9 @@ export class DocumentsService {
             documentId: id,
             username,
             action: 'recall',
-            description: `Thu hồi về bước "${targetStep.stepName}": ${reason}`,
+            description: `Thu hồi văn bản về bước "${targetStep.stepName}": ${reason}`,
           },
         }),
-      );
-
-      await this.approvalsService.createApprovalForStep(
-        txOps,
-        targetStep,
-        doc,
-        returnApproverId,
-        forcedDeadline,
-        {
-          title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
-          message: `Người trình đã thu hồi văn bản "${doc.title}" về bước "${targetStep.stepName}". Lý do: ${reason}`,
-        },
       );
 
       await this.prisma.$transaction(txOps);
@@ -4224,7 +4213,7 @@ export class DocumentsService {
       .catch(() => undefined);
 
     return {
-      message: `Thu hồi văn bản về bước "${targetStep.stepName}" thành công`,
+      message: `Thu hồi văn bản thành công`,
     };
   }
 
@@ -5479,6 +5468,80 @@ export class DocumentsService {
    */
   async syncPdfTextToDocument(documentId: number): Promise<void> {
     await this.syncContentTextFromPdfAttachments(documentId);
+  }
+
+  /**
+   * Thu hồi trước đây rollback về bước và giữ status in-progress (signing…).
+   * Chuẩn hóa: nếu lịch sử mới nhất là recall mà status chưa đóng → withdrawn.
+   */
+  private static readonly LEGACY_RECALL_OPEN_STATUSES = [
+    'submitted',
+    'reviewing',
+    'approved',
+    'initial_signing',
+    'signing',
+    'signed',
+    'publishing',
+    'overdue',
+  ] as const;
+
+  private async repairLegacyRecalledDocument(
+    documentId: number,
+  ): Promise<boolean> {
+    const doc = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      select: { id: true, status: true, deletedAt: true },
+    });
+    if (!doc || doc.deletedAt) return false;
+    if (
+      !DocumentsService.LEGACY_RECALL_OPEN_STATUSES.includes(doc.status as any)
+    ) {
+      return false;
+    }
+
+    const lastHistory = await this.prisma.docHistory.findFirst({
+      where: { documentId },
+      orderBy: { createdAt: 'desc' },
+      select: { action: true },
+    });
+    if (lastHistory?.action !== 'recall') return false;
+
+    await this.prisma.$transaction([
+      this.prisma.docApproval.deleteMany({
+        where: {
+          documentId,
+          status: { in: ['waiting', 'processing'] },
+        },
+      }),
+      this.prisma.signingSession.deleteMany({
+        where: { documentId },
+      }),
+      this.prisma.document.update({
+        where: { id: documentId },
+        data: { status: 'withdrawn' },
+      }),
+    ]);
+    return true;
+  }
+
+  private async repairLegacyRecalledDocuments(): Promise<number> {
+    const candidates = await this.prisma.document.findMany({
+      where: {
+        deletedAt: null,
+        status: {
+          in: [...DocumentsService.LEGACY_RECALL_OPEN_STATUSES],
+        },
+      },
+      select: { id: true },
+      take: 500,
+    });
+    if (!candidates.length) return 0;
+
+    let fixed = 0;
+    for (const { id } of candidates) {
+      if (await this.repairLegacyRecalledDocument(id)) fixed += 1;
+    }
+    return fixed;
   }
 
   /**

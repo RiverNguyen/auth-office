@@ -18,6 +18,7 @@ export type DocStatus =
   | "rejected"
   | "cancelled"
   | "withdrawn"
+  | "recalled"
   | "overdue";
 
 export interface Document {

@@ -87,6 +87,11 @@ const STATUS_MAP: Record<
     label: "Thu hồi",
     icon: <CloseCircleOutlined />,
   },
+  recalled: {
+    color: "default",
+    label: "Thu hồi",
+    icon: <CloseCircleOutlined />,
+  },
   overdue: {
     color: "magenta",
     label: "Quá hạn",
@@ -215,7 +220,7 @@ const DocumentListPage: React.FC = () => {
     "publishing",
   ];
   const DONE_STATUSES = ["published", "signed"];
-  const CLOSED_STATUSES = ["cancelled", "withdrawn"];
+  const CLOSED_STATUSES = ["cancelled", "withdrawn", "recalled"];
   const isInProgressDoc = (doc: Doc) =>
     IN_PROGRESS_STATUSES.includes(doc.status) ||
     ![
@@ -226,6 +231,7 @@ const DocumentListPage: React.FC = () => {
       "rejected",
       "cancelled",
       "withdrawn",
+      "recalled",
       "overdue",
     ].includes(doc.status);
 

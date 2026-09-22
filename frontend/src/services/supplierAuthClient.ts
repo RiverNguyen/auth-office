@@ -10,7 +10,7 @@ export function resolveSupplierBaseUrl(): string {
   const fromEnv =
     env.VITE_AUTH_API_URL?.trim() || env.VITE_PORTAL_API_URL?.trim() || "";
   if (fromEnv) return fromEnv.replace(/\/$/, "");
-  return "http://192.168.10.209:8386";
+  return "https://login.batecoportal.vn";
 }
 
 /** Prefix auth API (mặc định /api/auth) — dùng khi ghép path thủ công. */
