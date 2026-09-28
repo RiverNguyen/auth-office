@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
@@ -31,7 +31,9 @@ async function bootstrap() {
   app.useStaticAssets(join(process.cwd(), 'public'), { prefix: '/public/' });
 
   // Global prefix
-  app.setGlobalPrefix('api/v1');
+  app.setGlobalPrefix('api/v1', {
+    exclude: [{ path: 'sso/callback', method: RequestMethod.GET }],
+  });
 
   // Global exception filter — uniform error response
   app.useGlobalFilters(new HttpExceptionFilter());

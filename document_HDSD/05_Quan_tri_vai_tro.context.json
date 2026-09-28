@@ -1,0 +1,182 @@
+{
+  "document_type": "ai_context",
+  "title": "B-Office role administration",
+  "language": "vi",
+  "source_human_doc": "document_HDSD/05_Quan_tri_vai_tro.md",
+  "instructions_for_reader": "Đây là nguồn sự thật về quản trị vai trò B-Office. Chỉ dùng các fact trong file này. Không suy diễn quyền, API, hoặc menu ngoài danh sách. Vai trò Supplier Auth không thuộc phạm vi.",
+  "scope": {
+    "in_scope": "Vai trò và quyền của B-Office (E-Office)",
+    "out_of_scope": "Vai trò trên Supplier Auth",
+    "identity": "Đăng nhập và hồ sơ người dùng nằm ở Supplier. B-Office chỉ lưu một bản ghi vai trò theo username."
+  },
+  "model": {
+    "one_user_one_role": true,
+    "role_store_table": "user_roles",
+    "role_key": "username",
+    "role_id_is_numeric_pk_not_role_code": true,
+    "permissions_are_fixed_catalog": true,
+    "ui_cannot_create_new_permission_codes": true,
+    "assign_replaces_entire_permission_set": true,
+    "empty_permissionIds_clears_all_permissions_of_role": true,
+    "jwt_carries": ["roleCode", "roleId", "permissions"],
+    "permission_change_applies_on_next_login": true,
+    "admin_session_permissions_refreshed_immediately_after_matrix_save": true,
+    "api_prefix": "/api/v1",
+    "auth": "Bearer token",
+    "permission_check": "OR — có ít nhất một mã trong danh sách yêu cầu là đủ",
+    "missing_permission_http": 403,
+    "missing_permission_ui_redirect": "/403",
+    "wrong_role_ui_redirect": "/dashboard",
+    "delete_role_is_hard_delete": true,
+    "inactive_status_only_via_seed_not_ui": true
+  },
+  "who_can_administer": {
+    "role_code": "ROLE_ADMIN",
+    "ui_role_label": "ADMIN",
+    "daily_path": [
+      "Đăng nhập B-Office",
+      "Menu Cài đặt hệ thống /admin/settings — hiện khi có quyền PERM_MANAGE",
+      "Tab Vai trò — tạo, sửa, xóa vai trò",
+      "Tab Phân quyền — bật hoặc tắt quyền"
+    ],
+    "settings_permission_tab_editable_modules": ["documents", "workflows"],
+    "settings_permission_tab_other_modules": "hiện để xem, không bật tắt"
+  },
+  "system_roles": [
+    {
+      "code": "ROLE_ADMIN",
+      "name": "Quản trị hệ thống",
+      "purpose": "Toàn quyền quản trị",
+      "is_system": true,
+      "seed_permissions": "ALL"
+    },
+    {
+      "code": "ROLE_DIRECTOR",
+      "name": "Lãnh đạo",
+      "purpose": "Ký và ban hành văn bản",
+      "is_system": true,
+      "seed_permissions": ["DOC_VIEW", "DOC_CREATE", "DOC_SIGN", "DOC_PUBLISH", "REPORT_VIEW"]
+    },
+    {
+      "code": "ROLE_MANAGER",
+      "name": "Trưởng phòng",
+      "purpose": "Ký duyệt cấp phòng, ban hành trong phạm vi phòng",
+      "is_system": true,
+      "seed_permissions": ["DOC_VIEW", "DOC_CREATE", "DOC_SIGN", "DOC_PUBLISH", "REPORT_VIEW"]
+    },
+    {
+      "code": "ROLE_EMPLOYEE",
+      "name": "Nhân viên",
+      "purpose": "Soạn thảo và xem văn bản",
+      "is_system": true,
+      "seed_permissions": ["DOC_VIEW", "DOC_CREATE"],
+      "default_when_role_not_chosen": true
+    },
+    {
+      "code": "ROLE_CUSTOMER",
+      "name": "Người dùng ngoài",
+      "purpose": "Nộp và theo dõi đơn",
+      "is_system": true,
+      "seed_permissions": ["DOC_VIEW", "DOC_CREATE"]
+    }
+  ],
+  "retired_role": {
+    "code": "ROLE_SECRETARY",
+    "name": "Văn thư",
+    "status": "inactive",
+    "seed_behavior": "Chuyển user sang ROLE_EMPLOYEE, chuyển bước luồng assignee role này sang ROLE_DIRECTOR, rồi inactive. Không hiện trong danh sách vai trò đang hoạt động."
+  },
+  "seed_admin_username": "TUANDH",
+  "custom_roles": {
+    "created_in": "Tab Vai trò",
+    "is_system": false,
+    "fields": {
+      "code": "Bắt buộc khi tạo. Viết hoa, không dấu, không khoảng trắng. Không đổi sau khi tạo. Duy nhất trong cùng chi nhánh.",
+      "name": "Bắt buộc. Duy nhất trong cùng chi nhánh.",
+      "description": "Không bắt buộc.",
+      "isSystem": "Vai trò tạo trên giao diện không phải vai trò hệ thống."
+    },
+    "cannot_delete_if": ["is_system", "still_has_user_roles"],
+    "menu": "Không có menu cố định. Menu theo quyền được gán."
+  },
+  "assign_role_to_user": {
+    "screen": "Sửa tài khoản nội bộ",
+    "field": "Vai trò B-Office",
+    "apis": [
+      { "method": "GET", "path": "/api/v1/roles", "purpose": "Dropdown vai trò đang hoạt động" },
+      { "method": "GET", "path": "/api/v1/users?search={username}", "purpose": "Tìm tài khoản B-Office theo username" },
+      { "method": "PUT", "path": "/api/v1/users/{username}", "body": { "roleId": "numeric id of roles.id" }, "purpose": "Ghi vai trò" }
+    ],
+    "not_in_supplier_patch": "Phòng ban, quản lý trực tiếp, quản lý gián tiếp, chức danh Bravo ghi bằng PATCH /api/system/internal-users/{id}. Vai trò B-Office không nằm trong request đó."
+  },
+  "permission_catalog": [
+    { "code": "USER_VIEW", "name": "Xem danh sách người dùng", "module": "users" },
+    { "code": "USER_CREATE", "name": "Tạo người dùng", "module": "users" },
+    { "code": "USER_UPDATE", "name": "Cập nhật người dùng", "module": "users" },
+    { "code": "USER_DELETE", "name": "Xóa người dùng", "module": "users" },
+    { "code": "DEPT_VIEW", "name": "Xem phòng ban", "module": "departments" },
+    { "code": "DEPT_MANAGE", "name": "Quản lý phòng ban", "module": "departments" },
+    { "code": "ROLE_VIEW", "name": "Xem vai trò", "module": "roles" },
+    { "code": "ROLE_MANAGE", "name": "Quản lý vai trò", "module": "roles" },
+    { "code": "PERM_MANAGE", "name": "Phân quyền", "module": "permissions" },
+    { "code": "settings:view", "name": "Xem cài đặt hệ thống", "module": "settings" },
+    { "code": "settings:edit", "name": "Chỉnh sửa cài đặt hệ thống", "module": "settings" },
+    { "code": "DOC_VIEW", "name": "Xem văn bản", "module": "documents" },
+    { "code": "DOC_CREATE", "name": "Tạo văn bản", "module": "documents" },
+    { "code": "DOC_APPROVE", "name": "Duyệt văn bản", "module": "documents" },
+    { "code": "DOC_SIGN", "name": "Ký văn bản", "module": "documents" },
+    { "code": "DOC_PUBLISH", "name": "Ban hành văn bản", "module": "documents" },
+    { "code": "DOC_TYPE_CREATE", "name": "Tạo loại văn bản", "module": "documents" },
+    { "code": "DOC_TYPE_UPDATE", "name": "Chỉnh sửa loại văn bản", "module": "documents" },
+    { "code": "DOC_TYPE_DELETE", "name": "Xóa loại văn bản", "module": "documents" },
+    { "code": "WORKFLOW_MANAGE", "name": "Quản lý luồng phê duyệt", "module": "workflows" },
+    { "code": "ADMIN_DASHBOARD", "name": "Xem dashboard quản trị", "module": "admin" },
+    { "code": "SYSTEM_LOG", "name": "Xem nhật ký hệ thống", "module": "admin" },
+    { "code": "REPORT_VIEW", "name": "Xem báo cáo thống kê", "module": "analytics" }
+  ],
+  "ui_only_assign_constraints": {
+    "enforced_by_api": false,
+    "DOC_PUBLISH_allowed_role_codes": ["ROLE_ADMIN", "ROLE_DIRECTOR", "ROLE_MANAGER"],
+    "DOC_APPROVE_allowed_role_codes": ["ROLE_ADMIN", "ROLE_DIRECTOR", "ROLE_MANAGER", "ROLE_EMPLOYEE"]
+  },
+  "menus": {
+    "visibility_rule": "Mục có requiredPermissions chỉ hiện khi user có ít nhất một quyền trong danh sách.",
+    "by_role": {
+      "ROLE_ADMIN": {
+        "items": ["Trang chủ quản trị", "Văn bản", "Người dùng", "Khách hàng", "Phòng ban", "Chức danh", "Loại văn bản", "Luồng trình ký", "Cài đặt hệ thống", "Nhật ký", "Hồ sơ cá nhân"],
+        "absent": ["Trợ lý AI", "Thông báo"],
+        "exception": "username tuandh không hiện mục Văn bản"
+      },
+      "ROLE_DIRECTOR": ["Trang chủ báo cáo", "Văn bản", "Tạo văn bản", "Chờ ký duyệt", "Chờ ban hành", "Trợ lý AI", "Thông báo", "Hồ sơ cá nhân"],
+      "ROLE_MANAGER": ["Trang chủ", "Văn bản", "Tạo văn bản", "Chờ ký duyệt", "Chờ ban hành", "Báo cáo", "Trợ lý AI", "Thông báo", "Hồ sơ cá nhân"],
+      "ROLE_EMPLOYEE": ["Trang chủ", "Văn bản", "Tạo văn bản", "Trợ lý AI", "Thông báo", "Hồ sơ cá nhân"],
+      "ROLE_CUSTOMER": ["Trang chủ", "Văn bản", "Tạo văn bản", "Trợ lý AI", "Thông báo", "Hồ sơ cá nhân"],
+      "custom": "Trang chủ cộng các mục chức năng mà quyền cho phép, cộng Thông báo và Hồ sơ cá nhân"
+    },
+    "extra_items_if_permission_added_to_system_role": "Ghép thêm mục tương ứng. Ví dụ ROLE_EMPLOYEE có DOC_APPROVE thì thấy Chờ xét duyệt."
+  },
+  "enforcement": {
+    "layers": ["permissions", "roleCode"],
+    "both_read_from": "JWT",
+    "permissions_loaded_from": "role_permissions tại lúc đăng nhập, theo mã vai trò đang active",
+    "matrix_save_does_not_change_open_sessions": true,
+    "workflow_use": "Bước luồng có assigneeType=role và assigneeId=id vai trò dùng vai trò để định tuyến hồ sơ. Tách khỏi quyền vào màn hình."
+  },
+  "apis": [
+    { "method": "GET", "path": "/api/v1/roles", "who": "Đã đăng nhập", "does": "Vai trò status=active của chi nhánh, kèm vai trò branchId null. Kèm số user và số quyền." },
+    { "method": "GET", "path": "/api/v1/roles/{id}", "who": "Đã đăng nhập", "does": "Chi tiết vai trò và danh sách quyền." },
+    { "method": "POST", "path": "/api/v1/roles", "who": "ROLE_ADMIN", "body": ["code", "name", "description?", "isSystem?"], "does": "Tạo vai trò." },
+    { "method": "PUT", "path": "/api/v1/roles/{id}", "who": "ROLE_ADMIN", "does": "Sửa name và description. Từ chối nếu isSystem. Không đổi code." },
+    { "method": "DELETE", "path": "/api/v1/roles/{id}", "who": "ROLE_ADMIN", "does": "Xóa bản ghi. Từ chối nếu isSystem hoặc còn user_roles." },
+    { "method": "GET", "path": "/api/v1/permissions", "who": "PERM_MANAGE", "does": "Toàn bộ danh mục quyền." },
+    { "method": "GET", "path": "/api/v1/permissions/matrix", "who": "PERM_MANAGE", "does": "Ma trận vai trò × quyền." },
+    { "method": "POST", "path": "/api/v1/permissions/assign", "who": "ROLE_ADMIN và PERM_MANAGE", "body": { "roleId": "number", "permissionIds": "number[] có thể rỗng" }, "does": "Thay toàn bộ quyền của vai trò." },
+    { "method": "PUT", "path": "/api/v1/users/{username}", "who": "ROLE_ADMIN hoặc ROLE_MANAGER, và USER_UPDATE", "does": "Nếu body có roleId thì đổi vai trò B-Office của username." }
+  ],
+  "tables": {
+    "roles": "Vai trò. Unique (branch_id, code) và (branch_id, name).",
+    "permissions": "Danh mục quyền. code unique toàn hệ thống.",
+    "role_permissions": "Gán quyền. Unique (role_id, permission_id).",
+    "user_roles": "Một dòng một username. role_id là vai trò B-Office hiện tại."
+  }
+}

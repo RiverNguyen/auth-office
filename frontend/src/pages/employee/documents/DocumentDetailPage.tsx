@@ -161,6 +161,7 @@ const DocumentDetailPage: React.FC = () => {
 
   const [recallModal, setRecallModal] = useState(false);
   const [recallReason, setRecallReason] = useState("");
+  const [recallMode, setRecallMode] = useState<"draft" | "reopen">("reopen");
   const [recallToStepOrder, setRecallToStepOrder] = useState<number | null>(
     null,
   );
@@ -848,8 +849,14 @@ const DocumentDetailPage: React.FC = () => {
     doc.status === "uploaded" || (!doc.workflowId && !doc.officeDraftKey);
   const canRecallDocument = canRecall;
   const recallStepOptions = visibleWorkflowSteps.filter(
-    (s: any) => Number(s.stepOrder) <= Number(doc.currentStep ?? 0),
+    (s: any) =>
+      s.actionType !== "submit" &&
+      Number(s.stepOrder) <= Number(doc.currentStep ?? 0),
   );
+  const overdueRecallStepOrder =
+    doc.status === "overdue" && doc.currentStep != null
+      ? Number(doc.currentStep)
+      : null;
   const signingPdfAttachments = attachments
     .filter((f: any) => {
       const name = String(f.fileName ?? f.name ?? "").toLowerCase();
@@ -988,17 +995,24 @@ const DocumentDetailPage: React.FC = () => {
       message.error("Vui lòng nhập lý do thu hồi");
       return;
     }
-    if (recallToStepOrder == null) {
-      message.error("Vui lòng chọn bước thu hồi");
+    if (recallMode === "reopen" && recallToStepOrder == null) {
+      message.error("Vui lòng chọn bước muốn mở lại");
       return;
     }
     setRecalling(true);
     try {
       await documentService.recallDoc(Number(id), {
         reason: recallReason.trim(),
-        toStepOrder: recallToStepOrder,
+        mode: recallMode,
+        ...(recallMode === "reopen" && recallToStepOrder != null
+          ? { toStepOrder: recallToStepOrder }
+          : {}),
       });
-      message.success("Thu hồi văn bản thành công");
+      message.success(
+        recallMode === "draft"
+          ? "Đã thu hồi về Nháp"
+          : "Đã mở lại bước để trình tiếp",
+      );
       setRecallModal(false);
       setRecallReason("");
       setRecallToStepOrder(null);
@@ -1696,13 +1710,18 @@ const DocumentDetailPage: React.FC = () => {
               block={isCompact}
               icon={<CloseCircleOutlined />}
               onClick={() => {
+                const overdueOption = recallStepOptions.find(
+                  (s: any) => Number(s.stepOrder) === overdueRecallStepOrder,
+                );
                 const defaultStep =
+                  overdueOption?.stepOrder ??
                   recallStepOptions[recallStepOptions.length - 1]?.stepOrder ??
-                  doc.currentStep ??
                   null;
+                setRecallMode(recallStepOptions.length ? "reopen" : "draft");
                 setRecallToStepOrder(
                   defaultStep != null ? Number(defaultStep) : null,
                 );
+                setRecallReason("");
                 setRecallModal(true);
               }}
             >
@@ -2671,25 +2690,67 @@ const DocumentDetailPage: React.FC = () => {
         }}
         okText={"Đồng ý"}
         cancelText={"Hủy"}
+        width={560}
         okButtonProps={{ danger: true, loading: recalling }}
         confirmLoading={recalling}
       >
         <div className="mt-4 space-y-3">
           <div>
-            <p className="text-sm text-gray-600 mb-2">
-              {"Thu hồi về bước:"}
+            <p className="text-sm text-gray-700 mb-2">
+              {"Bạn muốn thu hồi theo cách nào?"}
             </p>
-            <Select
-              style={{ width: "100%" }}
-              placeholder="Chọn bước"
-              value={recallToStepOrder ?? undefined}
-              onChange={(value) => setRecallToStepOrder(Number(value))}
-              options={recallStepOptions.map((s: any) => ({
-                value: Number(s.stepOrder),
-                label: `Bước ${s.stepOrder}: ${s.stepName}`,
-              }))}
-            />
+            <Radio.Group
+              value={recallMode}
+              onChange={(e) => setRecallMode(e.target.value)}
+              style={{ display: "block", width: "100%" }}
+            >
+              <Radio
+                value="draft"
+                style={{
+                  display: "flex",
+                  width: "100%",
+                  marginBottom: 8,
+                  whiteSpace: "normal",
+                }}
+              >
+                {"Về Nháp để chỉnh sửa (hủy toàn bộ ký/duyệt)"}
+              </Radio>
+              <Radio
+                value="reopen"
+                disabled={recallStepOptions.length === 0}
+                style={{
+                  display: "flex",
+                  width: "100%",
+                  whiteSpace: "normal",
+                }}
+              >
+                {"Trình lại từ bước quá hạn / quay về bước trước"}
+              </Radio>
+            </Radio.Group>
           </div>
+          {recallMode === "reopen" && (
+            <div>
+              <p className="text-sm text-gray-600 mb-2">
+                {"Chọn bước muốn mở lại (mặc định là bước quá hạn):"}
+              </p>
+              <Select
+                style={{ width: "100%" }}
+                placeholder="Chọn bước"
+                value={recallToStepOrder ?? undefined}
+                onChange={(value) => setRecallToStepOrder(Number(value))}
+                options={recallStepOptions.map((s: any) => {
+                  const order = Number(s.stepOrder);
+                  const overdue = order === overdueRecallStepOrder;
+                  return {
+                    value: order,
+                    label: `${order}. ${s.stepName}${
+                      overdue ? " (quá hạn — trình lại)" : ""
+                    }`,
+                  };
+                })}
+              />
+            </div>
+          )}
           <div>
             <p className="text-sm text-gray-600 mb-2">
               {"Vui lòng nhập lý do thu hồi văn bản:"}
@@ -2701,11 +2762,6 @@ const DocumentDetailPage: React.FC = () => {
               onChange={(e: any) => setRecallReason(e.target.value)}
             />
           </div>
-          <p className="text-xs text-gray-500">
-            {
-              "Các bước từ bước đã chọn trở đi sẽ được làm lại. Chữ ký/phê duyệt sau bước đó sẽ bị hủy."
-            }
-          </p>
         </div>
       </Modal>
 

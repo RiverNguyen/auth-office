@@ -30,6 +30,7 @@ export class TransformInterceptor<T> implements NestInterceptor<
     const originalUrl = String(request?.originalUrl ?? request?.url ?? '');
 
     if (
+      /\/sso\/callback$/i.test(originalUrl) ||
       /\/office-template\/callback$/i.test(originalUrl) ||
       /\/office-draft\/[^/]+\/callback$/i.test(originalUrl)
     ) {

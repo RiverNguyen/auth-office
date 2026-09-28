@@ -1,19 +1,29 @@
 /**
  * Lưu token auth Supplier + JWT B-Office vào cookie.
  * Cookie sống qua F5; chỉ mất khi hết max-age hoặc bị xóa.
+ *
+ * Contract SSO (Supplier PAT):
+ *   access_token  — Supplier Sanctum access
+ *   refresh_token — Supplier refresh
+ * API /api/v1 dùng access_token của Auth. Cookie eoffice_access_token cũ được xóa.
+ *
+ * Lưu ý: browser JS cookie chưa phải HttpOnly thuần (cần BFF Set-Cookie đầy đủ).
+ * Không dùng localStorage cho token (trừ fallback độ dài cookie).
  */
 
-const COOKIE_REFRESH = 'refresh_token';
-const COOKIE_EOFFICE_TOKEN = 'eoffice_access_token';
-const COOKIE_SUPPLIER_TOKEN = 'supplier_access_token';
-const COOKIE_ACCESS_EXPIRES = 'supplier_access_expires_at';
-const COOKIE_REFRESH_EXPIRES = 'refresh_expires_at';
-const COOKIE_REMEMBER = 'auth_remember_me';
+const COOKIE_ACCESS = "access_token";
+const COOKIE_REFRESH = "refresh_token";
+const COOKIE_EOFFICE_TOKEN = "eoffice_access_token";
+/** Legacy names — đọc để migration session cũ, xóa khi clear. */
+const COOKIE_SUPPLIER_TOKEN_LEGACY = "supplier_access_token";
+const COOKIE_ACCESS_EXPIRES = "supplier_access_expires_at";
+const COOKIE_REFRESH_EXPIRES = "refresh_expires_at";
+const COOKIE_REMEMBER = "auth_remember_me";
 
 /** Giới hạn an toàn dưới ~4KB/cookie (gồm tên + attribute). */
 const MAX_COOKIE_VALUE_CHARS = 3500;
 
-const DEFAULT_ACCESS_MAX_AGE = 8 * 60 * 60; // 8 giờ
+const DEFAULT_ACCESS_MAX_AGE = 15 * 60; // access Auth: 15 phút
 const DEFAULT_REFRESH_MAX_AGE = 3 * 24 * 60 * 60; // 3 ngày
 const DEFAULT_REFRESH_REMEMBER_MAX_AGE = 30 * 24 * 60 * 60; // 30 ngày
 
@@ -37,8 +47,7 @@ function maxAgeSecondsFromIso(
   if (!iso) return fallbackSeconds;
   const ms = Date.parse(iso) - Date.now();
   if (Number.isNaN(ms)) return fallbackSeconds;
-  // Còn hạn: dùng thời gian còn lại (tối thiểu 60s để tránh race)
-  if (ms > 0) return Math.max(60, Math.floor(ms / 1000));
+  if (ms > 0) return Math.max(1, Math.floor(ms / 1000));
   // expires_at đã qua / lệch timezone → vẫn giữ cookie với fallback
   return fallbackSeconds;
 }
@@ -60,7 +69,7 @@ function setCookie(name: string, value: string, maxAgeSeconds: number) {
     }
   }
 
-  const secure = window.location.protocol === 'https:' ? ';Secure' : '';
+  const secure = window.location.protocol === "https:" ? ";Secure" : "";
   document.cookie =
     `${encodeURIComponent(name)}=${encodeURIComponent(value)}` +
     `;path=/;SameSite=Lax;max-age=${maxAgeSeconds}${secure}`;
@@ -74,13 +83,13 @@ function getCookie(name: string): string | null {
     /* ignore */
   }
 
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
   return match ? decodeURIComponent(match[1]) : null;
 }
 
 function deleteCookie(name: string) {
-  const secure = window.location.protocol === 'https:' ? ';Secure' : '';
+  const secure = window.location.protocol === "https:" ? ";Secure" : "";
   document.cookie = `${encodeURIComponent(name)}=;path=/;max-age=0;SameSite=Lax${secure}`;
   try {
     localStorage.removeItem(`cookie_fallback:${name}`);
@@ -108,12 +117,12 @@ export function saveAuthTokens(tokens: {
     rememberMe ? DEFAULT_REFRESH_REMEMBER_MAX_AGE : DEFAULT_REFRESH_MAX_AGE,
   );
 
-  setCookie(COOKIE_EOFFICE_TOKEN, tokens.token, accessMaxAge);
-  setCookie(COOKIE_SUPPLIER_TOKEN, tokens.supplierAccessToken, accessMaxAge);
+  deleteCookie(COOKIE_EOFFICE_TOKEN);
+  setCookie(COOKIE_ACCESS, tokens.supplierAccessToken, accessMaxAge);
+  // Dọn legacy name nếu còn
+  deleteCookie(COOKIE_SUPPLIER_TOKEN_LEGACY);
 
-  if (tokens.refreshToken) {
-    setCookie(COOKIE_REFRESH, tokens.refreshToken, refreshMaxAge);
-  }
+  // refresh_token do server đặt HttpOnly. JS không ghi và không đọc được.
 
   if (tokens.accessExpiresAt) {
     setCookie(COOKIE_ACCESS_EXPIRES, tokens.accessExpiresAt, accessMaxAge);
@@ -122,17 +131,18 @@ export function saveAuthTokens(tokens: {
     setCookie(COOKIE_REFRESH_EXPIRES, tokens.refreshExpiresAt, refreshMaxAge);
   }
 
-  setCookie(COOKIE_REMEMBER, rememberMe ? '1' : '0', refreshMaxAge);
+  setCookie(COOKIE_REMEMBER, rememberMe ? "1" : "0", refreshMaxAge);
 }
 
 export function loadAuthTokens(): StoredAuthTokens {
   return {
     token: getCookie(COOKIE_EOFFICE_TOKEN),
-    supplierAccessToken: getCookie(COOKIE_SUPPLIER_TOKEN),
+    supplierAccessToken:
+      getCookie(COOKIE_ACCESS) || getCookie(COOKIE_SUPPLIER_TOKEN_LEGACY),
     refreshToken: getCookie(COOKIE_REFRESH),
     accessExpiresAt: getCookie(COOKIE_ACCESS_EXPIRES),
     refreshExpiresAt: getCookie(COOKIE_REFRESH_EXPIRES),
-    rememberMe: getCookie(COOKIE_REMEMBER) === '1',
+    rememberMe: getCookie(COOKIE_REMEMBER) === "1",
   };
 }
 
@@ -141,7 +151,7 @@ export function getRefreshToken(): string | null {
 }
 
 export function getSupplierAccessToken(): string | null {
-  return getCookie(COOKIE_SUPPLIER_TOKEN);
+  return getCookie(COOKIE_ACCESS) || getCookie(COOKIE_SUPPLIER_TOKEN_LEGACY);
 }
 
 export function getEofficeAccessToken(): string | null {
@@ -151,8 +161,9 @@ export function getEofficeAccessToken(): string | null {
 export function clearAuthTokens(): void {
   [
     COOKIE_REFRESH,
+    COOKIE_ACCESS,
+    COOKIE_SUPPLIER_TOKEN_LEGACY,
     COOKIE_EOFFICE_TOKEN,
-    COOKIE_SUPPLIER_TOKEN,
     COOKIE_ACCESS_EXPIRES,
     COOKIE_REFRESH_EXPIRES,
     COOKIE_REMEMBER,
@@ -160,12 +171,14 @@ export function clearAuthTokens(): void {
 
   // Dọn key localStorage của bản lưu tạm thời trước đó
   [
-    'eoffice_access_token',
-    'supplier_access_token',
-    'supplier_refresh_token',
-    'supplier_access_expires_at',
-    'supplier_refresh_expires_at',
-    'auth_remember_me',
+    "access_token",
+    "refresh_token",
+    "eoffice_access_token",
+    "supplier_access_token",
+    "supplier_refresh_token",
+    "supplier_access_expires_at",
+    "supplier_refresh_expires_at",
+    "auth_remember_me",
   ].forEach((key) => {
     try {
       localStorage.removeItem(key);
@@ -175,7 +188,7 @@ export function clearAuthTokens(): void {
   });
 }
 
-/** Access token Supplier còn hạn không (buffer 30s). */
+/** Access token Auth còn hạn không. Gia hạn sớm 30 giây trước mốc 15 phút. */
 export function isSupplierAccessTokenFresh(): boolean {
   const token = getSupplierAccessToken();
   if (!token) return false;

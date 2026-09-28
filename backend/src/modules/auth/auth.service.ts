@@ -9,7 +9,6 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { JwtPayload } from '../../core/strategies/jwt.strategy';
@@ -26,6 +25,10 @@ import { BravoDepartmentService } from '../sync/bravo-department.service';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
 import { SupplierUsersRepository } from '../sync/supplier-users.repository';
 import { jsonInput } from '../../utils/prisma-json.util';
+import type {
+  Request as ExpressRequest,
+  Response as ExpressResponse,
+} from 'express';
 
 interface SupplierSsoUser {
   id: number | string;
@@ -55,16 +58,36 @@ interface SupplierSsoVerifyResponse {
   error_code?: string;
   code?: string;
   message?: string;
+  /** Laravel envelope: { success, data: { ...tokens, user } } */
+  data?: SupplierSsoVerifyResponse;
+  error?: { code?: string; message?: string };
 }
 
 const SSO_PASSWORD_MESSAGE =
   'Mật khẩu được quản lý bởi Supplier SSO. Vui lòng đổi mật khẩu trên hệ thống đăng nhập tập trung.';
 
+type RefreshRotation = {
+  access_token: string;
+  refresh_token: string | null;
+  expires_at: string | null;
+  refresh_expires_at: string | null;
+  token_type: string;
+  remember_me: boolean;
+};
+
 @Injectable()
 export class AuthService {
+  /** Một refresh token cũ chỉ được gửi lên Auth API một lần. */
+  private refreshFlights = new Map<string, Promise<RefreshRotation>>();
+
+  /** access_token Auth vừa xác thực — tránh gọi /me cho mọi request. */
+  private accessUserCache = new Map<
+    string,
+    { user: JwtPayload; exp: number }
+  >();
+
   constructor(
     private prisma: PrismaService,
-    private jwtService: JwtService,
     private systemLog: SystemLogService,
     private bravoEmployees: BravoEmployeeService,
     private bravoDepartments: BravoDepartmentService,
@@ -110,7 +133,83 @@ export class AuthService {
   }
 
   private getSupplierErrorCode(payload: SupplierSsoVerifyResponse): string {
-    return String(payload.error_code || payload.code || '').trim();
+    return String(
+      payload.error_code || payload.code || payload.error?.code || '',
+    ).trim();
+  }
+
+  /** Đọc access/refresh từ Set-Cookie khi Gateway không đưa token vào JSON body. */
+  private parseSetCookieTokens(response: Response): {
+    access_token?: string;
+    refresh_token?: string;
+  } {
+    const headers = response.headers as Headers & {
+      getSetCookie?: () => string[];
+    };
+    const rawList: string[] =
+      typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+    if (rawList.length === 0) {
+      const joined = response.headers.get('set-cookie');
+      if (joined) {
+        rawList.push(...joined.split(/,(?=\s*[^;=]+=)/).map((s) => s.trim()));
+      }
+    }
+
+    const out: { access_token?: string; refresh_token?: string } = {};
+    for (const raw of rawList) {
+      const pair = raw.split(';')[0] ?? '';
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const name = pair.slice(0, eq).trim();
+      let value = pair.slice(eq + 1).trim();
+      try {
+        value = decodeURIComponent(value);
+      } catch {
+        /* giữ nguyên */
+      }
+      if (name === 'access_token' || name === 'supplier_access_token') {
+        out.access_token = value;
+      }
+      if (name === 'refresh_token' || name === 'supplier_refresh_token') {
+        out.refresh_token = value;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Laravel Auth thường trả { success, data: { access_token, refresh_token, user, ... } }.
+   * Gộp flat + nested để không mất refresh_token.
+   */
+  private normalizeSupplierVerifyPayload(
+    raw: SupplierSsoVerifyResponse,
+  ): SupplierSsoVerifyResponse {
+    const nested = raw?.data && typeof raw.data === 'object' ? raw.data : null;
+    const merged: SupplierSsoVerifyResponse = {
+      ...nested,
+      ...raw,
+      access_token: raw.access_token ?? nested?.access_token,
+      refresh_token: raw.refresh_token ?? nested?.refresh_token,
+      token_type: raw.token_type ?? nested?.token_type,
+      expires_at: raw.expires_at ?? nested?.expires_at,
+      refresh_expires_at: raw.refresh_expires_at ?? nested?.refresh_expires_at,
+      remember_me: raw.remember_me ?? nested?.remember_me,
+      app_code: raw.app_code ?? nested?.app_code,
+      mfa_verified: raw.mfa_verified ?? nested?.mfa_verified,
+      verified_at: raw.verified_at ?? nested?.verified_at,
+      user: raw.user ?? nested?.user,
+      error_code:
+        raw.error_code ||
+        raw.code ||
+        raw.error?.code ||
+        nested?.error_code ||
+        nested?.code,
+      message: raw.message || raw.error?.message || nested?.message,
+      success: raw.success ?? nested?.success,
+    };
+    delete merged.data;
+    delete merged.error;
+    return merged;
   }
 
   private throwSsoExchangeError(
@@ -121,8 +220,10 @@ export class AuthService {
       ? this.getSupplierErrorCode(supplierPayload)
       : '';
     const messageByCode: Record<string, string> = {
-      SSO_CLIENT_INVALID: 'Cấu hình SSO chưa hợp lệ',
-      SSO_CLIENT_SECRET_INVALID: 'Cấu hình SSO chưa hợp lệ',
+      SSO_CLIENT_INVALID:
+        'SSO client_id chưa được đăng ký trên Login Gateway (SSO_CLIENT_INVALID)',
+      SSO_CLIENT_SECRET_INVALID:
+        'SSO client_secret không khớp với Gateway (SSO_CLIENT_SECRET_INVALID)',
       SSO_CODE_INVALID: 'Mã đăng nhập SSO không hợp lệ',
       SSO_CODE_APP_MISMATCH: 'Mã đăng nhập SSO không đúng ứng dụng',
       SSO_CODE_ALREADY_USED: 'Mã đăng nhập SSO đã được sử dụng',
@@ -156,6 +257,8 @@ export class AuthService {
           supplierPayload?.message ||
           'Đăng nhập SSO không hợp lệ',
         errorCode: errorCode || 'SSO_EXCHANGE_FAILED',
+        // Giúp FE/debug phân biệt client vs secret vs code
+        data: errorCode ? { errorCode } : null,
       },
       httpStatus,
     );
@@ -372,12 +475,14 @@ export class AuthService {
 
     const roleInclude = { Role: true } as const;
 
-    const existing = await this.prisma.userRole.findFirst({
+    const matches = await this.prisma.userRole.findMany({
       where: { username: equalsIns(username) },
       include: roleInclude,
+      orderBy: { createdAt: 'asc' },
     });
 
-    if (existing) {
+    if (matches.length > 0) {
+      const existing = await this.collapseCaseDuplicateRoles(matches);
       if (existing.status !== 'active') {
         throw new HttpException(
           {
@@ -411,6 +516,48 @@ export class AuthService {
   }
 
   /**
+   * user_roles.username là khóa chính phân biệt hoa/thường.
+   * Cùng một người có thể có hai dòng (THUYCT và thuyct). Giữ username cũ
+   * vì văn bản đã ghi username đó, và lấy vai trò của dòng được sửa gần nhất.
+   */
+  private async collapseCaseDuplicateRoles<
+    T extends {
+      username: string;
+      roleId: number;
+      status: string;
+      updatedAt: Date;
+      createdAt: Date;
+    },
+  >(matches: T[]): Promise<T> {
+    const canonical = matches[0];
+    if (matches.length === 1) return canonical;
+
+    const latest = [...matches].sort(
+      (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
+    )[0];
+    const duplicates = matches.filter(
+      (row) => row.username !== canonical.username,
+    );
+
+    if (canonical.roleId !== latest.roleId || canonical.status !== latest.status) {
+      await this.prisma.userRole.update({
+        where: { username: canonical.username },
+        data: { roleId: latest.roleId, status: latest.status },
+      });
+    }
+
+    await this.prisma.userRole.deleteMany({
+      where: { username: { in: duplicates.map((row) => row.username) } },
+    });
+
+    const merged = await this.prisma.userRole.findUnique({
+      where: { username: canonical.username },
+      include: { Role: true },
+    });
+    return (merged ?? canonical) as T;
+  }
+
+  /**
    * Org fields live on Supplier — E-Office no longer persists them on user_profile.
    * Kept for API compatibility; returns current local role profile + echo of DTO.
    */
@@ -439,22 +586,24 @@ export class AuthService {
 
   async ssoExchange(dto: SsoExchangeDto) {
     const verifyUrl = this.config.get<string>('SUPPLIER_SSO_VERIFY_URL');
-    const clientId = this.config.get<string>('SSO_CLIENT_ID') || 'boffice';
-    const clientSecret = this.config.get<string>('SSO_CLIENT_SECRET');
+    const clientId = this.config.get<string>('SSO_CLIENT_ID') || 'boffice-web';
+    const appCode = this.config.get<string>('SSO_APP_CODE') || 'boffice';
+    // Secret chỉ server-side — hỗ trợ alias SSO_BOFFICE_CLIENT_SECRET theo tài liệu tích hợp
+    const clientSecret =
+      this.config.get<string>('SSO_CLIENT_SECRET') ||
+      this.config.get<string>('SSO_BOFFICE_CLIENT_SECRET');
 
     if (!verifyUrl || !clientSecret) {
       throw new ForbiddenException('Cấu hình SSO chưa đầy đủ');
     }
 
+    // remember_me đã gắn trên code lúc Gateway cấp. Không gửi từ app.
     const verifyBody: Record<string, unknown> = {
       code: dto.code,
       client_id: clientId,
       client_secret: clientSecret,
-      device_label: dto.device_label?.trim() || 'B-Office Web',
+      device_label: (dto.device_label?.trim() || 'B-Office Web').slice(0, 100),
     };
-    if (typeof dto.remember_me === 'boolean') {
-      verifyBody.remember_me = dto.remember_me;
-    }
 
     let supplierPayload: SupplierSsoVerifyResponse;
     let supplierStatus = HttpStatus.OK;
@@ -468,8 +617,18 @@ export class AuthService {
         body: JSON.stringify(verifyBody),
       });
       supplierStatus = response.status;
-      supplierPayload = (await response.json()) as SupplierSsoVerifyResponse;
-    } catch {
+      const rawJson = (await response.json()) as SupplierSsoVerifyResponse;
+      supplierPayload = this.normalizeSupplierVerifyPayload(rawJson);
+      // Gateway BFF có thể chỉ set token qua Set-Cookie, không đưa vào JSON
+      const cookieTokens = this.parseSetCookieTokens(response);
+      if (!supplierPayload.access_token && cookieTokens.access_token) {
+        supplierPayload.access_token = cookieTokens.access_token;
+      }
+      if (!supplierPayload.refresh_token && cookieTokens.refresh_token) {
+        supplierPayload.refresh_token = cookieTokens.refresh_token;
+      }
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
       throw new HttpException(
         'Không thể kết nối máy chủ xác thực SSO',
         HttpStatus.BAD_GATEWAY,
@@ -484,9 +643,19 @@ export class AuthService {
       this.throwSsoExchangeError(supplierStatus, supplierPayload);
     }
 
+    if (!supplierPayload.access_token) {
+      throw new HttpException(
+        'Gateway SSO không trả access_token (JSON lẫn Set-Cookie đều trống)',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+
+    // refresh_token có thể thiếu nếu Gateway không rotate / remember_me=false —
+    // vẫn cho đăng nhập; FE sẽ không gọi /refresh khi thiếu cookie.
+
     if (
       supplierPayload.app_code &&
-      supplierPayload.app_code.toLowerCase() !== clientId.toLowerCase()
+      supplierPayload.app_code.toLowerCase() !== appCode.toLowerCase()
     ) {
       this.throwSsoExchangeError(HttpStatus.UNAUTHORIZED, {
         ...supplierPayload,
@@ -628,33 +797,11 @@ export class AuthService {
       profile: supplierUser.profile ?? {},
     };
 
-    const payload: JwtPayload = {
-      sub: localUser.username,
-      username: user.username,
-      branchId: defaultBranchId,
-      roleCode: user.roleCode,
-      roleId: localUser.roleId,
-      fullName: user.fullName,
-      email: user.email,
-      phone: user.phone,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      roleName: user.roleName,
-      roles: user.roles,
-      permissions,
-      supplierUserId: user.supplierUserId,
-      userType: user.type,
-      status: user.status,
-      departmentName: user.departmentName,
-      positionName: user.positionName,
-      mustChangePassword: user.mustChangePassword,
-    };
-
     return {
       message: 'Đăng nhập SSO thành công',
       data: {
-        accessToken: this.jwtService.sign(payload),
-        token_source: 'boffice',
+        accessToken: supplierPayload.access_token ?? null,
+        token_source: 'auth',
         supplier_access_token: supplierPayload.access_token ?? null,
         supplier_refresh_token: supplierPayload.refresh_token ?? null,
         token_type: supplierPayload.token_type ?? 'Bearer',
@@ -666,6 +813,457 @@ export class AuthService {
         user,
       },
     };
+  }
+
+  /**
+   * GET /sso/callback — chạy trên server app.
+   * Đổi code, đặt cookie phiên, redirect và không để code trên URL.
+   */
+  async handleBrowserSsoCallback(
+    req: ExpressRequest,
+    res: ExpressResponse,
+  ): Promise<void> {
+    const code = String(req.query.code ?? '').trim();
+    try {
+      if (!/^[a-fA-F0-9]{64}$/.test(code)) {
+        this.clearAuthCookies(res, req);
+        res.redirect(302, this.gatewayLoginUrl('error=sso_failed'));
+        return;
+      }
+
+      const result = await this.ssoExchange({
+        code,
+        device_label: 'B-Office Web',
+      });
+      this.writeAuthCookies(req, res, result.data);
+      const roleCode = result.data.user?.roleCode;
+      const home =
+        roleCode === 'ROLE_ADMIN' ? '/admin/dashboard' : '/dashboard';
+      res.setHeader('Cache-Control', 'no-store');
+      res.redirect(302, this.safeAppPath(req.query.redirect, home));
+    } catch {
+      if (!res.headersSent) {
+        this.clearAuthCookies(res, req);
+        res.setHeader('Cache-Control', 'no-store');
+        res.redirect(302, this.gatewayLoginUrl('error=sso_failed'));
+      }
+    }
+  }
+
+  /**
+   * POST /api/auth/refresh qua server app.
+   * Refresh lấy từ cookie HttpOnly, refresh mới chỉ đọc từ Set-Cookie upstream.
+   */
+  async refreshSupplierSession(req: ExpressRequest, res: ExpressResponse) {
+    const refreshToken = this.readCookie(
+      req,
+      this.config.get<string>('AUTH_REFRESH_COOKIE_NAME') || 'refresh_token',
+    );
+    const refreshExpiresAt = this.readCookie(req, 'refresh_expires_at');
+    const refreshExpired =
+      !!refreshExpiresAt && Date.parse(refreshExpiresAt) <= Date.now();
+    if (!refreshToken || refreshExpired) {
+      this.clearAuthCookies(res, req);
+      throw new UnauthorizedException('Phiên đăng nhập đã hết hạn');
+    }
+
+    let flight = this.refreshFlights.get(refreshToken);
+    if (!flight) {
+      flight = this.rotateRefreshToken(refreshToken).finally(() => {
+        this.refreshFlights.delete(refreshToken);
+      });
+      this.refreshFlights.set(refreshToken, flight);
+    }
+
+    try {
+      const rotated = await flight;
+      this.writeAuthCookies(req, res, {
+        supplier_access_token: rotated.access_token,
+        supplier_refresh_token: rotated.refresh_token,
+        expires_at: rotated.expires_at,
+        refresh_expires_at: rotated.refresh_expires_at,
+        remember_me: rotated.remember_me,
+      });
+      return {
+        message: 'Gia hạn phiên thành công',
+        data: {
+          access_token: rotated.access_token,
+          expires_at: rotated.expires_at,
+          refresh_expires_at: rotated.refresh_expires_at,
+          token_type: rotated.token_type,
+        },
+      };
+    } catch (err) {
+      const status = err instanceof HttpException ? err.getStatus() : 401;
+      if (
+        status === HttpStatus.UNAUTHORIZED ||
+        status === HttpStatus.FORBIDDEN
+      ) {
+        this.clearAuthCookies(res, req);
+      }
+      if (err instanceof HttpException) throw err;
+      throw new UnauthorizedException('Phiên đăng nhập đã hết hạn');
+    }
+  }
+
+  /**
+   * Bearer gửi lên /api/v1 là access_token của Auth, không phải JWT tự ký.
+   * Xác thực bằng GET /api/auth/me rồi gắn vai trò B-Office.
+   */
+  async authenticateAccessToken(token: string): Promise<JwtPayload> {
+    const cached = this.accessUserCache.get(token);
+    if (cached && cached.exp > Date.now()) return cached.user;
+
+    const supplierUser = await this.fetchAuthMe(token);
+    const username =
+      supplierUser.username?.trim() ||
+      this.getProfileString(supplierUser.profile, [
+        'username',
+        'userName',
+        'employeeCode',
+      ]);
+    if (!username) {
+      throw new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn');
+    }
+
+    const localUser = await this.ensureUserRole({ username, supplierUser });
+    const permissions = await this.loadPermissionsByRoleCode(
+      localUser.Role.code,
+    );
+    const branchId = await this.resolveDefaultBranchId();
+    const fullName =
+      this.getProfileString(supplierUser.profile, [
+        'fullName',
+        'full_name',
+        'name',
+        'displayName',
+        'display_name',
+      ]) || username;
+
+    const user: JwtPayload = {
+      sub: localUser.username,
+      username: localUser.username,
+      branchId,
+      roleCode: localUser.Role.code,
+      roleId: localUser.roleId,
+      fullName,
+      email: supplierUser.email ?? null,
+      phone: this.getProfileString(supplierUser.profile, [
+        'phone',
+        'tel',
+        'mobile',
+      ]),
+      displayName: this.getProfileString(supplierUser.profile, [
+        'displayName',
+        'display_name',
+        'name',
+      ]),
+      avatarUrl: this.normalizeSsoAvatarUrl(
+        this.getProfileString(supplierUser.profile, [
+          'avatarUrl',
+          'avatar_url',
+          'avatar',
+          'image',
+          'image_url',
+        ]),
+      ),
+      roleName: localUser.Role.name,
+      roles: [localUser.Role.code],
+      permissions,
+      supplierUserId: supplierUser.id,
+      userType: supplierUser.type ?? null,
+      status: localUser.status,
+      departmentName: this.getProfileString(supplierUser.profile, [
+        'dept_name',
+        'departmentName',
+        'department_name',
+      ]),
+      positionName: this.getProfileString(supplierUser.profile, [
+        'job_position_name',
+        'jobPositionName',
+        'positionName',
+      ]),
+      mustChangePassword: Boolean(supplierUser.must_change_password),
+    };
+
+    this.accessUserCache.set(token, { user, exp: Date.now() + 10_000 });
+    return user;
+  }
+
+  private async fetchAuthMe(token: string): Promise<SupplierSsoUser> {
+    const base = (
+      this.config.get<string>('AUTH_API_BASE_URL') ||
+      'https://login.batecoportal.vn/api/auth'
+    ).replace(/\/$/, '');
+
+    let response: globalThis.Response;
+    try {
+      response = await fetch(`${base}/me`, {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch {
+      throw new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn');
+    }
+
+    if (!response.ok) {
+      throw new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn');
+    }
+
+    const raw = (await response.json().catch(() => ({}))) as {
+      user?: SupplierSsoUser;
+      data?: { user?: SupplierSsoUser } | SupplierSsoUser;
+    };
+    const nested =
+      raw.data && typeof raw.data === 'object' && 'user' in raw.data
+        ? raw.data.user
+        : (raw.data as SupplierSsoUser | undefined);
+    const user = raw.user ?? nested;
+    if (!user || typeof user !== 'object') {
+      throw new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn');
+    }
+    return user;
+  }
+
+  readSessionTokens(req: ExpressRequest) {
+    const accessName =
+      this.config.get<string>('AUTH_ACCESS_COOKIE_NAME') || 'access_token';
+    const refreshName =
+      this.config.get<string>('AUTH_REFRESH_COOKIE_NAME') || 'refresh_token';
+    return {
+      accessToken: this.readCookie(req, accessName),
+      refreshToken: this.readCookie(req, refreshName),
+      accessExpiresAt: this.readCookie(req, 'supplier_access_expires_at'),
+      refreshExpiresAt: this.readCookie(req, 'refresh_expires_at'),
+    };
+  }
+
+  clearAuthCookies(res: ExpressResponse, req?: ExpressRequest): void {
+    const names = [
+      this.config.get<string>('AUTH_REFRESH_COOKIE_NAME') || 'refresh_token',
+      this.config.get<string>('AUTH_ACCESS_COOKIE_NAME') || 'access_token',
+      'eoffice_access_token',
+      'supplier_access_token',
+      'supplier_access_expires_at',
+      'refresh_expires_at',
+      'auth_remember_me',
+    ];
+    const base = this.cookieFlags(req);
+    for (const name of names) {
+      res.clearCookie(name, {
+        path: base.path,
+        secure: base.secure,
+        sameSite: base.sameSite,
+        httpOnly:
+          name ===
+          (this.config.get<string>('AUTH_REFRESH_COOKIE_NAME') ||
+            'refresh_token'),
+      });
+    }
+  }
+
+  private async rotateRefreshToken(
+    refreshToken: string,
+  ): Promise<RefreshRotation> {
+    const base = (
+      this.config.get<string>('AUTH_API_BASE_URL') ||
+      'https://login.batecoportal.vn/api/auth'
+    ).replace(/\/$/, '');
+
+    let response: globalThis.Response;
+    try {
+      response = await fetch(`${base}/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+    } catch {
+      throw new HttpException(
+        'Không thể kết nối máy chủ xác thực SSO',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+
+    const raw = (await response
+      .json()
+      .catch(() => ({}))) as SupplierSsoVerifyResponse;
+    const payload = this.normalizeSupplierVerifyPayload(raw);
+    const cookies = this.parseSetCookieTokens(response);
+    if (!payload.access_token && cookies.access_token) {
+      payload.access_token = cookies.access_token;
+    }
+    const nextRefresh = cookies.refresh_token ?? null;
+    if (response.status === HttpStatus.TOO_MANY_REQUESTS) {
+      throw new HttpException(
+        'Bạn thao tác quá nhanh, vui lòng thử lại sau',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const message = String(payload.message || '').toLowerCase();
+
+    if (
+      response.status === HttpStatus.UNAUTHORIZED ||
+      message.includes('refresh reuse') ||
+      !payload.access_token
+    ) {
+      throw new UnauthorizedException(
+        message.includes('refresh reuse')
+          ? 'refresh reuse'
+          : 'Phiên đăng nhập đã hết hạn',
+      );
+    }
+
+    if (!nextRefresh) {
+      throw new UnauthorizedException('Auth API không trả refresh token mới');
+    }
+
+    return {
+      access_token: payload.access_token,
+      refresh_token: nextRefresh,
+      expires_at: payload.expires_at ?? null,
+      refresh_expires_at: payload.refresh_expires_at ?? null,
+      token_type: payload.token_type || 'Bearer',
+      remember_me: Boolean(payload.remember_me),
+    };
+  }
+
+  private writeAuthCookies(
+    req: ExpressRequest,
+    res: ExpressResponse,
+    data: {
+      accessToken?: string | null;
+      supplier_access_token?: string | null;
+      supplier_refresh_token?: string | null;
+      expires_at?: string | null;
+      refresh_expires_at?: string | null;
+      remember_me?: boolean;
+    },
+  ): void {
+    const flags = this.cookieFlags(req);
+    const accessFallbackSec = 15 * 60;
+    const refreshFallbackSec = data.remember_me
+      ? 30 * 24 * 60 * 60
+      : 3 * 24 * 60 * 60;
+    const accessExpiresAt = this.expiryIso(data.expires_at, accessFallbackSec);
+    const refreshExpiresAt = this.expiryIso(
+      data.refresh_expires_at,
+      refreshFallbackSec,
+    );
+    const accessMaxAge = this.maxAgeMs(accessExpiresAt, accessFallbackSec);
+    const refreshMaxAge = this.maxAgeMs(refreshExpiresAt, refreshFallbackSec);
+    if (data.supplier_refresh_token) {
+      res.cookie(
+        this.config.get<string>('AUTH_REFRESH_COOKIE_NAME') || 'refresh_token',
+        data.supplier_refresh_token,
+        { ...flags, httpOnly: true, maxAge: refreshMaxAge },
+      );
+      res.cookie('refresh_expires_at', refreshExpiresAt, {
+        ...flags,
+        httpOnly: false,
+        maxAge: refreshMaxAge,
+      });
+    }
+    if (data.supplier_access_token) {
+      res.cookie(
+        this.config.get<string>('AUTH_ACCESS_COOKIE_NAME') || 'access_token',
+        data.supplier_access_token,
+        { ...flags, httpOnly: false, maxAge: accessMaxAge },
+      );
+    }
+    res.clearCookie('eoffice_access_token', {
+      path: flags.path,
+      secure: flags.secure,
+      sameSite: flags.sameSite,
+    });
+    res.cookie('supplier_access_expires_at', accessExpiresAt, {
+      ...flags,
+      httpOnly: false,
+      maxAge: accessMaxAge,
+    });
+    res.cookie('auth_remember_me', data.remember_me ? '1' : '0', {
+      ...flags,
+      httpOnly: false,
+      maxAge: refreshMaxAge,
+    });
+  }
+
+  private cookieFlags(req?: ExpressRequest) {
+    const forwarded = String(req?.headers?.['x-forwarded-proto'] ?? '');
+    const secure =
+      this.config.get<string>('AUTH_COOKIE_SECURE') === 'true' ||
+      forwarded.split(',')[0].trim() === 'https';
+    const sameSiteRaw = (
+      this.config.get<string>('AUTH_COOKIE_SAMESITE') || 'lax'
+    ).toLowerCase();
+    const sameSite: 'lax' | 'strict' | 'none' =
+      sameSiteRaw === 'strict' || sameSiteRaw === 'none' ? sameSiteRaw : 'lax';
+    return {
+      secure,
+      sameSite,
+      path: this.config.get<string>('AUTH_COOKIE_PATH') || '/',
+    };
+  }
+
+  private expiryIso(iso: string | null | undefined, fallbackSeconds: number): string {
+    const ms = iso ? Date.parse(iso) : Number.NaN;
+    if (!Number.isNaN(ms) && ms > Date.now()) return new Date(ms).toISOString();
+    return new Date(Date.now() + fallbackSeconds * 1000).toISOString();
+  }
+
+  private maxAgeMs(
+    iso: string | null | undefined,
+    fallbackSeconds: number,
+  ): number {
+    if (!iso) return fallbackSeconds * 1000;
+    const ms = Date.parse(iso) - Date.now();
+    if (Number.isNaN(ms) || ms <= 0) return fallbackSeconds * 1000;
+    return Math.max(60_000, ms);
+  }
+
+  private readCookie(req: ExpressRequest, name: string): string | null {
+    const header = req.headers.cookie;
+    if (!header) return null;
+    const parts = header.split(';');
+    for (const part of parts) {
+      const eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      const key = part.slice(0, eq).trim();
+      if (key !== name) continue;
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+    return null;
+  }
+
+  private gatewayLoginUrl(query: string): string {
+    const base = (
+      this.config.get<string>('LOGIN_URL') || 'https://login.batecoportal.vn'
+    ).replace(/\/$/, '');
+    return `${base}/login?${query}`;
+  }
+
+  /** Path tương đối bắt đầu bằng /, không phải // và không phải URL tuyệt đối. */
+  private safeAppPath(raw: unknown, home: string): string {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value !== 'string') return home;
+    const path = value.trim();
+    if (
+      !path.startsWith('/') ||
+      path.startsWith('//') ||
+      path.includes('://') ||
+      path.includes('\\')
+    ) {
+      return home;
+    }
+    return path;
   }
 
   private normalizeBravoDepartmentIds(value: unknown): number[] {
@@ -874,8 +1472,7 @@ export class AuthService {
       typeof enriched.fullName === 'string' ? enriched.fullName.trim() : '';
     const fullNameIsUsername =
       !currentFullName ||
-      (username &&
-        currentFullName.toLowerCase() === username.toLowerCase());
+      (username && currentFullName.toLowerCase() === username.toLowerCase());
     if (fullNameIsUsername && this.bravoEmployees.isConfigured() && username) {
       try {
         const account =
@@ -886,10 +1483,7 @@ export class AuthService {
           const rows = await this.bravoEmployees.findEmployeesByCodes([code]);
           bravoName = rows[0]?.Name?.trim() || bravoName;
         }
-        if (
-          bravoName &&
-          bravoName.toLowerCase() !== username.toLowerCase()
-        ) {
+        if (bravoName && bravoName.toLowerCase() !== username.toLowerCase()) {
           enriched.fullName = bravoName;
           enriched.displayName = bravoName;
         }

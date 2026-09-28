@@ -68,7 +68,7 @@ import {
 } from "@/utils/allowedFileExtensions";
 import { MisaSignatureCreatorModal } from "./MisaSignatureCreatorModal";
 import { ApprovalSignatureCreatorModal } from "./ApprovalSignatureCreatorModal";
-import { redirectToSupplierLogin } from "@/utils/supplierAuth";
+import { redirectToGatewayLogout, redirectToSupplierLogin } from "@/utils/supplierAuth";
 
 import { parseStringArray } from "@/utils/parseJsonArray";
 
@@ -896,14 +896,13 @@ const SessionsSection: React.FC = () => {
           await authService.logoutAll();
           message.success("Đã đăng xuất trên mọi thiết bị");
           logoutStore();
-          redirectToSupplierLogin();
+          redirectToGatewayLogout();
         } catch (err: any) {
           message.error(
             supplierErrorMessage(err, "Không thể đăng xuất mọi thiết bị"),
           );
-          // Token có thể đã bị thu hồi — vẫn đưa về login
           logoutStore();
-          redirectToSupplierLogin();
+          redirectToGatewayLogout();
         } finally {
           setLoggingOutAll(false);
         }

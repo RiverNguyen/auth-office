@@ -8,7 +8,6 @@ import {
   Breadcrumb,
   Drawer,
   Button,
-  message,
 } from "antd";
 import {
   BellOutlined,
@@ -30,6 +29,9 @@ import notificationService from "@/services/notificationService";
 import { useWorkflowDesktopNotifications } from "@/hooks/useWorkflowDesktopNotifications";
 import settingsService from "@/services/settingsService";
 import authService from "@/services/authService";
+import apiClient from "@/services/apiClient";
+import { mapBackendAuthUser } from "@/utils/supplierSessionUser";
+import { redirectToGatewayLogout, redirectToGatewayPicker } from "@/utils/supplierAuth";
 import {
   getSystemNotificationPermission,
   isSystemNotificationSupported,
@@ -81,9 +83,6 @@ const AppLayout: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [switchingApp, setSwitchingApp] = useState<"portal" | "supplier" | null>(
-    null,
-  );
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT_QUERY);
   const navigate = useNavigate();
   const location = useLocation();
@@ -217,20 +216,33 @@ const AppLayout: React.FC = () => {
   useEffect(() => {
     if (!user) return;
     const syncPermissions = () => {
-      authService
-        .getMyPermissions()
-        .then((perms) => {
+      apiClient
+        .get("/api/v1/auth/session")
+        .then((res) => {
+          const data = res.data?.data ?? res.data;
+          if (!data || typeof data !== "object") return;
+          const mapped = mapBackendAuthUser(data);
           const latestUser = useAuthStore.getState().user;
           if (!latestUser) return;
-          if (!Array.isArray(perms)) return;
+          const perms = mapped.permissions ?? [];
           const current = latestUser.permissions ?? [];
-          const changed =
+          const permsChanged =
             current.length !== perms.length ||
             !perms.every((p) => current.includes(p)) ||
             !current.every((p) => perms.includes(p));
-          if (changed) {
-            setUser({ ...latestUser, permissions: perms });
+          if (
+            latestUser.role === mapped.role &&
+            latestUser.roleName === mapped.roleName &&
+            !permsChanged
+          ) {
+            return;
           }
+          setUser({
+            ...latestUser,
+            role: mapped.role,
+            roleName: mapped.roleName,
+            permissions: perms,
+          });
         })
         .catch(() => {
           /* ignore */
@@ -300,23 +312,6 @@ const AppLayout: React.FC = () => {
     return matched[0]?.key || "dashboard";
   })();
 
-  const handleSsoSwitch = async (appCode: "portal" | "supplier") => {
-    if (switchingApp) return;
-    setSwitchingApp(appCode);
-    try {
-      const res = await authService.ssoSwitch(appCode);
-      window.location.assign(res.redirect_url);
-    } catch (err: any) {
-      const apiMessage =
-        err?.response?.data?.message ||
-        err?.response?.data?.error ||
-        err?.message ||
-        "Không thể chuyển hệ thống. Vui lòng thử lại.";
-      message.error(apiMessage);
-      setSwitchingApp(null);
-    }
-  };
-
   const userMenuItems = [
     {
       key: "profile",
@@ -338,22 +333,17 @@ const AppLayout: React.FC = () => {
     },
     { type: "divider" as const },
     {
-      key: "switch-supplier",
+      key: "leave-app",
       icon: <SwapOutlined />,
-      label:
-        switchingApp === "supplier"
-          ? "Đang chuyển Supplier..."
-          : "Chuyển sang Supplier",
-      disabled: Boolean(switchingApp),
-      onClick: () => handleSsoSwitch("supplier"),
-    },
-    {
-      key: "switch-portal",
-      icon: <SwapOutlined />,
-      label:
-        switchingApp === "portal" ? "Đang chuyển Portal..." : "Chuyển sang Portal",
-      disabled: Boolean(switchingApp),
-      onClick: () => handleSsoSwitch("portal"),
+      label: "Đổi hệ thống",
+      onClick: async () => {
+        try {
+          await authService.leaveApp();
+        } catch {
+          logout();
+          redirectToGatewayPicker();
+        }
+      },
     },
     { type: "divider" as const },
     {
@@ -368,7 +358,7 @@ const AppLayout: React.FC = () => {
           /* ignore */
         }
         logout();
-        navigate("/login");
+        redirectToGatewayLogout();
       },
     },
   ];

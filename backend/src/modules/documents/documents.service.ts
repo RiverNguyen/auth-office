@@ -3903,8 +3903,12 @@ export class DocumentsService {
       throw new BadRequestException('Vui lòng nhập lý do thu hồi');
     }
 
+    const mode = dto.mode === 'draft' ? 'draft' : 'reopen';
     const toStepOrder = Number(dto.toStepOrder);
-    if (!Number.isFinite(toStepOrder) || toStepOrder < 1) {
+    if (
+      mode === 'reopen' &&
+      (!Number.isFinite(toStepOrder) || toStepOrder < 1)
+    ) {
       throw new BadRequestException('Vui lòng chọn bước thu hồi hợp lệ');
     }
 
@@ -3953,6 +3957,65 @@ export class DocumentsService {
       throw new BadRequestException(
         'Văn bản đang được xử lý, vui lòng thử lại sau',
       );
+    }
+
+    if (mode === 'draft') {
+      const attachments = await this.prisma.docAttachment.findMany({
+        where: { documentId: id, deletedAt: null },
+        select: { id: true, fileName: true, filePath: true },
+      });
+      const waitingApprovals = await this.prisma.docApproval.findMany({
+        where: { documentId: id, status: { in: ['waiting', 'processing'] } },
+        select: { approverUsername: true },
+      });
+      await this.prisma.$transaction([
+        this.prisma.docSignature.deleteMany({ where: { documentId: id } }),
+        this.prisma.docApproval.deleteMany({ where: { documentId: id } }),
+        this.prisma.signingSession.deleteMany({ where: { documentId: id } }),
+        ...buildRevertSignedAttachmentOps({
+          prisma: this.prisma,
+          attachments,
+          uploadedByUsername: username,
+          versionsToRevert: 99,
+        }),
+        this.prisma.document.update({
+          where: { id },
+          data: {
+            status: 'draft',
+            currentStep: 0,
+            submittedAt: null,
+            rejectionReason: null,
+          },
+        }),
+        this.prisma.docHistory.create({
+          data: {
+            branchId: doc.branchId,
+            documentId: id,
+            username,
+            action: 'recall',
+            description: `Thu hồi về Nháp để chỉnh sửa: ${reason}`,
+          },
+        }),
+      ]);
+
+      for (const approverUsername of [
+        ...new Set(waitingApprovals.map((a) => a.approverUsername).filter(Boolean)),
+      ]) {
+        if (approverUsername === username) continue;
+        await this.prisma.notification.create({
+          data: {
+            branchId: doc.branchId,
+            username: approverUsername,
+            title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
+            message: `Người trình đã thu hồi văn bản "${doc.title}" về Nháp. Lý do: ${reason}`,
+            type: 'warning',
+            referenceType: 'document',
+            referenceId: id,
+          },
+        });
+      }
+
+      return { message: 'Đã thu hồi văn bản về Nháp' };
     }
 
     const steps = doc.Workflow?.WorkflowSteps ?? [];
@@ -4019,7 +4082,12 @@ export class DocumentsService {
       select: { id: true, fileName: true, filePath: true },
     });
 
-    const isSubmitTarget = targetStep.actionType === 'submit';
+    if (targetStep.actionType === 'submit') {
+      throw new BadRequestException(
+        'Bước trình ký dùng cách thu hồi về Nháp',
+      );
+    }
+
     const txOps: any[] = [];
 
     // Drop open approvals / sessions first
@@ -4064,39 +4132,48 @@ export class DocumentsService {
       );
     }
 
-    if (isSubmitTarget) {
-      // Full withdraw: clear signatures/approvals and mark as withdrawn
-      txOps.push(
-        this.prisma.docSignature.deleteMany({ where: { documentId: id } }),
-        this.prisma.docApproval.deleteMany({ where: { documentId: id } }),
-        ...buildRevertSignedAttachmentOps({
-          prisma: this.prisma,
-          attachments,
-          uploadedByUsername: username,
-          versionsToRevert: 99,
-        }),
-        this.prisma.document.update({
-          where: { id },
-          data: {
-            status: 'withdrawn',
-            currentStep: 0,
-            submittedAt: null,
-            rejectionReason: null,
-          },
-        }),
-        this.prisma.docHistory.create({
-          data: {
-            branchId: doc.branchId,
-            documentId: id,
-            username,
-            action: 'recall',
-            description: `Thu hồi văn bản về bước "${targetStep.stepName}": ${reason}`,
-          },
-        }),
+    const subAssignees = targetStep.Assignees ?? [];
+    let reopenAssignee: string | null;
+    let reopenDeadlineHours: number | null | undefined;
+    if (subAssignees.length > 0) {
+      const firstSub = subAssignees[0];
+      reopenAssignee = await this.resolveAssignee(
+        { ...firstSub, id: targetStep.id, actionType: targetStep.actionType },
+        doc.branchId!,
+        doc.createdByUsername,
+        doc.receiverDepartmentId,
+        (doc as any).specificAssignees,
       );
-
-      await this.prisma.$transaction(txOps);
+      reopenDeadlineHours = firstSub.deadlineHours;
     } else {
+      reopenAssignee = await this.resolveAssignee(
+        targetStep,
+        doc.branchId!,
+        doc.createdByUsername,
+        doc.receiverDepartmentId,
+        (doc as any).specificAssignees,
+      );
+      reopenDeadlineHours = targetStep.deadlineHours;
+    }
+    if (!reopenAssignee) {
+      throw new BadRequestException(
+        `Không tìm thấy người xử lý cho bước "${targetStep.stepName}"`,
+      );
+    }
+    const reopenDeadline = reopenDeadlineHours
+      ? new Date(Date.now() + reopenDeadlineHours * 60 * 60 * 1000)
+      : null;
+    const reopenStatus =
+      STATUS_MAP[
+        resolveSigningStatusKey(
+          targetStep.actionType,
+          targetStep.conditions,
+          getDocumentStepInitialSignOverrides(doc),
+          targetStep.id,
+        )
+      ] ?? 'submitted';
+
+    {
       const latestTargetDone = await this.prisma.docApproval.findFirst({
         where: { documentId: id, stepId: targetStep.id, status: 'done' },
         orderBy: { actedAt: 'desc' },
@@ -4153,8 +4230,6 @@ export class DocumentsService {
         );
       }
 
-      // Thu hồi = đóng văn bản (withdrawn), không mở lại bước chờ xử lý.
-      // Tránh giữ status kiểu signing khiến danh sách hiện "Đang ký" và nút Thu hồi vẫn còn.
       txOps.push(
         this.prisma.docApproval.deleteMany({
           where: {
@@ -4162,10 +4237,21 @@ export class DocumentsService {
             status: { in: ['waiting', 'processing'] },
           },
         }),
+        this.prisma.docApproval.create({
+          data: {
+            branchId: doc.branchId,
+            documentId: id,
+            stepId: targetStep.id,
+            approverUsername: reopenAssignee,
+            action: 'pending',
+            status: 'waiting',
+            deadline: reopenDeadline,
+          },
+        }),
         this.prisma.document.update({
           where: { id },
           data: {
-            status: 'withdrawn',
+            status: reopenStatus,
             currentStep: targetStep.stepOrder,
             rejectionReason: null,
           },
@@ -4175,8 +4261,8 @@ export class DocumentsService {
             branchId: doc.branchId,
             documentId: id,
             username,
-            action: 'recall',
-            description: `Thu hồi văn bản về bước "${targetStep.stepName}": ${reason}`,
+            action: 'resubmit_overdue',
+            description: `Thu hồi và trình lại từ bước "${targetStep.stepName}": ${reason}`,
           },
         }),
       );
@@ -4185,14 +4271,29 @@ export class DocumentsService {
     }
 
     for (const approverUsername of notifyUserIds) {
-      if (approverUsername === username) continue;
+      if (approverUsername === username || approverUsername === reopenAssignee) {
+        continue;
+      }
       await this.prisma.notification.create({
         data: {
           branchId: doc.branchId,
           username: approverUsername,
           title: `Văn bản bị thu hồi: ${doc.documentNumber}`,
-          message: `Người trình đã thu hồi văn bản "${doc.title}" về bước "${targetStep.stepName}". Lý do: ${reason}`,
+          message: `Người trình đã thu hồi văn bản "${doc.title}" và mở lại bước "${targetStep.stepName}". Lý do: ${reason}`,
           type: 'warning',
+          referenceType: 'document',
+          referenceId: id,
+        },
+      });
+    }
+    if (reopenAssignee && reopenAssignee !== username) {
+      await this.prisma.notification.create({
+        data: {
+          branchId: doc.branchId,
+          username: reopenAssignee,
+          title: `Văn bản cần xử lý lại: ${doc.documentNumber}`,
+          message: `Văn bản "${doc.title}" được trình lại ở bước "${targetStep.stepName}". Lý do: ${reason}`,
+          type: 'info',
           referenceType: 'document',
           referenceId: id,
         },

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ConfigProvider, App as AntApp, theme as antdTheme } from "antd";
 import viVN from "antd/locale/vi_VN";
@@ -6,7 +6,8 @@ import viVN from "antd/locale/vi_VN";
 import { lightTheme, darkTheme } from "@/config/theme";
 import { useAuthStore } from "@/store/authStore";
 import { useUIStore } from "@/store/uiStore";
-import { isTokenValid } from "@/services/jwtService";
+import { useAuthReady } from "@/hooks/useAuthReady";
+import { redirectToGatewayLogin } from "@/utils/supplierAuth";
 import AppLayout from "@/layouts/AppLayout";
 
 // ─── Auth (public) ───
@@ -58,14 +59,18 @@ const ProtectedRoute: React.FC<{
   roles?: string[];
   permissions?: string[];
 }> = ({ children, roles, permissions }) => {
-  const { isAuthenticated, user, token, logout } = useAuthStore();
+  const ready = useAuthReady();
+  const { isAuthenticated, user, logout } = useAuthStore();
+  const sessionOk = isAuthenticated && !!user;
 
-  if (!isAuthenticated || !isTokenValid(token)) {
+  useEffect(() => {
+    if (!ready || sessionOk) return;
     if (isAuthenticated) logout();
-    return <Navigate to="/login" replace />;
-  }
+    // Gateway /login (không ?select=1) tự vào last_app qua gateway/sso-login
+    redirectToGatewayLogin();
+  }, [ready, sessionOk, isAuthenticated, logout]);
 
-  if (!user) return <Navigate to="/login" replace />;
+  if (!ready || !sessionOk) return null;
 
   // 1. Permission check: ALWAYS check if screen requires specific permissions
   if (permissions && permissions.length > 0) {
@@ -92,6 +97,21 @@ const ProtectedRoute: React.FC<{
 };
 
 const A = ["ADMIN"]; // Admin only
+
+/** `/` — vào app nếu phiên còn, không đẩy Gateway trước khi đọc session. */
+const HomeGate: React.FC = () => {
+  const ready = useAuthReady();
+  const { isAuthenticated, user } = useAuthStore();
+  const sessionOk = isAuthenticated && !!user;
+
+  useEffect(() => {
+    if (!ready || sessionOk) return;
+    redirectToGatewayLogin();
+  }, [ready, sessionOk]);
+
+  if (!ready || !sessionOk) return null;
+  return <Navigate to="/dashboard" replace />;
+};
 
 const DashboardHome: React.FC = () => {
   const user = useAuthStore((s) => s.user);
@@ -383,7 +403,7 @@ const App: React.FC = () => {
 
             {/* Default */}
             <Route path="/403" element={<Error403Page />} />
-            <Route path="/" element={<Navigate to="/login" replace />} />
+            <Route path="/" element={<HomeGate />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </BrowserRouter>

@@ -51,15 +51,21 @@ import { DomainsModule } from './modules/domains/domains.module';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: (() => {
+        // NestJS: file đầu tiên trong mảng có độ ưu tiên cao nhất
+        // Local: .env.local → .env
+        // Production: .env.production → .env (Docker thường inject env, file chỉ fallback)
+        const isProd = process.env.NODE_ENV === 'production';
+        const base = isProd
+          ? ['.env.production', '.env']
+          : ['.env.local', '.env'];
         const useMssql =
           process.env.DB_PROVIDER === 'sqlserver' ||
           process.env.DB_PROVIDER === 'mssql';
         const mssqlEnv = join(process.cwd(), '.env.mssql');
         if (useMssql && existsSync(mssqlEnv)) {
-          // NestJS: file đầu tiên trong mảng có độ ưu tiên cao nhất
-          return ['.env.mssql', '.env.local', '.env'];
+          return ['.env.mssql', ...base];
         }
-        return ['.env.local', '.env'];
+        return base;
       })(),
     }),
     ScheduleModule.forRoot(),

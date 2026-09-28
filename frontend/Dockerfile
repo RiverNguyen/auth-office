@@ -14,7 +14,9 @@ COPY . .
 RUN cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs \
     && cp src/assets/logo.png public/logo.png
 
-# Build the app using Vite
+# Bắt buộc có .env.production (Vite mode=production). Local dùng .env.development.
+RUN test -f .env.production \
+    || (echo "Missing frontend/.env.production — copy from .env.example" && exit 1)
 RUN npm run build
 
 # Stage 2: Serve the app using Nginx

@@ -71,7 +71,7 @@ frontend/src/assets/  <-- Handled by exception below
 *.avi
 *.mkv
 
-# Local env files
+# Local env files (root + packages — không commit secret)
 .npmrc
 .env
 .env.local
@@ -81,6 +81,12 @@ frontend/src/assets/  <-- Handled by exception below
 .env.production
 .env.staging
 .env.deploy
+backend/.env
+backend/.env.local
+backend/.env.production
+frontend/.env
+frontend/.env.development
+frontend/.env.production
 
 # OS/Debug
 vite.config.ts.timestamp-*

@@ -5,3 +5,12 @@ dist
 *.log
 Dockerfile
 README.md
+
+# Chỉ bake .env.production trong image — loại local/dev env
+.env
+.env.local
+.env.*.local
+.env.development
+.env.development.local
+.env.test
+.env.test.local

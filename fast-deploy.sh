@@ -2,7 +2,7 @@
 # =========================================================================
 # E-Office Bateco - Rapid Deployment (Linux / Ubuntu)
 #
-# Deploy lần đầu (đẩy image + .env + compose + onlyoffice):
+# Deploy lần đầu (đẩy image + .env.production → remote .env + compose + onlyoffice):
 #   ./fast-deploy.sh
 #   ./fast-deploy.sh deploy
 #
@@ -10,6 +10,11 @@
 #   ./fast-deploy.sh update
 #   ./fast-deploy.sh update --backend      # chỉ backend
 #   ./fast-deploy.sh update --frontend     # chỉ frontend
+#
+# Env tách biệt:
+#   .env.local       → chạy local (docker-compose.local.yml)
+#   .env.production  → đẩy lên server khi deploy (remote tên file vẫn là .env)
+#   .env.deploy      → SSH (SERVER_IP / USER / PASSWORD) — không phải app env
 #
 # Optional overrides / mật khẩu SSH:
 #   SERVER_PASSWORD='...' ./fast-deploy.sh update
@@ -19,6 +24,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
+
+# App env cho server (không dùng .env.local)
+if [[ -f "$ROOT/.env.production" ]]; then
+  DEPLOY_ENV_FILE=".env.production"
+elif [[ -f "$ROOT/.env" ]]; then
+  DEPLOY_ENV_FILE=".env"
+  echo "⚠️  Dùng .env (legacy). Nên đổi tên thành .env.production để tách khỏi local."
+else
+  DEPLOY_ENV_FILE=""
+fi
 
 # Load optional local deploy secrets (never commit)
 if [[ -f "$ROOT/.env.deploy" ]]; then
@@ -161,12 +176,11 @@ fi
 
 if [[ "$MODE" == "deploy" ]]; then
   SCP_FILES+=(docker-compose.clean.yml)
-  if [[ -f .env ]]; then
-    SCP_FILES+=(.env)
-  else
+  if [[ -z "${DEPLOY_ENV_FILE}" || ! -f "${DEPLOY_ENV_FILE}" ]]; then
     echo ""
-    echo "⚠️  Không thấy .env ở thư mục gốc repo — deploy lần đầu cần .env."
-    echo "    Copy .env production vào $ROOT/.env rồi chạy lại."
+    echo "⚠️  Không thấy .env.production (hoặc .env) — deploy lần đầu cần env production."
+    echo "    cp .env.example .env.production  # rồi điền giá trị server"
+    echo "    Local dùng .env.local — không đẩy lên SSH."
     exit 1
   fi
 fi
@@ -183,6 +197,9 @@ run "Prepare remote deploy dir" remote_ssh "${SERVER_USER}@${SERVER_IP}" "mkdir 
 run "SCP artifacts" remote_scp "${SCP_FILES[@]}" "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/"
 
 if [[ "$MODE" == "deploy" ]]; then
+  # Remote compose luôn đọc file tên .env — map từ .env.production local
+  run "SCP app env (${DEPLOY_ENV_FILE} → remote .env)" remote_scp "${DEPLOY_ENV_FILE}" \
+    "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/.env"
   run "SCP onlyoffice config" remote_scp deploy/onlyoffice-local.json \
     "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/deploy/onlyoffice-local.json"
 fi

@@ -181,7 +181,14 @@ const documentService = {
     apiClient.post(`/api/v1/documents/${id}/submit`).then((r) => r.data),
 
   /** Thu hồi văn bản đang chờ xử lý (chỉ người trình, trước khi có bước được xử lý) */
-  recallDoc: (id: number, payload: { reason: string; toStepOrder: number }) =>
+  recallDoc: (
+    id: number,
+    payload: {
+      reason: string;
+      mode?: "draft" | "reopen";
+      toStepOrder?: number;
+    },
+  ) =>
     apiClient
       .post(`/api/v1/documents/${id}/recall`, payload)
       .then((r) => r.data),

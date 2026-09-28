@@ -2,7 +2,12 @@
  * API Client — Axios instance with JWT Bearer token interceptor
  */
 import axios from "axios";
-import { getEofficeAccessToken } from "@/utils/authTokenStorage";
+import {
+  clearAuthTokens,
+  getSupplierAccessToken,
+  saveAuthTokens,
+} from "@/utils/authTokenStorage";
+import { getSupplierLoginUrl } from "@/utils/supplierAuth";
 
 const apiClient = axios.create({
   baseURL:
@@ -13,7 +18,7 @@ const apiClient = axios.create({
 });
 
 function readAuthFromStorage(): { token?: string; branchId?: number } {
-  const fromCookie = getEofficeAccessToken();
+  const fromCookie = getSupplierAccessToken();
   const raw = localStorage.getItem("dms-auth");
   if (!raw) return { token: fromCookie || undefined };
   try {
@@ -21,7 +26,7 @@ function readAuthFromStorage(): { token?: string; branchId?: number } {
       state?: { token?: string; user?: { branchId?: number } };
     };
     return {
-      token: state?.state?.token || fromCookie || undefined,
+      token: fromCookie || undefined,
       branchId: state?.state?.user?.branchId,
     };
   } catch {
@@ -51,16 +56,73 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
-// ─── Response interceptor: handle 401 Unauthorized ──────────────────────────
+let refreshOnce: Promise<string | null> | null = null;
+
+function refreshAccessToken(): Promise<string | null> {
+  if (!refreshOnce) {
+    refreshOnce = apiClient
+      .post("/api/v1/auth/refresh")
+      .then((res) => {
+        const data = (res.data?.data ?? res.data) as {
+          access_token?: string;
+          expires_at?: string;
+          refresh_expires_at?: string;
+        };
+        if (!data?.access_token) return null;
+        saveAuthTokens({
+          token: data.access_token,
+          supplierAccessToken: data.access_token,
+          accessExpiresAt: data.expires_at ?? null,
+          refreshExpiresAt: data.refresh_expires_at ?? null,
+        });
+        return data.access_token;
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshOnce = null;
+      });
+  }
+  return refreshOnce;
+}
+
+function endSession() {
+  clearAuthTokens();
+  localStorage.removeItem("dms-auth");
+  void apiClient.post("/api/v1/auth/session/clear").catch(() => undefined);
+  window.location.replace(getSupplierLoginUrl());
+}
+
+// ─── Response interceptor: 401 thì refresh access_token một lần ─────────────
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     if (error.response?.status === 401) {
       const path = window.location.pathname;
-      // Không xóa session khi đang exchange SSO — token mới có thể chưa kịp ghi
-      if (path !== "/login" && path !== "/sso/callback") {
-        localStorage.removeItem("dms-auth");
-        window.location.href = "/login";
+      const url = String(error.config?.url ?? "");
+      const isAuthCall = /auth\/(refresh|session\/clear|sso\/exchange)$/i.test(
+        url,
+      );
+      if (
+        path !== "/login" &&
+        path !== "/sso/callback" &&
+        !isAuthCall &&
+        error.config &&
+        !error.config._retry
+      ) {
+        error.config._retry = true;
+        const access = await refreshAccessToken();
+        if (access) {
+          error.config.headers = error.config.headers ?? {};
+          error.config.headers.Authorization = `Bearer ${access}`;
+          return apiClient.request(error.config);
+        }
+        endSession();
+      } else if (
+        path !== "/login" &&
+        path !== "/sso/callback" &&
+        !/auth\/session\/clear$/i.test(url)
+      ) {
+        endSession();
       }
     }
     // 403 is NOT globally redirected — individual pages/components handle

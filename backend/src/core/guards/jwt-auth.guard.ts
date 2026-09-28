@@ -4,30 +4,31 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { AuthGuard } from '@nestjs/passport';
+import { AuthService } from '../../modules/auth/auth.service';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
-export class JwtAuthGuard extends AuthGuard('jwt') {
-  constructor(private reflector: Reflector) {
-    super();
-  }
+export class JwtAuthGuard {
+  constructor(
+    private reflector: Reflector,
+    private authService: AuthService,
+  ) {}
 
-  canActivate(context: ExecutionContext) {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
     if (isPublic) return true;
-    return super.canActivate(context);
-  }
 
-  handleRequest(err: any, user: any) {
-    if (err || !user) {
-      throw (
-        err || new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn')
-      );
+    const request = context.switchToHttp().getRequest();
+    const header = String(request.headers?.authorization ?? '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) {
+      throw new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn');
     }
-    return user;
+
+    request.user = await this.authService.authenticateAccessToken(token);
+    return true;
   }
 }

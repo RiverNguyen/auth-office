@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -34,8 +35,42 @@ export class AuthController {
   @ApiOperation({
     summary: 'Đổi mã SSO Supplier thành phiên đăng nhập B-Office',
   })
-  ssoExchange(@Body() dto: SsoExchangeDto) {
-    return this.authService.ssoExchange(dto);
+  async ssoExchange(@Body() dto: SsoExchangeDto) {
+    const result = await this.authService.ssoExchange(dto);
+    // Refresh chỉ được đặt bằng cookie HttpOnly ở GET /sso/callback.
+    const { supplier_refresh_token: omittedRefresh, ...data } = result.data;
+    void omittedRefresh;
+    return { ...result, data };
+  }
+
+  @Get('session')
+  @ApiOperation({ summary: 'Phiên hiện tại từ access_token Auth' })
+  session(@CurrentUser() user: JwtUser) {
+    return { message: 'Lấy phiên thành công', data: user };
+  }
+
+  @Get('session-tokens')
+  @ApiOperation({ summary: 'Access và refresh token của phiên hiện tại' })
+  sessionTokens(@Req() req: Request) {
+    return {
+      message: 'Lấy token phiên thành công',
+      data: this.authService.readSessionTokens(req),
+    };
+  }
+
+  /** Gia hạn access token. Refresh đọc từ cookie HttpOnly, không nhận từ body. */
+  @Public()
+  @Post('refresh')
+  refreshSupplierSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.authService.refreshSupplierSession(req, res);
+  }
+
+  /** Xóa cookie phiên trên origin app (kể cả refresh HttpOnly). */
+  @Public()
+  @Post('session/clear')
+  clearSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    this.authService.clearAuthCookies(res, req);
+    return { message: 'Đã xóa phiên', data: null };
   }
 
   @Public()
@@ -100,5 +135,19 @@ export class AuthController {
   @ApiOperation({ summary: 'Cập nhật thông tin cá nhân' })
   updateProfile(@CurrentUser() user: JwtUser, @Body() dto: UpdateProfileDto) {
     return this.authService.updateProfile(user, dto);
+  }
+}
+
+/** GET /sso/callback — ngoài prefix /api/v1, đúng URL Gateway đã đăng ký. */
+@ApiTags('Auth')
+@Controller()
+export class SsoCallbackController {
+  constructor(private authService: AuthService) {}
+
+  @Public()
+  @Get('sso/callback')
+  @ApiOperation({ summary: 'Đổi one-time code SSO và đặt cookie phiên' })
+  callback(@Req() req: Request, @Res() res: Response) {
+    return this.authService.handleBrowserSsoCallback(req, res);
   }
 }

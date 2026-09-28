@@ -10,13 +10,18 @@ import supplierAuthClient, {
 import type { Role } from "@/types";
 import {
   clearAuthTokens,
-  getRefreshToken,
   getSupplierAccessToken,
   isSupplierAccessTokenFresh,
   loadAuthTokens,
   saveAuthTokens,
 } from "@/utils/authTokenStorage";
 import { mapBackendAuthUser } from "@/utils/supplierSessionUser";
+import {
+  redirectToGatewayLogin,
+  redirectToGatewayPicker,
+  safeRelativePath,
+} from "@/utils/supplierAuth";
+import { useAuthStore } from "@/store/authStore";
 
 export interface AuthUser {
   id: number;
@@ -502,26 +507,34 @@ export function mapSupplierMeToProfile(supplierUser: SupplierUser) {
 
 let refreshPromise: Promise<string> | null = null;
 
+async function clearServerSession(): Promise<void> {
+  try {
+    await apiClient.post("/api/v1/auth/session/clear");
+  } catch {
+    /* cookie HttpOnly vẫn cần server xóa; lỗi mạng thì xóa phần JS được */
+  }
+  clearAuthTokens();
+}
+
 async function refreshSupplierAccessToken(): Promise<string> {
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
-    const refreshToken = getRefreshToken();
-    const { rememberMe, token: eofficeToken } = loadAuthTokens();
-    const body = refreshToken ? { refresh_token: refreshToken } : {};
-    const res = await supplierAuthClient.post("/api/auth/refresh", body);
-    const data = res.data as {
+    const { rememberMe } = loadAuthTokens();
+    const res = await apiClient.post("/api/v1/auth/refresh");
+    const raw = res.data as Record<string, unknown>;
+    const data = (
+      raw?.data && typeof raw.data === "object" ? raw.data : raw
+    ) as {
       access_token?: string;
-      refresh_token?: string;
       expires_at?: string;
       refresh_expires_at?: string;
     };
     if (!data.access_token) throw new Error("Refresh token thất bại");
 
     saveAuthTokens({
-      token: eofficeToken || data.access_token,
+      token: data.access_token,
       supplierAccessToken: data.access_token,
-      refreshToken: data.refresh_token ?? refreshToken,
       accessExpiresAt: data.expires_at ?? null,
       refreshExpiresAt: data.refresh_expires_at ?? null,
       rememberMe,
@@ -550,12 +563,46 @@ supplierAuthClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const status = error?.response?.status;
+    const body = error?.response?.data as
+      | {
+          code?: string;
+          message?: string;
+          error?: { code?: string };
+          details?: { must_change_password?: boolean };
+        }
+      | undefined;
+    const errorCode = body?.code || body?.error?.code || "";
+    if (status === 403 && (errorCode === "PASSWORD_CHANGE_REQUIRED" || body?.details?.must_change_password)) {
+      const { user, setUser } = useAuthStore.getState();
+      if (user && !user.mustChangePassword) {
+        setUser({ ...user, mustChangePassword: true });
+      }
+      return Promise.reject(error);
+    }
+    if (status === 403 && errorCode === "TOKEN_APP_MISMATCH") {
+      void clearServerSession().finally(() => redirectToGatewayLogin());
+      return Promise.reject(error);
+    }
+    const refreshMessage = String(body?.message ?? "");
+    if (status === 401 && /refresh reuse/i.test(refreshMessage)) {
+      void clearServerSession().finally(() => redirectToGatewayLogin());
+      return Promise.reject(error);
+    }
+
     const original = error?.config as
       | { _retry?: boolean; headers?: Record<string, string>; url?: string }
       | undefined;
     const url = String(original?.url ?? "");
+    // Không refresh khi chính các API auth đang fail (tránh vòng lặp / lỗi logout)
     const isAuthBootstrap =
-      /\/(refresh|login|forgot-password|reset-password)$/i.test(url);
+      /\/(refresh|login|forgot-password|reset-password|logout|logout-all|leave-app|gateway\/logout)$/i.test(
+        url,
+      );
+
+    if (status === 401 && original?._retry) {
+      void clearServerSession().finally(() => redirectToGatewayLogin());
+      return Promise.reject(error);
+    }
 
     if (status === 401 && original && !original._retry && !isAuthBootstrap) {
       original._retry = true;
@@ -567,7 +614,7 @@ supplierAuthClient.interceptors.response.use(
         };
         return supplierAuthClient.request(original);
       } catch {
-        clearAuthTokens();
+        void clearServerSession().finally(() => redirectToGatewayLogin());
       }
     }
     return Promise.reject(error);
@@ -589,7 +636,6 @@ const authService = {
     apiClient
       .post("/api/v1/auth/sso/exchange", {
         code,
-        remember_me: options?.remember_me ?? false,
         device_label: options?.device_label ?? "B-Office Web",
       })
       .then((r) => r.data),
@@ -604,8 +650,8 @@ const authService = {
         resolveSupplierSsoSwitchUrl(),
         {
           app_code: appCode,
-          ...(options?.redirect_path
-            ? { redirect_path: options.redirect_path }
+          ...(safeRelativePath(options?.redirect_path)
+            ? { redirect_path: safeRelativePath(options?.redirect_path) }
             : {}),
         },
         supplierAuthConfig(),
@@ -621,7 +667,7 @@ const authService = {
   /** GET /api/auth/me */
   getMe: async (): Promise<SupplierUser> => {
     // F5: nếu access token hết hạn nhưng còn refresh → gia hạn trước
-    if (!isSupplierAccessTokenFresh() && getRefreshToken()) {
+    if (!isSupplierAccessTokenFresh()) {
       try {
         await refreshSupplierAccessToken();
       } catch {
@@ -633,10 +679,16 @@ const authService = {
       "/api/auth/me",
       supplierAuthConfig(),
     );
-    const body = res.data as { user?: SupplierUser } | SupplierUser;
-    if (body && typeof body === "object" && "user" in body && body.user) {
-      return body.user;
-    }
+    const body = res.data as {
+      user?: SupplierUser;
+      data?: { user?: SupplierUser } | SupplierUser;
+    };
+    const nested =
+      body?.data && typeof body.data === "object" && "user" in body.data
+        ? body.data.user
+        : (body?.data as SupplierUser | undefined);
+    if (body?.user) return body.user;
+    if (nested && typeof nested === "object") return nested;
     return body as SupplierUser;
   },
 
@@ -764,33 +816,64 @@ const authService = {
   /** POST /api/auth/refresh */
   refreshSession: refreshSupplierAccessToken,
 
-  /** POST /api/auth/logout */
-  logout: async () => {
+  /**
+   * POST /api/auth/leave-app — rời app, giữ Gateway session, về picker.
+   * Khác logout: không kết thúc phiên Gateway.
+   */
+  leaveApp: async () => {
     try {
-      if (getSupplierAccessToken()) {
+      const token = getSupplierAccessToken();
+      if (token) {
         await supplierAuthClient.post(
-          "/api/auth/logout",
+          "/api/auth/leave-app",
           {},
-          supplierAuthConfig(),
+          { headers: { Authorization: `Bearer ${token}` } },
         );
       }
     } catch {
-      /* ignore */
+      /* vẫn clear + về picker */
     } finally {
-      clearAuthTokens();
+      await clearServerSession();
+      redirectToGatewayPicker();
+    }
+  },
+
+  /**
+   * POST /api/auth/logout — hủy phiên app và mọi gateway session.
+   * Không gọi leave-app. Cookie HttpOnly xóa qua server app.
+   */
+  logout: async () => {
+    const token = getSupplierAccessToken();
+    try {
+      if (token) {
+        await supplierAuthClient.post(
+          "/api/auth/logout",
+          {},
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+      }
+    } catch {
+      /* ignore — token có thể đã hết hạn */
+    } finally {
+      await clearServerSession();
     }
   },
 
   /** POST /api/auth/logout-all — thu hồi mọi phiên (kể cả hiện tại) */
   logoutAll: async () => {
     try {
-      await supplierAuthClient.post(
-        "/api/auth/logout-all",
-        {},
-        supplierAuthConfig(),
-      );
+      const token = getSupplierAccessToken();
+      if (token) {
+        await supplierAuthClient.post(
+          "/api/auth/logout-all",
+          {},
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+      }
+    } catch {
+      /* ignore */
     } finally {
-      clearAuthTokens();
+      await clearServerSession();
     }
   },
 

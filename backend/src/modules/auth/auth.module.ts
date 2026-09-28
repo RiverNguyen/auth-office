@@ -1,8 +1,8 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { AuthController } from './auth.controller';
+import { AuthController, SsoCallbackController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { MailerModule } from '../mailer/mailer.module';
 import { JwtStrategy } from '../../core/strategies/jwt.strategy';
@@ -10,6 +10,7 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { SystemLogModule } from '../system-log/system-log.module';
 import { SyncModule } from '../sync/sync.module';
 
+@Global()
 @Module({
   imports: [
     PrismaModule,
@@ -28,8 +29,8 @@ import { SyncModule } from '../sync/sync.module';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, SsoCallbackController],
   providers: [AuthService, JwtStrategy],
-  exports: [JwtModule, PassportModule, JwtStrategy],
+  exports: [AuthService, JwtModule, PassportModule, JwtStrategy],
 })
 export class AuthModule {}

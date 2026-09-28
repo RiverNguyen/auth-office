@@ -1,5 +1,13 @@
-import { IsInt, IsString, Min, MinLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
 export class RecallDocumentDto {
@@ -8,12 +16,21 @@ export class RecallDocumentDto {
   @MinLength(1)
   reason: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
+    enum: ['draft', 'reopen'],
     description:
-      'stepOrder của bước muốn thu hồi về (làm lại từ bước này trở đi)',
+      'draft: về Nháp và hủy toàn bộ ký/duyệt. reopen: mở lại một bước để trình tiếp.',
   })
+  @IsOptional()
+  @IsIn(['draft', 'reopen'])
+  mode?: 'draft' | 'reopen';
+
+  @ApiPropertyOptional({
+    description: 'stepOrder của bước muốn mở lại. Bắt buộc khi mode=reopen.',
+  })
+  @ValidateIf((dto) => (dto.mode ?? 'reopen') === 'reopen')
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  toStepOrder: number;
+  toStepOrder?: number;
 }

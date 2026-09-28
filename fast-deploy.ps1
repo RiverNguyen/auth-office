@@ -39,10 +39,25 @@ Invoke-CheckedCommand -Description "Archive frontend image" -Action {
 	docker save -o frontend.tar eoffice-frontend:latest
 }
 
+# App env: .env.production (ưu tiên) hoặc .env legacy — không dùng .env.local
+$DeployEnvFile = $null
+if (Test-Path ".env.production") {
+	$DeployEnvFile = ".env.production"
+} elseif (Test-Path ".env") {
+	$DeployEnvFile = ".env"
+	Write-Host "Warning: using .env (legacy). Prefer .env.production." -ForegroundColor Yellow
+} else {
+	throw "Missing .env.production (or .env). Local uses .env.local — do not deploy that."
+}
+
 Write-Host "`n[3/5] Pushing to Server ($SERVER_IP)..." -ForegroundColor Cyan
 Write-Host "Please enter server password when prompted." -ForegroundColor Yellow
+Write-Host "Uploading app env from $DeployEnvFile as remote .env" -ForegroundColor DarkGray
 Invoke-CheckedCommand -Description "Upload deployment artifacts" -Action {
-	scp backend.tar frontend.tar .env docker-compose.clean.yml "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/"
+	scp backend.tar frontend.tar docker-compose.clean.yml "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/"
+}
+Invoke-CheckedCommand -Description "Upload production env as .env" -Action {
+	scp $DeployEnvFile "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/.env"
 }
 
 Write-Host "`n[4/5] Deploying on Server..." -ForegroundColor Cyan

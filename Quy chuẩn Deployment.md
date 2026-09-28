@@ -8,7 +8,11 @@ Tài liệu này hướng dẫn quy trình triển khai ứng dụng E-Office l�
 
 1. **Không để Source Code trên Server**: Chỉ đẩy Docker Image đã đóng gói (`.tar`) hoặc kéo từ Registry. Tuyệt đối không `git pull` trên server Production trừ khi có ngoại lệ đặc biệt.
 2. **Kiểm tra tại Local trước**: Bắt buộc build và chạy thử trên Docker Local để xác nhận code không lỗi trước khi đóng gói gửi lên server.
-3. **Cấu hình độc lập**: File `.env` trên local dùng để test, file `.env` trên server phải được bảo mật và cấu hình riêng cho môi trường Production.
+3. **Cấu hình độc lập**:
+   - Root: local `.env.local` / deploy `.env.production` (compose + `fast-deploy`)
+   - Frontend: local `.env.development` (`npm run dev`) / deploy `.env.production` (Docker `vite build`)
+   - Backend: local `.env.local` (`pnpm start:local`) / `.env.production` (NODE_ENV=production)
+   - Không dùng chung một file giữa local và SSH.
 4. **Cập nhật DB tự động**: Migration Prisma phải được commit vào Git và sẽ tự động chạy `deploy` khi container Backend khởi động.
 
 ---
@@ -19,6 +23,8 @@ Trước khi thực hiện deploy lên server thật, bạn phải đảm bảo 
 
 **Câu lệnh thực hiện:**
 ```bash
+# Env local (port/DB khác production) — không đẩy lên server
+cp .env.example .env.local   # lần đầu
 docker compose --env-file .env.local -f docker-compose.local.yml up -d --build
 ```
 
@@ -44,7 +50,7 @@ Mở PowerShell tại thư mục gốc dự án và chạy:
 **Script sẽ thực hiện các bước:**
 1. **Build**: Build image Backend & Frontend với tag `:latest`.
 2. **Archive**: Xuất các image ra file `backend.tar` và `frontend.tar`.
-3. **Transfer**: Dùng `scp` để đẩy 2 file tar, file `.env` và `docker-compose.clean.yml` lên server.
+3. **Transfer**: Dùng `scp` để đẩy 2 file tar, `.env.production` (thành `.env` trên server) và `docker-compose.clean.yml`.
 4. **Deploy**: SSH vào server để `docker load` image và `docker compose up -d`.
 5. **Clean**: Xóa các file tạm tại local.
 

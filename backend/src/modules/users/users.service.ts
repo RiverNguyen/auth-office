@@ -1,4 +1,4 @@
-import { containsIns } from '../../utils/prisma-db.util';
+import { containsIns, equalsIns, inIns } from '../../utils/prisma-db.util';
 import {
   BadRequestException,
   Injectable,
@@ -716,7 +716,7 @@ export class UsersService {
 
     const localWhere: Prisma.UserRoleWhereInput = {
       deletedAt: null,
-      username: { in: codes },
+      username: inIns(codes),
     };
     if (roleId) localWhere.roleId = roleId;
     if (status) localWhere.status = status;
@@ -919,7 +919,7 @@ export class UsersService {
 
     const conflict = await this.prisma.userRole.findFirst({
       where: {
-        username: dto.username,
+        username: equalsIns(dto.username.trim()),
         deletedAt: null,
       },
     });
@@ -972,7 +972,8 @@ export class UsersService {
 
   async update(username: string, dto: UpdateUserDto, currentUser: JwtUser) {
     const user = await this.prisma.userRole.findFirst({
-      where: { username, deletedAt: null },
+      where: { username: equalsIns(username.trim()), deletedAt: null },
+      orderBy: { createdAt: 'asc' },
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
@@ -993,7 +994,7 @@ export class UsersService {
     });
 
     const updated = await this.prisma.userRole.update({
-      where: { username },
+      where: { username: user.username },
       data: {
         status: dto.status,
         roleId: dto.roleId ?? undefined,
@@ -1003,7 +1004,11 @@ export class UsersService {
       },
     });
 
-    await this.syncDepartmentManager(username, dto.departmentId, dto.roleId);
+    await this.syncDepartmentManager(
+      user.username,
+      dto.departmentId,
+      dto.roleId,
+    );
 
     const [hydrated] = await this.hydrateDisplayFields([
       updated as unknown as Record<string, unknown>,
