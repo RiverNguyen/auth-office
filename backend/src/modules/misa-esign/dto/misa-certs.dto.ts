@@ -17,3 +17,14 @@ export class MisaCertsDto {
   @IsString()
   password?: string;
 }
+
+export class MisaAccessTokenDto {
+  @ApiProperty({
+    required: false,
+    description:
+      'JWT remote_signing của MISA. Gửi trong body, không gửi trên query string.',
+  })
+  @IsOptional()
+  @IsString()
+  accessToken?: string;
+}

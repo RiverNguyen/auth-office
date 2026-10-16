@@ -125,13 +125,13 @@ const URGENCY_COLORS: Record<string, string> = {
   express: "#ef4444",
 };
 
-const CARD_SHADOW = "0 10px 28px rgba(15, 23, 42, 0.06)";
 const PANEL: React.CSSProperties = {
-  background: "#fff",
+  background: "var(--bg-card)",
   borderRadius: 16,
-  border: "1px solid #eef2f7",
-  boxShadow: CARD_SHADOW,
+  border: "1px solid var(--border-color)",
+  boxShadow: "var(--shadow-sm)",
   height: "100%",
+  color: "var(--gray-800)",
 };
 
 const actionTagColor = (action: string) => {
@@ -289,7 +289,6 @@ const AdminDashboard: React.FC = () => {
       sub: `${stats?.users.active ?? 0} đang hoạt động`,
       icon: <TeamOutlined />,
       accent: "#3b82f6",
-      soft: "#eff6ff",
     },
     {
       key: "docs",
@@ -298,7 +297,6 @@ const AdminDashboard: React.FC = () => {
       sub: `${stats?.documents.published ?? 0} đã ban hành`,
       icon: <FileTextOutlined />,
       accent: "#10b981",
-      soft: "#ecfdf5",
     },
     {
       key: "pending",
@@ -307,7 +305,6 @@ const AdminDashboard: React.FC = () => {
       sub: "Đang trong quy trình",
       icon: <ClockCircleOutlined />,
       accent: "#f59e0b",
-      soft: "#fffbeb",
     },
     {
       key: "signed",
@@ -316,7 +313,6 @@ const AdminDashboard: React.FC = () => {
       sub: "Chờ ban hành hoặc lưu trữ",
       icon: <CheckCircleOutlined />,
       accent: "#06b6d4",
-      soft: "#ecfeff",
     },
   ];
 
@@ -326,16 +322,17 @@ const AdminDashboard: React.FC = () => {
     return (
       <div
         style={{
-          background: "#fff",
+          background: "var(--bg-elevated)",
           borderRadius: 12,
-          boxShadow: "0 8px 20px rgba(15,23,42,0.18)",
+          boxShadow: "var(--shadow-md)",
           padding: "8px 12px",
-          border: "1px solid #e2e8f0",
+          border: "1px solid var(--border-color)",
           fontSize: 12,
+          color: "var(--gray-800)",
         }}
       >
         <div style={{ fontWeight: 600, marginBottom: 4 }}>{label}</div>
-        <div style={{ color: "#4b5563" }}>
+        <div style={{ color: "var(--gray-500)" }}>
           {(payload[0].value as number).toLocaleString("vi-VN")} văn bản
         </div>
       </div>
@@ -348,16 +345,17 @@ const AdminDashboard: React.FC = () => {
     return (
       <div
         style={{
-          background: "#fff",
+          background: "var(--bg-elevated)",
           borderRadius: 12,
-          boxShadow: "0 8px 20px rgba(15,23,42,0.18)",
+          boxShadow: "var(--shadow-md)",
           padding: "8px 12px",
-          border: "1px solid #e2e8f0",
+          border: "1px solid var(--border-color)",
           fontSize: 12,
+          color: "var(--gray-800)",
         }}
       >
         <div style={{ fontWeight: 600, marginBottom: 4 }}>{item.name}</div>
-        <div style={{ color: "#475569" }}>
+        <div style={{ color: "var(--gray-500)" }}>
           {Number(item.value).toLocaleString("vi-VN")}
         </div>
       </div>
@@ -474,7 +472,7 @@ const AdminDashboard: React.FC = () => {
                       fontSize: 11,
                       fontWeight: 700,
                       letterSpacing: 0.6,
-                      color: "#64748b",
+                      color: "var(--gray-500)",
                     }}
                   >
                     {card.label}
@@ -483,7 +481,7 @@ const AdminDashboard: React.FC = () => {
                     style={{
                       fontSize: 32,
                       fontWeight: 800,
-                      color: "#0f172a",
+                      color: "var(--gray-900)",
                       lineHeight: 1.15,
                       marginTop: 6,
                     }}
@@ -493,7 +491,7 @@ const AdminDashboard: React.FC = () => {
                   <div
                     style={{
                       fontSize: 12,
-                      color: "#64748b",
+                      color: "var(--gray-500)",
                       marginTop: 6,
                     }}
                   >
@@ -505,7 +503,7 @@ const AdminDashboard: React.FC = () => {
                     width: 40,
                     height: 40,
                     borderRadius: 12,
-                    background: card.soft,
+                    background: `color-mix(in srgb, ${card.accent} 18%, var(--bg-card))`,
                     color: card.accent,
                     display: "grid",
                     placeItems: "center",
@@ -549,7 +547,7 @@ const AdminDashboard: React.FC = () => {
                   width: 38,
                   height: 38,
                   borderRadius: 11,
-                  background: "#f5f3ff",
+                  background: "color-mix(in srgb, #7c3aed 18%, var(--bg-card))",
                   color: "#7c3aed",
                   display: "grid",
                   placeItems: "center",
@@ -558,8 +556,8 @@ const AdminDashboard: React.FC = () => {
                 <ApartmentOutlined />
               </div>
               <div>
-                <div style={{ fontSize: 12, color: "#64748b" }}>Phòng ban</div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+                <div style={{ fontSize: 12, color: "var(--gray-500)" }}>Phòng ban</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "var(--gray-900)" }}>
                   {stats?.departments.total ?? 0}
                 </div>
               </div>
@@ -591,7 +589,7 @@ const AdminDashboard: React.FC = () => {
                   width: 38,
                   height: 38,
                   borderRadius: 11,
-                  background: "#eff6ff",
+                  background: "color-mix(in srgb, #2563eb 18%, var(--bg-card))",
                   color: "#2563eb",
                   display: "grid",
                   placeItems: "center",
@@ -600,10 +598,10 @@ const AdminDashboard: React.FC = () => {
                 <PartitionOutlined />
               </div>
               <div>
-                <div style={{ fontSize: 12, color: "#64748b" }}>
+                <div style={{ fontSize: 12, color: "var(--gray-500)" }}>
                   Luồng trình ký
                 </div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "var(--gray-900)" }}>
                   {stats?.workflows.total ?? 0}
                 </div>
               </div>
@@ -630,7 +628,7 @@ const AdminDashboard: React.FC = () => {
                   width: 38,
                   height: 38,
                   borderRadius: 11,
-                  background: "#fff1f2",
+                  background: "color-mix(in srgb, #e11d48 18%, var(--bg-card))",
                   color: "#e11d48",
                   display: "grid",
                   placeItems: "center",
@@ -639,10 +637,10 @@ const AdminDashboard: React.FC = () => {
                 <LockOutlined />
               </div>
               <div>
-                <div style={{ fontSize: 12, color: "#64748b" }}>
+                <div style={{ fontSize: 12, color: "var(--gray-500)" }}>
                   Tài khoản khóa
                 </div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "var(--gray-900)" }}>
                   {stats?.users.locked ?? 0}
                 </div>
               </div>
@@ -677,20 +675,20 @@ const AdminDashboard: React.FC = () => {
                   </defs>
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="#e2e8f0"
+                    stroke="var(--border-color)"
                     vertical={false}
                   />
                   <XAxis
                     dataKey="month"
-                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tick={{ fontSize: 11, fill: "var(--gray-500)" }}
                     tickLine={false}
-                    axisLine={{ stroke: "#e2e8f0" }}
+                    axisLine={{ stroke: "var(--border-color)" }}
                   />
                   <YAxis
                     allowDecimals={false}
-                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tick={{ fontSize: 11, fill: "var(--gray-500)" }}
                     tickLine={false}
-                    axisLine={{ stroke: "#e2e8f0" }}
+                    axisLine={{ stroke: "var(--border-color)" }}
                   />
                   <Tooltip
                     content={renderBarTooltip}
@@ -781,7 +779,7 @@ const AdminDashboard: React.FC = () => {
                       >
                         {dept.name}
                       </span>
-                      <span style={{ color: "#64748b", flexShrink: 0 }}>
+                      <span style={{ color: "var(--gray-500)", flexShrink: 0 }}>
                         {dept.count}
                       </span>
                     </div>
@@ -850,14 +848,14 @@ const AdminDashboard: React.FC = () => {
                           style={{
                             fontWeight: 700,
                             fontSize: 13,
-                            color: "#0f172a",
+                            color: "var(--gray-900)",
                           }}
                         >
                           {actor}
                         </div>
                         <div
                           style={{
-                            color: "#64748b",
+                            color: "var(--gray-500)",
                             fontSize: 12,
                             marginTop: 2,
                             lineHeight: 1.45,
@@ -915,7 +913,7 @@ const AdminDashboard: React.FC = () => {
                     <span style={{ color: "#475569", fontWeight: 600 }}>
                       {item.name}
                     </span>
-                    <span style={{ color: "#64748b" }}>{item.value}</span>
+                    <span style={{ color: "var(--gray-500)" }}>{item.value}</span>
                   </div>
                   <div
                     style={{
@@ -1002,7 +1000,7 @@ const AdminDashboard: React.FC = () => {
                       >
                         {item.name}
                       </span>
-                      <span style={{ color: "#64748b", flexShrink: 0 }}>
+                      <span style={{ color: "var(--gray-500)", flexShrink: 0 }}>
                         {item.count}
                       </span>
                     </div>

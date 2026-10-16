@@ -55,6 +55,8 @@ frontend/src/assets/  <-- Handled by exception below
 # Large/binary build artifacts
 *.tar
 *.apk
+# APK đã giải nén (dex, res, manifest) — không commit
+eas-apk-unpacked-react/
 *.zip
 *.exe
 *.bin

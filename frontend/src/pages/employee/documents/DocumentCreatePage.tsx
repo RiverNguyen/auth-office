@@ -3026,7 +3026,7 @@ const DocumentCreatePage: React.FC = () => {
             position: "fixed",
             inset: 0,
             zIndex: 9999,
-            background: "rgba(255, 255, 255, 0.95)",
+            background: "color-mix(in srgb, var(--bg-body) 94%, transparent)",
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
@@ -3055,7 +3055,7 @@ const DocumentCreatePage: React.FC = () => {
           <p
             style={{
               marginTop: 8,
-              color: "#64748b",
+              color: "var(--gray-500)",
               fontSize: 15,
               animation: "slideUpFade 0.5s ease-out 0.4s both",
             }}

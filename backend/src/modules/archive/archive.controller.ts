@@ -1,5 +1,5 @@
 import { Controller, Get, Query, Req, InternalServerErrorException } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { ArchiveService } from './archive.service';
 import { SearchArchiveDto } from './dto/search-archive.dto';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
@@ -24,6 +24,7 @@ export class ArchiveController {
   @Get('reports')
   @RequirePermissions('DOC_VIEW')
   @ApiOperation({ summary: 'Xuất báo cáo thống kê văn bản' })
+  @ApiQuery({ name: 'year', required: false, type: Number })
   getReports(@CurrentUser() user: JwtUser, @Query('year') year?: string) {
     const parsedYear = year ? Number(year) : undefined;
     return this.service.getReports(user, parsedYear);
@@ -32,6 +33,7 @@ export class ArchiveController {
   @Get('reports/export')
   @RequirePermissions('DOC_VIEW')
   @ApiOperation({ summary: 'Tải file Excel báo cáo thống kê văn bản' })
+  @ApiQuery({ name: 'year', required: false, type: Number })
   async exportReports(
     @CurrentUser() user: JwtUser,
     @Query('year') year: string | undefined,

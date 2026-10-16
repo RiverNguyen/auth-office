@@ -149,11 +149,9 @@ export default function CustomDrawerContent(props: DrawerContentComponentProps) 
   const [logoutModalOpen, setLogoutModalOpen] = React.useState(false);
   const isLandscape = height < 500;
 
-  const username = String(user?.employeeId ?? '').trim().toLowerCase();
-  const visibleItems = MENU_ITEMS.filter((item) => {
-    if (!item.roles.includes(role as Role)) return false;
-    return !(item.key === 'documents' && username === 'tuandh');
-  });
+  const visibleItems = MENU_ITEMS.filter((item) =>
+    item.roles.includes(role as Role),
+  );
 
   const activeRoute = props.state?.routes?.[props.state.index]?.name ?? '';
 

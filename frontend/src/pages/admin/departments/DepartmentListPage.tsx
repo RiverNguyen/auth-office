@@ -760,20 +760,20 @@ const DepartmentListPage: React.FC = () => {
                               padding: "8px 12px",
                               borderRadius: 12,
                               border: "1px solid var(--border-color)",
-                              background: "white",
+                              background: "var(--bg-card)",
                               minWidth: 160,
                               textAlign: "center",
                               fontSize: 12,
                             }}
                           >
-                            <div style={{ fontWeight: 600, color: "#111827" }}>
+                            <div style={{ fontWeight: 600, color: "var(--gray-900)" }}>
                               {child.name}
                             </div>
                             <div
                               style={{
                                 marginTop: 4,
                                 fontSize: 11,
-                                color: "#6b7280",
+                                color: "var(--gray-500)",
                               }}
                             >
                               {deptEmployeeCount(child.id)} NV

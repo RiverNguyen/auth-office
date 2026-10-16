@@ -1555,14 +1555,8 @@ function PDFSigningModal({
       occupiedSignatures,
       signatureType,
     );
-    if (initialSignOnly && !targetZone) {
-      message.warning("File này không có vùng ký nháy cần ký.");
-      return;
-    }
-    if (approvalSignOnly && !targetZone) {
-      message.warning("File này không có vùng ký duyệt cần ký.");
-      return;
-    }
+    // Có vùng ký sẵn thì snap vào vùng; không có thì cho đặt chữ ký tự do trên trang hiện tại
+    // (fallback khi PDF chưa vẽ vùng khớp bước ký).
     const pageNo = targetZone?.page ?? currentPageRef.current;
     const defaults = getDefaultBoxPercents(signatureType);
 

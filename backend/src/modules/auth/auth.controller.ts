@@ -1,6 +1,13 @@
 import { Body, Controller, Get, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -43,14 +50,20 @@ export class AuthController {
     return { ...result, data };
   }
 
+  @ApiBearerAuth()
   @Get('session')
   @ApiOperation({ summary: 'Phiên hiện tại từ access_token Auth' })
   session(@CurrentUser() user: JwtUser) {
     return { message: 'Lấy phiên thành công', data: user };
   }
 
+  @ApiBearerAuth()
   @Get('session-tokens')
-  @ApiOperation({ summary: 'Access và refresh token của phiên hiện tại' })
+  @ApiOperation({
+    summary: 'Access token của phiên hiện tại',
+    description:
+      'Chỉ trả access token. Refresh token nằm trong cookie HttpOnly và không được đọc qua API này.',
+  })
   sessionTokens(@Req() req: Request) {
     return {
       message: 'Lấy token phiên thành công',
@@ -61,6 +74,12 @@ export class AuthController {
   /** Gia hạn access token. Refresh đọc từ cookie HttpOnly, không nhận từ body. */
   @Public()
   @Post('refresh')
+  @ApiCookieAuth('cookie')
+  @ApiOperation({
+    summary: 'Gia hạn access token (refresh từ cookie HttpOnly)',
+    description:
+      'Đọc cookie `refresh_token` (HttpOnly, SameSite). Không nhận refresh token trong body hay query.',
+  })
   refreshSupplierSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return this.authService.refreshSupplierSession(req, res);
   }
@@ -68,6 +87,7 @@ export class AuthController {
   /** Xóa cookie phiên trên origin app (kể cả refresh HttpOnly). */
   @Public()
   @Post('session/clear')
+  @ApiOperation({ summary: 'Xóa cookie phiên (kể cả refresh HttpOnly)' })
   clearSession(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     this.authService.clearAuthCookies(res, req);
     return { message: 'Đã xóa phiên', data: null };
@@ -146,7 +166,26 @@ export class SsoCallbackController {
 
   @Public()
   @Get('sso/callback')
-  @ApiOperation({ summary: 'Đổi one-time code SSO và đặt cookie phiên' })
+  @ApiOperation({
+    summary: 'Đổi one-time code SSO và đặt cookie phiên',
+    description:
+      'Đổi code → Set-Cookie phiên → redirect dashboard. Fail → trang login Gateway `?error=sso_failed`.',
+  })
+  @ApiQuery({
+    name: 'code',
+    required: true,
+    description: 'One-time SSO code từ Gateway (64 hex)',
+    example: 'a'.repeat(64),
+  })
+  @ApiQuery({
+    name: 'redirect',
+    required: false,
+    description: 'Path tương đối sau login (vd. /dashboard)',
+  })
+  @ApiResponse({
+    status: 302,
+    description: 'Redirect tới dashboard hoặc trang login Gateway khi lỗi',
+  })
   callback(@Req() req: Request, @Res() res: Response) {
     return this.authService.handleBrowserSsoCallback(req, res);
   }

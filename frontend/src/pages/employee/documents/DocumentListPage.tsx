@@ -37,6 +37,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { EOFFICE_DOCUMENTS_REFRESH } from "@/constants/events";
 import { useAuthStore } from "@/store/authStore";
 import { navigateFromDocumentNotification } from "@/utils/notificationNavigation";
+import { isCompanyWideDocumentAdmin } from "@/utils/incomingOnlyUser";
 
 const STATUS_MAP: Record<
   DocStatus,
@@ -119,9 +120,8 @@ const DocumentListPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const { hasPermission } = usePermissions();
   const canCreate = hasPermission("DOC_CREATE");
-  const isAdmin = ["ADMIN", "ROLE_ADMIN"].includes(
-    String((currentUser as any)?.roleCode ?? currentUser?.role ?? "").toUpperCase(),
-  );
+  // tuandh vẫn ROLE_ADMIN nhưng không được quyền xem/xóa toàn bộ như giangdg
+  const isAdmin = isCompanyWideDocumentAdmin(currentUser);
   const isMobile = useMediaQuery(MOBILE_MAX);
   const isTablet = useMediaQuery("(min-width: 769px) and (max-width: 1024px)");
   const isCompact = isMobile || isTablet;

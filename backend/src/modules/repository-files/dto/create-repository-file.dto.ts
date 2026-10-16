@@ -1,17 +1,25 @@
 import { Transform } from 'class-transformer';
 import { IsArray, IsEnum, IsOptional, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateRepositoryFileDto {
+  @ApiProperty()
   @IsString()
   title: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   description?: string;
 
+  @ApiProperty({ enum: ['public', 'private'] })
   @IsEnum(['public', 'private'])
   visibility: 'public' | 'private';
 
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Username được xem (khi visibility = private)',
+  })
   @IsOptional()
   @Transform(({ value }) => {
     if (Array.isArray(value)) {

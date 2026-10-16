@@ -10,7 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -30,6 +30,7 @@ export class DepartmentGroupsController {
   @ApiOperation({
     summary: 'Danh sách nhóm theo chi nhánh (có thể lọc theo phòng ban)',
   })
+  @ApiQuery({ name: 'departmentId', required: false, type: Number })
   findAll(
     @CurrentUser() user: JwtUser,
     @Query('departmentId') departmentId?: string,

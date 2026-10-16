@@ -9,7 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CustomersService } from './customers.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
@@ -28,6 +28,7 @@ export class CustomersController {
   constructor(private readonly customersService: CustomersService) {}
 
   @Get()
+  @ApiOperation({ summary: 'Danh sách khách hàng' })
   async findAll(
     @Query() query: CustomerQueryDto,
     @CurrentUser() user: JwtUser,
@@ -36,24 +37,28 @@ export class CustomersController {
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Chi tiết khách hàng' })
   async findOne(@Param('id') id: string) {
     return this.customersService.findOne(Number(id));
   }
 
   @Post()
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Tạo khách hàng' })
   async create(@Body() dto: CreateCustomerDto, @CurrentUser() user: JwtUser) {
     return this.customersService.create(dto, user);
   }
 
   @Put(':id')
   @Roles('ROLE_ADMIN', 'ROLE_MANAGER')
+  @ApiOperation({ summary: 'Cập nhật khách hàng' })
   async update(@Param('id') id: string, @Body() dto: UpdateCustomerDto) {
     return this.customersService.update(Number(id), dto);
   }
 
   @Delete(':id')
   @Roles('ROLE_ADMIN')
+  @ApiOperation({ summary: 'Xóa khách hàng' })
   async remove(@Param('id') id: string) {
     return this.customersService.remove(Number(id));
   }

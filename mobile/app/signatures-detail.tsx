@@ -52,7 +52,13 @@ export default function SignatureDetailScreen() {
   const [busy, setBusy] = useState(false);
   const [doc, setDoc] = useState<Document | null>(null);
   const [coords, setCoords] = useState<{
-    attachments?: { id: number; fileName: string; isConfirmed: boolean; requiresSigning?: boolean }[];
+    attachments?: {
+      id: number;
+      fileName: string;
+      isConfirmed: boolean;
+      requiresSigning?: boolean;
+      isSupporting?: boolean;
+    }[];
     signatures?: any[];
     totalPdfCount?: number;
     requiredPdfCount?: number;
@@ -853,7 +859,8 @@ export default function SignatureDetailScreen() {
         undefined,
         misaAccessToken || undefined,
         selectedImage?.imageBase64,
-        coords?.attachments?.find((a) => a.requiresSigning !== false)?.id ??
+        coords?.attachments?.find((a) => a.requiresSigning === true)?.id ??
+          coords?.attachments?.find((a) => a.isSupporting !== true)?.id ??
           coords?.attachments?.[0]?.id,
       );
       const transactionId = res?.transactionId;

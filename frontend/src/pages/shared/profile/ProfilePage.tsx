@@ -42,6 +42,7 @@ import {
 } from "@ant-design/icons";
 import { useAuthStore } from "@/store/authStore";
 import { useUIStore } from "@/store/uiStore";
+import { saveTheme } from "@/services/themeService";
 import authService from "@/services/authService";
 import type {
   MisaSignatureImage,
@@ -232,7 +233,7 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
 
   return (
     <div
-      style={{ marginTop: 28, paddingTop: 24, borderTop: "1px solid #e2e8f0" }}
+      style={{ marginTop: 28, paddingTop: 24, borderTop: "1px solid var(--border-color)" }}
     >
       <Typography.Title level={5} style={{ marginBottom: 4 }}>
         Ảnh chữ ký MISA eSign
@@ -260,8 +261,8 @@ const MisaSignatureImagesSection: React.FC<{ provider?: string }> = ({
                 width: 140,
                 padding: 8,
                 borderRadius: 10,
-                border: "1px solid #e2e8f0",
-                background: "#fff",
+                border: "1px solid var(--border-color)",
+                background: "var(--bg-card)",
                 position: "relative",
               }}
             >
@@ -963,10 +964,10 @@ const SessionsSection: React.FC = () => {
                 <div
                   key={String(session.id)}
                   style={{
-                    border: "1px solid #e2e8f0",
+                    border: "1px solid var(--border-color)",
                     borderRadius: 10,
                     padding: "14px 16px",
-                    background: isCurrent ? "#f8fafc" : "#fff",
+                    background: isCurrent ? "var(--gray-50)" : "var(--bg-card)",
                     display: "flex",
                     gap: 12,
                     alignItems: "flex-start",
@@ -1414,6 +1415,30 @@ const ProfilePage: React.FC = () => {
   useEffect(() => {
     if (theme) setLocalTheme(theme);
   }, [theme]);
+
+  const handleThemeSelect = (next: "light" | "dark" | "auto") => {
+    if (next === "auto") {
+      setLocalTheme("auto");
+      setTheme("auto");
+      message.success("🔄 Đã đồng bộ giao diện theo hệ thống");
+      return;
+    }
+    setLocalTheme(next);
+    void saveTheme(next)
+      .then((result) => {
+        if (result !== "applied") return;
+        message.success(
+          next === "light"
+            ? "☀️ Đã kích hoạt giao diện Sáng"
+            : "🌙 Đã kích hoạt giao diện Tối",
+        );
+      })
+      .catch(() => {
+        message.error(
+          "Không lưu được chế độ giao diện. Đã khôi phục lựa chọn trước đó.",
+        );
+      });
+  };
 
   useEffect(() => {
     if (density) setLocalDensity(density);
@@ -1874,7 +1899,7 @@ const ProfilePage: React.FC = () => {
                   style={{
                     marginTop: 40,
                     paddingTop: 24,
-                    borderTop: "1px solid #f0f0f0",
+                    borderTop: "1px solid var(--border-color)",
                   }}
                 >
                   <SectionHead
@@ -1896,9 +1921,8 @@ const ProfilePage: React.FC = () => {
                       style={{
                         padding: 18,
                         borderRadius: 16,
-                        border: "1px solid #e2e8f0",
-                        background:
-                          "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)",
+                        border: "1px solid var(--border-color)",
+                        background: "var(--bg-card)",
                       }}
                     >
                       <div
@@ -1986,9 +2010,8 @@ const ProfilePage: React.FC = () => {
                       style={{
                         padding: 18,
                         borderRadius: 16,
-                        border: "1px solid #e2e8f0",
-                        background:
-                          "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)",
+                        border: "1px solid var(--border-color)",
+                        background: "var(--bg-card)",
                       }}
                     >
                       <div
@@ -2693,11 +2716,7 @@ const ProfilePage: React.FC = () => {
                   <div className="theme-card-grid">
                     <div
                       className={`theme-card ${localTheme === "light" ? "active" : ""}`}
-                      onClick={() => {
-                        setLocalTheme("light");
-                        setTheme("light");
-                        message.success("☀️ Đã kích hoạt giao diện Sáng");
-                      }}
+                      onClick={() => handleThemeSelect("light")}
                     >
                       <div className="theme-preview-mini light">
                         <div className="mini-header" />
@@ -2710,11 +2729,7 @@ const ProfilePage: React.FC = () => {
 
                     <div
                       className={`theme-card ${localTheme === "dark" ? "active" : ""}`}
-                      onClick={() => {
-                        setLocalTheme("dark");
-                        setTheme("dark");
-                        message.success("🌙 Đã kích hoạt giao diện Tối");
-                      }}
+                      onClick={() => handleThemeSelect("dark")}
                     >
                       <div className="theme-preview-mini dark">
                         <div className="mini-header" />
@@ -2727,13 +2742,7 @@ const ProfilePage: React.FC = () => {
 
                     <div
                       className={`theme-card ${localTheme === "auto" ? "active" : ""}`}
-                      onClick={() => {
-                        setLocalTheme("auto");
-                        setTheme("auto");
-                        message.success(
-                          "🔄 Đã đồng bộ giao diện theo hệ thống",
-                        );
-                      }}
+                      onClick={() => handleThemeSelect("auto")}
                     >
                       <div className="theme-preview-mini auto">
                         <div

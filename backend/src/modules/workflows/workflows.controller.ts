@@ -10,7 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { WorkflowsService } from './workflows.service';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
 import { CloneWorkflowForDocumentDto } from './dto/clone-workflow-for-document.dto';
@@ -29,6 +29,12 @@ export class WorkflowsController {
 
   @Get()
   @ApiOperation({ summary: 'Danh sách luồng trình ký' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'status', required: false, type: String })
+  @ApiQuery({ name: 'documentTypeId', required: false, type: String })
+  @ApiQuery({ name: 'scoped', required: false, type: String, description: 'false để bỏ lọc theo phạm vi' })
   findAll(
     @CurrentUser() user: JwtUser,
     @Query('page') page?: number,

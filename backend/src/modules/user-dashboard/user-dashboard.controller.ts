@@ -1,5 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { UserDashboardService } from './user-dashboard.service';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
@@ -12,6 +12,7 @@ export class UserDashboardController {
 
   @Get('statistics')
   @ApiOperation({ summary: 'Lấy thống kê số lượng văn bản cho User Dashboard' })
+  @ApiQuery({ name: 'year', required: false, type: Number })
   getStatistics(
     @CurrentUser() user: JwtUser,
     @Query('year') year?: string,

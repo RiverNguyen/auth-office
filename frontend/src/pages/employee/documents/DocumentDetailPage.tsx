@@ -58,6 +58,7 @@ import {
 } from "@/utils/bravoDepartment";
 import { isSubmitterRoleDuplicateStep } from "@/utils/workflowSubmitterSteps";
 import { resolveDocumentStepInitialSign } from "@/utils/workflowStepSigning";
+import { isCompanyWideDocumentAdmin } from "@/utils/incomingOnlyUser";
 
 type DocStatus =
   | "draft"
@@ -161,10 +162,6 @@ const DocumentDetailPage: React.FC = () => {
 
   const [recallModal, setRecallModal] = useState(false);
   const [recallReason, setRecallReason] = useState("");
-  const [recallMode, setRecallMode] = useState<"draft" | "reopen">("reopen");
-  const [recallToStepOrder, setRecallToStepOrder] = useState<number | null>(
-    null,
-  );
   const [recalling, setRecalling] = useState(false);
   const [extendModal, setExtendModal] = useState(false);
   const [extendApprovalId, setExtendApprovalId] = useState<number | null>(
@@ -663,8 +660,7 @@ const DocumentDetailPage: React.FC = () => {
     (s) => !isSubmitterRoleDuplicateStep(s, submitterFilterCtx),
   );
   const isAdminOrOwner =
-    isDocumentOwner ||
-    ["ADMIN", "ROLE_ADMIN"].includes(currentUser?.role as any);
+    isDocumentOwner || isCompanyWideDocumentAdmin(currentUser);
   const canAddPublishRecipients =
     doc?.status === "published" && isAdminOrOwner;
   const docApprovals: any[] = doc.DocApprovals ?? [];
@@ -848,15 +844,6 @@ const DocumentDetailPage: React.FC = () => {
   const isUploadedDocument =
     doc.status === "uploaded" || (!doc.workflowId && !doc.officeDraftKey);
   const canRecallDocument = canRecall;
-  const recallStepOptions = visibleWorkflowSteps.filter(
-    (s: any) =>
-      s.actionType !== "submit" &&
-      Number(s.stepOrder) <= Number(doc.currentStep ?? 0),
-  );
-  const overdueRecallStepOrder =
-    doc.status === "overdue" && doc.currentStep != null
-      ? Number(doc.currentStep)
-      : null;
   const signingPdfAttachments = attachments
     .filter((f: any) => {
       const name = String(f.fileName ?? f.name ?? "").toLowerCase();
@@ -995,27 +982,15 @@ const DocumentDetailPage: React.FC = () => {
       message.error("Vui lòng nhập lý do thu hồi");
       return;
     }
-    if (recallMode === "reopen" && recallToStepOrder == null) {
-      message.error("Vui lòng chọn bước muốn mở lại");
-      return;
-    }
     setRecalling(true);
     try {
       await documentService.recallDoc(Number(id), {
         reason: recallReason.trim(),
-        mode: recallMode,
-        ...(recallMode === "reopen" && recallToStepOrder != null
-          ? { toStepOrder: recallToStepOrder }
-          : {}),
+        mode: "draft",
       });
-      message.success(
-        recallMode === "draft"
-          ? "Đã thu hồi về Nháp"
-          : "Đã mở lại bước để trình tiếp",
-      );
+      message.success("Đã thu hồi về Nháp");
       setRecallModal(false);
       setRecallReason("");
-      setRecallToStepOrder(null);
       const res: any = await documentService.getDocumentById(Number(id));
       setDoc(res.data ?? res);
       window.dispatchEvent(new CustomEvent(EOFFICE_DOCUMENTS_REFRESH));
@@ -1710,17 +1685,6 @@ const DocumentDetailPage: React.FC = () => {
               block={isCompact}
               icon={<CloseCircleOutlined />}
               onClick={() => {
-                const overdueOption = recallStepOptions.find(
-                  (s: any) => Number(s.stepOrder) === overdueRecallStepOrder,
-                );
-                const defaultStep =
-                  overdueOption?.stepOrder ??
-                  recallStepOptions[recallStepOptions.length - 1]?.stepOrder ??
-                  null;
-                setRecallMode(recallStepOptions.length ? "reopen" : "draft");
-                setRecallToStepOrder(
-                  defaultStep != null ? Number(defaultStep) : null,
-                );
                 setRecallReason("");
                 setRecallModal(true);
               }}
@@ -2356,9 +2320,7 @@ const DocumentDetailPage: React.FC = () => {
                       style={{ width: "100%" }}
                     >
                       <strong>{doc.DocPublish.publishNumber}</strong>
-                      {(["ADMIN", "ROLE_ADMIN"].includes(
-                        currentUser?.role as any,
-                      ) ||
+                      {(isCompanyWideDocumentAdmin(currentUser) ||
                         Number(doc.DocPublish.publishedBy) ===
                           Number(currentUser?.id)) && (
                         <Tooltip title="Chỉnh sửa thông tin ban hành">
@@ -2686,7 +2648,6 @@ const DocumentDetailPage: React.FC = () => {
         onCancel={() => {
           if (recalling) return;
           setRecallModal(false);
-          setRecallToStepOrder(null);
         }}
         okText={"Đồng ý"}
         cancelText={"Hủy"}
@@ -2695,62 +2656,9 @@ const DocumentDetailPage: React.FC = () => {
         confirmLoading={recalling}
       >
         <div className="mt-4 space-y-3">
-          <div>
-            <p className="text-sm text-gray-700 mb-2">
-              {"Bạn muốn thu hồi theo cách nào?"}
-            </p>
-            <Radio.Group
-              value={recallMode}
-              onChange={(e) => setRecallMode(e.target.value)}
-              style={{ display: "block", width: "100%" }}
-            >
-              <Radio
-                value="draft"
-                style={{
-                  display: "flex",
-                  width: "100%",
-                  marginBottom: 8,
-                  whiteSpace: "normal",
-                }}
-              >
-                {"Về Nháp để chỉnh sửa (hủy toàn bộ ký/duyệt)"}
-              </Radio>
-              <Radio
-                value="reopen"
-                disabled={recallStepOptions.length === 0}
-                style={{
-                  display: "flex",
-                  width: "100%",
-                  whiteSpace: "normal",
-                }}
-              >
-                {"Trình lại từ bước quá hạn / quay về bước trước"}
-              </Radio>
-            </Radio.Group>
-          </div>
-          {recallMode === "reopen" && (
-            <div>
-              <p className="text-sm text-gray-600 mb-2">
-                {"Chọn bước muốn mở lại (mặc định là bước quá hạn):"}
-              </p>
-              <Select
-                style={{ width: "100%" }}
-                placeholder="Chọn bước"
-                value={recallToStepOrder ?? undefined}
-                onChange={(value) => setRecallToStepOrder(Number(value))}
-                options={recallStepOptions.map((s: any) => {
-                  const order = Number(s.stepOrder);
-                  const overdue = order === overdueRecallStepOrder;
-                  return {
-                    value: order,
-                    label: `${order}. ${s.stepName}${
-                      overdue ? " (quá hạn — trình lại)" : ""
-                    }`,
-                  };
-                })}
-              />
-            </div>
-          )}
+          <p className="text-sm text-gray-700">
+            {"Văn bản sẽ về Nháp để chỉnh sửa. Toàn bộ ký/duyệt hiện tại sẽ bị hủy."}
+          </p>
           <div>
             <p className="text-sm text-gray-600 mb-2">
               {"Vui lòng nhập lý do thu hồi văn bản:"}

@@ -18,7 +18,13 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { existsSync, mkdirSync } from 'fs';
 import { extname, join } from 'path';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+} from '@nestjs/swagger';
 import { DocumentTypesService } from './document-types.service';
 import { CreateDocumentTypeDto } from './dto/create-document-type.dto';
 import { UpdateDocumentTypeDto } from './dto/update-document-type.dto';
@@ -54,11 +60,20 @@ export class DocumentTypesController {
   @Post(':id/office-template')
   @RequirePermissions('DOC_TYPE_UPDATE')
   @ApiOperation({ summary: 'Upload biểu mẫu DOCX để chỉnh bằng ONLYOFFICE' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
   @UseInterceptors(
     FileInterceptor('file', {
       storage: diskStorage({
         destination: (_req, _file, cb) => {
-          if (!existsSync(OFFICE_TEMPLATE_DIR)) mkdirSync(OFFICE_TEMPLATE_DIR, { recursive: true });
+          if (!existsSync(OFFICE_TEMPLATE_DIR))
+            mkdirSync(OFFICE_TEMPLATE_DIR, { recursive: true });
           cb(null, OFFICE_TEMPLATE_DIR);
         },
         filename: (req, file, cb) => {
@@ -69,7 +84,10 @@ export class DocumentTypesController {
       fileFilter: (_req, file, cb) => {
         const ext = extname(String(file.originalname)).toLowerCase();
         if (ext !== '.docx') {
-          return cb(new BadRequestException('ONLYOFFICE chỉ hỗ trợ biểu mẫu .docx'), false);
+          return cb(
+            new BadRequestException('ONLYOFFICE chỉ hỗ trợ biểu mẫu .docx'),
+            false,
+          );
         }
         cb(null, true);
       },
@@ -136,10 +154,7 @@ export class DocumentTypesController {
   @Delete(':id')
   @RequirePermissions('DOC_TYPE_DELETE')
   @ApiOperation({ summary: 'Xóa loại văn bản (chỉ người tạo)' })
-  remove(
-    @Param('id', ParseIntPipe) id: number,
-    @CurrentUser() user: JwtUser,
-  ) {
+  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
     return this.service.remove(id, user);
   }
 }

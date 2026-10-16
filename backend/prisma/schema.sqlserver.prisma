@@ -449,6 +449,8 @@ model DocAttachment {
   uploadedAt     DateTime       @default(now()) @map("uploaded_at")
   deletedAt      DateTime?      @map("deleted_at")
   signatureZones String? @db.NVarChar(Max)          @map("signature_zones")
+  /// Tệp bổ sung khi ký — không thuộc tệp trình ký, không bắt buộc đặt chữ ký.
+  isSupporting   Boolean        @default(false) @map("is_supporting")
   Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Document       Document       @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Uploader       User           @relation(fields: [uploadedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)

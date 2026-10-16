@@ -37,7 +37,6 @@ const STAT_CARDS = [
         key: 'created',
         icon: <FileTextOutlined />,
         label: 'VB đã tạo',
-        gradient: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
         accent: '#2563eb',
         glow: 'rgba(37, 99, 235, 0.18)',
     },
@@ -45,7 +44,6 @@ const STAT_CARDS = [
         key: 'pending',
         icon: <ClockCircleOutlined />,
         label: 'Chờ xử lý',
-        gradient: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
         accent: '#ea580c',
         glow: 'rgba(234, 88, 12, 0.18)',
     },
@@ -53,7 +51,6 @@ const STAT_CARDS = [
         key: 'published',
         icon: <CheckCircleOutlined />,
         label: 'Đã ban hành/hoàn tất',
-        gradient: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)',
         accent: '#059669',
         glow: 'rgba(5, 150, 105, 0.18)',
     },
@@ -61,7 +58,6 @@ const STAT_CARDS = [
         key: 'overdue',
         icon: <WarningOutlined />,
         label: 'Quá hạn',
-        gradient: 'linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%)',
         accent: '#e11d48',
         glow: 'rgba(225, 29, 72, 0.18)',
     },
@@ -245,14 +241,12 @@ const UserDashboard: React.FC = () => {
                 {STAT_CARDS.map((card) => (
                     <div
                         key={card.key}
+                        className={`dash-stat dash-stat-${card.key}`}
                         style={{
                             position: 'relative',
                             overflow: 'hidden',
                             borderRadius: 18,
                             padding: isMobile ? '16px 14px' : '20px 18px',
-                            background: card.gradient,
-                            border: '1px solid rgba(255,255,255,0.65)',
-                            boxShadow: '0 10px 30px rgba(15, 23, 42, 0.06)',
                             minHeight: isMobile ? 108 : 118,
                         }}
                     >
@@ -269,6 +263,7 @@ const UserDashboard: React.FC = () => {
                         />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 14, position: 'relative' }}>
                             <div
+                                className="dash-stat-icon"
                                 style={{
                                     width: 46,
                                     height: 46,
@@ -278,7 +273,6 @@ const UserDashboard: React.FC = () => {
                                     justifyContent: 'center',
                                     fontSize: 20,
                                     color: card.accent,
-                                    background: 'rgba(255,255,255,0.82)',
                                     boxShadow: `0 8px 20px ${card.glow}`,
                                 }}
                             >
@@ -286,22 +280,22 @@ const UserDashboard: React.FC = () => {
                             </div>
                             <div>
                                 <div
+                                    className="dash-stat-value"
                                     style={{
                                         fontSize: isMobile ? 24 : 30,
                                         fontWeight: 800,
                                         lineHeight: 1,
-                                        color: '#0f172a',
                                         letterSpacing: '-0.03em',
                                     }}
                                 >
                                     {loading ? '...' : statValues[card.key]}
                                 </div>
                                 <div
+                                    className="dash-stat-label"
                                     style={{
                                         marginTop: 6,
                                         fontSize: 12,
                                         fontWeight: 600,
-                                        color: '#64748b',
                                         textTransform: 'uppercase',
                                         letterSpacing: '0.04em',
                                     }}

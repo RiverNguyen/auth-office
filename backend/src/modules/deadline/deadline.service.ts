@@ -24,6 +24,9 @@ export class DeadlineService {
   private readonly logger = new Logger(DeadlineService.name);
   private readonly REMINDER_HOURS = 2;
   private readonly ESCALATION_LOOKAHEAD_HOURS = 24;
+  private running = false;
+  private lastRunAt: string | null = null;
+  private lastError: string | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -60,19 +63,55 @@ export class DeadlineService {
 
   @Cron(CronExpression.EVERY_30_MINUTES)
   async handleDeadlineCheck() {
-    this.logger.log('Checking document deadlines...');
-    await this.sendReminders();
-    await this.markOverdue();
-    await this.sendDocumentExpiryReminders();
+    await this.executeCheck('cron');
   }
 
   /** Manually trigger for testing */
   async runNow() {
-    this.logger.log('[MANUAL] Running deadline check...');
-    await this.sendReminders();
-    await this.markOverdue();
-    await this.sendDocumentExpiryReminders();
-    return { message: 'Deadline check completed' };
+    const started = await this.executeCheck('manual');
+    return {
+      message: started
+        ? 'Deadline check completed'
+        : 'Deadline check đang chạy',
+    };
+  }
+
+  getStatus() {
+    return {
+      scheduled: true,
+      running: this.running,
+      lastRunAt: this.lastRunAt,
+      lastError: this.lastError,
+      reminderHours: this.REMINDER_HOURS,
+      cronInterval: 'EVERY_30_MINUTES',
+    };
+  }
+
+  private async executeCheck(source: 'cron' | 'manual') {
+    if (this.running) {
+      this.logger.warn(`Deadline check already running (${source})`);
+      return false;
+    }
+    this.running = true;
+    this.logger.log(
+      source === 'manual'
+        ? '[MANUAL] Running deadline check...'
+        : 'Checking document deadlines...',
+    );
+    try {
+      await this.sendReminders();
+      await this.markOverdue();
+      await this.sendDocumentExpiryReminders();
+      this.lastRunAt = new Date().toISOString();
+      this.lastError = null;
+      return true;
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Deadline check failed: ${this.lastError}`);
+      throw error;
+    } finally {
+      this.running = false;
+    }
   }
 
   private getPhone(user: {

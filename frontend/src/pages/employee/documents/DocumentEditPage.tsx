@@ -1743,6 +1743,18 @@ const DocumentEditPage: React.FC = () => {
         }
 
         setSubmitting(true);
+        if (contentTab === "template" && officeDraftKey) {
+          const documentKey = (officeDraftConfig?.config as { document?: { key?: string } })
+            ?.document?.key;
+          try {
+            await documentService.forceSaveOfficeDraft(
+              officeDraftKey,
+              typeof documentKey === "string" ? documentKey : undefined,
+            );
+          } catch {
+            // Dùng bản DOCX đã autosave nếu ONLYOFFICE chưa kịp force-save.
+          }
+        }
         const workflowSync = await ensureClonedWorkflowForDocument(
           values.title,
         );
@@ -1784,22 +1796,35 @@ const DocumentEditPage: React.FC = () => {
           specificAssignees: workflowSync.specificAssignees,
           stepInitialSignOverrides: docStepSignPayload,
         });
-        if (fileList.length > 0) {
-          const filesToUpload = fileList
-            .map((f) => f.originFileObj as File)
-            .filter(Boolean);
-          if (filesToUpload.length > 0) {
-            try {
-              await documentService.uploadAttachments(
-                Number(id),
-                filesToUpload,
-                pendingSignatureZones,
-              );
-            } catch (err: any) {
-              message.error(
-                `Lỗi khi lưu file đính kèm: ${err?.response?.data?.message || err.message}`,
-              );
+        if (contentTab === "pdf") {
+          if (fileList.length > 0) {
+            const filesToUpload = fileList
+              .map((f) => f.originFileObj as File)
+              .filter(Boolean);
+            if (filesToUpload.length > 0) {
+              try {
+                await documentService.uploadAttachments(
+                  Number(id),
+                  filesToUpload,
+                  pendingSignatureZones,
+                );
+              } catch (err: any) {
+                message.error(
+                  `Lỗi khi lưu file đính kèm: ${err?.response?.data?.message || err.message}`,
+                );
+              }
             }
+          }
+          const currentAttachmentIds = new Set(
+            fileList
+              .map((f) => Number(f.uid))
+              .filter((uid) => Number.isInteger(uid) && uid > 0),
+          );
+          const removedAttachmentIds = initialAttachmentIds.filter(
+            (attachmentId) => !currentAttachmentIds.has(attachmentId),
+          );
+          for (const attachmentId of removedAttachmentIds) {
+            await documentService.deleteAttachment(Number(id), attachmentId);
           }
         }
         await documentService.submitDoc(Number(id));
@@ -2694,7 +2719,7 @@ const DocumentEditPage: React.FC = () => {
             position: "fixed",
             inset: 0,
             zIndex: 9999,
-            background: "rgba(255, 255, 255, 0.95)",
+            background: "color-mix(in srgb, var(--bg-body) 94%, transparent)",
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
@@ -2723,7 +2748,7 @@ const DocumentEditPage: React.FC = () => {
           <p
             style={{
               marginTop: 8,
-              color: "#64748b",
+              color: "var(--gray-500)",
               fontSize: 15,
               animation: "slideUpFade 0.5s ease-out 0.4s both",
             }}

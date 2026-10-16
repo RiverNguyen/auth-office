@@ -13,7 +13,7 @@ import {
   UploadedFiles,
   BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { existsSync, mkdirSync } from 'fs';
@@ -172,6 +172,7 @@ export class SignaturesController {
     summary:
       'Phiên ký CA đã xác nhận trong ngày (tái sử dụng, không cần mở app lại)',
   })
+  @ApiQuery({ name: 'provider', required: false, type: String })
   getActiveSigningSession(
     @Query('provider') provider: string | undefined,
     @CurrentUser() user: JwtUser,

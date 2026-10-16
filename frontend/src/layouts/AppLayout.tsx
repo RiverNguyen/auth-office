@@ -8,6 +8,7 @@ import {
   Breadcrumb,
   Drawer,
   Button,
+  message,
 } from "antd";
 import {
   BellOutlined,
@@ -29,6 +30,7 @@ import notificationService from "@/services/notificationService";
 import { useWorkflowDesktopNotifications } from "@/hooks/useWorkflowDesktopNotifications";
 import settingsService from "@/services/settingsService";
 import authService from "@/services/authService";
+import { saveTheme } from "@/services/themeService";
 import apiClient from "@/services/apiClient";
 import { mapBackendAuthUser } from "@/utils/supplierSessionUser";
 import { redirectToGatewayLogout, redirectToGatewayPicker } from "@/utils/supplierAuth";
@@ -89,7 +91,6 @@ const AppLayout: React.FC = () => {
   const { user, logout, setUser } = useAuthStore();
   const {
     darkMode,
-    toggleDarkMode,
     companyLogoUrl,
     setCompanyLogo,
     breadcrumbLabels,
@@ -272,11 +273,7 @@ const AppLayout: React.FC = () => {
 
   if (!user) return null;
 
-  const menuItems = getMenuByRole(
-    user.role,
-    user.permissions,
-    user.username || user.employeeId,
-  );
+  const menuItems = getMenuByRole(user.role, user.permissions);
 
   const antMenuItems = menuItems
     .filter((item) => !item.divider)
@@ -323,7 +320,11 @@ const AppLayout: React.FC = () => {
       key: "theme",
       icon: darkMode ? <SunOutlined /> : <MoonOutlined />,
       label: darkMode ? "Chế độ sáng" : "Chế độ tối",
-      onClick: toggleDarkMode,
+      onClick: () => {
+        void saveTheme(darkMode ? "light" : "dark").catch(() => {
+          message.error("Không lưu được chế độ giao diện. Đã khôi phục lựa chọn trước đó.");
+        });
+      },
     },
     {
       key: "guide",

@@ -375,13 +375,7 @@ const ReportPage: React.FC = () => {
           onClick={() => navigate(`/documents/${row.id}`)}
           style={{ cursor: "pointer" }}
         >
-          <div
-            style={{
-              fontWeight: 700,
-              color: "var(--primary)",
-              textDecoration: "underline",
-            }}
-          >
+          <div className="report-doc-link">
             {row.documentNumber}
           </div>
           <div style={{ color: "var(--gray-600)" }}>{row.title}</div>
@@ -505,8 +499,8 @@ const ReportPage: React.FC = () => {
                     border: "1px solid rgba(148, 163, 184, 0.22)",
                     borderRadius: 18,
                     padding: "18px 18px 16px",
-                    background: `linear-gradient(135deg, ${s.bg}, rgba(255,255,255,0.92))`,
-                    boxShadow: "0 12px 28px rgba(15, 23, 42, 0.06)",
+                    background: `linear-gradient(135deg, ${s.bg}, var(--bg-card))`,
+                    boxShadow: "var(--shadow-sm)",
                   }}
                 >
                   <div
@@ -560,7 +554,7 @@ const ReportPage: React.FC = () => {
                         display: "grid",
                         placeItems: "center",
                         color: s.color,
-                        background: "rgba(255,255,255,0.72)",
+                        background: `color-mix(in srgb, ${s.color} 16%, var(--bg-card))`,
                         border: `1px solid ${s.color}33`,
                         fontSize: 20,
                         flexShrink: 0,
@@ -587,8 +581,8 @@ const ReportPage: React.FC = () => {
                     border: "1px solid rgba(148, 163, 184, 0.22)",
                     borderRadius: 18,
                     padding: "16px 18px",
-                    background: `linear-gradient(135deg, ${card.bg}, rgba(255,255,255,0.95))`,
-                    boxShadow: "0 10px 24px rgba(15, 23, 42, 0.05)",
+                    background: `linear-gradient(135deg, ${card.bg}, var(--bg-card))`,
+                    boxShadow: "var(--shadow-sm)",
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
@@ -1004,7 +998,7 @@ const ReportPage: React.FC = () => {
                       <div
                         style={{
                           height: 3,
-                          background: "#ebebebff",
+                          background: "var(--border-color)",
                           borderRadius: 4,
                           marginTop: 8,
                         }}
@@ -1013,7 +1007,7 @@ const ReportPage: React.FC = () => {
                   </Table.Summary.Row>
                   <Table.Summary.Row
                     style={{
-                      background: "rgba(0, 0, 0, 0.02)",
+                      background: "var(--gray-50)",
                       fontWeight: 700,
                     }}
                   >

@@ -5,6 +5,7 @@ import {
   getInternalSignRequiredAttachmentIds,
   getInitialSignRequiredAttachmentIds,
   parseAttachmentSignatureZones,
+  resolveRequiredAttachmentIdsWithFallback,
   resolveSignerSequence,
 } from './signature-zone.util';
 
@@ -100,5 +101,64 @@ describe('signature-zone.util', () => {
     };
     expect(attachmentRequiresApprovalSign(attachment, 1)).toBe(true);
     expect(attachmentRequiresInternalSign(attachment, 1)).toBe(false);
+  });
+
+  it('falls back to all presentation PDFs when no matching zones', () => {
+    const attachments = [
+      { id: 1, signatureZones: [], isSupporting: false, fileType: 'pdf' },
+      { id: 2, signatureZones: [], isSupporting: true, fileType: 'pdf' },
+      {
+        id: 3,
+        signatureZones: [{ assigneeName: 'Ký duyệt 1', page: 1 }],
+        isSupporting: false,
+        fileType: 'pdf',
+      },
+    ];
+    expect(
+      resolveRequiredAttachmentIdsWithFallback({
+        attachments,
+        signKind: 'approval',
+        signerSequence: 2,
+      }),
+    ).toEqual([1, 3]);
+    expect(
+      resolveRequiredAttachmentIdsWithFallback({
+        attachments,
+        signKind: 'approval',
+        signerSequence: 1,
+      }),
+    ).toEqual([3]);
+  });
+
+  it('never requires signing for isSupporting attachments even when zones match empty', () => {
+    const attachments = [
+      { id: 11, signatureZones: [], isSupporting: true, fileType: 'pdf' },
+    ];
+    expect(
+      resolveRequiredAttachmentIdsWithFallback({
+        attachments,
+        signKind: 'approval',
+        signerSequence: 1,
+      }),
+    ).toEqual([]);
+  });
+
+  it('treats isSupporting+zones as presentation (false positive backfill)', () => {
+    const attachments = [
+      {
+        id: 12,
+        signatureZones: [{ assigneeName: 'Ký duyệt 1', page: 1 }],
+        isSupporting: true,
+        fileType: 'pdf',
+      },
+      { id: 13, signatureZones: [], isSupporting: true, fileType: 'pdf' },
+    ];
+    expect(
+      resolveRequiredAttachmentIdsWithFallback({
+        attachments,
+        signKind: 'approval',
+        signerSequence: 2,
+      }),
+    ).toEqual([12]);
   });
 });

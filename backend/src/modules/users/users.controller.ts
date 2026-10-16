@@ -19,6 +19,7 @@ import {
   ApiBody,
   ApiConsumes,
   ApiOperation,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -154,6 +155,12 @@ export class UsersController {
   @Post('me/signature')
   @ApiOperation({ summary: 'Tải ảnh chữ ký cá nhân (PNG trong suốt)' })
   @ApiConsumes('multipart/form-data')
+  @ApiQuery({
+    name: 'type',
+    required: false,
+    type: String,
+    description: 'initial để lưu chữ ký nháy; bỏ trống thì lưu chữ ký chính',
+  })
   @UseInterceptors(
     FileInterceptor('file', {
       storage: diskStorage({
@@ -307,6 +314,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Danh sách ảnh chữ ký mẫu MISA eSign (đã đồng bộ vào hệ thống)',
   })
+  @ApiQuery({ name: 'certAlias', required: false, type: String })
   listMisaSignatureImages(
     @CurrentUser() user: JwtUser,
     @Query('certAlias') certAlias?: string,
@@ -440,6 +448,14 @@ export class UsersController {
   @Post('import')
   @Roles('ROLE_ADMIN')
   @ApiOperation({ summary: 'Nhập người dùng hàng loạt từ Excel' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
   @UseInterceptors(FileInterceptor('file'))
   async importExcel(@UploadedFile() file: any, @CurrentUser() user: JwtUser) {
     if (!file) throw new BadRequestException('Vui lòng chọn file Excel');

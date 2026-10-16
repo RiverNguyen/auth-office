@@ -259,9 +259,10 @@ const signatureService = {
 
   getMisaCertSignatureImages: (certAlias: string, accessToken: string) =>
     apiClient
-      .get(`/api/v1/misa-esign/certificates/${encodeURIComponent(certAlias)}/signature-images`, {
-        params: { accessToken },
-      })
+      .post(
+        `/api/v1/misa-esign/certificates/${encodeURIComponent(certAlias)}/signature-images`,
+        { accessToken },
+      )
       .then((r) => {
         const data = unwrapResponse<any>(r.data);
         return Array.isArray(data) ? data : (data?.data ?? []);
@@ -319,7 +320,7 @@ const signatureService = {
 
   getMisaStatus: (txId: string, accessToken: string) =>
     apiClient
-      .get(`/api/v1/misa-esign/status/${txId}`, { params: { accessToken } })
+      .post(`/api/v1/misa-esign/status/${txId}`, { accessToken })
       .then((r) => unwrapResponse<{ status: string; signature?: string }>(r.data)),
 };
 

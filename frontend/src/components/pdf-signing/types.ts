@@ -25,6 +25,8 @@ export type PdfAttachmentLite = {
   fileName: string;
   url: string;
   signatureZones?: SignatureZone[]; // Pre-defined zones for signing
+  /** Tệp bổ sung khi ký — không bắt buộc đặt chữ ký. */
+  isSupporting?: boolean;
 };
 
 export type SignedStampLite = {

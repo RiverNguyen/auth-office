@@ -11,6 +11,9 @@ export interface InternalUserListItem {
   tel: string | null;
   email: string | null;
   dept_name: string | null;
+  /** Có thể có trên list hoặc lấy từ chi tiết khi xuất Excel */
+  gender?: string | null;
+  job_position_name?: string | null;
 }
 
 export interface InternalUserRole {

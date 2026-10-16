@@ -10,7 +10,7 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { PositionsService } from './positions.service';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -29,6 +29,7 @@ export class PositionsController {
 
   @Get()
   @ApiOperation({ summary: 'Danh sách chức danh' })
+  @ApiQuery({ name: 'includeInactive', required: false, type: Boolean, description: 'true để gồm chức danh ngừng dùng' })
   findAll(
     @CurrentUser() user: JwtUser,
     @Query('includeInactive') includeInactive?: string,
@@ -73,6 +74,7 @@ export class PositionsController {
 
   @Get(':id/users')
   @ApiOperation({ summary: 'Danh sách nhân viên theo chức danh' })
+  @ApiQuery({ name: 'rowId', required: false, type: String })
   findUsers(
     @Param('id', ParseIntPipe) id: number,
     @Query('rowId') rowId?: string,

@@ -9,7 +9,7 @@ import {
   Delete,
   Query,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { AiChatService } from './ai-chat.service';
 import { ChatMessageDto } from './dto/chat-message.dto';
 import { SaveHistoryDto } from './dto/save-history.dto';
@@ -30,6 +30,7 @@ export class AiChatController {
 
   @Post('summarize/:id')
   @ApiOperation({ summary: 'Tóm tắt nội dung văn bản bằng AI' })
+  @ApiQuery({ name: 'attachmentId', required: false, type: Number })
   summarize(
     @Param('id', ParseIntPipe) id: number,
     @Query('attachmentId') attachmentId?: string,

@@ -30,7 +30,7 @@ async function bootstrap() {
   app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
   app.useStaticAssets(join(process.cwd(), 'public'), { prefix: '/public/' });
 
-  // Global prefix
+  // Global prefix — SSO callback nằm ngoài /api/v1
   app.setGlobalPrefix('api/v1', {
     exclude: [{ path: 'sso/callback', method: RequestMethod.GET }],
   });
@@ -56,14 +56,43 @@ async function bootstrap() {
   // Swagger
   const config = new DocumentBuilder()
     .setTitle('E-Office Bateco API')
-    .setDescription('Hệ thống Quản lý và Ký số Văn bản Doanh nghiệp')
-    .setVersion('1.0')
-    .addBearerAuth(
-      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-      'access-token',
+    .setDescription(
+      [
+        'Hệ thống Quản lý và Ký số Văn bản Doanh nghiệp.',
+        '',
+        '`GET /sso/callback` nằm ngoài prefix `/api/v1`.',
+        '',
+        'JSON thành công bọc trong `ApiEnvelope`: `{ statusCode, message, data, metadata? }`.',
+        'Ngoài envelope: `/sso/callback`, callback ONLYOFFICE, và response file (Excel, ZIP, ảnh).',
+      ].join('\n'),
     )
+    .setVersion('1.0')
+    .addBearerAuth({
+      type: 'http',
+      scheme: 'bearer',
+      bearerFormat: 'JWT',
+    })
+    .addCookieAuth('refresh_token', {
+      type: 'apiKey',
+      in: 'cookie',
+      name: 'refresh_token',
+      description:
+        'HttpOnly. Chỉ POST /api/v1/auth/refresh đọc cookie này. Không gửi trong body.',
+    })
     .build();
   const document = SwaggerModule.createDocument(app, config);
+  document.components ??= {};
+  document.components.schemas ??= {};
+  document.components.schemas.ApiEnvelope = {
+    type: 'object',
+    required: ['statusCode', 'message', 'data'],
+    properties: {
+      statusCode: { type: 'number', example: 200 },
+      message: { type: 'string', example: 'Thành công' },
+      data: { nullable: true },
+      metadata: { type: 'object', additionalProperties: true },
+    },
+  };
   SwaggerModule.setup('api-docs', app, document);
 
   const port = process.env.PORT ?? 4000;

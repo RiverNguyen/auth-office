@@ -22,6 +22,10 @@ import {
   safeRelativePath,
 } from "@/utils/supplierAuth";
 import { useAuthStore } from "@/store/authStore";
+import {
+  applyServerUserTheme,
+  currentThemeRevision,
+} from "./themeService";
 
 export interface AuthUser {
   id: number;
@@ -106,6 +110,8 @@ export interface SupplierUser {
   digital_signature_password?: string | null;
   misaSignatureImages?: MisaSignatureImage[] | string | null;
   misa_signature_images?: MisaSignatureImage[] | string | null;
+  /** true = Light, false = Dark, null = Light */
+  mode_switch?: boolean | null;
   profile?: Record<string, unknown> | null;
 }
 
@@ -666,6 +672,7 @@ const authService = {
 
   /** GET /api/auth/me */
   getMe: async (): Promise<SupplierUser> => {
+    const revisionAtFetch = currentThemeRevision();
     // F5: nếu access token hết hạn nhưng còn refresh → gia hạn trước
     if (!isSupplierAccessTokenFresh()) {
       try {
@@ -687,9 +694,13 @@ const authService = {
       body?.data && typeof body.data === "object" && "user" in body.data
         ? body.data.user
         : (body?.data as SupplierUser | undefined);
-    if (body?.user) return body.user;
-    if (nested && typeof nested === "object") return nested;
-    return body as SupplierUser;
+    const user = body?.user
+      ? body.user
+      : nested && typeof nested === "object"
+        ? nested
+        : (body as SupplierUser);
+    applyServerUserTheme(res.data, revisionAtFetch);
+    return user;
   },
 
   /**

@@ -816,8 +816,7 @@ export class AuthService {
   }
 
   /**
-   * GET /sso/callback — chạy trên server app.
-   * Đổi code, đặt cookie phiên, redirect và không để code trên URL.
+   * GET /sso/callback — đổi code SSO, đặt cookie phiên, redirect vào app.
    */
   async handleBrowserSsoCallback(
     req: ExpressRequest,
@@ -1030,13 +1029,9 @@ export class AuthService {
   readSessionTokens(req: ExpressRequest) {
     const accessName =
       this.config.get<string>('AUTH_ACCESS_COOKIE_NAME') || 'access_token';
-    const refreshName =
-      this.config.get<string>('AUTH_REFRESH_COOKIE_NAME') || 'refresh_token';
     return {
       accessToken: this.readCookie(req, accessName),
-      refreshToken: this.readCookie(req, refreshName),
       accessExpiresAt: this.readCookie(req, 'supplier_access_expires_at'),
-      refreshExpiresAt: this.readCookie(req, 'refresh_expires_at'),
     };
   }
 

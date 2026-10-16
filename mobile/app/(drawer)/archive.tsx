@@ -16,6 +16,7 @@ import OfflineBanner from '../../src/components/OfflineBanner';
 import SkeletonBlock from '../../src/components/SkeletonBlock';
 import MainBottomTabs from '../../src/components/MainBottomTabs';
 import AppAlertModal from '../../src/components/AppAlertModal';
+import { isCompanyWideDocumentAdminUsername } from '../../src/utils/personalDocumentScope';
 
 const formatDate = (d?: string) => {
   if (!d) return '';
@@ -35,8 +36,11 @@ export default function ArchiveScreen() {
 
   const canViewAll = useMemo(() => {
     const role = (user?.role ?? '').toUpperCase();
-    return role === 'DIRECTOR' || role === 'MANAGER' || role === 'ADMIN';
-  }, [user?.role]);
+    if (role === 'ADMIN') {
+      return isCompanyWideDocumentAdminUsername(user?.username ?? user?.id);
+    }
+    return role === 'DIRECTOR' || role === 'MANAGER';
+  }, [user?.role, user?.username, user?.id]);
 
   const [activeTab, setActiveTab] = useState<ArchiveTab>('incoming');
   const [docs, setDocs] = useState<Document[]>([]);

@@ -5,7 +5,6 @@ import {
   Body,
   Param,
   UseGuards,
-  Query,
   BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
@@ -14,7 +13,7 @@ import { MisaInitDto } from './dto/misa-init.dto';
 import { MisaLoginDto } from './dto/misa-login.dto';
 import { MisaOtpDto } from './dto/misa-otp.dto';
 import { MisaResendOtpDto } from './dto/misa-resend-otp.dto';
-import { MisaCertsDto } from './dto/misa-certs.dto';
+import { MisaAccessTokenDto, MisaCertsDto } from './dto/misa-certs.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
@@ -32,11 +31,7 @@ export class MisaEsignController {
 
   @Get('certificates')
   @ApiOperation({ summary: 'Lấy danh sách chứng thư số từ MISA' })
-  async getCertificates(
-    @CurrentUser() user: JwtUser,
-    @Query('userName') userName?: string,
-    @Query('password') password?: string,
-  ) {
+  async getCertificates(@CurrentUser() user: JwtUser) {
     const app = await this.prisma.digitalSignatureApp.findFirst({
       where: { code: 'MISA_ESIGN', isEnabled: true },
     });
@@ -52,8 +47,8 @@ export class MisaEsignController {
     const token = await this.service.resolveSigningAccessToken({
       clientId,
       clientKey,
-      userName: userName || apiConfig.userName,
-      password: password || apiConfig.password,
+      userName: apiConfig.userName,
+      password: apiConfig.password,
       username: user.sub,
     });
 
@@ -122,12 +117,14 @@ export class MisaEsignController {
     });
   }
 
-  @Get('certificates/:certAlias/signature-images')
-  @ApiOperation({ summary: 'Lấy danh sách ảnh chữ ký mẫu gắn với chứng thư MISA' })
+  @Post('certificates/:certAlias/signature-images')
+  @ApiOperation({
+    summary: 'Lấy danh sách ảnh chữ ký mẫu gắn với chứng thư MISA',
+  })
   async getCertificateSignatureImages(
     @CurrentUser() user: JwtUser,
     @Param('certAlias') certAlias: string,
-    @Query('accessToken') accessToken?: string,
+    @Body() dto: MisaAccessTokenDto,
   ) {
     const app = await this.prisma.digitalSignatureApp.findFirst({
       where: { code: 'MISA_ESIGN', isEnabled: true },
@@ -143,7 +140,7 @@ export class MisaEsignController {
     const token = await this.service.resolveSigningAccessToken({
       clientId,
       clientKey,
-      accessToken,
+      accessToken: dto.accessToken,
       userName: apiConfig.userName,
       password: apiConfig.password,
       username: user.sub,
@@ -278,11 +275,11 @@ export class MisaEsignController {
     };
   }
 
-  @Get('status/:txId')
+  @Post('status/:txId')
   @ApiOperation({ summary: 'Kiểm tra trạng thái giao dịch ký MISA' })
   async getStatus(
     @Param('txId') txId: string,
-    @Query('accessToken') accessToken: string,
+    @Body() dto: MisaAccessTokenDto,
     @CurrentUser() user: JwtUser,
   ) {
     const app = await this.prisma.digitalSignatureApp.findFirst({
@@ -300,7 +297,7 @@ export class MisaEsignController {
     const token = await this.service.resolveSigningAccessToken({
       clientId,
       clientKey,
-      accessToken,
+      accessToken: dto.accessToken,
       username: user.sub,
     });
 

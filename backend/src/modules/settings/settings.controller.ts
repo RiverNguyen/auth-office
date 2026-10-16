@@ -8,7 +8,7 @@ import {
   UseGuards,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -32,6 +32,7 @@ export class SettingsController {
 
   @Get()
   @ApiOperation({ summary: 'Lấy toàn bộ cài đặt hệ thống' })
+  @ApiQuery({ name: 'branchId', required: false, type: Number })
   getAll(
     @CurrentUser() user: JwtUser,
     @Query('branchId') branchId?: number | string,
@@ -43,6 +44,7 @@ export class SettingsController {
   @ApiOperation({
     summary: 'Lấy cài đặt theo nhóm (company, smtp, sms, ca, general)',
   })
+  @ApiQuery({ name: 'branchId', required: false, type: Number })
   getByGroup(
     @Param('group') group: string,
     @CurrentUser() user: JwtUser,
@@ -54,6 +56,7 @@ export class SettingsController {
   @Post('smtp/test')
   @Roles('ROLE_ADMIN')
   @ApiOperation({ summary: 'Gửi email test bằng cấu hình SMTP hiện tại' })
+  @ApiQuery({ name: 'branchId', required: false, type: Number })
   testSmtp(
     @Body() body: { to?: string },
     @CurrentUser() user: JwtUser,
@@ -65,6 +68,7 @@ export class SettingsController {
   @Put(':group')
   @Roles('ROLE_ADMIN')
   @ApiOperation({ summary: 'Cập nhật cài đặt theo nhóm' })
+  @ApiQuery({ name: 'branchId', required: false, type: Number })
   updateGroup(
     @Param('group') group: string,
     @Body() body: Record<string, string>,

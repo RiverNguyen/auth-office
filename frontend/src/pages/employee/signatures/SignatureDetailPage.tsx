@@ -613,17 +613,26 @@ export default function SignatureDetailPage() {
   // Uses the signed file path if already signed by backend (filePath updated after previous signer)
   const attachments: PdfAttachmentLite[] = useMemo(() => {
     const docAtts = (doc?.DocAttachments ?? []) as any[];
+    const coordsById = new Map(
+      ((coordsData?.attachments ?? []) as any[]).map((a) => [a.id, a]),
+    );
     return docAtts
       .filter((a: any) => a.fileType === "pdf")
-      .map((a: any) => ({
-        id: a.id,
-        fileName: a.fileName,
-        url: a.filePath,
-        signatureZones: parseDocAttachmentSignatureZones(
-          a.signatureZones ?? a.signature_zones,
-        ),
-      }));
-  }, [doc]);
+      .map((a: any) => {
+        const fromCoords = coordsById.get(a.id);
+        return {
+          id: a.id,
+          fileName: a.fileName,
+          url: a.filePath,
+          signatureZones: parseDocAttachmentSignatureZones(
+            a.signatureZones ?? a.signature_zones,
+          ),
+          isSupporting: Boolean(
+            fromCoords?.isSupporting ?? a.isSupporting ?? a.is_supporting,
+          ),
+        };
+      });
+  }, [doc, coordsData?.attachments]);
 
   const activityItems = useMemo(() => {
     const histories: any[] = doc?.DocHistories ?? [];
@@ -1929,27 +1938,45 @@ export default function SignatureDetailPage() {
   ]);
 
   const localRequiredAttachmentIds = useMemo(() => {
+    let zoneMatched: number[] = [];
     if (signingContextMode === "initial") {
-      return attachments
+      zoneMatched = attachments
         .filter((a) =>
           attachmentRequiresInitialSign(a.signatureZones, signerSequence),
         )
         .map((a) => a.id);
-    }
-    if (signingContextMode === "approval") {
-      return attachments
+    } else if (signingContextMode === "approval") {
+      zoneMatched = attachments
         .filter((a) =>
           attachmentRequiresApprovalSign(a.signatureZones, signerSequence),
         )
         .map((a) => a.id);
+    } else {
+      zoneMatched = attachments
+        .filter((a) =>
+          attachmentRequiresInternalSign(a.signatureZones, signerSequence),
+        )
+        .map((a) => a.id);
     }
+    if (zoneMatched.length > 0) return zoneMatched;
 
+    // Fallback: mọi PDF trình ký (trừ tệp bổ sung) — khớp backend
+    const coordsById = new Map(
+      ((coordsData?.attachments ?? []) as { id: number; isSupporting?: boolean }[]).map(
+        (x) => [x.id, x],
+      ),
+    );
     return attachments
-      .filter((a) =>
-        attachmentRequiresInternalSign(a.signatureZones, signerSequence),
-      )
+      .filter((a) => {
+        const fromCoords = coordsById.get(a.id);
+        const supporting = Boolean(
+          fromCoords?.isSupporting ??
+            (a as { isSupporting?: boolean }).isSupporting,
+        );
+        return !supporting;
+      })
       .map((a) => a.id);
-  }, [attachments, signingContextMode, signerSequence]);
+  }, [attachments, signingContextMode, signerSequence, coordsData?.attachments]);
 
   const imageSignLabel = isApprovalSign ? "Ký duyệt" : "Ký nháy";
   // Ký duyệt = approval_signature_image; ký nháy = signature_image (không dùng chéo)
@@ -1993,12 +2020,14 @@ export default function SignatureDetailPage() {
         : "Mở phần mềm ký số";
 
   const requiredAttachmentIds = useMemo(() => {
-    if (localRequiredAttachmentIds.length > 0) {
-      return localRequiredAttachmentIds;
+    // Ưu tiên requiresSigning từ API (đã có fallback backend)
+    if (Array.isArray(coordsData?.attachments) && coordsData.attachments.length > 0) {
+      const fromApi = coordsData.attachments
+        .filter((a: { requiresSigning?: boolean }) => a.requiresSigning === true)
+        .map((a: { id: number }) => a.id);
+      if (fromApi.length > 0) return fromApi;
     }
-    return (coordsData?.attachments ?? [])
-      .filter((a) => a.requiresSigning === true)
-      .map((a) => a.id);
+    return localRequiredAttachmentIds;
   }, [localRequiredAttachmentIds, coordsData?.attachments]);
 
   const requiredPdfCount = requiredAttachmentIds.length;
@@ -3435,10 +3464,11 @@ export default function SignatureDetailPage() {
                       );
                       const canDeleteSupporting =
                         showSigningWorkspace &&
-                        !requiresSigning &&
                         !!currentUsername &&
                         String((a as any).uploadedByUsername ?? "") ===
-                          currentUsername;
+                          currentUsername &&
+                        // Tệp bổ sung (cờ mới) hoặc file không thuộc danh sách cần ký do mình upload
+                        (Boolean((a as any).isSupporting) || !requiresSigning);
 
                       const openAttachmentView = () => {
                         const fromDoc = attachments.find((x) => x.id === a.id);

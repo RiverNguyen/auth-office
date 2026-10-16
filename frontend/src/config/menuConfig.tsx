@@ -117,10 +117,8 @@ function filterByPermissions(items: MenuItem[], permSet: Set<string>): MenuItem[
 export function getMenuByRole(
     role: Role,
     userPermissions?: string[],
-    username?: string,
 ): MenuItem[] {
     const normalizedRole = role.toUpperCase();
-    const normalizedUsername = String(username ?? '').trim().toLowerCase();
     const permSet = new Set(userPermissions || []);
     const systemRoleMenus: Record<string, MenuItem[]> = {
         ADMIN: ADMIN_MENU,
@@ -144,10 +142,7 @@ export function getMenuByRole(
         const filteredSystemMenu = filterByPermissions(systemMenu, permSet);
         // Admin: menu đã gồm mục văn bản theo quyền — không gộp thêm MASTER (tránh trùng / lộn thứ tự).
         if (normalizedRole === 'ADMIN') {
-            const visibleMenu = normalizedUsername === 'tuandh'
-                ? filteredSystemMenu.filter((item) => item.key !== 'my-docs')
-                : filteredSystemMenu;
-            return [...visibleMenu, ...common];
+            return [...filteredSystemMenu, ...common];
         }
 
         const authorizedFunctionalItems = filterByPermissions(MASTER_FUNCTIONAL_MENU, permSet);

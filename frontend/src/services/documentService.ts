@@ -185,8 +185,7 @@ const documentService = {
     id: number,
     payload: {
       reason: string;
-      mode?: "draft" | "reopen";
-      toStepOrder?: number;
+      mode: "draft";
     },
   ) =>
     apiClient

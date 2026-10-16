@@ -28,6 +28,8 @@ import { MailerService } from '../mailer/mailer.service';
 import { appendSigningTimeToSignaturePng } from '../../utils/signature-signing-time.util';
 import {
   resolveRequiredAttachmentIds,
+  resolveRequiredAttachmentIdsWithFallback,
+  isSupportingAttachment,
   resolveSignerSequence,
 } from './signature-zone.util';
 import { PDFDocument } from 'pdf-lib';
@@ -667,7 +669,7 @@ export class SignaturesService {
             DocumentType: { select: { id: true, name: true } },
             DocAttachments: {
               where: { fileType: 'pdf', deletedAt: null },
-              select: { id: true, signatureZones: true },
+              select: { id: true, signatureZones: true, isSupporting: true },
             },
             DocSignatures: {
               where: { signerUsername },
@@ -712,10 +714,13 @@ export class SignaturesService {
           a.WorkflowStep,
           signKind,
         );
-        const requiredPdfIds = resolveRequiredAttachmentIds({
+        const requiredPdfIds = resolveRequiredAttachmentIdsWithFallback({
           attachments: doc.DocAttachments,
           signKind,
           signerSequence,
+        }).filter((id) => {
+          const att = doc.DocAttachments.find((a) => a.id === id);
+          return att ? !isSupportingAttachment(att) : false;
         });
         const requiredPdfCount = requiredPdfIds.length;
         const requiredPdfIdSet = new Set(requiredPdfIds);
@@ -1450,10 +1455,15 @@ export class SignaturesService {
       signatureCurrentStep,
       signKind,
     );
-    const requiredPdfIds = resolveRequiredAttachmentIds({
+    const requiredPdfIds = resolveRequiredAttachmentIdsWithFallback({
       attachments: doc.DocAttachments ?? [],
       signKind,
       signerSequence,
+    }).filter((id) => {
+      const att = (doc.DocAttachments ?? []).find(
+        (a: { id: number }) => a.id === id,
+      );
+      return att ? !isSupportingAttachment(att) : false;
     });
     return {
       isInitialSignStep,
@@ -1543,8 +1553,16 @@ export class SignaturesService {
           );
 
     if (totalPdfCount > 0 && effectiveRequiredPdfIds.length === 0) {
+      const presentationCount = (
+        Array.isArray(params.doc?.DocAttachments)
+          ? params.doc.DocAttachments
+          : []
+      ).filter((a: { isSupporting?: boolean }) => a?.isSupporting !== true)
+        .length;
       throw new BadRequestException(
-        `Chưa có file PDF cần ${actionLabel} cho bước hiện tại. Vui lòng cấu hình/vẽ ${zoneHint} trước khi hoàn tất.`,
+        presentationCount === 0
+          ? `Chưa có file PDF trình ký để ${actionLabel}.`
+          : `Chưa đặt chữ ký trên file PDF trình ký. Vui lòng mở Xem & Ký, đặt chữ ký (${zoneHint}) rồi hoàn tất.`,
       );
     }
 
@@ -2192,6 +2210,7 @@ export class SignaturesService {
             filePath: true,
             signatureZones: true,
             uploadedByUsername: true,
+            isSupporting: true,
           },
         },
         Workflow: {
@@ -2326,8 +2345,11 @@ export class SignaturesService {
         fileUrl: att.filePath,
         signatureZones: att.signatureZones ?? null,
         uploadedByUsername: att.uploadedByUsername,
+        // Effective flag (bỏ qua cờ DB nếu file vẫn có vùng ký trình ký)
+        isSupporting: isSupportingAttachment(att),
         isConfirmed: confirmedAttachmentIds.has(att.id),
-        requiresSigning: requiredPdfIdSet.has(att.id),
+        requiresSigning:
+          requiredPdfIdSet.has(att.id) && !isSupportingAttachment(att),
       })),
       signatures: signatures.map((s) => ({
         id: s.id,
@@ -2946,7 +2968,7 @@ export class SignaturesService {
       const effectiveRequiredPdfIds =
         effectiveSignKind === signKind
           ? requiredPdfIds
-          : resolveRequiredAttachmentIds({
+          : resolveRequiredAttachmentIdsWithFallback({
               attachments: doc.DocAttachments ?? [],
               signKind: effectiveSignKind,
               signerSequence: signingScope.signerSequence,
@@ -3597,6 +3619,7 @@ export class SignaturesService {
         mimeType: file.mimetype,
         fileHash: file.filename,
         uploadedByUsername: username,
+        isSupporting: true,
       };
     });
 
@@ -3609,6 +3632,7 @@ export class SignaturesService {
             fileName: true,
             filePath: true,
             fileType: true,
+            isSupporting: true,
           },
         }),
       ),

@@ -245,3 +245,42 @@ export function resolveRequiredAttachmentIds(params: {
   }
   return getInternalSignRequiredAttachmentIds(attachments, signerSequence);
 }
+
+/** Tệp bổ sung khi ký (không thuộc tệp trình ký). */
+export function isSupportingAttachment(att: {
+  isSupporting?: boolean | null;
+  signatureZones?: unknown;
+}): boolean {
+  if (att.isSupporting !== true) return false;
+  // Backfill từng gắn nhầm theo tên file trùng — file đã có vùng ký = tệp trình ký.
+  const zones = parseAttachmentSignatureZones(att.signatureZones);
+  if (zones.length > 0) return false;
+  return true;
+}
+
+/**
+ * Nếu không có vùng ký khớp bước hiện tại → fallback mọi PDF trình ký
+ * (loại trừ tệp bổ sung isSupporting).
+ */
+export function resolveRequiredAttachmentIdsWithFallback(params: {
+  attachments: Array<{
+    id: number;
+    signatureZones?: unknown;
+    isSupporting?: boolean | null;
+    fileType?: string | null;
+  }>;
+  signKind: 'initial' | 'internal' | 'approval';
+  signerSequence?: number | null;
+}): number[] {
+  const fromZones = resolveRequiredAttachmentIds(params);
+  if (fromZones.length > 0) return fromZones;
+
+  return params.attachments
+    .filter((a) => {
+      if (isSupportingAttachment(a)) return false;
+      const ft = String(a.fileType ?? 'pdf').toLowerCase();
+      return !ft || ft === 'pdf';
+    })
+    .map((a) => a.id)
+    .filter((id) => typeof id === 'number');
+}

@@ -372,6 +372,8 @@ model DocAttachment {
   uploadedAt     DateTime       @default(now()) @map("uploaded_at")
   deletedAt      DateTime?      @map("deleted_at")
   signatureZones Json?          @map("signature_zones")
+  /// Tệp bổ sung khi ký — không thuộc tệp trình ký, không bắt buộc đặt chữ ký.
+  isSupporting   Boolean        @default(false) @map("is_supporting")
   Branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   Document       Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
   DocSignatures  DocSignature[]
