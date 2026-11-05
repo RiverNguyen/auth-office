@@ -3,7 +3,7 @@
  * Base URL = host Supplier; path đầy đủ: /api/auth/*, /api/system/*, /api/lookup/*
  *
  * URL theo mode Vite:
- *   npm run dev  → frontend/.env.development
+ *   npm run dev  → frontend/.env.local
  *   vite build   → frontend/.env.production
  *
  * Không chứa SSO_CLIENT_SECRET — verify-code chỉ chạy server (Nest BFF).

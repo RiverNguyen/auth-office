@@ -20,7 +20,7 @@ import { RequirePermissions } from '../../core/decorators/permissions.decorator'
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Workflows')
+@ApiTags('Quy trình')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('workflows')

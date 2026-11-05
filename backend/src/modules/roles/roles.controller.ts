@@ -18,7 +18,7 @@ import { Roles } from '../../core/decorators/roles.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Roles')
+@ApiTags('Vai trò')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('roles')

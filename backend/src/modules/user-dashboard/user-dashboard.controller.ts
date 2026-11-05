@@ -4,7 +4,7 @@ import { UserDashboardService } from './user-dashboard.service';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Dashboard')
+@ApiTags('Bảng điều khiển')
 @ApiBearerAuth()
 @Controller('dashboard')
 export class UserDashboardController {

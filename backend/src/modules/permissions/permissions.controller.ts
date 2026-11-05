@@ -9,7 +9,7 @@ import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 
-@ApiTags('Permissions - RBAC')
+@ApiTags('Quyền hạn')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('permissions')

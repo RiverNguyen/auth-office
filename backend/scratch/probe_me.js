@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env.local') });
 const { PrismaClient } = require('@prisma/client');
 
 function decrypt(text) {

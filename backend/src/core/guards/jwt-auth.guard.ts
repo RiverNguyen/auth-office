@@ -22,6 +22,12 @@ export class JwtAuthGuard {
     if (isPublic) return true;
 
     const request = context.switchToHttp().getRequest();
+    if (request.mobileAdapted) {
+      if (!request.user) {
+        throw new UnauthorizedException('Token không hợp lệ hoặc đã hết hạn');
+      }
+      return true;
+    }
     const header = String(request.headers?.authorization ?? '');
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token) {

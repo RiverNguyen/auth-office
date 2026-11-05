@@ -2,58 +2,27 @@
 # =========================================================================
 # E-Office Bateco - Rapid Deployment (Linux / Ubuntu)
 #
-# Deploy lần đầu (đẩy image + .env.production → remote .env + compose + onlyoffice):
+# Production (SSH trong .env.local, app env .env.production):
 #   ./fast-deploy.sh
 #   ./fast-deploy.sh deploy
-#
-# Update khi server đã chạy (chỉ image mới, KHÔNG ghi đè .env remote):
 #   ./fast-deploy.sh update
-#   ./fast-deploy.sh update --backend      # chỉ backend
-#   ./fast-deploy.sh update --frontend     # chỉ frontend
+#   ./fast-deploy.sh update --backend
 #
-# Env tách biệt:
-#   .env.local       → chạy local (docker-compose.local.yml)
-#   .env.production  → đẩy lên server khi deploy (remote tên file vẫn là .env)
-#   .env.deploy      → SSH (SERVER_IP / USER / PASSWORD) — không phải app env
+# Server test 192.168.10.3 (SSH + app env trong .env.test):
+#   ./fast-deploy.sh test
+#   ./fast-deploy.sh test update
 #
-# Optional overrides / mật khẩu SSH:
-#   SERVER_PASSWORD='...' ./fast-deploy.sh update
-#   hoặc file .env.deploy (gitignore): SERVER_PASSWORD=...
+# Env:
+#   .env.local       → local + SSH production
+#   .env.production  → app env production (remote vẫn tên .env)
+#   .env.test        → app env + SSH server test (dòng SERVER_* không upload)
 # =========================================================================
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-# App env cho server (không dùng .env.local)
-if [[ -f "$ROOT/.env.production" ]]; then
-  DEPLOY_ENV_FILE=".env.production"
-elif [[ -f "$ROOT/.env" ]]; then
-  DEPLOY_ENV_FILE=".env"
-  echo "⚠️  Dùng .env (legacy). Nên đổi tên thành .env.production để tách khỏi local."
-else
-  DEPLOY_ENV_FILE=""
-fi
-
-# Load optional local deploy secrets (never commit)
-if [[ -f "$ROOT/.env.deploy" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT/.env.deploy"
-  set +a
-fi
-
-SERVER_IP="${SERVER_IP:-192.168.10.215}"
-SERVER_USER="${SERVER_USER:-bateco_supplier}"
-# Giữ ~ literal cho remote — tránh source .env.deploy expand thành /home/<user-local>
-REMOTE_PATH="${REMOTE_PATH:-~/E-Office-Bateco}"
-if [[ "${REMOTE_PATH}" == "${HOME}/"* ]]; then
-  REMOTE_PATH="~${REMOTE_PATH#"${HOME}"}"
-elif [[ "${REMOTE_PATH}" == "${HOME}" ]]; then
-  REMOTE_PATH="~"
-fi
-SERVER_PASSWORD="${SERVER_PASSWORD:-}"
-
+TARGET="production"
 MODE="deploy"
 BUILD_BACKEND=1
 BUILD_FRONTEND=1
@@ -67,6 +36,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     deploy|update)
       MODE="$1"
+      shift
+      ;;
+    test)
+      TARGET="test"
       shift
       ;;
     --backend)
@@ -97,6 +70,53 @@ done
 # Nếu chỉ truyền --backend/--frontend mà không nói mode → coi là update
 if [[ "$MODE" == "deploy" && ( "$BUILD_BACKEND" -eq 0 || "$BUILD_FRONTEND" -eq 0 ) ]]; then
   MODE="update"
+fi
+
+if [[ "$TARGET" == "test" ]]; then
+  DEPLOY_ENV_FILE=".env.test"
+  SSH_FILE="$ROOT/.env.test"
+else
+  DEPLOY_ENV_FILE=".env.production"
+  SSH_FILE="$ROOT/.env.local"
+fi
+
+if [[ ! -f "$SSH_FILE" ]]; then
+  echo "Không thấy ${SSH_FILE#"$ROOT"/}."
+  exit 1
+fi
+
+# Chỉ đọc SERVER_*. Không source cả file (app env + expand ~).
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ "$line" =~ ^(SERVER_IP|SERVER_USER|SERVER_PASSWORD|REMOTE_PATH)= ]] || continue
+  key="${line%%=*}"
+  [[ -n "${!key:-}" ]] && continue
+  value="${line#*=}"
+  value="${value%\"}"; value="${value#\"}"
+  value="${value%\'}"; value="${value#\'}"
+  printf -v "$key" '%s' "$value"
+  export "$key"
+done < "$SSH_FILE"
+
+if [[ "$TARGET" == "test" ]]; then
+  : "${SERVER_IP:?Thiếu SERVER_IP trong .env.test}"
+  : "${SERVER_USER:?Thiếu SERVER_USER trong .env.test}"
+else
+  SERVER_IP="${SERVER_IP:-192.168.10.215}"
+  SERVER_USER="${SERVER_USER:-bateco_supplier}"
+fi
+# Giữ ~ literal cho remote — tránh expand thành /home/<user-máy-local>
+REMOTE_PATH="${REMOTE_PATH:-~/E-Office-Bateco}"
+if [[ "${REMOTE_PATH}" == "${HOME}/"* ]]; then
+  REMOTE_PATH="~${REMOTE_PATH#"${HOME}"}"
+elif [[ "${REMOTE_PATH}" == "${HOME}" ]]; then
+  REMOTE_PATH="~"
+fi
+SERVER_PASSWORD="${SERVER_PASSWORD:-}"
+
+PUBLIC_PORT=8688
+if [[ -f "$DEPLOY_ENV_FILE" ]]; then
+  port_line="$(grep -E '^FRONTEND_PORT=' "$DEPLOY_ENV_FILE" | tail -1 || true)"
+  [[ -n "$port_line" ]] && PUBLIC_PORT="${port_line#FRONTEND_PORT=}"
 fi
 
 ASKPASS_FILE=""
@@ -150,7 +170,7 @@ run() {
 setup_askpass
 
 echo ""
-echo "Mode: ${MODE} | backend=${BUILD_BACKEND} frontend=${BUILD_FRONTEND}"
+echo "Env: ${TARGET} | Mode: ${MODE} | backend=${BUILD_BACKEND} frontend=${BUILD_FRONTEND}"
 echo "Target: ${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}"
 
 echo ""
@@ -159,7 +179,11 @@ if [[ "$BUILD_BACKEND" -eq 1 ]]; then
   run "Backend image" docker build -t eoffice-backend:latest ./backend --target production
 fi
 if [[ "$BUILD_FRONTEND" -eq 1 ]]; then
-  run "Frontend image" docker build -t eoffice-frontend:latest ./frontend
+  if [[ "$TARGET" == "test" ]]; then
+    run "Frontend image (env test)" docker build --build-arg VITE_MODE=test -t eoffice-frontend:latest ./frontend
+  else
+    run "Frontend image" docker build -t eoffice-frontend:latest ./frontend
+  fi
 fi
 
 echo ""
@@ -178,8 +202,7 @@ if [[ "$MODE" == "deploy" ]]; then
   SCP_FILES+=(docker-compose.clean.yml)
   if [[ -z "${DEPLOY_ENV_FILE}" || ! -f "${DEPLOY_ENV_FILE}" ]]; then
     echo ""
-    echo "⚠️  Không thấy .env.production (hoặc .env) — deploy lần đầu cần env production."
-    echo "    cp .env.example .env.production  # rồi điền giá trị server"
+    echo "⚠️  Không thấy ${DEPLOY_ENV_FILE} — deploy lần đầu cần file env của ${TARGET}."
     echo "    Local dùng .env.local — không đẩy lên SSH."
     exit 1
   fi
@@ -188,18 +211,21 @@ fi
 echo ""
 echo "[3/5] Uploading to ${SERVER_USER}@${SERVER_IP}..."
 if [[ -n "${SERVER_PASSWORD}" ]]; then
-  echo "    (SSH password từ SERVER_PASSWORD / .env.deploy — không hỏi mật khẩu)"
+  echo "    (SSH password lấy từ ${SSH_FILE#"$ROOT"/} — không hỏi mật khẩu)"
 else
-  echo "    (nhập mật khẩu SSH khi được hỏi, hoặc set SERVER_PASSWORD / tạo .env.deploy)"
+  echo "    (nhập mật khẩu SSH khi được hỏi, hoặc set SERVER_PASSWORD trong ${SSH_FILE#"$ROOT"/})"
 fi
 
 run "Prepare remote deploy dir" remote_ssh "${SERVER_USER}@${SERVER_IP}" "mkdir -p ${REMOTE_PATH}/deploy"
 run "SCP artifacts" remote_scp "${SCP_FILES[@]}" "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/"
 
 if [[ "$MODE" == "deploy" ]]; then
-  # Remote compose luôn đọc file tên .env — map từ .env.production local
-  run "SCP app env (${DEPLOY_ENV_FILE} → remote .env)" remote_scp "${DEPLOY_ENV_FILE}" \
+  # Remote compose đọc file tên .env. Bỏ SERVER_* để mật khẩu SSH không lên server.
+  UPLOAD_ENV="$(mktemp)"
+  grep -v -E '^(SERVER_IP|SERVER_USER|SERVER_PASSWORD|REMOTE_PATH)=' "$DEPLOY_ENV_FILE" > "$UPLOAD_ENV"
+  run "SCP app env (${DEPLOY_ENV_FILE} → remote .env)" remote_scp "$UPLOAD_ENV" \
     "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/.env"
+  rm -f "$UPLOAD_ENV"
   run "SCP onlyoffice config" remote_scp deploy/onlyoffice-local.json \
     "${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}/deploy/onlyoffice-local.json"
 fi
@@ -246,7 +272,7 @@ if [[ "$MODE" == "deploy" ]]; then
 else
   echo " UPDATE SUCCESSFUL!"
 fi
-echo " URL: http://${SERVER_IP}:8688"
+echo " URL: http://${SERVER_IP}:${PUBLIC_PORT}"
 echo "======================================================="
 echo ""
 if [[ "$MODE" == "deploy" ]]; then

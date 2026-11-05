@@ -3,7 +3,7 @@
  *
  * Usage:
  *   1. docker compose -f docker-compose.mssql.yml up -d
- *   2. cp backend/.env.mssql.example backend/.env.mssql  (adjust if needed)
+ *   2. điền DATABASE_URL_MSSQL trong backend/.env.local
  *   3. npm run db:push:mssql
  *   4. npm run db:migrate:pg-to-mssql
  */
@@ -12,8 +12,7 @@ import { resolve } from 'path';
 import { Client as PgClient } from 'pg';
 import sql from 'mssql';
 
-loadEnv({ path: resolve(__dirname, '../.env.mssql') });
-loadEnv({ path: resolve(__dirname, '../.env') });
+loadEnv({ path: resolve(__dirname, '../.env.local') });
 
 const PG_URL =
   process.env.PG_DATABASE_URL ||
@@ -245,7 +244,7 @@ async function copyTable(
 async function main() {
   if (!MSSQL_URL) {
     throw new Error(
-      'DATABASE_URL_MSSQL is required (see backend/.env.mssql.example)',
+      'DATABASE_URL_MSSQL is required in backend/.env.local',
     );
   }
 

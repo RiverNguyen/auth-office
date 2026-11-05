@@ -8,6 +8,7 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './core/filters/http-exception.filter';
 import { TransformInterceptor } from './core/interceptors/transform.interceptor';
 import { BranchContextInterceptor } from './core/interceptors/branch-context.interceptor';
+import { MobileAccessService } from './modules/auth/mobile-access.service';
 
 // Fix BigInt serialization
 (BigInt.prototype as any).toJSON = function () {
@@ -21,6 +22,11 @@ async function bootstrap() {
 
   app.use(json({ limit: '100mb' }));
   app.use(urlencoded({ limit: '100mb', extended: true }));
+
+  const mobileAccess = app.get(MobileAccessService);
+  app.use((req, res, next) => {
+    void mobileAccess.handle(req, res, next);
+  });
 
   // CORS
   app.enableCors();
@@ -62,6 +68,37 @@ async function bootstrap() {
         '',
         '`GET /sso/callback` nằm ngoài prefix `/api/v1`.',
         '',
+        '## Mobile API (React Native)',
+        '',
+        'Các API nghiệp vụ cho mobile đổi prefix `/api/` → `/api/mobile/`.',
+        'Ví dụ: `/api/v1/documents` → `/api/mobile/v1/documents`. Request/response giống bản web.',
+        '',
+        'Nhóm auth chỉ dùng mobile với:',
+        '- `/api/mobile/v1/auth/profile` (get-information)',
+        '- `/api/mobile/v1/auth/my-permissions` (permissions)',
+        '- `/api/v1/roles` → `/api/mobile/v1/roles`',
+        '',
+        'Login / refresh / logout / 2FA / đổi mật khẩu: gọi **Auth Gateway** trực tiếp (không qua `/api/mobile/`).',
+        '',
+        '### Auth header',
+        '',
+        '- `Authorization: Bearer <MOBILE_ACCESS_TOKEN>`',
+        '- Scheme: **MobileBearerAuth**',
+        '- Cookie JWT web **không** hợp lệ dưới `/api/mobile/`',
+        '- RBAC giống web',
+        '',
+        '### Lỗi mobile `{ "error": "...", "code": "..." }`',
+        '',
+        '| HTTP | code | Ý nghĩa | RN xử lý |',
+        '| --- | --- | --- | --- |',
+        '| 401 | `MOBILE_TOKEN_MISSING` | Thiếu Bearer | Relogin |',
+        '| 401 | `MOBILE_TOKEN_INVALID` | Token sai | Relogin |',
+        '| 401 | `MOBILE_TOKEN_EXPIRED` | Access hết hạn | Refresh Gateway rồi retry |',
+        '| 401 | `MOBILE_SESSION_REVOKED` | Session bị thu hồi | Xóa token, relogin |',
+        '| 403 | `MOBILE_APP_NOT_ALLOWED` | Không vào được Portal / bị khóa | Ẩn module Portal |',
+        '| 403 | `TOKEN_APP_MISMATCH` | Session thiếu quyền Portal | Ẩn module Portal |',
+        '| 503 | `MOBILE_APP_SESSION_UNAVAILABLE` | Phiên Portal chưa sẵn sàng | Gọi Gateway retry app portal |',
+        '',
         'JSON thành công bọc trong `ApiEnvelope`: `{ statusCode, message, data, metadata? }`.',
         'Ngoài envelope: `/sso/callback`, callback ONLYOFFICE, và response file (Excel, ZIP, ảnh).',
       ].join('\n'),
@@ -72,6 +109,16 @@ async function bootstrap() {
       scheme: 'bearer',
       bearerFormat: 'JWT',
     })
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'MOBILE_ACCESS_TOKEN',
+        description:
+          'Token mobile từ Auth Gateway. Dùng với prefix `/api/mobile/`. Cookie JWT web không hợp lệ.',
+      },
+      'MobileBearerAuth',
+    )
     .addCookieAuth('refresh_token', {
       type: 'apiKey',
       in: 'cookie',

@@ -9,8 +9,7 @@ import { resolve } from 'path';
 import { Client as PgClient } from 'pg';
 import sql from 'mssql';
 
-loadEnv({ path: resolve(__dirname, '../.env.mssql') });
-loadEnv({ path: resolve(__dirname, '../.env') });
+loadEnv({ path: resolve(__dirname, '../.env.local') });
 
 const PG_URL =
   process.env.PG_DATABASE_URL ||

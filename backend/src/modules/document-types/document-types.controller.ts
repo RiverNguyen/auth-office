@@ -38,7 +38,7 @@ import { RequirePermissions } from '../../core/decorators/permissions.decorator'
 
 const OFFICE_TEMPLATE_DIR = join(process.cwd(), 'uploads', 'office-templates');
 
-@ApiTags('Document Types')
+@ApiTags('Loại văn bản')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('document-types')

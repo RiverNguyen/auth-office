@@ -17,7 +17,7 @@ import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 import { Roles } from '../../core/decorators/roles.decorator';
 
-@ApiTags('Digital Signature Apps')
+@ApiTags('Ứng dụng ký số')
 @ApiBearerAuth()
 @Controller('digital-signature-apps')
 @Roles('ROLE_ADMIN')

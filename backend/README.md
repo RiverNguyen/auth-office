@@ -14,8 +14,8 @@ Nếu bạn vừa pull code này từ Git về, hãy làm 3 bước sau để ch
 
 ### 1. Tạo file cấu hình (.env)
 Copy các file ví dụ thành file chạy chính thức (đã cấu hình sẵn port 4000/3000):
-- Tại `backend/`: Copy `.env.example` -> `.env`
-- Tại `frontend/`: Copy `.env.example` -> `.env`
+- Tại `backend/`: Copy `.env.example` -> `.env.local`
+- Tại `frontend/`: Copy `.env.example` -> `.env.local`
 
 ### 2. Khởi động hạ tầng Docker
 Yêu cầu bạn đã cài và mở **Docker Desktop**. Tại thư mục `backend/`:
@@ -74,7 +74,7 @@ Sau khi làm xong 2 bước trên, bạn có thể truy cập:
 
 ## 🛠 Cấu hình môi trường (.env)
 
-Hệ thống đã được config sẵn. Nếu bạn muốn chạy riêng Backend không qua Docker, hãy copy file `.env.example` thành `.env` tại thư mục `backend`.
+Hệ thống đã được config sẵn. Nếu bạn muốn chạy riêng Backend không qua Docker, hãy copy file `.env.example` thành `.env.local` tại thư mục `backend`.
 
 **Lưu ý các Port mặc định:**
 - `Backend`: 4000

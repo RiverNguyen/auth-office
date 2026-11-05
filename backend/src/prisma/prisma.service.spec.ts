@@ -7,7 +7,7 @@ describe('PrismaService', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      imports: [ConfigModule.forRoot({ envFilePath: ['.env.local', '.env.production', '.env'] })],
+      imports: [ConfigModule.forRoot({ envFilePath: ['.env.local', '.env.production'] })],
       providers: [PrismaService],
     }).compile();
 

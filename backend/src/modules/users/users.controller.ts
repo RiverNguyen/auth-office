@@ -143,7 +143,7 @@ async function normalizeSignatureToTransparentPng(
   return { buffer: out };
 }
 
-@ApiTags('Users')
+@ApiTags('Người dùng')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')

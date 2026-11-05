@@ -24,7 +24,7 @@ export function getLoginGatewayUrl(): string {
   }
 
   throw new Error(
-    "Missing VITE_LOGIN_URL (or VITE_SUPPLIER_LOGIN_URL). Set it in frontend/.env.development (local) or frontend/.env.production (deploy).",
+    "Missing VITE_LOGIN_URL (or VITE_SUPPLIER_LOGIN_URL). Set it in frontend/.env.local or frontend/.env.production.",
   );
 }
 

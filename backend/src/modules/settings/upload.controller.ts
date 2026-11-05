@@ -20,7 +20,7 @@ import { randomBytes } from 'crypto';
 
 const UPLOAD_DIR = join(process.cwd(), 'uploads');
 
-@ApiTags('Upload')
+@ApiTags('Tải lên')
 @ApiBearerAuth()
 @Controller('upload')
 export class UploadController {

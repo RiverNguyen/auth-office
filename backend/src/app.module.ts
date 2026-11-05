@@ -1,7 +1,5 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { existsSync } from 'fs';
-import { join } from 'path';
 import { ScheduleModule } from '@nestjs/schedule';
 import { APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller';
@@ -50,23 +48,10 @@ import { DomainsModule } from './modules/domains/domains.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: (() => {
-        // NestJS: file đầu tiên trong mảng có độ ưu tiên cao nhất
-        // Local: .env.local → .env
-        // Production: .env.production → .env (Docker thường inject env, file chỉ fallback)
-        const isProd = process.env.NODE_ENV === 'production';
-        const base = isProd
-          ? ['.env.production', '.env']
-          : ['.env.local', '.env'];
-        const useMssql =
-          process.env.DB_PROVIDER === 'sqlserver' ||
-          process.env.DB_PROVIDER === 'mssql';
-        const mssqlEnv = join(process.cwd(), '.env.mssql');
-        if (useMssql && existsSync(mssqlEnv)) {
-          return ['.env.mssql', ...base];
-        }
-        return base;
-      })(),
+      envFilePath:
+        process.env.NODE_ENV === 'production'
+          ? '.env.production'
+          : '.env.local',
     }),
     ScheduleModule.forRoot(),
     PrismaModule,

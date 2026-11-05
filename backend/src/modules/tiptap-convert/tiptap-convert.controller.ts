@@ -4,7 +4,7 @@ import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagg
 import { Roles } from '../../core/decorators/roles.decorator';
 import { TiptapConvertService } from './tiptap-convert.service';
 
-@ApiTags('Tiptap Convert')
+@ApiTags('Chuyển đổi Tiptap')
 @ApiBearerAuth()
 @Controller('tiptap-convert')
 export class TiptapConvertController {

@@ -16,7 +16,7 @@ import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 
-@ApiTags('Publishing')
+@ApiTags('Ban hành')
 @ApiBearerAuth()
 @Controller('publishing')
 export class PublishingController {

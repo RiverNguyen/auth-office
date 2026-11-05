@@ -4,6 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController, SsoCallbackController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { MobileAccessService } from './mobile-access.service';
 import { MailerModule } from '../mailer/mailer.module';
 import { JwtStrategy } from '../../core/strategies/jwt.strategy';
 import { PrismaModule } from '../../prisma/prisma.module';
@@ -30,7 +31,7 @@ import { SyncModule } from '../sync/sync.module';
     }),
   ],
   controllers: [AuthController, SsoCallbackController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService, JwtModule, PassportModule, JwtStrategy],
+  providers: [AuthService, JwtStrategy, MobileAccessService],
+  exports: [AuthService, JwtModule, PassportModule, JwtStrategy, MobileAccessService],
 })
 export class AuthModule {}

@@ -83,13 +83,14 @@ eas-apk-unpacked-react/
 .env.production
 .env.staging
 .env.deploy
+.env.test
 backend/.env
 backend/.env.local
 backend/.env.production
 frontend/.env
 frontend/.env.development
 frontend/.env.production
-
+frontend/.env.test
 # OS/Debug
 vite.config.ts.timestamp-*
 
@@ -113,3 +114,4 @@ docs/E-Sign-Integration-*.md
 docs/Test-Guide-*.md
 
 frontend/.agents
+.tmp-prod-to-test/

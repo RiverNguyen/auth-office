@@ -11,7 +11,7 @@ import { DeadlineService } from './deadline.service';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Deadline')
+@ApiTags('Hạn xử lý')
 @ApiBearerAuth()
 @Controller('deadline')
 @UseGuards(JwtAuthGuard)

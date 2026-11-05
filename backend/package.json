@@ -41,13 +41,13 @@
     "positions:purge:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register scripts/purge-local-positions.ts",
     "positions:purge-sync-bravo": "ts-node -r tsconfig-paths/register scripts/purge-and-sync-bravo-positions.ts",
     "positions:purge-sync-bravo:local": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register scripts/purge-and-sync-bravo-positions.ts",
-    "prisma:generate:mssql": "dotenv -e .env.mssql -- prisma generate --schema=prisma/schema.sqlserver.prisma",
-    "prestart:dev:mssql": "dotenv -e .env.mssql -- prisma generate --schema=prisma/schema.sqlserver.prisma",
-    "start:dev:mssql": "DB_PROVIDER=sqlserver dotenv -e .env -e .env.mssql -- nest start --watch",
-    "db:push:mssql": "dotenv -e .env.mssql -- prisma db push --schema=prisma/schema.sqlserver.prisma --skip-generate",
-    "db:migrate:pg-to-mssql": "dotenv -e .env.mssql -- ts-node -r tsconfig-paths/register scripts/migrate-pg-to-mssql.ts",
-    "db:repair-mssql-unicode": "dotenv -e .env.mssql -- ts-node -r tsconfig-paths/register scripts/repair-mssql-unicode-from-pg.ts",
-    "db:studio:mssql": "dotenv -e .env.mssql -- prisma studio --schema=prisma/schema.sqlserver.prisma"
+    "prisma:generate:mssql": "dotenv -e .env.local -- prisma generate --schema=prisma/schema.sqlserver.prisma",
+    "prestart:dev:mssql": "dotenv -e .env.local -- prisma generate --schema=prisma/schema.sqlserver.prisma",
+    "start:dev:mssql": "DB_PROVIDER=sqlserver dotenv -e .env.local -- nest start --watch",
+    "db:push:mssql": "dotenv -e .env.local -- prisma db push --schema=prisma/schema.sqlserver.prisma --skip-generate",
+    "db:migrate:pg-to-mssql": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register scripts/migrate-pg-to-mssql.ts",
+    "db:repair-mssql-unicode": "dotenv -e .env.local -- ts-node -r tsconfig-paths/register scripts/repair-mssql-unicode-from-pg.ts",
+    "db:studio:mssql": "dotenv -e .env.local -- prisma studio --schema=prisma/schema.sqlserver.prisma"
   },
   "prisma": {
     "seed": "ts-node -r tsconfig-paths/register prisma/seed.ts"

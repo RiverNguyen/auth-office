@@ -20,7 +20,7 @@ import { Roles } from '../../core/decorators/roles.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('customers')
+@ApiTags('Khách hàng')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('customers')

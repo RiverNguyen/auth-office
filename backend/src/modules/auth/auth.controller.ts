@@ -21,7 +21,7 @@ import { Public } from '../../core/decorators/public.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Auth')
+@ApiTags('Xác thực')
 @Controller('auth')
 export class AuthController {
   constructor(private authService: AuthService) {}
@@ -159,7 +159,7 @@ export class AuthController {
 }
 
 /** GET /sso/callback — ngoài prefix /api/v1, đúng URL Gateway đã đăng ký. */
-@ApiTags('Auth')
+@ApiTags('Xác thực')
 @Controller()
 export class SsoCallbackController {
   constructor(private authService: AuthService) {}

@@ -16,7 +16,7 @@ import { SaveHistoryDto } from './dto/save-history.dto';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('AI Chat')
+@ApiTags('Chat AI')
 @ApiBearerAuth()
 @Controller('ai')
 export class AiChatController {

@@ -38,7 +38,7 @@ import { Public } from '../../core/decorators/public.decorator';
 
 const UPLOAD_DIR = join(process.cwd(), 'uploads', 'documents');
 
-@ApiTags('Documents')
+@ApiTags('Văn bản')
 @ApiBearerAuth()
 @Controller('documents')
 export class DocumentsController {

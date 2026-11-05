@@ -18,7 +18,7 @@ import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Domains')
+@ApiTags('Domain')
 @ApiBearerAuth()
 @Controller('domains')
 @UseGuards(JwtAuthGuard, RolesGuard)

@@ -20,7 +20,7 @@ import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 import { CreatePositionDto } from './dto/create-position.dto';
 
-@ApiTags('Positions')
+@ApiTags('Chức danh')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('positions')

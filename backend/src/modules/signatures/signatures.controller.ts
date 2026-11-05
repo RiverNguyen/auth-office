@@ -43,7 +43,7 @@ const SUPPORTING_EXTS = new Set([
   '.txt',
 ]);
 
-@ApiTags('Signatures')
+@ApiTags('Chữ ký số')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('signatures')

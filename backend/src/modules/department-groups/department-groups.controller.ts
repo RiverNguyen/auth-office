@@ -19,7 +19,7 @@ import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { DepartmentGroupsService } from './department-groups.service';
 import { UpsertDepartmentGroupDto } from './dto/upsert-department-group.dto';
 
-@ApiTags('DepartmentGroups')
+@ApiTags('Nhóm phòng ban')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('department-groups')

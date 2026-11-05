@@ -1,4 +1,4 @@
-/** True when backend runs against SQL Server (see .env.mssql). */
+/** True when backend runs against SQL Server (DB_PROVIDER in .env.local). */
 export function isSqlServer(): boolean {
   const provider = process.env.DB_PROVIDER?.toLowerCase();
   if (provider === 'sqlserver' || provider === 'mssql') return true;

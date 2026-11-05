@@ -30,7 +30,7 @@ import type {
   Response as ExpressResponse,
 } from 'express';
 
-interface SupplierSsoUser {
+export interface SupplierSsoUser {
   id: number | string;
   username?: string | null;
   email?: string | null;
@@ -914,6 +914,13 @@ export class AuthService {
     if (cached && cached.exp > Date.now()) return cached.user;
 
     const supplierUser = await this.fetchAuthMe(token);
+    const user = await this.establishSession(supplierUser);
+    this.accessUserCache.set(token, { user, exp: Date.now() + 10_000 });
+    return user;
+  }
+
+  /** Gắn user Supplier vào RBAC B-Office. Không trả PAT ra ngoài. */
+  async establishSession(supplierUser: SupplierSsoUser): Promise<JwtPayload> {
     const username =
       supplierUser.username?.trim() ||
       this.getProfileString(supplierUser.profile, [
@@ -939,7 +946,7 @@ export class AuthService {
         'display_name',
       ]) || username;
 
-    const user: JwtPayload = {
+    return {
       sub: localUser.username,
       username: localUser.username,
       branchId,
@@ -984,9 +991,6 @@ export class AuthService {
       ]),
       mustChangePassword: Boolean(supplierUser.must_change_password),
     };
-
-    this.accessUserCache.set(token, { user, exp: Date.now() + 10_000 });
-    return user;
   }
 
   private async fetchAuthMe(token: string): Promise<SupplierSsoUser> {

@@ -10,7 +10,7 @@ Tài liệu này hướng dẫn quy trình triển khai ứng dụng E-Office l�
 2. **Kiểm tra tại Local trước**: Bắt buộc build và chạy thử trên Docker Local để xác nhận code không lỗi trước khi đóng gói gửi lên server.
 3. **Cấu hình độc lập**:
    - Root: local `.env.local` / deploy `.env.production` (compose + `fast-deploy`)
-   - Frontend: local `.env.development` (`npm run dev`) / deploy `.env.production` (Docker `vite build`)
+   - Frontend: local `.env.local` (`npm run dev`) / deploy `.env.production` (Docker `vite build`)
    - Backend: local `.env.local` (`pnpm start:local`) / `.env.production` (NODE_ENV=production)
    - Không dùng chung một file giữa local và SSH.
 4. **Cập nhật DB tự động**: Migration Prisma phải được commit vào Git và sẽ tự động chạy `deploy` khi container Backend khởi động.

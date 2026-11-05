@@ -474,6 +474,7 @@ UPDATE "user_device_tokens" t
 SET "username" = u."username"
 FROM "users" u
 WHERE u."id" = t."user_id";
+ALTER TABLE "user_device_tokens" DROP CONSTRAINT IF EXISTS "user_device_tokens_user_id_token_key";
 DROP INDEX IF EXISTS "user_device_tokens_user_id_token_key";
 ALTER TABLE "user_device_tokens" DROP COLUMN "user_id";
 -- Drop rows that could not be resolved (orphaned tokens)

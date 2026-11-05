@@ -19,7 +19,7 @@ import { NotificationsService } from './notifications.service';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 
-@ApiTags('Notifications')
+@ApiTags('Thông báo')
 @ApiBearerAuth()
 @Controller('notifications')
 export class NotificationsController {

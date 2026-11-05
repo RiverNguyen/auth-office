@@ -16,7 +16,7 @@ import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
 
-@ApiTags('Approvals')
+@ApiTags('Phê duyệt')
 @ApiBearerAuth()
 @Controller('approvals')
 export class ApprovalsController {

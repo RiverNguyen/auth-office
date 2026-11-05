@@ -30,7 +30,7 @@ import { RepositoryFilesService } from './repository-files.service';
 const UPLOAD_DIR = join(process.cwd(), 'uploads', 'repository');
 const BLOCKED_EXTS = new Set(['.exe', '.bat', '.cmd', '.sh', '.js', '.mjs', '.msi']);
 
-@ApiTags('Document Repository')
+@ApiTags('Kho tài liệu')
 @ApiBearerAuth()
 @Controller('repository-files')
 export class RepositoryFilesController {

@@ -8,7 +8,7 @@ import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import * as fs from 'fs';
 import * as path from 'path';
 
-@ApiTags('Archive')
+@ApiTags('Lưu trữ')
 @ApiBearerAuth()
 @Controller('archive')
 export class ArchiveController {
