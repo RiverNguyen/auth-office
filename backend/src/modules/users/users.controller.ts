@@ -143,6 +143,28 @@ async function normalizeSignatureToTransparentPng(
   return { buffer: out };
 }
 
+/** Trường đủ cho chọn người (ký hộ, phân công) — không lộ email/SĐT/quyền khi thiếu USER_VIEW. */
+const PICKER_FIELDS = [
+  'id', 'username', 'fullName', 'displayName', 'avatarUrl', 'status',
+  'Role', 'Department', 'Position', 'departmentId', 'positionId',
+  'departmentName', 'positionName',
+] as const;
+
+function canViewUserDetails(user: JwtUser): boolean {
+  return (
+    user.roleCode === 'ROLE_ADMIN' ||
+    (Array.isArray(user.permissions) && user.permissions.includes('USER_VIEW'))
+  );
+}
+
+function toPickerUser(row: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const key of PICKER_FIELDS) if (key in row) out[key] = row[key];
+  const role = row.Role as { id?: number; name?: string; code?: string } | null;
+  if (role) out.Role = { id: role.id, name: role.name, code: role.code };
+  return out;
+}
+
 @ApiTags('Người dùng')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -310,6 +332,12 @@ export class UsersController {
     return this.usersService.getSignatureConfig(user.sub, false);
   }
 
+  @Delete('me/digital-signature-config')
+  @ApiOperation({ summary: 'Xoá cấu hình chữ ký số cá nhân' })
+  deleteSignatureConfig(@CurrentUser() user: JwtUser) {
+    return this.usersService.deleteSignatureConfig(user.sub);
+  }
+
   @Get('me/misa-signature-images')
   @ApiOperation({
     summary: 'Danh sách ảnh chữ ký mẫu MISA eSign (đã đồng bộ vào hệ thống)',
@@ -473,14 +501,24 @@ export class UsersController {
 
   @Get()
   @ApiOperation({ summary: 'Danh sách người dùng — phân trang, tìm kiếm' })
-  findAll(@Query() query: UserQueryDto, @CurrentUser() user: JwtUser) {
-    return this.usersService.findAll(query, user);
+  async findAll(@Query() query: UserQueryDto, @CurrentUser() user: JwtUser) {
+    const result = await this.usersService.findAll(query, user);
+    if (canViewUserDetails(user) || !Array.isArray(result?.data)) return result;
+    return {
+      ...result,
+      data: (result.data as Record<string, unknown>[]).map(toPickerUser),
+    };
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết người dùng' })
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  async findOne(@Param('id') id: string, @CurrentUser() user: JwtUser) {
+    const result = await this.usersService.findOne(id);
+    if (canViewUserDetails(user) || id === user.sub) return result;
+    return {
+      ...result,
+      data: toPickerUser(result.data as Record<string, unknown>),
+    };
   }
 
   @Post()

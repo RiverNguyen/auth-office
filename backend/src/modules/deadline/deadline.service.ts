@@ -139,18 +139,21 @@ export class DeadlineService {
     message: string;
     referenceId: number;
     type?: 'warning' | 'error' | 'info' | 'success';
-  }) {
+  }): Promise<boolean> {
+    // Một lần nhắc cho mỗi người / mỗi lượt sắp hết hạn (cron 30 phút, cửa sổ nhắc REMINDER_HOURS)
     const recent = await this.prisma.notification.findFirst({
       where: {
         username: params.username,
         referenceType: 'deadline_reminder',
         referenceId: params.referenceId,
-        createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) },
+        createdAt: {
+          gt: new Date(Date.now() - this.REMINDER_HOURS * 60 * 60 * 1000),
+        },
       },
       select: { id: true },
     });
 
-    if (recent) return;
+    if (recent) return false;
 
     await this.prisma.notification.create({
       data: {
@@ -163,6 +166,7 @@ export class DeadlineService {
         referenceId: params.referenceId,
       },
     });
+    return true;
   }
 
   private async getEscalationRecipients(params: {
@@ -416,8 +420,8 @@ export class DeadlineService {
         Math.round((approval.deadline!.getTime() - now.getTime()) / (1000 * 60 * 60)),
       );
 
-      // ── In-app notification ───────────────────────────────────────
-      await this.createDedupReminderNotification({
+      // ── In-app notification (email chỉ gửi khi lần nhắc này mới được tạo) ──
+      const approverReminded = await this.createDedupReminderNotification({
         branchId: doc.branchId,
         username: approval.approverUsername,
         title: `Sắp hết hạn: ${doc.documentNumber}`,
@@ -425,15 +429,15 @@ export class DeadlineService {
         referenceId: approval.id,
       });
 
-      if (doc.createdByUsername !== approval.approverUsername) {
-        await this.createDedupReminderNotification({
+      const creatorReminded =
+        doc.createdByUsername !== approval.approverUsername &&
+        (await this.createDedupReminderNotification({
           branchId: doc.branchId,
           username: doc.createdByUsername,
           title: `Văn bản sắp hết hạn xử lý: ${doc.documentNumber}`,
           message: `Văn bản "${doc.title}" đang chờ ${approval.approverUsername} ${stepName}, hạn: ${deadlineStr}.`,
           referenceId: approval.id,
-        });
-      }
+        }));
 
       const escalationRecipients = await this.getEscalationRecipients({
         branchId: doc.branchId,
@@ -456,6 +460,8 @@ export class DeadlineService {
         });
       }
 
+      if (!approverReminded && !creatorReminded) continue;
+
       // ── Email (từ Bravo employee email) ─────────────────────────
       const contactMap = await this.bravoEmployees.findContactsByUsernames([
         approval.approverUsername,
@@ -468,7 +474,7 @@ export class DeadlineService {
         doc.createdByUsername.toLowerCase(),
       );
       const approverEmail = approverContact?.email?.trim() || null;
-      if (approverEmail) {
+      if (approverEmail && approverReminded) {
         this.sendDeadlineEmail(
           { email: approverEmail, Role: approver?.Role },
           doc.branchId,
@@ -486,7 +492,7 @@ export class DeadlineService {
         );
       }
       const creatorEmail = creatorContact?.email?.trim() || null;
-      if (creatorEmail && doc.createdByUsername !== approval.approverUsername) {
+      if (creatorEmail && creatorReminded) {
         this.sendDeadlineEmail(
           { email: creatorEmail },
           doc.branchId,

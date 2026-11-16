@@ -1,11 +1,13 @@
 import { parseStringArray } from '../../utils/json-array.util';
 import { equalsIns } from '../../utils/prisma-db.util';
+import { mergePermissionOverrides } from './permission-overrides.util';
 import {
   BadRequestException,
   ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -77,6 +79,7 @@ type RefreshRotation = {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   /** Một refresh token cũ chỉ được gửi lên Auth API một lần. */
   private refreshFlights = new Map<string, Promise<RefreshRotation>>();
 
@@ -286,6 +289,21 @@ export class AuthService {
     }
 
     return [];
+  }
+
+  /** Quyền riêng từng người chồng lên quyền vai trò: grant thêm vào, deny gỡ ra. */
+  private async applyUserPermissionOverrides(
+    username: string,
+    permissions: string[],
+  ): Promise<string[]> {
+    const overrides = await this.prisma.userPermission.findMany({
+      where: { username: equalsIns(username) },
+      select: { effect: true, Permission: { select: { code: true } } },
+    });
+    return mergePermissionOverrides(
+      permissions,
+      overrides.map((o) => ({ effect: o.effect, code: o.Permission.code })),
+    );
   }
 
   private async resolveDefaultEmployeeRole(branchId: number) {
@@ -539,7 +557,10 @@ export class AuthService {
       (row) => row.username !== canonical.username,
     );
 
-    if (canonical.roleId !== latest.roleId || canonical.status !== latest.status) {
+    if (
+      canonical.roleId !== latest.roleId ||
+      canonical.status !== latest.status
+    ) {
       await this.prisma.userRole.update({
         where: { username: canonical.username },
         data: { roleId: latest.roleId, status: latest.status },
@@ -707,6 +728,10 @@ export class AuthService {
     if (permissions.length === 0) {
       permissions = await this.loadPermissionsByRoleCode(localUser.Role.code);
     }
+    permissions = await this.applyUserPermissionOverrides(
+      localUser.username,
+      permissions,
+    );
 
     const supplierDb =
       (await this.supplierUsers.findByUsername(localUser.username)) ||
@@ -840,7 +865,11 @@ export class AuthService {
         roleCode === 'ROLE_ADMIN' ? '/admin/dashboard' : '/dashboard';
       res.setHeader('Cache-Control', 'no-store');
       res.redirect(302, this.safeAppPath(req.query.redirect, home));
-    } catch {
+    } catch (error) {
+      // Người dùng chỉ thấy ?error=sso_failed → ghi lý do thật để còn lần ra
+      this.logger.warn(
+        `SSO callback thất bại: ${error instanceof Error ? error.message : String(error)}`,
+      );
       if (!res.headersSent) {
         this.clearAuthCookies(res, req);
         res.setHeader('Cache-Control', 'no-store');
@@ -933,8 +962,9 @@ export class AuthService {
     }
 
     const localUser = await this.ensureUserRole({ username, supplierUser });
-    const permissions = await this.loadPermissionsByRoleCode(
-      localUser.Role.code,
+    const permissions = await this.applyUserPermissionOverrides(
+      localUser.username,
+      await this.loadPermissionsByRoleCode(localUser.Role.code),
     );
     const branchId = await this.resolveDefaultBranchId();
     const fullName =
@@ -1208,7 +1238,10 @@ export class AuthService {
     };
   }
 
-  private expiryIso(iso: string | null | undefined, fallbackSeconds: number): string {
+  private expiryIso(
+    iso: string | null | undefined,
+    fallbackSeconds: number,
+  ): string {
     const ms = iso ? Date.parse(iso) : Number.NaN;
     if (!Number.isNaN(ms) && ms > Date.now()) return new Date(ms).toISOString();
     return new Date(Date.now() + fallbackSeconds * 1000).toISOString();

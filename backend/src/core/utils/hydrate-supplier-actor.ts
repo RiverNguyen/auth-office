@@ -8,7 +8,6 @@ export type HydratedActor = {
   displayName: string | null;
   supplierUserId: number | null;
   type: string | null;
-  status: string | null;
 };
 
 export function actorFromSupplier(
@@ -22,7 +21,6 @@ export function actorFromSupplier(
     displayName: supplier?.fullName?.trim() || null,
     supplierUserId: supplier?.id ?? null,
     type: supplier?.type ?? null,
-    status: supplier?.status ?? null,
   };
 }
 

@@ -224,9 +224,10 @@ const documentService = {
       .then((r) => r.data),
 
   /** Chuyển ký hộ cho GĐ/TP khác */
-  delegateDoc: (documentId: number, toUserId: number) =>
+  // id trong GET /users chính là username
+  delegateDoc: (documentId: number, toUsername: string | number) =>
     apiClient
-      .post(`/api/v1/approvals/${documentId}/delegate`, { toUserId })
+      .post(`/api/v1/approvals/${documentId}/delegate`, { toUsername: String(toUsername) })
       .then((r) => r.data),
 
   /** Gửi lại văn bản về bước trước theo cấu hình sendBackToStep */

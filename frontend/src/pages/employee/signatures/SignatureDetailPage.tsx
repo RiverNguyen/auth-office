@@ -2327,7 +2327,14 @@ export default function SignatureDetailPage() {
         }
       >
         <div>
-          <h1 className="page-title">
+          <h1
+            className="page-title"
+            style={isMobile ? { display: "flex", alignItems: "center", gap: 10 } : undefined}
+          >
+            {/* mobile: "Quay lại" thu thành mũi tên cạnh tiêu đề, bớt 1 hàng nút */}
+            {isMobile && (
+              <Button icon={<LeftOutlined />} onClick={() => nav(-1)} aria-label="Quay lại" />
+            )}
             {showCompletedSignDonePanel
               ? `Chi tiết ${completedModeLabel}`
               : isInitialSign
@@ -2344,18 +2351,16 @@ export default function SignatureDetailPage() {
                   : "Xem & đặt chữ ký số — dữ liệu thật từ hệ thống"}
           </p>
         </div>
-        <Space
-          direction={isMobile ? "vertical" : "horizontal"}
-          wrap={!isMobile}
-          style={isCompact ? { width: "100%" } : undefined}
-        >
-          <Button
-            block={isCompact}
-            icon={<LeftOutlined />}
-            onClick={() => nav(-1)}
-          >
-            Quay lại
-          </Button>
+        <div className={isMobile ? "doc-detail-actions is-compact" : "doc-detail-actions"}>
+          {!isMobile && (
+            <Button
+              block={isCompact}
+              icon={<LeftOutlined />}
+              onClick={() => nav(-1)}
+            >
+              Quay lại
+            </Button>
+          )}
           <Button
             block={isCompact}
             icon={<RobotOutlined />}
@@ -2385,6 +2390,7 @@ export default function SignatureDetailPage() {
             <Tooltip title={finalizeTooltip}>
               <Button
                 block={isCompact}
+                className="doc-action-primary"
                 type="primary"
                 icon={
                   finalizing ? (
@@ -2449,6 +2455,7 @@ export default function SignatureDetailPage() {
             >
               <Button
                 block={isCompact}
+                className="doc-action-primary"
                 type="primary"
                 icon={<DownloadOutlined />}
                 style={{
@@ -2481,7 +2488,7 @@ export default function SignatureDetailPage() {
               {completionTagLabel}
             </Button>
           )}
-        </Space>
+        </div>
       </div>
 
       <Spin spinning={loading}>
@@ -3257,7 +3264,11 @@ export default function SignatureDetailPage() {
                             </div>
                           ),
                         },
-                      ]}
+                        // Bước Ký số bắt buộc chữ ký số (MISA/CA) — không cho ký bằng ảnh
+                      ].filter(
+                        (tab) =>
+                          tab.key !== "image" || isInitialSign || isApprovalSign,
+                      )}
                     />
                   </Card>
                 ) : null}
@@ -3343,7 +3354,8 @@ export default function SignatureDetailPage() {
                         alignItems: "center",
                       }}
                     >
-                      <span>
+                      {/* tiêu đề dài: cho xuống dòng thay vì antd cắt "…" trên mobile */}
+                      <span style={{ whiteSpace: "normal" }}>
                         {requiredPdfCount > 0
                           ? `File PDF đính kèm (${requiredSignedCount}/${requiredPdfCount} đã đặt ${signaturePlacementLabel})`
                           : `File PDF đính kèm (${totalPdfCount} file — không có file cần ${signaturePlacementLabel})`}

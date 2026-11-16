@@ -2,13 +2,15 @@ import { NestFactory } from '@nestjs/core';
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { join } from 'path';
+import { join, posix } from 'path';
 import { json, urlencoded } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './core/filters/http-exception.filter';
 import { TransformInterceptor } from './core/interceptors/transform.interceptor';
 import { BranchContextInterceptor } from './core/interceptors/branch-context.interceptor';
 import { MobileAccessService } from './modules/auth/mobile-access.service';
+import { AuthService } from './modules/auth/auth.service';
 
 // Fix BigInt serialization
 (BigInt.prototype as any).toJSON = function () {
@@ -30,6 +32,32 @@ async function bootstrap() {
 
   // CORS
   app.enableCors();
+
+  // File trong /uploads (văn bản, bản đã ký, chữ ký) bắt buộc đăng nhập:
+  // Bearer hoặc cookie access_token (web cùng origin), hoặc phiên mobile qua /api/mobile/uploads/*.
+  // Riêng file OnlyOffice tải server-to-server (không có cookie, key ngẫu nhiên) để mở.
+  const auth = app.get(AuthService);
+  const publicUploadDirs = ['/office-drafts/', '/office-templates/'];
+  app.use('/uploads', (req: Request, res: Response, next: NextFunction) => {
+    const r = req as Request & { mobileAdapted?: boolean; user?: unknown };
+    if (r.mobileAdapted && r.user) return next();
+    let safePath = '';
+    try {
+      // Chuẩn hoá trước khi so tiền tố: chặn /office-drafts/../documents/x.pdf
+      safePath = posix.normalize(decodeURIComponent(req.path));
+    } catch {
+      return res.status(400).end();
+    }
+    if (publicUploadDirs.some((dir) => safePath.startsWith(dir))) return next();
+    const header = String(req.headers.authorization ?? '');
+    const token = header.startsWith('Bearer ')
+      ? header.slice(7).trim()
+      : auth.readSessionTokens(req).accessToken;
+    const deny = () =>
+      res.status(401).json({ statusCode: 401, message: 'Vui lòng đăng nhập để tải file' });
+    if (!token) return deny();
+    auth.authenticateAccessToken(token).then(() => next(), deny);
+  });
 
   // Serve uploaded files statically. CORS must be enabled before this so PDF.js
   // can fetch converted PDFs from the frontend dev origin.

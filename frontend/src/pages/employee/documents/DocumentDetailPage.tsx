@@ -1566,10 +1566,8 @@ const DocumentDetailPage: React.FC = () => {
             <p className="page-subtitle">{doc.title}</p>
           </div>
         </div>
-        <Space
-          direction={isCompact ? "vertical" : "horizontal"}
-          style={isCompact ? { width: "100%" } : undefined}
-        >
+        {/* mobile: lưới 2 cột, nút hành động chính rộng hết hàng ở trên cùng */}
+        <div className={isCompact ? "doc-detail-actions is-compact" : "doc-detail-actions"}>
           <Tooltip title={"Tải tệp đính kèm"}>
             <Button
               block={isCompact}
@@ -1601,6 +1599,7 @@ const DocumentDetailPage: React.FC = () => {
           {status === "draft" && isDocumentOwner && (
             <Button
               block={isCompact}
+              className="doc-action-primary"
               type="primary"
               icon={
                 submitCompleted ? <CheckCircleOutlined /> : <SendOutlined />
@@ -1616,6 +1615,7 @@ const DocumentDetailPage: React.FC = () => {
             <>
               <Button
                 block={isCompact}
+                className="doc-action-primary"
                 type="primary"
                 icon={
                   actionCompleted ? (
@@ -1722,7 +1722,7 @@ const DocumentDetailPage: React.FC = () => {
               {"Chỉnh sửa"}
             </Button>
           )}
-        </Space>
+        </div>
       </div>
 
       {/* Workflow Roadmap */}

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { isSqlServer } from './prisma-db.util';
 
 /** Write JSON columns — string on MSSQL, native Json on Postgres. */
@@ -55,11 +56,32 @@ function stringifyRow(model: string, row: Record<string, unknown>) {
   return out;
 }
 
+let relationMap: Record<string, Record<string, string>> | null = null;
+
+/** Quan hệ của model (field → model con) lấy từ Prisma DMMF, để đi xuống include lồng nhau. */
+function relationsOf(model: string): Record<string, string> {
+  relationMap ??= Object.fromEntries(
+    Prisma.dmmf.datamodel.models.map((m) => [
+      m.name,
+      Object.fromEntries(
+        m.fields.filter((f) => f.kind === 'object').map((f) => [f.name, f.type]),
+      ),
+    ]),
+  );
+  return relationMap[model] ?? {};
+}
+
 function parseRow(model: string, row: unknown): unknown {
   if (!row || typeof row !== 'object') return row;
-  const fields = MSSQL_JSON_FIELDS[model];
-  if (!fields) return row;
   const out = { ...(row as Record<string, unknown>) };
+  // Parse cả bản ghi lồng (include/select relation), không chỉ cấp ngoài cùng
+  for (const [field, childModel] of Object.entries(relationsOf(model))) {
+    const rel = out[field];
+    if (Array.isArray(rel)) out[field] = rel.map((r) => parseRow(childModel, r));
+    else if (rel && typeof rel === 'object') out[field] = parseRow(childModel, rel);
+  }
+  const fields = MSSQL_JSON_FIELDS[model];
+  if (!fields) return out;
   for (const field of fields) {
     const val = out[field];
     if (typeof val === 'string') {
@@ -73,25 +95,13 @@ function parseRow(model: string, row: unknown): unknown {
   return out;
 }
 
-const NESTED_RELATION_MODELS: Record<string, Record<string, string>> = {
-  Workflow: { WorkflowSteps: 'WorkflowStep' },
-  Document: {
-    DocAttachments: 'DocAttachment',
-    DocApprovals: 'DocApproval',
-    DocHistories: 'DocHistory',
-  },
-};
-
 function walkArgsData(model: string, data: unknown): unknown {
   if (!data || typeof data !== 'object') return data;
   if (Array.isArray(data)) {
     return data.map((item) => walkArgsData(model, item));
   }
   const row = stringifyRow(model, data as Record<string, unknown>);
-  const nested = NESTED_RELATION_MODELS[model];
-  if (!nested) return row;
-
-  for (const [field, childModel] of Object.entries(nested)) {
+  for (const [field, childModel] of Object.entries(relationsOf(model))) {
     const rel = row[field];
     if (!rel || typeof rel !== 'object') continue;
     const relObj = rel as Record<string, unknown>;

@@ -175,14 +175,19 @@ echo "Target: ${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}"
 
 echo ""
 echo "[1/5] Building Docker images..."
+# Ghi commit vào label image; "-dirty" = build kèm thay đổi chưa commit
+REVISION="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+git diff --quiet HEAD 2>/dev/null || REVISION="${REVISION}-dirty"
+LABEL="--label org.opencontainers.image.revision=${REVISION}"
+echo "    Revision: ${REVISION}"
 if [[ "$BUILD_BACKEND" -eq 1 ]]; then
-  run "Backend image" docker build -t eoffice-backend:latest ./backend --target production
+  run "Backend image" docker build $LABEL -t eoffice-backend:latest ./backend --target production
 fi
 if [[ "$BUILD_FRONTEND" -eq 1 ]]; then
   if [[ "$TARGET" == "test" ]]; then
-    run "Frontend image (env test)" docker build --build-arg VITE_MODE=test -t eoffice-frontend:latest ./frontend
+    run "Frontend image (env test)" docker build $LABEL --build-arg VITE_MODE=test -t eoffice-frontend:latest ./frontend
   else
-    run "Frontend image" docker build -t eoffice-frontend:latest ./frontend
+    run "Frontend image" docker build $LABEL -t eoffice-frontend:latest ./frontend
   fi
 fi
 

@@ -31,6 +31,8 @@ import { AiChatModule } from './modules/ai-chat/ai-chat.module';
 import { UserDashboardModule } from './modules/user-dashboard/user-dashboard.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { RepositoryFilesModule } from './modules/repository-files/repository-files.module';
+import { FsModule } from './modules/fs/fs.module';
+import { HrFilesModule } from './modules/hr-files/hr-files.module';
 import { TiptapConvertModule } from './modules/tiptap-convert/tiptap-convert.module';
 
 // ── Shared Modules ─────────────────────────────────────────────────────────────
@@ -81,6 +83,8 @@ import { DomainsModule } from './modules/domains/domains.module';
     UserDashboardModule,
     NotificationsModule,
     RepositoryFilesModule,
+    FsModule,
+    HrFilesModule,
     TiptapConvertModule,
 
     // Shared

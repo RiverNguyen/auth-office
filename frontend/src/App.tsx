@@ -50,6 +50,8 @@ import ProfilePage from "@/pages/shared/profile/ProfilePage";
 import ArchivePage from "@/pages/shared/archive/ArchivePage";
 import ReportPage from "@/pages/shared/archive/ReportPage";
 import AIChatPage from "@/pages/shared/ai/AIChatPage";
+import FileManagerPage from "@/pages/shared/files/FileManagerPage";
+import HrFilesPage from "@/pages/shared/hr-files/HrFilesPage";
 import NotificationsPage from "@/pages/shared/notifications/NotificationsPage";
 import Error403Page from "@/pages/shared/error/Error403Page";
 
@@ -80,8 +82,8 @@ const ProtectedRoute: React.FC<{
     }
   }
 
-  // 2. Role check: Only if explicitly required
-  if (roles && roles.length > 0) {
+  // 2. Role check: chỉ khi route không khai báo quyền — có quyền (kể cả quyền riêng) là đủ, khớp RolesGuard backend
+  if (roles && roles.length > 0 && !(permissions && permissions.length > 0)) {
     const normalizedUserRole = user.role.startsWith("ROLE_")
       ? user.role.substring(5)
       : user.role;
@@ -397,6 +399,15 @@ const App: React.FC = () => {
                 element={<DocumentDetailPage />}
               />
               <Route path="/ai-chat" element={<AIChatPage />} />
+              <Route
+                path="/files"
+                element={
+                  <ProtectedRoute permissions={["FS_VIEW"]}>
+                    <FileManagerPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/hr-files" element={<HrFilesPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
             </Route>

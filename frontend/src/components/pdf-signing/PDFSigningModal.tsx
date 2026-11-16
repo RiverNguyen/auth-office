@@ -13,6 +13,7 @@ import {
   LoadingOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  EditOutlined,
 } from "@ant-design/icons";
 import { useUIStore } from "@/store/uiStore";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -1586,6 +1587,15 @@ function PDFSigningModal({
       }
     }
 
+    // Không báo thì người ký tưởng chữ ký đã vào đúng chỗ, trong khi nó chỉ nằm giữa trang
+    if (!targetZone && signatureType !== "INTERNAL") {
+      const label = signatureType === "APPROVAL" ? "ký duyệt" : "ký nháy";
+      message.warning(
+        `File này chưa có vùng ${label} được vẽ sẵn — chữ ký đã đặt ở giữa trang ${pageNo}, hãy kéo tới đúng vị trí cần ${label}.`,
+        6,
+      );
+    }
+
     const newId = `sig-${Date.now()}`;
     setSelectedSignatureId(newId);
     if (targetZone && pageNo !== currentPageRef.current) {
@@ -1839,7 +1849,34 @@ function PDFSigningModal({
             flexDirection: "row-reverse",
           }}
         >
+          {/* Mobile: nút tròn icon-only khó thấy → nút có chữ ở giữa đáy màn hình */}
+          {isSidebarCompact && (
+            <Button
+              type={sidebarCollapsed ? "primary" : "default"}
+              shape="round"
+              size="large"
+              icon={sidebarCollapsed ? <EditOutlined /> : <MenuFoldOutlined />}
+              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+              style={{
+                position: "absolute",
+                left: "50%",
+                bottom: "max(16px, env(safe-area-inset-bottom))",
+                transform: "translateX(-50%)",
+                zIndex: 1100,
+                height: 48,
+                paddingInline: 22,
+                fontWeight: 600,
+                boxShadow: "0 8px 24px rgba(15, 23, 42, 0.25)",
+                ...(sidebarCollapsed
+                  ? { background: "#14b8a6", borderColor: "#14b8a6" }
+                  : {}),
+              }}
+            >
+              {sidebarCollapsed ? "Chọn chữ ký" : "Đóng bảng chữ ký"}
+            </Button>
+          )}
           {/* Floating Toggle Button - Always visible outside sidebar container */}
+          {!isSidebarCompact && (
           <div
             style={{
               position: "absolute",
@@ -1864,6 +1901,7 @@ function PDFSigningModal({
               }}
             />
           </div>
+          )}
           {/* Main */}
           <div
             style={{
@@ -2191,6 +2229,26 @@ function PDFSigningModal({
               overflow: "hidden",
               position: "relative",
               transition: "width 0.3s ease, padding 0.3s ease",
+              // Mobile: bottom sheet phủ lên PDF thay vì cột bên trái đẩy PDF lệch ra ngoài
+              ...(isMobile && !sidebarCollapsed
+                ? {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    width: "100%",
+                    maxHeight: "62%",
+                    zIndex: 1050,
+                    borderRight: "none",
+                    borderRadius: "18px 18px 0 0",
+                    boxShadow: "0 -12px 32px rgba(15, 23, 42, 0.22)",
+                    background: darkMode ? "#1e293b" : "#fff",
+                    // chừa chỗ cho nút "Đóng bảng chữ ký" nổi ở đáy
+                    padding: "14px 14px 80px",
+                    display: "flex",
+                    flexDirection: "column",
+                  }
+                : {}),
             }}
           >
             {!sidebarCollapsed && (
@@ -2206,7 +2264,7 @@ function PDFSigningModal({
               >
                 <Collapse
                   defaultActiveKey={
-                    isSidebarCompact ? ["nav"] : ["nav", "zoom", "signatures"]
+                    isSidebarCompact ? ["signatures"] : ["nav", "zoom", "signatures"]
                   }
                   accordion={isSidebarCompact}
                   ghost

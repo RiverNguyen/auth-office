@@ -39,6 +39,8 @@ export function rewriteMobileUrl(
   if (path !== '/api/mobile' && !path.startsWith('/api/mobile/')) return null;
   let rest = path.slice('/api/mobile'.length) || '/';
   if (!rest.startsWith('/')) rest = `/${rest}`;
+  // /api/mobile/uploads/x → /uploads/x (file tĩnh, cần phiên mobile)
+  if (rest.startsWith('/uploads/')) return { path: rest, search };
   // /api/x → /api/mobile/x
   if (rest === '/v1' || rest.startsWith('/v1/'))
     return { path: `/api${rest}`, search };

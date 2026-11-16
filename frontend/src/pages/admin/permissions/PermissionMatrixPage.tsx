@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Table, Checkbox, Button, Tag, message, Space, Spin, Tooltip, Select, Collapse, List } from 'antd';
+import { Table, Checkbox, Button, Tag, message, Space, Spin, Tooltip, Select, Collapse, List, Segmented } from 'antd';
 import { SaveOutlined, ReloadOutlined } from '@ant-design/icons';
 import permissionService, { Permission, RoleMatrixEntry } from '@/services/permissionService';
 import authService from '@/services/authService';
 import { useAuthStore } from '@/store/authStore';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { PERM_MODULES } from './permissionModules';
+import UserPermissionPanel from './UserPermissionPanel';
 
 type PermRow = {
     key: string;
@@ -17,17 +19,6 @@ type PermRow = {
 };
 
 
-const PERM_MODULES: Record<string, string> = {
-    users: 'Quản lý Người dùng',
-    departments: 'Phòng ban & Tổ chức',
-    documents: 'Văn bản',
-    workflows: 'Luồng trình ký',
-    roles: 'Vai trò',
-    permissions: 'Phân quyền',
-    admin: 'Hệ thống & Quản trị',
-    analytics: 'Phân tích & Báo cáo',
-    settings: 'Cài đặt hệ thống',
-};
 
 type PermissionMatrixPageProps = {
     /** Nếu có: chỉ các module này được bật/tắt; các module khác chỉ xem. */
@@ -42,7 +33,8 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
     const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
     const isCompact = isMobile || isTablet;
     const user = useAuthStore((s) => s.user);
-    const canManagePermissions = user?.role === 'ADMIN' || user?.role === 'ROLE_ADMIN';
+    const canManagePermissions = !!user?.permissions?.includes('PERM_MANAGE');
+    const [mode, setMode] = useState<'role' | 'user'>('role');
     const [, setPermissions] = useState<Permission[]>([]);
     const [roles, setRoles] = useState<RoleMatrixEntry[]>([]);
     const [loading, setLoading] = useState(false);
@@ -230,6 +222,19 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
 
     return (
         <div>
+            <Segmented<'role' | 'user'>
+                value={mode}
+                onChange={setMode}
+                style={{ marginBottom: 16 }}
+                options={[
+                    { value: 'role', label: 'Theo vai trò' },
+                    { value: 'user', label: 'Theo người dùng' },
+                ]}
+            />
+            {mode === 'user' ? (
+                // Quyền riêng: admin sửa được mọi nhóm, không bị khoá theo editableModules của ma trận vai trò
+                <UserPermissionPanel readOnly={!canManagePermissions} />
+            ) : (
             <div>
                 <Spin spinning={loading}>
                     {isCompact ? (
@@ -356,6 +361,7 @@ const PermissionMatrixPage: React.FC<PermissionMatrixPageProps> = ({ editableMod
                     </Space>
                 </div>
             </div>
+            )}
 
             <style>{`
                 .perm-matrix-table .ant-checkbox-inner {

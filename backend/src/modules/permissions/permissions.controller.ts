@@ -1,7 +1,16 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PermissionsService } from './permissions.service';
 import { AssignPermissionsDto } from './dto/assign-permissions.dto';
+import { SetUserPermissionsDto } from './dto/set-user-permissions.dto';
 import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles } from '../../core/decorators/roles.decorator';
@@ -38,5 +47,25 @@ export class PermissionsController {
   })
   assign(@Body() dto: AssignPermissionsDto) {
     return this.permissionsService.assign(dto);
+  }
+
+  @Get('users/:username')
+  @RequirePermissions('PERM_MANAGE')
+  @ApiOperation({ summary: 'Quyền của vai trò + quyền riêng của một người' })
+  getUserPermissions(@Param('username') username: string) {
+    return this.permissionsService.getUserPermissions(username);
+  }
+
+  @Put('users/:username')
+  @RequirePermissions('PERM_MANAGE')
+  @Roles('ROLE_ADMIN')
+  @ApiOperation({
+    summary: 'Đặt quyền riêng cho một người (thay toàn bộ grant/deny)',
+  })
+  setUserPermissions(
+    @Param('username') username: string,
+    @Body() dto: SetUserPermissionsDto,
+  ) {
+    return this.permissionsService.setUserPermissions(username, dto);
   }
 }

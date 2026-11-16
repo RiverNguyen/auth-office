@@ -34,6 +34,10 @@ describe('mobile access adapter', () => {
       path: '/api/v1/users/1',
       search: '',
     });
+    expect(rewriteMobileUrl('/api/mobile/uploads/signed/a.pdf')).toEqual({
+      path: '/uploads/signed/a.pdf',
+      search: '',
+    });
     expect(rewriteMobileUrl('/api/v1/documents')).toBeNull();
     expect(isBlockedMobileAuthPath('/api/v1/auth/login')).toBe(true);
     expect(isBlockedMobileAuthPath('/api/v1/auth/change-password')).toBe(true);

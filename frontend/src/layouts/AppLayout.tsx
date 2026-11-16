@@ -40,6 +40,7 @@ import {
   requestSystemNotificationPermission,
 } from "@/utils/systemNotifications";
 import logoImg from "@/assets/logo.png";
+import blackLogoImg from "@/assets/black-logo.png";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import MustChangePasswordModal from "@/components/auth/MustChangePasswordModal";
 
@@ -274,6 +275,8 @@ const AppLayout: React.FC = () => {
   if (!user) return null;
 
   const menuItems = getMenuByRole(user.role, user.permissions);
+  // Trang chủ khác nhau theo vai trò → lấy mục đầu tiên của menu đã lọc quyền
+  const homePath = menuItems.find((item) => !item.divider && item.path)?.path ?? "/";
 
   const antMenuItems = menuItems
     .filter((item) => !item.divider)
@@ -424,11 +427,17 @@ const AppLayout: React.FC = () => {
         className={`sidebar-logo ${sidebarLogoCollapsed ? "collapsed" : ""}`}
       >
         <div
+          role="link"
+          tabIndex={0}
+          aria-label="Về trang chủ"
+          onClick={() => navigate(homePath)}
+          onKeyDown={(e) => e.key === "Enter" && navigate(homePath)}
           style={{
             display: "flex",
             alignItems: "center",
             gap: 10,
             minWidth: 0,
+            cursor: "pointer",
           }}
         >
           <img
@@ -549,7 +558,17 @@ const AppLayout: React.FC = () => {
       >
         {isMobile && (
           <div className="app-mobile-topbar">
-            <span className="app-mobile-topbar-title">E-Office Bateco</span>
+            <span className="app-mobile-topbar-title">
+              <button
+                type="button"
+                className="app-mobile-topbar-home"
+                onClick={() => navigate(homePath)}
+                aria-label="Về trang chủ"
+              >
+                {/* logo navy chìm trên nền tối → dark mode dùng logo trắng của sidebar */}
+                <img src={darkMode ? logoImg : blackLogoImg} alt="Bateco" className="app-mobile-topbar-logo" />
+              </button>
+            </span>
             <Button
               type="text"
               icon={<MenuOutlined style={{ fontSize: 18 }} />}

@@ -149,9 +149,10 @@ const DocumentListPage: React.FC = () => {
         ? myDocs
         : allDocs;
 
-  const fetchDocs = useCallback(async () => {
+  // silent: polling nền, không bật Spin để bảng không nháy
+  const fetchDocs = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const documentFetchLimit = isAdmin ? 1000 : 100;
       const [myRes, incomingRes, outgoingRes] = await Promise.all([
         documentService.getDocuments({
@@ -164,9 +165,9 @@ const DocumentListPage: React.FC = () => {
       setMyDocs(myRes.data);
       setLookupDocs(mergeDocs(incomingRes.data, outgoingRes.data));
     } catch {
-      messageApi.error("Không thể tải danh sách văn bản");
+      if (!silent) messageApi.error("Không thể tải danh sách văn bản");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [isAdmin, messageApi]);
 
@@ -176,7 +177,7 @@ const DocumentListPage: React.FC = () => {
 
   useEffect(() => {
     const handler = () => {
-      void fetchDocs();
+      void fetchDocs(true);
     };
     window.addEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
     return () => window.removeEventListener(EOFFICE_DOCUMENTS_REFRESH, handler);
@@ -185,7 +186,7 @@ const DocumentListPage: React.FC = () => {
   useEffect(() => {
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible") {
-        void fetchDocs();
+        void fetchDocs(true);
       }
     };
 

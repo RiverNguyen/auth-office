@@ -28,6 +28,13 @@ services:
       - ONLYOFFICE_DOCUMENT_SERVER_URL=${ONLYOFFICE_DOCUMENT_SERVER_URL:-http://localhost:8080}
       - ONLYOFFICE_INTERNAL_URL=${ONLYOFFICE_INTERNAL_URL:-http://onlyoffice}
       - ONLYOFFICE_JWT_ENABLED=${ONLYOFFICE_JWT_ENABLED:-false}
+      # File manager (/fs): file thật trên object storage S3. S3_PUBLIC_ENDPOINT = host trình duyệt truy cập được (presigned URL)
+      - S3_ENDPOINT=http://minio:9000
+      - S3_ONLYOFFICE_ENDPOINT=http://minio:9000
+      - S3_PUBLIC_ENDPOINT=${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      - S3_ACCESS_KEY=${S3_ACCESS_KEY:-minioadmin}
+      - S3_SECRET_KEY=${S3_SECRET_KEY:-minioadmin}
+      - S3_BUCKET=${S3_BUCKET:-eoffice-files}
       # - REDIS_HOST=redis
       # - REDIS_PORT=6379
       # - JWT_SECRET=${JWT_SECRET:-please_change_this_secret_in_real_production}
@@ -41,6 +48,23 @@ services:
         condition: service_healthy
       onlyoffice:
         condition: service_started
+      minio:
+        condition: service_started
+
+  # Object storage tương thích S3 (image MinIO community không còn phát hành công khai).
+  # Đổi sang MinIO/AWS S3/R2 chỉ cần sửa S3_* ở backend.
+  minio:
+    image: rustfs/rustfs:1.0.4
+    container_name: eoffice_minio_local
+    restart: always
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+    ports:
+      - "${S3_PORT:-9000}:9000"
+    volumes:
+      - eoffice_minio_data:/data
 
   onlyoffice:
     image: onlyoffice/documentserver:latest
@@ -91,3 +115,4 @@ volumes:
   eoffice_uploads_prod:
   eoffice_onlyoffice_data:
   eoffice_onlyoffice_logs:
+  eoffice_minio_data:

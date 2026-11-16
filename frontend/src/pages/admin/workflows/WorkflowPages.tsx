@@ -621,13 +621,8 @@ export const WorkflowListPage: React.FC = () => {
                 <>
                   {workflows.map((r) => (
                     <Card key={r.id} size="small" style={{ marginBottom: 12 }}>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          gap: 12,
-                        }}
-                      >
+                      {/* mobile: thao tác xuống hàng dưới để tên quy trình dùng hết bề ngang */}
+                      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                         <div style={{ minWidth: 0 }}>
                           <div
                             style={{
@@ -640,7 +635,7 @@ export const WorkflowListPage: React.FC = () => {
                             <span
                               style={{
                                 display: "inline-block",
-                                maxWidth: 240,
+                                maxWidth: "100%",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                                 whiteSpace: "nowrap",
@@ -735,10 +730,14 @@ export const WorkflowListPage: React.FC = () => {
                         </div>
 
                         <div
+                          className="wf-card-actions"
                           style={{
                             display: "flex",
-                            flexDirection: "column",
-                            gap: 6,
+                            flexWrap: "wrap",
+                            gap: 0,
+                            margin: "0 -8px",
+                            paddingTop: 6,
+                            borderTop: "1px solid var(--border-color)",
                           }}
                         >
                           <Button

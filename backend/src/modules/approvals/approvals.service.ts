@@ -34,6 +34,7 @@ import {
   resolveUsernameByPositionId,
 } from '../../utils/user-org.util';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { isSupportingAttachment } from '../signatures/signature-zone.util';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -157,7 +158,7 @@ export class ApprovalsService {
       orderBy: { createdAt: 'asc' },
     });
 
-    return (approvals as any[])
+    const rows = (approvals as any[])
       .filter(
         (a) =>
           a.WorkflowStep.stepOrder === a.Document.currentStep &&
@@ -180,6 +181,8 @@ export class ApprovalsService {
           },
         };
       });
+    const docs = await this.withCreator(rows.map((r) => r.Document));
+    return rows.map((r, i) => ({ ...r, Document: docs[i] }));
   }
 
   /**
@@ -309,6 +312,7 @@ export class ApprovalsService {
     dto: ApproveDocumentDto,
   ) {
     const approval = await this.findApproval(documentId, approverUsername);
+    await this.assertApproveWithoutSignature(documentId, approval.stepId);
 
     // Prevent concurrent approve processing by atomic lock
     const { count } = await this.prisma.docApproval.updateMany({
@@ -1111,11 +1115,22 @@ export class ApprovalsService {
       returnApproverId,
       doc.createdByUsername,
     ]);
+    const sendBackTitle = `[KQ trình ký] - Văn bản [${doc.documentNumber}] bị trả lại`;
+    const sendBackMessage = `Văn bản [${doc.documentNumber}] bị trả lại. Bấm vào đường dẫn để trình ký lại văn bản cập nhật.${dto.comment ? ` Lý do: ${dto.comment}` : ''}`;
     if (returnAssigneeId) {
       void this.notifyAssigneeStepArrival(returnAssigneeId, doc, targetStep, {
-        title: `[KQ trình ký] - Văn bản [${doc.documentNumber}] bị trả lại`,
-        message: `Văn bản [${doc.documentNumber}] bị trả lại. Bấm vào đường dẫn để trình ký lại văn bản cập nhật.${dto.comment ? ` Lý do: ${dto.comment}` : ''}`,
+        title: sendBackTitle,
+        message: sendBackMessage,
       });
+    }
+    // Người trình luôn nhận email, kể cả khi văn bản trả về bước của người khác
+    if (doc.createdByUsername !== returnAssigneeId) {
+      void this.notificationsService.dispatchEmailForUsers(
+        [doc.createdByUsername],
+        sendBackTitle,
+        sendBackMessage,
+        { documentId: doc.id, branchId: doc.branchId },
+      );
     }
     return { message: `Đã gửi lại văn bản về bước "${targetStep.stepName}"` };
   }
@@ -1818,11 +1833,27 @@ export class ApprovalsService {
     }
 
     await this.prisma.$transaction(txOps);
-    void this.notificationsService.dispatchPushForUsers([
-      sendBackToUserId,
-      doc.createdByUsername,
-    ]);
+    this.notifyRejected(
+      [sendBackToUserId, doc.createdByUsername],
+      doc,
+      `Văn bản bị từ chối: ${doc.documentNumber}`,
+      `Văn bản "${doc.title}" đã bị ${approver?.username ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+    );
     return { message: 'Từ chối văn bản thành công' };
+  }
+
+  /** Push + email khi văn bản bị từ chối/trả lại (dùng chung cho bước duyệt và bước ký). */
+  notifyRejected(
+    usernames: string[],
+    doc: { id: number; branchId: number },
+    title: string,
+    message: string,
+  ) {
+    void this.notificationsService.dispatchPushForUsers(usernames);
+    void this.notificationsService.dispatchEmailForUsers(usernames, title, message, {
+      documentId: doc.id,
+      branchId: doc.branchId,
+    });
   }
 
   private async collectPushUsers(
@@ -1839,6 +1870,54 @@ export class ApprovalsService {
         ...waiting.map((w) => w.approverUsername),
       ]),
     ];
+  }
+
+  /** Gắn Creator{username, fullName} (tên từ Bravo, thiếu thì username) — batch, không N+1. */
+  async withCreator<T extends { createdByUsername?: string | null }>(rows: T[]) {
+    const usernames = Array.from(
+      new Set(rows.map((r) => r.createdByUsername?.trim()).filter(Boolean)),
+    ) as string[];
+    const names =
+      usernames.length > 0
+        ? await this.bravoEmployees.findFullNamesByUsernames(usernames)
+        : new Map<string, string>();
+    return rows.map((row) => {
+      const username = row.createdByUsername?.trim();
+      return {
+        ...row,
+        Creator: username
+          ? { username, fullName: names.get(username.toLowerCase())?.trim() || username }
+          : null,
+      };
+    });
+  }
+
+  /**
+   * Bước ký/duyệt có PDF trình ký phải đi qua signatures/finalize (kiểm chữ ký đã vào đủ file).
+   * approve chỉ dành cho bước ban hành hoặc bước duyệt không có PDF — không tin client.
+   */
+  private async assertApproveWithoutSignature(
+    documentId: number,
+    stepId: number | null,
+  ) {
+    const step = stepId
+      ? await this.prisma.workflowStep.findUnique({
+          where: { id: stepId },
+          select: { actionType: true },
+        })
+      : null;
+    if (!['review', 'approve', 'sign', 'initial_sign'].includes(step?.actionType ?? '')) {
+      return;
+    }
+    const pdfs = await this.prisma.docAttachment.findMany({
+      where: { documentId, fileType: 'pdf', deletedAt: null },
+      select: { isSupporting: true, signatureZones: true },
+    });
+    if (pdfs.some((a) => !isSupportingAttachment(a))) {
+      throw new BadRequestException(
+        'Bước này yêu cầu ký trên file PDF. Vui lòng mở Xem & Ký và hoàn tất ký (signatures/finalize).',
+      );
+    }
   }
 
   private async findApproval(documentId: number, approverUsername: string) {

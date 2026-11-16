@@ -103,9 +103,10 @@ const documentService = {
       })
       .then((r) => unwrapResponse(r.data)),
 
-  delegateDoc: (documentId: number, toUserId: number) =>
+  // id trong GET /users chính là username
+  delegateDoc: (documentId: number, toUsername: string | number) =>
     apiClient
-      .post(`/api/v1/approvals/${documentId}/delegate`, { toUserId })
+      .post(`/api/v1/approvals/${documentId}/delegate`, { toUsername: String(toUsername) })
       .then((r) => unwrapResponse(r.data)),
 
   rejectDoc: (documentId: number, reason: string) =>

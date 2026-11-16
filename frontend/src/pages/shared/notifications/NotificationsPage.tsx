@@ -218,6 +218,21 @@ const NotificationsPage: React.FC = () => {
         { key: 'unread', label: <><Badge dot={unreadCount > 0}>Chưa đọc</Badge> <Tag color="blue">{unreadCount}</Tag></> },
     ];
 
+    const markReadButton = (item: Notification) =>
+        !item.isRead && (
+            <Button
+                size="small"
+                type="text"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    markRead(item.id);
+                }}
+                style={{ color: 'var(--primary)', fontSize: 12 }}
+            >
+                Đánh dấu đã đọc
+            </Button>
+        );
+
     const openTarget = (item: Notification) => {
         void navigateFromDocumentNotification(navigate, currentUser, item);
     };
@@ -237,7 +252,7 @@ const NotificationsPage: React.FC = () => {
                 <div style={{ padding: isCompact ? '12px' : '24px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: isCompact ? 'stretch' : 'center', flexDirection: isCompact ? 'column' : 'row', gap: isCompact ? 8 : 0, marginBottom: 16 }}>
                         <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} style={{ marginBottom: 0, flex: 1, width: isCompact ? '100%' : undefined }} />
-                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', alignSelf: isCompact ? 'flex-end' : undefined }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: isCompact ? 4 : 8, alignItems: 'center', marginLeft: isCompact ? -7 : 0 }}>
                             {unreadCount > 0 && (
                                 <Button size="small" type="link" onClick={markAllRead} style={{ fontSize: 13 }}>
                                     Đánh dấu tất cả là đã đọc
@@ -299,7 +314,7 @@ const NotificationsPage: React.FC = () => {
                                                 </div>
                                             }
                                             title={
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-2" style={{ flexWrap: 'wrap', rowGap: 4 }}>
                                                     <span style={{ fontWeight: item.isRead ? 500 : 700, color: 'var(--gray-900)', fontSize: 14 }}>{item.title}</span>
                                                     <Tag color={meta.tagColor} style={{ fontSize: 11, lineHeight: '16px', padding: '0 8px', borderRadius: 4 }}>{meta.label}</Tag>
                                                 </div>
@@ -307,23 +322,15 @@ const NotificationsPage: React.FC = () => {
                                             description={
                                                 <div>
                                                     <div style={{ color: 'var(--gray-600)', fontSize: 13, lineHeight: 1.5 }}>{item.message}</div>
-                                                    <div style={{ color: 'var(--gray-400)', fontSize: 12, marginTop: 4 }}>{formatTime(item.createdAt)}</div>
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                                                        <span style={{ color: 'var(--gray-400)', fontSize: 12 }}>{formatTime(item.createdAt)}</span>
+                                                        {/* mobile: nút nằm dưới nội dung để tiêu đề có đủ bề ngang */}
+                                                        {isCompact && markReadButton(item)}
+                                                    </div>
                                                 </div>
                                             }
                                         />
-                                        {!item.isRead && (
-                                            <Button
-                                                size="small"
-                                                type="text"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    markRead(item.id);
-                                                }}
-                                                style={{ color: 'var(--primary)', fontSize: 12 }}
-                                            >
-                                                Đánh dấu đã đọc
-                                            </Button>
-                                        )}
+                                        {!isCompact && markReadButton(item)}
                                     </List.Item>
                                 );
                             }}

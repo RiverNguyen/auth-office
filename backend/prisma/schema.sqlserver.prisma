@@ -164,6 +164,7 @@ model Permission {
   description     String? @db.NVarChar(Max)
   createdAt       DateTime         @default(now()) @map("created_at")
   RolePermissions RolePermission[]
+  UserPermissions UserPermission[]
 
   @@map("permissions")
 }
@@ -178,6 +179,20 @@ model RolePermission {
 
   @@unique([roleId, permissionId])
   @@map("role_permissions")
+}
+
+/// Quyền riêng từng người, chồng lên quyền của vai trò: grant = cho thêm, deny = chặn
+model UserPermission {
+  id           Int        @id @default(autoincrement())
+  username     String     @db.VarChar(50)
+  permissionId Int        @map("permission_id")
+  effect       String     @db.VarChar(10)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  Permission   Permission @relation(fields: [permissionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([username, permissionId])
+  @@index([username])
+  @@map("user_permissions")
 }
 
 model Department {
@@ -519,6 +534,55 @@ model DocumentRepositoryFileViewer {
   @@unique([fileId, userId])
   @@index([userId])
   @@map("document_repository_file_viewers")
+}
+
+/// File manager (/fs): một bảng chung cho file và folder. File thật nằm trên MinIO/S3 theo storageKey.
+/// Tên trùng trong cùng thư mục được chặn ở tầng service (có soft delete nên không dùng unique DB).
+model FsNode {
+  id         String    @id @default(uuid()) @db.VarChar(36)
+  branchId   Int       @map("branch_id")
+  name       String    @db.NVarChar(255)
+  type       String    @db.VarChar(10)
+  parentId   String?   @map("parent_id") @db.VarChar(36)
+  path       String    @db.NVarChar(2000)
+  storageKey String?   @map("storage_key") @db.VarChar(100)
+  mimeType   String?   @map("mime_type") @db.VarChar(255)
+  size       BigInt    @default(0)
+  ownerId    String    @map("owner_id") @db.VarChar(50)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  @@index([branchId, parentId])
+  @@index([ownerId])
+  @@map("fs_nodes")
+}
+
+/// Hồ sơ nhân sự: mỗi nhân viên một cây folder riêng theo employeeUsername (gốc = parentId null, không lưu dòng gốc).
+/// File ghi qua API nội bộ từ Portal có source=portal; upload trực tiếp trên Office là source=office. Folder: source null.
+model HrFileNode {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  employeeUsername String    @map("employee_username") @db.VarChar(50)
+  parentId         String?   @map("parent_id") @db.VarChar(36)
+  type             String    @db.VarChar(10)
+  name             String    @db.NVarChar(255)
+  storageKey       String?   @map("storage_key") @db.VarChar(100)
+  mimeType         String?   @map("mime_type") @db.VarChar(255)
+  size             BigInt    @default(0)
+  checksumSha256   String?   @map("checksum_sha256") @db.VarChar(64)
+  source           String?   @db.VarChar(10)
+  // SQL Server coi NULL là trùng nên không dùng @unique; tạo tay sau db push:
+  // CREATE UNIQUE INDEX hr_file_nodes_external_key_key ON hr_file_nodes(external_key) WHERE external_key IS NOT NULL;
+  externalKey      String?   @map("external_key") @db.VarChar(200)
+  note             String?   @db.NVarChar(255)
+  createdBy        String    @map("created_by") @db.VarChar(50)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+  deletedBy        String?   @map("deleted_by") @db.VarChar(50)
+
+  @@index([employeeUsername, parentId])
+  @@map("hr_file_nodes")
 }
 
 model DocApproval {

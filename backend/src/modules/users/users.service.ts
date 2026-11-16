@@ -1207,10 +1207,24 @@ export class UsersService {
       rows.push({ row, rowNumber });
     });
 
+    // Ô vai trò để trống → vai trò mặc định như tạo tay / SSO / Bravo; lấy 1 lần, chỉ khi cần
+    let defaultRoleId: number | undefined;
     for (const { row, rowNumber } of rows) {
       const username = row.getCell(3).text?.trim();
       const departmentId = parseInt(row.getCell(5).text) || undefined;
-      const roleId = parseInt(row.getCell(7).text);
+      const roleCell = row.getCell(7).text?.trim();
+      let roleId = parseInt(roleCell);
+      if (!roleCell) {
+        try {
+          roleId = defaultRoleId ??=
+            await this.resolveDefaultEmployeeRoleId(branchId);
+        } catch (err: any) {
+          // Báo lỗi theo dòng thay vì huỷ cả lần import khi các dòng trước đã tạo xong
+          results.failed++;
+          results.errors.push(`Dòng ${rowNumber}: ${err.message}`);
+          continue;
+        }
+      }
 
       if (!username || isNaN(roleId)) {
         results.failed++;
@@ -1443,6 +1457,16 @@ export class UsersService {
     });
     if (!user) throw new NotFoundException('Người dùng không tồn tại');
 
+    const app = await this.prisma.digitalSignatureApp.findFirst({
+      where: { code: provider, isEnabled: true },
+      select: { id: true },
+    });
+    if (!app) {
+      throw new BadRequestException(
+        `Nhà cung cấp ký số "${provider}" không tồn tại hoặc chưa được bật (xem GET signatures/providers)`,
+      );
+    }
+
     const existing =
       await this.prisma.userDigitalSignatureCredential.findUnique({
         where: { username },
@@ -1476,6 +1500,13 @@ export class UsersService {
         hasPassword: Boolean(nextPasswordEnc),
       },
     };
+  }
+
+  async deleteSignatureConfig(username: string) {
+    await this.prisma.userDigitalSignatureCredential.deleteMany({
+      where: { username },
+    });
+    return { message: 'Đã xoá cấu hình chữ ký số', data: null };
   }
 
   async getSignatureConfig(username: string, decryptPassword = false) {

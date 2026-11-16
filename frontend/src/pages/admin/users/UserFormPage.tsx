@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { useAuthStore } from "@/store/authStore";
+import UserPermissionOverrides from "./UserPermissionOverrides";
 import {
   Form,
   Input,
@@ -175,6 +177,8 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
   const { id } = useParams<{ id: string }>();
   /** Route param is username (UserOrg / Supplier username). */
   const routeUsername = id ? decodeURIComponent(id) : undefined;
+  const authUser = useAuthStore((s) => s.user);
+  const canEditOverrides = !!authUser?.permissions?.includes("PERM_MANAGE");
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(isEdit);
@@ -204,6 +208,11 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
           (r) => String(r.status ?? "active") === "active",
         );
         setRoles(active);
+        // Tạo mới: mặc định vai trò quyền thấp nhất, tránh tạo tài khoản không có vai trò
+        if (!isEdit && form.getFieldValue("roleId") == null) {
+          const employee = active.find((r) => r.code === "ROLE_EMPLOYEE");
+          if (employee) form.setFieldsValue({ roleId: employee.id });
+        }
       })
       .catch(() => message.error("Không thể tải danh sách vai trò B-Office"))
       .finally(() => setRolesLoading(false));
@@ -945,6 +954,11 @@ const UserFormPage: React.FC<{ isEdit?: boolean }> = ({ isEdit = false }) => {
           </Button>
         </div>
       </Form>
+
+      {/* API đặt quyền riêng yêu cầu PERM_MANAGE */}
+      {isEdit && routeUsername && canEditOverrides && (
+        <UserPermissionOverrides username={routeUsername} />
+      )}
     </div>
   );
 };

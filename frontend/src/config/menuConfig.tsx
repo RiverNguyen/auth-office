@@ -15,6 +15,7 @@ import {
     FileSearchOutlined,
     BarChartOutlined,
     BellOutlined,
+    FolderOpenOutlined,
 } from '@ant-design/icons';
 import React from 'react';
 import type { Role } from '@/types';
@@ -102,6 +103,8 @@ const MASTER_FUNCTIONAL_MENU: MenuItem[] = [
 
 const COMMON_BOTTOM: MenuItem[] = [
     { key: 'divider-bottom', icon: null as never, label: '', path: '', divider: true },
+    { key: 'files', icon: React.createElement(FolderOpenOutlined), label: 'Quản lý file', path: '/files', requiredPermissions: ['FS_VIEW'] },
+    { key: 'hr-files', icon: React.createElement(IdcardOutlined), label: 'Hồ sơ nhân sự', path: '/hr-files' },
     { key: 'notifications', icon: React.createElement(BellOutlined), label: 'Thông báo', path: '/notifications' },
     { key: 'profile', icon: React.createElement(UserOutlined), label: 'Hồ sơ cá nhân', path: '/profile' },
 ];
@@ -128,9 +131,12 @@ export function getMenuByRole(
         CUSTOMER: EMPLOYEE_MENU,
     };
 
-    const common = normalizedRole === 'ADMIN'
-        ? COMMON_BOTTOM.filter(item => item.key !== 'notifications')
-        : COMMON_BOTTOM;
+    const common = filterByPermissions(
+        normalizedRole === 'ADMIN'
+            ? COMMON_BOTTOM.filter(item => item.key !== 'notifications')
+            : COMMON_BOTTOM,
+        permSet,
+    );
 
     // 1. If it's a standard system role, use base menu + merge extra items allowed by permissions.
     if (systemRoleMenus[normalizedRole]) {

@@ -468,7 +468,16 @@ export class SignaturesService {
     userId?: string,
   ) {
     const { documentId } = dto;
-    const initProvider = (dto.provider || 'VNPT_SMARTCA').toUpperCase();
+    // Không gửi provider → dùng mặc định trong Admin (giống GET signatures/providers)
+    const defaultProvider = dto.provider
+      ? null
+      : (await this.getSigningProviders(branchId || null)).data.defaultProvider;
+    if (!dto.provider && !defaultProvider) {
+      throw new BadRequestException(
+        'Chưa có phần mềm ký số nào được bật trong cấu hình Admin.',
+      );
+    }
+    const initProvider = String(dto.provider || defaultProvider).toUpperCase();
     const resolvedUserId =
       userId != null && String(userId).trim()
         ? String(userId).trim()
@@ -751,11 +760,13 @@ export class SignaturesService {
 
     // Dedupe by document ID
     const seen = new Set<number>();
-    return docs.filter((d) => {
-      if (seen.has(d.id)) return false;
-      seen.add(d.id);
-      return true;
-    });
+    return this.approvalsService.withCreator(
+      docs.filter((d) => {
+        if (seen.has(d.id)) return false;
+        seen.add(d.id);
+        return true;
+      }),
+    );
   }
 
   async findSignedByUser(signerUsername: string) {
@@ -829,7 +840,7 @@ export class SignaturesService {
       });
     }
 
-    return Array.from(map.values());
+    return this.approvalsService.withCreator(Array.from(map.values()));
   }
 
   async sign(
@@ -1152,6 +1163,12 @@ export class SignaturesService {
     }
 
     await this.prisma.$transaction(txOps);
+    this.approvalsService.notifyRejected(
+      [sendBackToUserId, doc.createdByUsername],
+      doc,
+      `Văn bản bị ${rejectMeta.notificationLabel}: ${doc.documentNumber}`,
+      `Văn bản "${doc.title}" đã bị ${signerUsername} ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+    );
 
     void this.systemLog
       .createLog({
@@ -2965,6 +2982,13 @@ export class SignaturesService {
           (signKind === 'approval' && !hasApprovalDraft))
           ? 'initial'
           : signKind;
+      // Ký số bắt buộc chứng thư (MISA/CA). Nhánh này chỉ dán ảnh — ảnh mẫu có sẵn dòng
+      // chứng thư nên trông như ký số thật nhưng PDF không có chữ ký kiểm chứng được.
+      if (effectiveSignKind === 'internal') {
+        throw new BadRequestException(
+          'Bước Ký số yêu cầu chữ ký số (MISA eSign hoặc CA). Không thể ký bằng ảnh chữ ký.',
+        );
+      }
       const effectiveRequiredPdfIds =
         effectiveSignKind === signKind
           ? requiredPdfIds
@@ -3123,13 +3147,6 @@ export class SignaturesService {
       })
         .png()
         .toBuffer();
-
-      if (effectiveSignKind === 'internal') {
-        normalizedSigBytes = await appendSigningTimeToSignaturePng(
-          normalizedSigBytes,
-          new Date(),
-        );
-      }
 
       const signedDir = join(process.cwd(), 'uploads', 'signed');
       if (!existsSync(signedDir)) {
@@ -3547,11 +3564,12 @@ export class SignaturesService {
               : stepWasApproval
                 ? `Ký duyệt thành công ${totalPdfCount} file PDF`
                 : `Ký số thành công ${totalPdfCount} file PDF`,
+            // Nhánh này chỉ đóng dấu ảnh (không có phiên CA/misaData) — không gọi là 'digital'.
             signingMode: stepWasInitialOnly
               ? 'initial'
               : stepWasApproval
                 ? 'approval'
-                : 'digital',
+                : 'image',
           };
     } catch (err) {
       await this.prisma.docApproval.update({

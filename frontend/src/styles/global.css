@@ -2690,6 +2690,8 @@ button.ql-table::before {
   .app-content {
     margin-left: 0;
     padding: var(--sp-4);
+    /* topbar mobile nằm ngoài .app-content → 100vh ở đây làm trang luôn dư 1 đoạn cuộn; layout flex đã tự lấp đầy */
+    min-height: 0;
   }
 
   /* chống scroll ngang do các sticky footer / card */
@@ -6262,4 +6264,118 @@ button.ql-table::before {
 
 .header-logo {
   display: none !important;
+}
+
+/* Chống "nhảy" chữ trên mobile:
+   - Safari/Chrome mobile tự phóng chữ khi xoay ngang → khoá về 100%
+   - iOS tự zoom trang khi focus input có font < 16px → chỉ áp cho iOS để không đổi giao diện Android/desktop */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@supports (-webkit-touch-callout: none) {
+  input,
+  textarea,
+  select,
+  .ant-input,
+  .ant-input-affix-wrapper input,
+  .ant-select-selection-search-input,
+  .ant-picker-input > input,
+  .ant-input-number-input {
+    font-size: 16px !important;
+  }
+}
+
+/* Mobile: lịch sử AI chat khi thu gọn chỉ còn 1 dòng tiêu đề, không chiếm khung trống */
+@media (max-width: 768px) {
+  .ai-chat-layout.history-closed .ai-chat-history-panel > :not(.ai-chat-history-header) {
+    display: none;
+  }
+
+  .ai-chat-layout.history-closed .ai-chat-history-header {
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 0 2px;
+  }
+
+  .ai-chat-layout.history-closed .ai-chat-history-header-icon {
+    opacity: 1;
+    width: auto;
+    transform: none;
+  }
+
+  .ai-chat-layout.history-closed .ai-chat-history-panel {
+    transform: none;
+  }
+}
+
+/* Mobile: 4 nút thao tác thẻ quy trình nằm gọn 1 hàng */
+@media (max-width: 768px) {
+  .wf-card-actions .ant-btn {
+    padding-inline: 8px;
+  }
+}
+
+/* Mobile: tiêu đề trang chiếm trọn 1 hàng, nút/bộ lọc bên phải xuống hàng dưới thay vì bóp tiêu đề */
+@media (max-width: 768px) {
+  .page-header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .page-header > :first-child:not(:only-child) {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+/* Cụm nút trang chi tiết văn bản */
+.doc-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.doc-detail-actions.is-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.doc-detail-actions.is-compact .doc-action-primary {
+  grid-column: 1 / -1;
+  order: -1;
+  height: 44px;
+}
+
+.doc-detail-actions.is-compact .ant-btn > span:not(.anticon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Màn ký số: full màn hình trên mobile (antd mặc định chừa margin 8px + max-width calc(100vw - 16px)) */
+.pdf-signing-modal.ant-modal {
+  max-width: 100vw;
+  margin: 0;
+  padding-bottom: 0;
+}
+
+.app-mobile-topbar-title {
+  display: flex;
+  align-items: center;
+}
+
+.app-mobile-topbar-logo {
+  display: block;
+  height: 28px;
+  width: auto;
+}
+
+.app-mobile-topbar-home {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }

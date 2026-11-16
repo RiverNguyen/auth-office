@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NextFunction, Request, Response } from 'express';
@@ -176,16 +177,15 @@ export class MobileAccessService {
       if (!locked) throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
       const current = await this.findDownstream(sessionId, appId, tx);
       const pat = current ? await this.findPat(current.accessTokenId, tx) : null;
-      if (
-        !current ||
-        !pat ||
-        !hasBofficeAbilities(pat.abilities) ||
-        isPast(pat.expiresAt) ||
-        isPast(current.expiresAt)
-      ) {
-        // shortcut: prod refresh_tokens chỉ có token_hash, không gọi /refresh bằng hash
+      // Downstream refresh hết hạn/thiếu → Gateway phải cấp lại (RN gọi /apps/boffice/retry).
+      if (!current || !pat || isPast(current.expiresAt)) {
         throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
       }
+      if (!hasBofficeAbilities(pat.abilities)) {
+        throw new MobileAuthException('TOKEN_APP_MISMATCH');
+      }
+      // Request khác đã rotate trong lúc chờ lock thì dùng luôn PAT đó.
+      if (isPast(pat.expiresAt)) await this.rotatePat(tx, current.id, pat.id);
       await tx.commit();
     } catch (error) {
       await tx.rollback().catch(() => undefined);
@@ -193,6 +193,56 @@ export class MobileAccessService {
       this.logger.warn('downstream PAT refresh failed');
       throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
     }
+  }
+
+  /**
+   * Cấp PAT mới cho cùng dòng refresh_tokens (không đổi family, không gọi /refresh vì chỉ có hash).
+   * Sanctum chỉ lưu sha256(plaintext); B-Office không dùng plaintext nên không cần giữ.
+   * Giữ nguyên TTL của PAT cũ, dùng GETDATE() để cùng múi giờ với Gateway.
+   */
+  private async rotatePat(
+    tx: sql.Transaction,
+    refreshId: number,
+    oldPatId: number,
+  ): Promise<void> {
+    const tokenHash = createHash('sha256')
+      .update(randomBytes(40).toString('hex'))
+      .digest('hex');
+    const inserted = await this.query(
+      `
+        INSERT INTO dbo.personal_access_tokens
+          (tokenable_type, tokenable_id, name, token, abilities, expires_at, created_at, updated_at)
+        OUTPUT INSERTED.id
+        SELECT tokenable_type, tokenable_id, name, @token, abilities,
+          DATEADD(second, DATEDIFF(second, created_at, expires_at), GETDATE()),
+          GETDATE(), GETDATE()
+        FROM dbo.personal_access_tokens
+        WHERE id = @oldId
+      `,
+      (request) => {
+        request.input('token', sql.NVarChar(64), tokenHash);
+        request.input('oldId', sql.BigInt, oldPatId);
+      },
+      tx,
+    );
+    const newPatId = Number(inserted[0]?.id);
+    if (!Number.isInteger(newPatId) || newPatId <= 0) {
+      throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
+    }
+    await this.query(
+      `
+        UPDATE dbo.refresh_tokens
+        SET access_token_id = @newId, last_used_at = GETDATE(), updated_at = GETDATE()
+        WHERE id = @refreshId;
+        DELETE FROM dbo.personal_access_tokens WHERE id = @oldId;
+      `,
+      (request) => {
+        request.input('newId', sql.BigInt, newPatId);
+        request.input('refreshId', sql.BigInt, refreshId);
+        request.input('oldId', sql.BigInt, oldPatId);
+      },
+      tx,
+    );
   }
 
   private async lockDownstream(

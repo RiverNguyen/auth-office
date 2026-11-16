@@ -193,7 +193,8 @@ const AIChatPage: React.FC = () => {
     const [loading, setLoading] = useState(false);
     const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
     const [summarizingButtonKey, setSummarizingButtonKey] = useState<string | null>(null);
-    const [historyOpen, setHistoryOpen] = useState(true);
+    // Mobile: lịch sử chiếm gần nửa màn → mặc định thu gọn
+    const [historyOpen, setHistoryOpen] = useState(() => !window.matchMedia('(max-width: 768px)').matches);
     const [historyReady, setHistoryReady] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(false);
     const bottomRef = useRef<HTMLDivElement>(null);
@@ -312,7 +313,9 @@ const AIChatPage: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+        // Chỉ cuộn khung tin nhắn; scrollIntoView cuộn cả trang làm header bị đẩy khuất trên mobile
+        const box = bottomRef.current?.closest('.ai-chat-messages');
+        box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
     }, [messages, loading]);
 
     const waitAssistantDelay = async () => {
@@ -1217,7 +1220,7 @@ const AIChatPage: React.FC = () => {
     };
 
     return (
-        <div className="ai-chat-shell" style={{ height: isCompact ? 'calc(100dvh - 42px)' : 'calc(100vh - 70px)', maxHeight: isCompact ? 'none' : 830 }}>
+        <div className="ai-chat-shell" style={{ height: isCompact ? 'calc(100dvh - 96px)' : 'calc(100vh - 70px)', maxHeight: isCompact ? 'none' : 830 }}>
             {/* Header */}
             <div className="page-header ai-chat-header" style={{ marginBottom: 0, paddingBottom: 12 }}>
                 <div className="flex items-center gap-3">
@@ -1232,7 +1235,7 @@ const AIChatPage: React.FC = () => {
             </div>
 
             {/* Suggestions */}
-            <div className="ai-chat-chip-row" style={{ overflowX: isCompact ? 'auto' : 'visible' }}>
+            <div className="ai-chat-chip-row" style={{ overflowX: isCompact ? 'auto' : 'visible', flexWrap: isCompact ? 'nowrap' : 'wrap' }}>
                 {SUGGESTIONS.map(s => (
                     <Tag
                         key={s}
@@ -1248,7 +1251,7 @@ const AIChatPage: React.FC = () => {
                 <aside className="ai-chat-history-panel">
                     <div className="ai-chat-history-header">
                         <HistoryOutlined className="ai-chat-history-header-icon" />
-                        {historyOpen ? <span>Lịch sử trò chuyện</span> : null}
+                        {historyOpen || isMobile ? <span>Lịch sử trò chuyện</span> : null}
                         <Button
                             className={`ai-chat-history-toggle ${historyOpen ? 'open' : 'closed'}`}
                             size="small"
