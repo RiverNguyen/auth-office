@@ -1374,8 +1374,8 @@ export default function SignatureDetailPage() {
     setMisaCertPickerVisible(false);
     setStartingProviderSigning(true);
     try {
-      const targetAttachmentId =
-        activeFileToSign?.id || requiredAttachmentIds[0] || undefined;
+      // Không chỉ định file: BE ký mọi PDF có vị trí chữ ký trong 1 giao dịch MISA (xác nhận 1 lần)
+      const targetAttachmentId = undefined;
       const res = await signatureService.initiateMisaSigning(
         docId,
         String(certId),

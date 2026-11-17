@@ -11,6 +11,7 @@ import {
   appendSigningTimeToSignaturePng,
   layoutSignatureImageContainCentered,
 } from '../../utils/signature-signing-time.util';
+import { misaError, misaTxErrorCode } from './misa-errors';
 
 export type MisaHashDocPayload = {
   documentId?: string;
@@ -26,11 +27,42 @@ export type MisaHashDocPayload = {
 };
 
 export type MisaSigningInitPayload = {
+  /** File đầu tiên (giữ để đọc được phiên cũ chỉ có 1 file). */
   attachmentId: number;
   hashDoc: MisaHashDocPayload;
   certificate: string;
   certificateChain: string[];
+  /** Mọi file trong cùng giao dịch (1 lần xác nhận trên app MISA ký nhiều PDF). */
+  files?: Array<{ attachmentId: number; hashDoc: MisaHashDocPayload }>;
 };
+
+/** Danh sách file của phiên; phiên cũ chỉ có attachmentId + hashDoc. */
+export const misaSessionFiles = (p: MisaSigningInitPayload) =>
+  p.files?.length
+    ? p.files
+    : [{ attachmentId: p.attachmentId, hashDoc: p.hashDoc }];
+
+/** Chữ ký MISA trả về cho đúng file (theo DocumentId); 1 file thì lấy chữ ký duy nhất / chữ ký client gửi. */
+export function pickMisaSignature(
+  hashDoc: MisaHashDocPayload,
+  status: { signatures?: any[]; signatureHash?: string; signature?: string },
+  single: boolean,
+  clientSignature?: string,
+): string | undefined {
+  const id = String(hashDoc.documentId || hashDoc.DocumentId || '');
+  const matched = status.signatures?.find(
+    (item: any) => String(item?.documentId || item?.DocumentId || '') === id,
+  );
+  if (matched?.signature) return String(matched.signature);
+  // Nhiều file mà không khớp DocumentId thì không đoán: gắn nhầm chữ ký sẽ làm PDF hỏng chữ ký
+  if (!single) return undefined;
+  const fallback =
+    clientSignature ||
+    status.signatures?.[0]?.signature ||
+    status.signatureHash ||
+    status.signature;
+  return fallback ? String(fallback) : undefined;
+}
 
 /** 1x1 PNG trong suốt — dùng làm LogoImage tối thiểu khi chưa cấu hình logo MISA */
 const TRANSPARENT_PNG_BASE64 =
@@ -71,7 +103,8 @@ export class MisaEsignService {
       where: { code: 'MISA_ESIGN', isEnabled: true },
     });
     if (!app) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
         'MISA eSign chưa được cấu hình hoặc chưa được kích hoạt.',
       );
     }
@@ -217,7 +250,8 @@ export class MisaEsignService {
     const key = this.cacheKey(clientId, userName);
     const entry = this.tokenCache.get(key);
     if (!entry?.refreshToken) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_AUTH_FAILED',
         'Phiên MISA đã hết hạn. Vui lòng đăng nhập MISA lại (OTP nếu được yêu cầu).',
       );
     }
@@ -238,7 +272,8 @@ export class MisaEsignService {
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_AUTH_FAILED',
         `MISA refresh token phản hồi không hợp lệ (HTTP ${response.status}).`,
       );
     }
@@ -250,7 +285,8 @@ export class MisaEsignService {
         data?.status?.message ||
         data?.error ||
         response.statusText;
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_AUTH_FAILED',
         `Làm mới phiên MISA thất bại: ${errMsg}. Vui lòng đăng nhập lại.`,
       );
     }
@@ -266,7 +302,10 @@ export class MisaEsignService {
       3600;
 
     if (!tokens.tokenForSigning) {
-      throw new BadRequestException('MISA refresh không trả về access token.');
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
+        'MISA refresh không trả về access token.',
+      );
     }
 
     this.storeTokenSession(
@@ -558,7 +597,8 @@ export class MisaEsignService {
       rawBase64 = misaImages.data?.[0]?.imageBase64 || '';
     }
     if (!rawBase64) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_NO_SIGNATURE_IMAGE',
         'Chưa có ảnh chữ ký MISA. Vào Hồ sơ → Cấu hình Ký số → Ảnh chữ ký MISA eSign, hoặc chọn ảnh khi ký.',
       );
     }
@@ -636,7 +676,8 @@ export class MisaEsignService {
     }
 
     if (!finalUserName || !finalPassword) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_NOT_CONFIGURED',
         'MISA eSign yêu cầu userName và password để lấy access token. ' +
           'Vui lòng cấu hình trong trang Thông tin cá nhân > Cấu hình Ký số.',
       );
@@ -661,7 +702,8 @@ export class MisaEsignService {
     }
 
     if (!config.authApiUrl) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
         'MISA eSign: Chưa cấu hình Auth API URL trong trang Admin > Ứng dụng ký số.',
       );
     }
@@ -690,7 +732,8 @@ export class MisaEsignService {
       try {
         data = JSON.parse(rawText);
       } catch {
-        throw new BadRequestException(
+        throw misaError(
+          'MISA_PROVIDER_ERROR',
           `MISA eSign trả về phản hồi không hợp lệ (HTTP ${response.status}). ` +
             `Preview: ${rawText.slice(0, 300)}`,
         );
@@ -698,7 +741,8 @@ export class MisaEsignService {
 
       if (!response.ok || data?.status?.error) {
         if (this.isOtpRequired(data)) {
-          throw new BadRequestException(
+          throw misaError(
+            'MISA_OTP_REQUIRED',
             'MISA eSign yêu cầu xác thực OTP. Vui lòng đăng nhập qua luồng OTP SMS.',
           );
         }
@@ -707,7 +751,8 @@ export class MisaEsignService {
           data?.status?.message ||
           data?.error ||
           response.statusText;
-        throw new BadRequestException(
+        throw misaError(
+          'MISA_AUTH_FAILED',
           `MISA eSign đăng nhập thất bại (HTTP ${response.status}): ${errMsg}`,
         );
       }
@@ -783,14 +828,16 @@ export class MisaEsignService {
     }
 
     if (!finalUserName || !finalPassword) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_NOT_CONFIGURED',
         'MISA eSign yêu cầu userName và password để đăng nhập. ' +
           'Vui lòng cấu hình trong trang Thông tin cá nhân > Cấu hình Ký số.',
       );
     }
 
     if (!config.authApiUrl) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
         'MISA eSign: Chưa cấu hình Auth API URL trong trang Admin > Ứng dụng ký số.',
       );
     }
@@ -814,7 +861,8 @@ export class MisaEsignService {
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `MISA eSign trả về phản hồi không hợp lệ (HTTP ${response.status}). ` +
           `Preview: ${rawText.slice(0, 300)}`,
       );
@@ -838,7 +886,8 @@ export class MisaEsignService {
         data?.status?.message ||
         data?.error ||
         response.statusText;
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_AUTH_FAILED',
         `MISA eSign đăng nhập thất bại (HTTP ${response.status}): ${errMsg}`,
       );
     }
@@ -873,7 +922,8 @@ export class MisaEsignService {
   }) {
     const config = await this.getMisaAppConfig();
     if (!config.authApiUrl) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
         'MISA eSign: Chưa cấu hình Auth API URL trong trang Admin > Ứng dụng ký số.',
       );
     }
@@ -905,7 +955,8 @@ export class MisaEsignService {
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `MISA eSign trả về phản hồi không hợp lệ (HTTP ${response.status}). ` +
           `Preview: ${rawText.slice(0, 300)}`,
       );
@@ -917,7 +968,7 @@ export class MisaEsignService {
         data?.status?.message ||
         data?.error ||
         response.statusText;
-      throw new BadRequestException(`Xác thực OTP thất bại: ${errMsg}`);
+      throw misaError('MISA_AUTH_FAILED', `Xác thực OTP thất bại: ${errMsg}`);
     }
 
     const tokens = this.extractLoginTokens(data);
@@ -946,7 +997,8 @@ export class MisaEsignService {
   async resendOtp(params: { userName: string; language?: string }) {
     const config = await this.getMisaAppConfig();
     if (!config.authApiUrl) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
         'MISA eSign: Chưa cấu hình Auth API URL trong trang Admin > Ứng dụng ký số.',
       );
     }
@@ -968,7 +1020,8 @@ export class MisaEsignService {
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `MISA eSign trả về phản hồi không hợp lệ (HTTP ${response.status}). ` +
           `Preview: ${rawText.slice(0, 300)}`,
       );
@@ -980,7 +1033,7 @@ export class MisaEsignService {
         data?.status?.message ||
         data?.error ||
         response.statusText;
-      throw new BadRequestException(`Gửi lại OTP thất bại: ${errMsg}`);
+      throw misaError('MISA_AUTH_FAILED', `Gửi lại OTP thất bại: ${errMsg}`);
     }
 
     return { message: 'Đã gửi lại OTP thành công' };
@@ -1012,7 +1065,8 @@ export class MisaEsignService {
       );
     }
     if (!token) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_AUTH_FAILED',
         'Thiếu access token MISA để lấy chứng thư.',
       );
     }
@@ -1036,7 +1090,8 @@ export class MisaEsignService {
       if (!response.ok) {
         const errMsg =
           data?.userMsg || data?.status?.message || response.statusText;
-        throw new BadRequestException(
+        throw misaError(
+          'MISA_PROVIDER_ERROR',
           `Lỗi lấy danh sách chứng thư MISA: ${errMsg}`,
         );
       }
@@ -1078,7 +1133,8 @@ export class MisaEsignService {
     });
 
     if (!response.ok) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `Lỗi lấy chi tiết chứng thư MISA: ${this.formatMisaError(data, response.statusText)}`,
       );
     }
@@ -1179,7 +1235,8 @@ export class MisaEsignService {
     }
 
     if (images.length === 0) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_NO_SIGNATURE_IMAGE',
         'Chưa có ảnh chữ ký MISA. Ảnh chữ ký lấy từ chứng thư MISA / payload khi ký — UserRole không còn lưu signatureImage.',
       );
     }
@@ -1207,7 +1264,10 @@ export class MisaEsignService {
     });
 
     if (drafts.length === 0) {
-      throw new BadRequestException('Chưa có tọa độ chữ ký nháp để gửi MISA.');
+      throw misaError(
+        'MISA_NO_SIGNATURE_POSITION',
+        'Chưa có tọa độ chữ ký nháp để gửi MISA.',
+      );
     }
 
     const primaryPage = drafts[0]?.page ?? 1;
@@ -1462,14 +1522,16 @@ export class MisaEsignService {
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `MISA hash phản hồi không hợp lệ (HTTP ${response.status}). ` +
           `Preview: ${rawText.slice(0, 300)}`,
       );
     }
 
     if (!response.ok) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `MISA hash thất bại: ${this.formatMisaError(data, response.statusText)}`,
       );
     }
@@ -1478,7 +1540,10 @@ export class MisaEsignService {
     const hashDoc = pdfDocs[0];
     const digest = hashDoc?.digest || hashDoc?.Digest;
     if (!hashDoc || !digest) {
-      throw new BadRequestException('MISA hash không trả về digest hợp lệ.');
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
+        'MISA hash không trả về digest hợp lệ.',
+      );
     }
 
     // Luôn giữ PDF đã overlay (ảnh chữ ký thật) để bước attachment PAdES khớp hash.
@@ -1505,9 +1570,8 @@ export class MisaEsignService {
     username: string;
     documentId: number;
     branchId: number;
-    attachmentId: number;
-    filePath: string;
-    fileName: string;
+    /** Các file PDF ký trong cùng 1 giao dịch MISA. */
+    attachments: Array<{ id: number; filePath: string; fileName: string }>;
     certificate: string;
     certificateChain: string[];
     reason?: string;
@@ -1521,9 +1585,7 @@ export class MisaEsignService {
       certAlias,
       username,
       documentId,
-      attachmentId,
-      filePath,
-      fileName,
+      attachments,
       certificate,
       certificateChain,
       reason,
@@ -1542,18 +1604,33 @@ export class MisaEsignService {
       String(reason || '').trim() ||
       'Xác nhận ký văn bản trên hệ thống E-Office';
 
-    const hashDoc = await this.hashPdfWithMisa({
-      clientId,
-      clientKey,
-      certificate,
-      certificateChain,
-      filePath,
-      documentId,
-      attachmentId,
-      signerUsername,
-      signatureImageBase64,
-      reason: displayReason,
-    });
+    if (!attachments.length) {
+      throw misaError('MISA_FILE_NOT_FOUND', 'Chưa chọn file PDF cần ký.');
+    }
+    // Hash tuần tự từng file (mỗi file có vị trí chữ ký nháp riêng)
+    const files: Array<{
+      attachmentId: number;
+      fileName: string;
+      hashDoc: MisaHashDocPayload & { digest: string };
+    }> = [];
+    for (const a of attachments) {
+      files.push({
+        attachmentId: a.id,
+        fileName: a.fileName,
+        hashDoc: await this.hashPdfWithMisa({
+          clientId,
+          clientKey,
+          certificate,
+          certificateChain,
+          filePath: a.filePath,
+          documentId,
+          attachmentId: a.id,
+          signerUsername,
+          signatureImageBase64,
+          reason: displayReason,
+        }),
+      });
+    }
 
     const misaUserName = await this.resolveMisaUserName(signerUsername);
     try {
@@ -1568,20 +1645,19 @@ export class MisaEsignService {
           DataToBeDisplayed: displayReason,
           UserId: username,
           CertAlias: certAlias,
-          Documents: [
-            {
-              DocumentId: hashDoc.documentId,
-              FileToSign: hashDoc.digest,
-              DocumentName: fileName,
-            },
-          ],
+          Documents: files.map((f) => ({
+            DocumentId: f.hashDoc.documentId,
+            FileToSign: f.hashDoc.digest,
+            DocumentName: f.fileName,
+          })),
         }),
       });
 
       this.logger.log(`[MISA] initiateSigning HTTP ${response.status}`);
 
       if (!response.ok) {
-        throw new BadRequestException(
+        throw misaError(
+          'MISA_PROVIDER_ERROR',
           `Lỗi khởi tạo giao dịch ký MISA: ${data?.userMsg || data?.status?.message || response.statusText}`,
         );
       }
@@ -1591,14 +1667,19 @@ export class MisaEsignService {
         data.data?.transactionId ||
         data.data?.transaction_id;
       if (!transactionId) {
-        throw new BadRequestException(
+        throw misaError(
+          'MISA_PROVIDER_ERROR',
           'MISA không trả về transactionId sau khi khởi tạo ký.',
         );
       }
 
       const initPayload: MisaSigningInitPayload = {
-        attachmentId,
-        hashDoc,
+        attachmentId: files[0].attachmentId,
+        hashDoc: files[0].hashDoc,
+        files: files.map((f) => ({
+          attachmentId: f.attachmentId,
+          hashDoc: f.hashDoc,
+        })),
         certificate,
         certificateChain: (certificateChain || []).filter(
           (c) => typeof c === 'string' && c.trim().length > 0,
@@ -1621,8 +1702,8 @@ export class MisaEsignService {
 
       return {
         transactionId: String(transactionId),
-        attachmentId,
-        misaDocumentId: hashDoc.documentId,
+        attachmentIds: files.map((f) => f.attachmentId),
+        misaDocumentIds: files.map((f) => String(f.hashDoc.documentId)),
       };
     } catch (error) {
       this.logger.error(`[MISA] initiateSigning Error: ${error.message}`);
@@ -1660,7 +1741,8 @@ export class MisaEsignService {
       });
 
       if (!response.ok) {
-        throw new BadRequestException(
+        throw misaError(
+          'MISA_PROVIDER_ERROR',
           `Lỗi kiểm tra trạng thái MISA: ${data?.userMsg || response.statusText}`,
         );
       }
@@ -1745,7 +1827,8 @@ export class MisaEsignService {
       !sh ||
       !signature
     ) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         'Thiếu dữ liệu hash/signature để gắn chữ ký PAdES vào PDF.',
       );
     }
@@ -1806,7 +1889,8 @@ export class MisaEsignService {
     });
 
     if (!response.ok) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         `MISA gắn chữ ký PAdES thất bại: ${this.formatMisaError(data, response.statusText)}`,
       );
     }
@@ -1819,7 +1903,8 @@ export class MisaEsignService {
       attached?.signedFile ||
       attached?.SignedFile;
     if (!signedBase64 || typeof signedBase64 !== 'string') {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_PROVIDER_ERROR',
         'MISA attachment không trả về file PDF đã ký.',
       );
     }
@@ -1855,14 +1940,18 @@ export class MisaEsignService {
     accessToken?: string;
     signature?: string;
     documentId: number;
-  }): Promise<{ signedPdf: Buffer; attachmentId: number; sessionId?: string }> {
+  }): Promise<{
+    files: Array<{ attachmentId: number; signedPdf: Buffer }>;
+    sessionId?: string;
+  }> {
     const initPayload = await this.getSigningInitPayload(
       params.transactionId,
       params.documentId,
       params.signerUsername,
     );
     if (!initPayload) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_SESSION_NOT_FOUND',
         'Không tìm thấy phiên hash MISA. Vui lòng khởi tạo ký lại.',
       );
     }
@@ -1885,40 +1974,42 @@ export class MisaEsignService {
       params.signerUsername,
     );
     if (status.status !== 'success') {
-      throw new BadRequestException(
+      throw misaError(
+        misaTxErrorCode(status.status),
         `Giao dịch MISA chưa hoàn tất (trạng thái: ${status.status}).`,
       );
     }
 
-    const misaDocumentId = String(
-      initPayload.hashDoc.documentId || initPayload.hashDoc.DocumentId || '',
-    );
-    const matchedSignature =
-      status.signatures?.find(
-        (item: any) =>
-          String(item?.documentId || item?.DocumentId || '') === misaDocumentId,
-      ) || status.signatures?.[0];
-    const signature =
-      params.signature ||
-      matchedSignature?.signature ||
-      status.signatureHash ||
-      status.signature;
-    if (!signature) {
-      throw new BadRequestException(
-        'MISA chưa trả về dữ liệu chữ ký để gắn vào PDF.',
+    const sessionFiles = misaSessionFiles(initPayload);
+    const single = sessionFiles.length === 1;
+    const files: Array<{ attachmentId: number; signedPdf: Buffer }> = [];
+    for (const f of sessionFiles) {
+      const signature = pickMisaSignature(
+        f.hashDoc,
+        status,
+        single,
+        params.signature,
       );
+      if (!signature) {
+        throw misaError(
+          'MISA_PROVIDER_ERROR',
+          `MISA chưa trả về dữ liệu chữ ký cho file PDF #${f.attachmentId}.`,
+        );
+      }
+      files.push({
+        attachmentId: f.attachmentId,
+        signedPdf: await this.attachSignatureToPdf({
+          clientId,
+          clientKey,
+          accessToken: token,
+          username: params.signerUsername,
+          certificate: initPayload.certificate,
+          certificateChain: initPayload.certificateChain,
+          hashDoc: f.hashDoc,
+          signature,
+        }),
+      });
     }
-
-    const signedPdf = await this.attachSignatureToPdf({
-      clientId,
-      clientKey,
-      accessToken: token,
-      username: params.signerUsername,
-      certificate: initPayload.certificate,
-      certificateChain: initPayload.certificateChain,
-      hashDoc: initPayload.hashDoc,
-      signature: String(signature),
-    });
 
     const session = await this.prisma.signingSession.findFirst({
       where: {
@@ -1937,16 +2028,13 @@ export class MisaEsignService {
           consumedAt: new Date(),
           callbackPayload: {
             attachmentId: initPayload.attachmentId,
+            attachmentIds: files.map((f) => f.attachmentId),
             pades: true,
           },
         },
       });
     }
 
-    return {
-      signedPdf,
-      attachmentId: initPayload.attachmentId,
-      sessionId: session?.id,
-    };
+    return { files, sessionId: session?.id };
   }
 }

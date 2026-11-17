@@ -1924,7 +1924,7 @@ export class SignaturesService {
   }
 
   /**
-   * Gắn chữ ký PAdES từ MISA vào PDF; các file PDF khác vẫn stamp ảnh nếu có draft.
+   * Gắn chữ ký PAdES từ MISA vào mọi PDF trong giao dịch; các file PDF khác vẫn stamp ảnh nếu có draft.
    */
   private async applyMisaPadesSignedPdf(
     doc: any,
@@ -1939,30 +1939,30 @@ export class SignaturesService {
       );
     }
 
-    const { signedPdf, attachmentId } =
-      await this.misaEsignService.finalizePadesPdf({
-        signerUsername,
-        transactionId,
-        accessToken: misaData.accessToken,
-        signature: misaData.signatureHash,
-        documentId: doc.id,
-      });
+    const { files } = await this.misaEsignService.finalizePadesPdf({
+      signerUsername,
+      transactionId,
+      accessToken: misaData.accessToken,
+      signature: misaData.signatureHash,
+      documentId: doc.id,
+    });
 
-    const attachment = (doc.DocAttachments ?? []).find(
-      (item: any) => item.id === attachmentId,
-    );
-    if (!attachment) {
-      throw new BadRequestException(
-        `Không tìm thấy file PDF #${attachmentId} sau khi ký PAdES.`,
+    // Mọi file trong giao dịch MISA đều có PAdES; file khác vẫn chỉ đóng ảnh nếu có draft
+    const ops: any[] = files.map(({ attachmentId, signedPdf }) => {
+      const attachment = (doc.DocAttachments ?? []).find(
+        (item: any) => item.id === attachmentId,
       );
-    }
+      if (!attachment) {
+        throw new BadRequestException(
+          `Không tìm thấy file PDF #${attachmentId} sau khi ký PAdES.`,
+        );
+      }
+      return this.persistSignedPdfVersion(attachment, signedPdf, signerUsername);
+    });
 
-    const ops: any[] = [
-      this.persistSignedPdfVersion(attachment, signedPdf, signerUsername),
-    ];
-
+    const signedIds = new Set(files.map((f) => f.attachmentId));
     const remainingDrafts = draftSignatures.filter(
-      (draft) => draft.attachmentId !== attachmentId,
+      (draft) => !signedIds.has(draft.attachmentId),
     );
     if (remainingDrafts.length > 0) {
       const stampOps = await this.stampDraftSignaturesToPdf(

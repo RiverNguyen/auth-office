@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../../core/guards/jwt-auth.guard';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
+import { misaError } from './misa-errors';
 
 @ApiTags('MISA eSign')
 @ApiBearerAuth()
@@ -37,13 +38,17 @@ export class MisaEsignController {
     });
 
     if (!app) {
-      throw new BadRequestException('MISA eSign chưa được cấu hình');
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
+        'MISA eSign chưa được cấu hình',
+      );
     }
 
     const apiConfig = (app.apiConfig || {}) as any;
     const clientId = apiConfig.clientId || apiConfig.xClientId;
-    const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
-    
+    const clientKey =
+      apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+
     const token = await this.service.resolveSigningAccessToken({
       clientId,
       clientKey,
@@ -52,11 +57,18 @@ export class MisaEsignController {
       username: user.sub,
     });
 
-    return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
+    return this.service.getUserCertificates(
+      clientId,
+      clientKey,
+      token,
+      user.sub,
+    );
   }
 
   @Post('certificates')
-  @ApiOperation({ summary: 'Lấy danh sách chứng thư số từ MISA (dùng access token)' })
+  @ApiOperation({
+    summary: 'Lấy danh sách chứng thư số từ MISA (dùng access token)',
+  })
   async getCertificatesWithToken(
     @CurrentUser() user: JwtUser,
     @Body() dto: MisaCertsDto,
@@ -66,12 +78,16 @@ export class MisaEsignController {
     });
 
     if (!app) {
-      throw new BadRequestException('MISA eSign chưa được cấu hình');
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
+        'MISA eSign chưa được cấu hình',
+      );
     }
 
     const apiConfig = (app.apiConfig || {}) as any;
     const clientId = apiConfig.clientId || apiConfig.xClientId;
-    const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+    const clientKey =
+      apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
     const token = await this.service.resolveSigningAccessToken({
       clientId,
@@ -82,15 +98,17 @@ export class MisaEsignController {
       username: user.sub,
     });
 
-    return this.service.getUserCertificates(clientId, clientKey, token, user.sub);
+    return this.service.getUserCertificates(
+      clientId,
+      clientKey,
+      token,
+      user.sub,
+    );
   }
 
   @Post('login')
   @ApiOperation({ summary: 'Đăng nhập MISA eSign và kiểm tra yêu cầu OTP' })
-  async login(
-    @CurrentUser() user: JwtUser,
-    @Body() dto: MisaLoginDto,
-  ) {
+  async login(@CurrentUser() user: JwtUser, @Body() dto: MisaLoginDto) {
     return this.service.loginWithPassword({
       userName: dto.userName,
       password: dto.password,
@@ -130,12 +148,16 @@ export class MisaEsignController {
       where: { code: 'MISA_ESIGN', isEnabled: true },
     });
     if (!app) {
-      throw new BadRequestException('MISA eSign chưa được cấu hình');
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
+        'MISA eSign chưa được cấu hình',
+      );
     }
 
     const apiConfig = (app.apiConfig || {}) as any;
     const clientId = apiConfig.clientId || apiConfig.xClientId;
-    const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+    const clientKey =
+      apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
     const token = await this.service.resolveSigningAccessToken({
       clientId,
@@ -157,21 +179,22 @@ export class MisaEsignController {
 
   @Post('initiate')
   @ApiOperation({ summary: 'Khởi tạo giao dịch ký số MISA' })
-  async initiate(
-    @CurrentUser() user: JwtUser,
-    @Body() dto: MisaInitDto,
-  ) {
+  async initiate(@CurrentUser() user: JwtUser, @Body() dto: MisaInitDto) {
     const app = await this.prisma.digitalSignatureApp.findFirst({
       where: { code: 'MISA_ESIGN', isEnabled: true },
     });
 
     if (!app) {
-      throw new BadRequestException('MISA eSign chưa được cấu hình');
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
+        'MISA eSign chưa được cấu hình',
+      );
     }
 
     const apiConfig = (app.apiConfig || {}) as any;
     const clientId = apiConfig.clientId || apiConfig.xClientId;
-    const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+    const clientKey =
+      apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
     const token = await this.service.resolveSigningAccessToken({
       clientId,
@@ -184,32 +207,46 @@ export class MisaEsignController {
 
     const document = await this.prisma.document.findUnique({
       where: { id: dto.documentId },
-      include: { DocAttachments: { where: { fileType: 'pdf', deletedAt: null } } },
+      include: {
+        DocAttachments: { where: { fileType: 'pdf', deletedAt: null } },
+      },
     });
 
     if (!document || document.DocAttachments.length === 0) {
-      throw new BadRequestException('Văn bản không có file PDF để ký');
+      throw misaError('MISA_FILE_NOT_FOUND', 'Văn bản không có file PDF để ký');
     }
 
-    const attachment =
-      (dto.attachmentId
-        ? document.DocAttachments.find((a) => a.id === dto.attachmentId)
-        : null) || document.DocAttachments[0];
-    if (!attachment) {
-      throw new BadRequestException('Không tìm thấy file PDF cần ký.');
-    }
+    const attachments = await this.pickAttachments(
+      document.DocAttachments,
+      dto,
+      dto.documentId,
+      user.sub,
+    );
 
-    const certs = await this.service.getUserCertificates(clientId, clientKey, token);
+    const certs = await this.service.getUserCertificates(
+      clientId,
+      clientKey,
+      token,
+    );
     const certIdNorm = String(dto.certificateId || '').toLowerCase();
     const targetCert = certs.find((c: any) => {
-      const aliases = [c?.keyAlias, c?.certAlias, c?.certificateId, c?.id, c?.certKey]
+      const aliases = [
+        c?.keyAlias,
+        c?.certAlias,
+        c?.certificateId,
+        c?.id,
+        c?.certKey,
+      ]
         .filter(Boolean)
         .map((v: string) => String(v).toLowerCase());
       return aliases.includes(certIdNorm);
     });
 
     if (!targetCert) {
-      throw new BadRequestException('Không tìm thấy chứng thư số tương ứng.');
+      throw misaError(
+        'MISA_CERT_NOT_FOUND',
+        'Không tìm thấy chứng thư số tương ứng.',
+      );
     }
 
     const certAlias = String(
@@ -242,7 +279,8 @@ export class MisaEsignController {
       : [certChainRaw].filter(Boolean);
 
     if (!certAlias || !certUserId || !certValue) {
-      throw new BadRequestException(
+      throw misaError(
+        'MISA_CERT_NOT_FOUND',
         `Chứng thư số thiếu dữ liệu bắt buộc (alias=${Boolean(certAlias)}, userId=${Boolean(certUserId)}, certificate=${Boolean(certValue)}).`,
       );
     }
@@ -255,9 +293,11 @@ export class MisaEsignController {
       username: certUserId,
       documentId: dto.documentId,
       branchId: document.branchId,
-      attachmentId: attachment.id,
-      filePath: attachment.filePath,
-      fileName: attachment.fileName,
+      attachments: attachments.map((a) => ({
+        id: a.id,
+        filePath: a.filePath,
+        fileName: a.fileName,
+      })),
       certificate: certValue,
       certificateChain: certChain,
       signerUsername: user.sub,
@@ -269,10 +309,53 @@ export class MisaEsignController {
 
     return {
       transactionId: transaction.transactionId,
-      attachmentId: transaction.attachmentId,
-      misaDocumentId: transaction.misaDocumentId,
+      attachmentIds: transaction.attachmentIds,
+      misaDocumentIds: transaction.misaDocumentIds,
+      // Giữ cho client cũ (web) đọc 1 file
+      attachmentId: transaction.attachmentIds[0],
+      misaDocumentId: transaction.misaDocumentIds[0],
       accessToken: token,
     };
+  }
+
+  /**
+   * File ký trong giao dịch: attachmentIds → attachmentId (cũ) → mọi PDF có vị trí chữ ký nháp
+   * của người ký (không có thì file PDF đầu tiên, như trước).
+   */
+  private async pickAttachments<T extends { id: number }>(
+    pdfs: T[],
+    dto: MisaInitDto,
+    documentId: number,
+    signer: string,
+  ): Promise<T[]> {
+    const requested = dto.attachmentIds?.length
+      ? [...new Set(dto.attachmentIds)]
+      : dto.attachmentId
+        ? [dto.attachmentId]
+        : null;
+    if (requested) {
+      const missing = requested.filter((id) => !pdfs.some((a) => a.id === id));
+      if (missing.length) {
+        throw misaError(
+          'MISA_FILE_NOT_FOUND',
+          `Không tìm thấy file PDF cần ký: #${missing.join(', #')}.`,
+        );
+      }
+      return requested.map((id) => pdfs.find((a) => a.id === id)!);
+    }
+    const drafts = await this.prisma.docSignature.findMany({
+      where: {
+        documentId,
+        signerUsername: signer,
+        isDraft: true,
+        attachmentId: { not: null },
+      },
+      select: { attachmentId: true },
+    });
+    const withDraft = pdfs.filter((a) =>
+      drafts.some((d) => d.attachmentId === a.id),
+    );
+    return withDraft.length ? withDraft : [pdfs[0]];
   }
 
   @Post('status/:txId')
@@ -287,12 +370,16 @@ export class MisaEsignController {
     });
 
     if (!app) {
-      throw new BadRequestException('MISA eSign chưa được cấu hình');
+      throw misaError(
+        'MISA_APP_NOT_CONFIGURED',
+        'MISA eSign chưa được cấu hình',
+      );
     }
 
     const apiConfig = (app.apiConfig || {}) as any;
     const clientId = apiConfig.clientId || apiConfig.xClientId;
-    const clientKey = apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
+    const clientKey =
+      apiConfig.clientSecret || apiConfig.clientKey || apiConfig.xClientKey;
 
     const token = await this.service.resolveSigningAccessToken({
       clientId,
