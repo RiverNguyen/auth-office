@@ -1,0 +1,5 @@
+Khôi phục (XOÁ dữ liệu hiện tại rồi nạp bản này — chỉ làm khi cần quay lại):
+  docker exec -i eoffice_db_prod pg_restore -U bateco_admin -d eoffice_sso --clean --if-exists < /home/bateco_supplier/backups/eoffice/20261116_151902/db.dump
+  docker run --rm -v e-office-bateco_eoffice_uploads_prod:/data -v /home/bateco_supplier/backups/eoffice/20261116_151902:/backup alpine sh -c "cd /data && tar xzf /backup/uploads.tar.gz"
+  docker run --rm -v <volume minio>:/data -v /home/bateco_supplier/backups/eoffice/20261116_151902:/backup alpine sh -c "cd /data && tar xzf /backup/minio.tar.gz"
+Sau đó: docker restart eoffice_backend_prod
