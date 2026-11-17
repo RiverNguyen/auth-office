@@ -84,6 +84,7 @@ eas-apk-unpacked-react/
 .env.staging
 .env.deploy
 .env.test
+.env.test2
 backend/.env
 backend/.env.local
 backend/.env.production
