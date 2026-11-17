@@ -1,5 +1,5 @@
 # Stage 1: Development
-FROM node:20-alpine AS development
+FROM node:22-alpine AS development
 WORKDIR /usr/src/app
 
 # Install dependencies needed for some node-modules
@@ -26,7 +26,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 # Copy package files
 COPY package*.json ./
-RUN npm install
+RUN npm install --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
 # Copy source and prisma files
 COPY . .
@@ -46,7 +46,7 @@ FROM development AS build
 RUN npm run build
 
 # Stage 3: Production
-FROM node:20-alpine AS production
+FROM node:22-alpine AS production
 ARG NODE_ENV=production
 ENV NODE_ENV=${NODE_ENV}
 WORKDIR /usr/src/app

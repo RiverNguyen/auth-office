@@ -13,12 +13,15 @@ import { extname } from 'path';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SupplierUsersRepository } from '../sync/supplier-users.repository';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { HR_FILES_MANAGE_PERMISSION, withHrManagerGrant } from './hr-managers';
+
+export { HR_FILES_MANAGE_PERMISSION };
 import { FsStorageService } from '../fs/fs-storage.service';
 import { nextFreeFsName, normalizeFsName } from '../fs/fs-path.util';
 import { BLOCKED_DETECTED_EXTS, BLOCKED_EXTS } from '../fs/fs.service';
 import type { UploadedMemoryFile } from '../fs/fs.service';
 
-export const HR_FILES_MANAGE_PERMISSION = 'HR_FILES_MANAGE';
 const MB = 1024 * 1024;
 
 export type HrActor = { username: string; canManage: boolean };
@@ -59,6 +62,7 @@ export class HrFilesService {
     private readonly storage: FsStorageService,
     private readonly supplierUsers: SupplierUsersRepository,
     private readonly config: ConfigService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
 
   maxFileBytes() {
@@ -213,19 +217,32 @@ export class HrFilesService {
   // ── Giao diện Office (nhân viên + HR) ────────────────────────────────────
 
   async actor(user: JwtUser): Promise<HrActor> {
-    const canManage = Array.isArray(user.permissions)
-      ? user.permissions.includes(HR_FILES_MANAGE_PERMISSION)
-      : !!user.roleId &&
-        (await this.prisma.rolePermission.count({
-          where: {
-            roleId: user.roleId,
-            Permission: { code: HR_FILES_MANAGE_PERMISSION },
-          },
-        })) > 0;
-    return { username: lower(user.sub), canManage };
+    const username = lower(user.sub);
+    // Token cũ (trước khi thêm vào HR_FILES_MANAGERS) chưa có quyền → vẫn xét env để khỏi bắt đăng nhập lại
+    const listed =
+      withHrManagerGrant([], username, this.config.get('HR_FILES_MANAGERS'))
+        .length > 0;
+    const canManage =
+      listed ||
+      (Array.isArray(user.permissions)
+        ? user.permissions.includes(HR_FILES_MANAGE_PERMISSION)
+        : !!user.roleId &&
+          (await this.prisma.rolePermission.count({
+            where: {
+              roleId: user.roleId,
+              Permission: { code: HR_FILES_MANAGE_PERMISSION },
+            },
+          })) > 0);
+    return { username, canManage };
   }
 
-  /** Nhân viên chỉ được làm trên folder của mình; HR chọn nhân viên bất kỳ. */
+  /** Nhân viên chỉ xem/tải hồ sơ của mình; mọi thao tác ghi trên Office là của HR. */
+  private requireManager(actor: HrActor) {
+    if (!actor.canManage)
+      throw new ForbiddenException('Bạn chỉ được xem và tải hồ sơ');
+  }
+
+  /** Nhân viên chỉ được xem folder của mình; HR chọn nhân viên bất kỳ. */
   employeeFor(actor: HrActor, requested?: string) {
     const employee = requested ? lower(requested) : actor.username;
     if (employee !== actor.username && !actor.canManage)
@@ -233,22 +250,44 @@ export class HrFilesService {
     return employee;
   }
 
-  /** Danh sách nhân viên đã có hồ sơ (cho HR chọn). */
+  /** Mọi nhân viên (tài khoản Bravo đang hoạt động) + ai đã có hồ sơ, để HR upload cả cho người chưa có file. */
   async employees(actor: HrActor) {
     if (!actor.canManage) throw new ForbiddenException();
-    const rows = await this.prisma.hrFileNode.groupBy({
-      by: ['employeeUsername'],
-      where: { deletedAt: null, type: 'file' },
-      _count: { _all: true },
-    });
-    const supplier = await this.supplierUsers.findManyByUsernames(
-      rows.map((r) => r.employeeUsername),
-    );
-    return rows
-      .map((r) => ({
-        username: r.employeeUsername,
-        fullName: supplier.get(r.employeeUsername)?.fullName ?? null,
-        fileCount: r._count._all,
+    const [rows, accounts] = await Promise.all([
+      this.prisma.hrFileNode.groupBy({
+        by: ['employeeUsername'],
+        where: { deletedAt: null, type: 'file' },
+        _count: { _all: true },
+        _sum: { size: true },
+        _max: { updatedAt: true },
+      }),
+      // Bravo lỗi thì vẫn liệt kê người đã có hồ sơ, chỉ thiếu tên
+      this.bravoEmployees.getUserAccounts().catch(() => []),
+    ]);
+    const counts = new Map(rows.map((r) => [r.employeeUsername, r._count._all]));
+    const stats = new Map(rows.map((r) => [r.employeeUsername, r]));
+    const bravo = new Map<string, string | null>();
+    const codes = new Map<string, string>();
+    for (const a of accounts) {
+      const u = lower(a.UserName ?? '');
+      if (!u) continue;
+      if (!bravo.get(u)) bravo.set(u, a.FullName?.trim() || null);
+      if (a.Ma_CbNv?.trim() && !codes.has(u)) codes.set(u, a.Ma_CbNv.trim());
+    }
+    const supplier = await this.supplierUsers.findManyByUsernames([...counts.keys()]);
+    // Supplier rơi về username khi profile không có tên → lấy tên thật từ Bravo
+    const nameOf = (u: string) => {
+      const s = supplier.get(u)?.fullName?.trim();
+      return (s && s.toLowerCase() !== u ? s : bravo.get(u)) ?? null;
+    };
+    return [...new Set([...counts.keys(), ...bravo.keys()])]
+      .map((u) => ({
+        username: u,
+        fullName: nameOf(u),
+        code: codes.get(u) ?? null,
+        fileCount: counts.get(u) ?? 0,
+        size: Number(stats.get(u)?._sum.size ?? 0),
+        updatedAt: stats.get(u)?._max.updatedAt ?? null,
       }))
       .sort((a, b) => a.username.localeCompare(b.username));
   }
@@ -290,6 +329,7 @@ export class HrFilesService {
     parentId: string | null | undefined,
     rawName: string,
   ) {
+    this.requireManager(actor);
     const employee = this.employeeFor(actor, employeeParam);
     if (parentId) await this.folderOf(employee, parentId);
     const node = await this.prisma.hrFileNode.create({
@@ -315,8 +355,7 @@ export class HrFilesService {
     parentId: string | null | undefined,
     file: UploadedMemoryFile | undefined,
   ) {
-    if (!actor.canManage)
-      throw new ForbiddenException('Chỉ HR được upload hồ sơ trên Office');
+    this.requireManager(actor);
     if (!file) throw new BadRequestException('Không tìm thấy file upload');
     const employee = this.employeeFor(actor, employeeParam);
     if (parentId) await this.folderOf(employee, parentId);
@@ -332,10 +371,9 @@ export class HrFilesService {
     id: string,
     dto: { name?: string; parentId?: string | null },
   ) {
+    this.requireManager(actor);
     const node = await this.nodeOf(actor, id);
     const renaming = dto.name !== undefined && dto.name !== node.name;
-    if (renaming && node.type === 'file' && !actor.canManage)
-      throw new ForbiddenException('Bạn không được đổi tên file');
 
     const parentId =
       dto.parentId === undefined ? node.parentId : dto.parentId || null;
@@ -361,11 +399,10 @@ export class HrFilesService {
     );
   }
 
-  /** File: chỉ HR được ẩn. Folder: chủ hoặc HR, và folder phải trống để không ẩn kèm file. */
+  /** Chỉ HR. Folder phải trống để không ẩn kèm file. */
   async remove(actor: HrActor, id: string) {
+    this.requireManager(actor);
     const node = await this.nodeOf(actor, id);
-    if (node.type === 'file' && !actor.canManage)
-      throw new ForbiddenException('Bạn không được xoá file hồ sơ');
     if (node.type === 'folder') {
       const children = await this.prisma.hrFileNode.count({
         where: { parentId: node.id, deletedAt: null },

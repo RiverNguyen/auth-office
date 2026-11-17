@@ -24,7 +24,7 @@ const fsService = {
       .get("/api/v1/fs", { params: parentId ? { parentId } : {} })
       .then(unwrap<FsNode[]>),
 
-  info: () => apiClient.get("/api/v1/fs/info").then(unwrap<{ used: number; total: number }>),
+  info: () => apiClient.get("/api/v1/fs/info").then(unwrap<{ used: number; total: number; system?: { fs: number; hr: number } }>),
 
   createFolder: (parentId: string | null, name: string) =>
     apiClient.post("/api/v1/fs/folder", { parentId, name }).then(unwrap<FsNode>),

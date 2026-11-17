@@ -100,7 +100,14 @@ export class FsService {
   }
 
   async info(ctx: Ctx) {
-    return { used: await this.usedBytes(ctx), total: this.quotaBytes() };
+    const mine = { used: await this.usedBytes(ctx), total: this.quotaBytes() };
+    if (!ctx.user.permissions?.includes(FS_MANAGE_PERMISSION)) return mine;
+    // Người quản lý xem thêm tổng dung lượng đang lưu: File chung + Hồ sơ nhân sự (không tính file đã ẩn/xoá)
+    const [fs, hr] = await Promise.all([
+      this.prisma.fsNode.aggregate({ where: { deletedAt: null }, _sum: { size: true } }),
+      this.prisma.hrFileNode.aggregate({ where: { deletedAt: null }, _sum: { size: true } }),
+    ]);
+    return { ...mine, system: { fs: Number(fs._sum.size ?? 0), hr: Number(hr._sum.size ?? 0) } };
   }
 
   async downloadUrl(id: string, ctx: Ctx, inline = false) {

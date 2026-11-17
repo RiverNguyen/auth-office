@@ -11,7 +11,6 @@ export type SupplierDbUser = {
   /** Display helpers — may be null if only on profiles table */
   email: string | null;
   fullName: string | null;
-  status: string | null;
   deptId: number | null;
   jobPositionRowId: string | null;
 };
@@ -29,9 +28,13 @@ export class SupplierUsersRepository {
     return rows.get(trimmed.toLowerCase()) ?? null;
   }
 
-  async findById(id: number): Promise<SupplierDbUser | null> {
+  /** `strict`: lỗi Supplier SQL (hoặc chưa cấu hình) ném ra thay vì trả null như "không có user". */
+  async findById(id: number, strict = false): Promise<SupplierDbUser | null> {
     if (!Number.isInteger(id) || id <= 0) return null;
-    if (!this.supplierSql.isConfigured()) return null;
+    if (!this.supplierSql.isConfigured()) {
+      if (strict) throw new Error('Supplier SQL chưa cấu hình');
+      return null;
+    }
 
     try {
       const pool = await this.supplierSql.getPool();
@@ -46,11 +49,6 @@ export class SupplierUsersRepository {
           u.last_login_at AS lastLoginAt,
           p.email AS email,
           COALESCE(NULLIF(LTRIM(RTRIM(p.name)), ''), NULLIF(LTRIM(RTRIM(p.name2)), ''), u.username) AS fullName,
-          CASE
-            WHEN p.status IS NULL THEN 'active'
-            WHEN p.status = 1 THEN 'active'
-            ELSE 'inactive'
-          END AS status,
           p.dept_id AS deptId,
           p.row_id_job_position AS jobPositionRowId
         FROM dbo.users u
@@ -62,6 +60,7 @@ export class SupplierUsersRepository {
       this.logger.warn(
         `Supplier findById(${id}) failed: ${err instanceof Error ? err.message : err}`,
       );
+      if (strict) throw err;
       return null;
     }
   }
@@ -99,11 +98,6 @@ export class SupplierUsersRepository {
           u.last_login_at AS lastLoginAt,
           p.email AS email,
           COALESCE(NULLIF(LTRIM(RTRIM(p.name)), ''), NULLIF(LTRIM(RTRIM(p.name2)), ''), u.username) AS fullName,
-          CASE
-            WHEN p.status IS NULL THEN 'active'
-            WHEN p.status = 1 THEN 'active'
-            ELSE 'inactive'
-          END AS status,
           p.dept_id AS deptId,
           p.row_id_job_position AS jobPositionRowId
         FROM dbo.users u
@@ -149,11 +143,6 @@ export class SupplierUsersRepository {
           u.last_login_at AS lastLoginAt,
           p.email AS email,
           COALESCE(NULLIF(LTRIM(RTRIM(p.name)), ''), NULLIF(LTRIM(RTRIM(p.name2)), ''), u.username) AS fullName,
-          CASE
-            WHEN p.status IS NULL THEN 'active'
-            WHEN p.status = 1 THEN 'active'
-            ELSE 'inactive'
-          END AS status,
           p.dept_id AS deptId,
           p.row_id_job_position AS jobPositionRowId
         FROM dbo.users u
@@ -187,7 +176,6 @@ export class SupplierUsersRepository {
       lastLoginAt: row.lastLoginAt instanceof Date ? row.lastLoginAt : null,
       email: row.email != null ? String(row.email) : null,
       fullName: row.fullName != null ? String(row.fullName) : null,
-      status: row.status != null ? String(row.status) : null,
       deptId,
       jobPositionRowId:
         row.jobPositionRowId != null

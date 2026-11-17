@@ -27,15 +27,18 @@ import {
   SearchOutlined,
   SortAscendingOutlined,
   UploadOutlined,
+  TeamOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
-import fsService, { type FsNode } from "@/services/fsService";
+import type { FsNode } from "@/services/fsService";
+import fsService, { isHrId } from "./drive";
 import { useAuthStore } from "@/store/authStore";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { FileIcon, errorText, formatSize, visualOf } from "./fileVisuals";
 import UploadPanel, { type UploadTask } from "./UploadPanel";
 import FilePreviewModal, { previewKind } from "./FilePreviewModal";
 import ImageThumb from "./ImageThumb";
+import BulkHrUploadModal from "./BulkHrUploadModal";
 import {
   batchFromEntries,
   batchFromFiles,
@@ -70,6 +73,7 @@ const readView = (): View => {
 
 const formatDate = (iso: string) => {
   const d = dayjs(iso);
+  if (!iso || !d.isValid()) return "—"; // folder ảo (Hồ sơ nhân sự) không có ngày
   if (d.isSame(dayjs(), "day")) return d.format("HH:mm");
   return d.isSame(dayjs(), "year") ? d.format("DD [thg] M") : d.format("DD/MM/YYYY");
 };
@@ -122,7 +126,7 @@ const FileManagerPage: React.FC = () => {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false });
   const [loading, setLoading] = useState(true);
   const [dragOver, setDragOver] = useState(false);
-  const [drive, setDrive] = useState<{ used: number; total: number }>();
+  const [drive, setDrive] = useState<{ used: number; total: number; system?: { fs: number; hr: number } }>();
   const [uploads, setUploads] = useState<UploadTask[]>([]);
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
   const [nameValue, setNameValue] = useState("");
@@ -130,6 +134,7 @@ const FileManagerPage: React.FC = () => {
   const [target, setTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [dragging, setDragging] = useState<string[]>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const dragIds = useRef<string[]>([]);
@@ -139,7 +144,19 @@ const FileManagerPage: React.FC = () => {
   const me = (user?.username ?? user?.id ?? "").toLowerCase();
   const canManageAll = !!user?.permissions?.includes("FS_MANAGE");
   // Backend cũng kiểm tra; ở đây chỉ để khoá thao tác người dùng không được làm
-  const canModify = (n: FsNode) => canManageAll || n.ownerId.toLowerCase() === me;
+  const perms = user?.permissions ?? [];
+  const isHrManager = perms.includes("HR_FILES_MANAGE");
+  // Hồ sơ nhân sự: chỉ HR được ghi (nhân viên chỉ xem/tải); ổ chung: cần FS_VIEW. Backend vẫn kiểm lại.
+  const canModify = (n: FsNode) =>
+    isHrId(n.id) ? isHrManager : canManageAll || n.ownerId.toLowerCase() === me;
+  // Gốc "hr" của HR chỉ chứa folder nhân viên, không ghi trực tiếp vào đó
+  const canWriteIn = (folderId: string | null) =>
+    isHrId(folderId) ? isHrManager && folderId !== "hr" : perms.includes("FS_VIEW");
+  const canWriteHere = canWriteIn(current);
+  // Gốc "Hồ sơ nhân sự": HR không upload thẳng vào đây, chỉ upload hàng loạt (tự gắn từng nhân viên)
+  const isHrRoot = current === "hr" && isHrManager;
+  // Không dùng ổ chung, không phải HR: gốc chính là hồ sơ của mình (drive.ts trả thẳng file ra gốc)
+  const rootName = !perms.includes("FS_VIEW") && !isHrManager ? "File cá nhân" : ROOT_NAME;
 
   const load = useCallback(
     async (parentId: string | null) => {
@@ -207,7 +224,7 @@ const FileManagerPage: React.FC = () => {
   const files = rows.filter((n) => n.type === "file");
   const selectedNodes = rows.filter((n) => selected.includes(n.id));
   const crumbs = ancestors(current);
-  const currentName = crumbs[crumbs.length - 1]?.name ?? ROOT_NAME;
+  const currentName = crumbs[crumbs.length - 1]?.name ?? rootName;
 
   // ── Điều hướng / chọn ──────────────────────────────────────────────────────
 
@@ -438,7 +455,7 @@ const FileManagerPage: React.FC = () => {
       messageApi.warning("Bạn chỉ được di chuyển file, thư mục do mình tạo");
       return false;
     }
-    const targetName = targetId ? (nodesById.get(targetId)?.name ?? "thư mục") : ROOT_NAME;
+    const targetName = targetId ? (nodesById.get(targetId)?.name ?? "thư mục") : rootName;
     const what = nodes.length === 1 ? `"${nodes[0].name}"` : `${nodes.length} mục`;
     const ok = await run(
       copy ? "Sao chép thất bại" : "Di chuyển thất bại",
@@ -468,6 +485,7 @@ const FileManagerPage: React.FC = () => {
   const draggedNodes = () => dragIds.current.map((id) => nodesById.get(id)).filter((n): n is FsNode => !!n);
 
   const canDropInto = (targetId: string | null) => {
+    if (!canWriteIn(targetId)) return false;
     const nodes = draggedNodes();
     if (!nodes.length) return true;
     if (nodes.every((n) => n.parentId === targetId)) return false;
@@ -547,6 +565,19 @@ const FileManagerPage: React.FC = () => {
       onClick: () => folderInput.current?.click(),
     },
   ];
+
+  const bulkItem = {
+    key: "bulk-hr",
+    icon: <TeamOutlined />,
+    label: "Upload hồ sơ hàng loạt",
+    onClick: () => setBulkOpen(true),
+  };
+  const createMenu: MenuProps["items"] = isHrRoot
+    ? [bulkItem]
+    : isHrManager
+      ? [...newMenu, { type: "divider" }, bulkItem]
+      : newMenu;
+  const canCreate = canWriteHere || isHrRoot;
 
   const menuFor = (nodes: FsNode[]): MenuProps["items"] => {
     const editable = nodes.every(canModify);
@@ -658,7 +689,7 @@ const FileManagerPage: React.FC = () => {
   );
 
   const treeData = (disabledIds?: Set<string>): DataNode[] => [
-    { key: ROOT, title: ROOT_NAME, icon: <HomeFilled />, children: buildTree(ROOT, disabledIds) },
+    { key: ROOT, title: rootName, icon: <HomeFilled />, children: buildTree(ROOT, disabledIds) },
   ];
 
   const loadTreeNode = async ({ key }: { key: React.Key }) => {
@@ -704,14 +735,15 @@ const FileManagerPage: React.FC = () => {
       dataIndex: "updatedAt",
       width: 140,
       responsive: ["md"],
-      render: (v: string) => <span title={dayjs(v).format("DD/MM/YYYY HH:mm")}>{formatDate(v)}</span>,
+      render: (v: string) => <span title={v ? dayjs(v).format("DD/MM/YYYY HH:mm") : undefined}>{formatDate(v)}</span>,
     },
     {
       title: "Dung lượng",
       dataIndex: "size",
       width: 120,
       responsive: ["sm"],
-      render: (_, n) => (n.type === "folder" ? "—" : formatSize(n.size)),
+      // Folder thường không tính dung lượng; folder nhân viên (Hồ sơ nhân sự) có tổng dung lượng hồ sơ
+      render: (_, n) => (n.type === "folder" ? (n.size ? formatSize(n.size) : "—") : formatSize(n.size)),
     },
     { key: "actions", width: 56, align: "right", render: (_, n) => moreButton(n) },
   ];
@@ -795,8 +827,12 @@ const FileManagerPage: React.FC = () => {
         <CloudUploadOutlined />
       </div>
       <div className="fm-empty-title">Thư mục này đang trống</div>
-      <div className="fm-empty-desc">Kéo thả file vào đây hoặc dùng nút bên dưới để tải lên và sắp xếp tài liệu.</div>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="fm-empty-desc">
+        {canWriteHere
+          ? "Kéo thả file vào đây hoặc dùng nút bên dưới để tải lên và sắp xếp tài liệu."
+          : "Chưa có tài liệu nào."}
+      </div>
+      <div style={{ display: canWriteHere ? "flex" : "none", gap: 8 }}>
         <Button type="primary" icon={<UploadOutlined />} onClick={() => fileInput.current?.click()}>
           Tải file lên
         </Button>
@@ -852,8 +888,8 @@ const FileManagerPage: React.FC = () => {
 
       <div className="fm" tabIndex={-1} onKeyDown={onKeyDown}>
         <aside className="fm-side">
-          <Dropdown menu={{ items: newMenu }} trigger={["click"]}>
-            <Button className="fm-new-btn" type="primary" icon={<PlusOutlined />}>
+          <Dropdown menu={{ items: createMenu }} trigger={["click"]} disabled={!canCreate}>
+            <Button className="fm-new-btn" type="primary" icon={<PlusOutlined />} disabled={!canCreate}>
               Mới
             </Button>
           </Dropdown>
@@ -899,6 +935,15 @@ const FileManagerPage: React.FC = () => {
                 {/* Hạn mức tính theo file do chính mình tải lên, không phải cả ổ dùng chung của chi nhánh */}
                 Bạn đã tải lên {formatSize(drive.used)} / {formatSize(drive.total)}
               </div>
+              {drive.system && (
+                <Tooltip
+                  title={`File chung ${formatSize(drive.system.fs)} · Hồ sơ nhân sự ${formatSize(drive.system.hr)}`}
+                >
+                  <div className="fm-storage-text">
+                    Toàn hệ thống: {formatSize(drive.system.fs + drive.system.hr)}
+                  </div>
+                </Tooltip>
+              )}
             </div>
           )}
         </aside>
@@ -906,7 +951,7 @@ const FileManagerPage: React.FC = () => {
         <main
           className="fm-main"
           onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("Files")) return;
+            if (!canWriteHere || !e.dataTransfer.types.includes("Files")) return;
             e.preventDefault();
             setDragOver(true);
           }}
@@ -916,12 +961,12 @@ const FileManagerPage: React.FC = () => {
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
-            uploadDropped(e.dataTransfer);
+            if (canWriteHere) uploadDropped(e.dataTransfer);
           }}
         >
           <div className="fm-header">
             <nav className="fm-crumbs" aria-label="Đường dẫn">
-              {[{ id: null as string | null, name: ROOT_NAME }, ...crumbs].map((c, i, all) => (
+              {[{ id: null as string | null, name: rootName }, ...crumbs].map((c, i, all) => (
                 <React.Fragment key={c.id ?? ROOT}>
                   {i > 0 && <RightOutlined className="fm-crumb-sep" />}
                   <button
@@ -1018,9 +1063,11 @@ const FileManagerPage: React.FC = () => {
               </span>
             )}
             <span style={{ flex: 1 }} />
-            <Dropdown menu={{ items: newMenu }} trigger={["click"]}>
-              <Button className="fm-new-inline" type="primary" icon={<PlusOutlined />} aria-label="Mới" />
-            </Dropdown>
+            {canWriteHere && (
+              <Dropdown menu={{ items: newMenu }} trigger={["click"]}>
+                <Button className="fm-new-inline" type="primary" icon={<PlusOutlined />} aria-label="Mới" />
+              </Dropdown>
+            )}
             <Dropdown menu={{ items: sortMenu }} trigger={["click"]}>
               <Button type="text" icon={<SortAscendingOutlined />}>
                 {SORT_LABELS[sort.key]}
@@ -1039,7 +1086,7 @@ const FileManagerPage: React.FC = () => {
             />
           </div>
 
-          <Dropdown menu={{ items: newMenu }} trigger={["contextMenu"]}>
+          <Dropdown menu={{ items: createMenu }} trigger={["contextMenu"]} disabled={!canCreate}>
             <div className="fm-content" onClick={() => setSelected([])}>
               {!loading && rows.length === 0 ? (
                 emptyState
@@ -1110,6 +1157,10 @@ const FileManagerPage: React.FC = () => {
 
       {/* Modal đặt ngoài .fm: sự kiện phím trong portal vẫn nổi lên .fm và kích hoạt phím tắt (Del…) */}
       <FilePreviewModal files={files} fileId={previewId} onChange={setPreviewId} onDownload={download} />
+      <BulkHrUploadModal open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={() => {
+          void load(current);
+          refreshDrive();
+        }} />
 
       <Modal
         open={!!nameDialog}

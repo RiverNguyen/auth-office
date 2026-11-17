@@ -1,11 +1,13 @@
 import { parseStringArray } from '../../utils/json-array.util';
 import { equalsIns } from '../../utils/prisma-db.util';
+import { withHrManagerGrant } from '../hr-files/hr-managers';
 import {
   BadRequestException,
   ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -707,6 +709,11 @@ export class AuthService {
     if (permissions.length === 0) {
       permissions = await this.loadPermissionsByRoleCode(localUser.Role.code);
     }
+    permissions = withHrManagerGrant(
+      permissions,
+      localUser.username,
+      this.config.get('HR_FILES_MANAGERS'),
+    );
 
     const supplierDb =
       (await this.supplierUsers.findByUsername(localUser.username)) ||
@@ -840,7 +847,11 @@ export class AuthService {
         roleCode === 'ROLE_ADMIN' ? '/admin/dashboard' : '/dashboard';
       res.setHeader('Cache-Control', 'no-store');
       res.redirect(302, this.safeAppPath(req.query.redirect, home));
-    } catch {
+    } catch (error) {
+      // Người dùng chỉ thấy ?error=sso_failed → ghi lý do thật để còn lần ra
+      new Logger(AuthService.name).warn(
+        `SSO callback thất bại: ${error instanceof Error ? error.message : String(error)}`,
+      );
       if (!res.headersSent) {
         this.clearAuthCookies(res, req);
         res.setHeader('Cache-Control', 'no-store');
@@ -933,8 +944,10 @@ export class AuthService {
     }
 
     const localUser = await this.ensureUserRole({ username, supplierUser });
-    const permissions = await this.loadPermissionsByRoleCode(
-      localUser.Role.code,
+    const permissions = withHrManagerGrant(
+      await this.loadPermissionsByRoleCode(localUser.Role.code),
+      localUser.username,
+      this.config.get('HR_FILES_MANAGERS'),
     );
     const branchId = await this.resolveDefaultBranchId();
     const fullName =

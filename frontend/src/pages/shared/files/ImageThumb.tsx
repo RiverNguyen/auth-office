@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import fsService, { type FsNode } from "@/services/fsService";
+import type { FsNode } from "@/services/fsService";
+import fsService from "./drive";
 import { FileIcon } from "./fileVisuals";
 
 // Presigned URL sống 15 phút; cache 10 phút theo id + updatedAt để cuộn qua lại không gọi API lại

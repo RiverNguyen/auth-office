@@ -27,6 +27,8 @@ const PERM_MODULES: Record<string, string> = {
     admin: 'Hệ thống & Quản trị',
     analytics: 'Phân tích & Báo cáo',
     settings: 'Cài đặt hệ thống',
+    fs: 'Quản lý file',
+    'hr-files': 'Hồ sơ nhân sự',
 };
 
 type PermissionMatrixPageProps = {

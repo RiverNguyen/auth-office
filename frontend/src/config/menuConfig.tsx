@@ -9,6 +9,7 @@ import {
     UserOutlined,
     ApartmentOutlined,
     IdcardOutlined,
+    FolderOpenOutlined,
     NodeIndexOutlined,
     SettingOutlined,
     AuditOutlined,
@@ -102,6 +103,7 @@ const MASTER_FUNCTIONAL_MENU: MenuItem[] = [
 
 const COMMON_BOTTOM: MenuItem[] = [
     { key: 'divider-bottom', icon: null as never, label: '', path: '', divider: true },
+    { key: 'files', icon: React.createElement(FolderOpenOutlined), label: 'Quản lý file', path: '/files' },
     { key: 'notifications', icon: React.createElement(BellOutlined), label: 'Thông báo', path: '/notifications' },
     { key: 'profile', icon: React.createElement(UserOutlined), label: 'Hồ sơ cá nhân', path: '/profile' },
 ];
@@ -128,9 +130,14 @@ export function getMenuByRole(
         CUSTOMER: EMPLOYEE_MENU,
     };
 
-    const common = normalizedRole === 'ADMIN'
-        ? COMMON_BOTTOM.filter(item => item.key !== 'notifications')
-        : COMMON_BOTTOM;
+    // Không dùng ổ chung, không phải HR → trang file chỉ còn hồ sơ của chính mình
+    const personalOnly = !permSet.has('FS_VIEW') && !permSet.has('HR_FILES_MANAGE');
+    const common = filterByPermissions(
+        normalizedRole === 'ADMIN'
+            ? COMMON_BOTTOM.filter(item => item.key !== 'notifications')
+            : COMMON_BOTTOM,
+        permSet,
+    ).map((item) => (item.key === 'files' && personalOnly ? { ...item, label: 'File cá nhân' } : item));
 
     // 1. If it's a standard system role, use base menu + merge extra items allowed by permissions.
     if (systemRoleMenus[normalizedRole]) {

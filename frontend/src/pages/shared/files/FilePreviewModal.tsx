@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Button, Modal, Result, Spin, Tooltip } from "antd";
 import { CloseOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { OnlyOfficeEditorFrame } from "@/components/editor/OnlyOfficeEditorModal";
-import fsService, { type FsNode } from "@/services/fsService";
+import type { FsNode } from "@/services/fsService";
+import fsService from "./drive";
 import { FileIcon, errorText, extOf, formatSize } from "./fileVisuals";
 
 type Kind = "image" | "pdf" | "video" | "audio" | "text" | "office" | "none";

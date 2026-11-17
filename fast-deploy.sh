@@ -12,6 +12,10 @@
 #   ./fast-deploy.sh test
 #   ./fast-deploy.sh test update
 #
+# Bản khác trên cùng server (đọc .env.<tên>, tên bắt đầu bằng "test"), vd .env.test2:
+#   ./fast-deploy.sh test2
+#   cần REMOTE_PATH, STACK_NAME, IMAGE_TAG và các *_PORT khác bản đang chạy
+#
 # Env:
 #   .env.local       → local + SSH production
 #   .env.production  → app env production (remote vẫn tên .env)
@@ -38,8 +42,8 @@ while [[ $# -gt 0 ]]; do
       MODE="$1"
       shift
       ;;
-    test)
-      TARGET="test"
+    test*)
+      TARGET="$1"
       shift
       ;;
     --backend)
@@ -72,9 +76,9 @@ if [[ "$MODE" == "deploy" && ( "$BUILD_BACKEND" -eq 0 || "$BUILD_FRONTEND" -eq 0
   MODE="update"
 fi
 
-if [[ "$TARGET" == "test" ]]; then
-  DEPLOY_ENV_FILE=".env.test"
-  SSH_FILE="$ROOT/.env.test"
+if [[ "$TARGET" == test* ]]; then
+  DEPLOY_ENV_FILE=".env.${TARGET}"
+  SSH_FILE="$ROOT/.env.${TARGET}"
 else
   DEPLOY_ENV_FILE=".env.production"
   SSH_FILE="$ROOT/.env.local"
@@ -97,9 +101,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   export "$key"
 done < "$SSH_FILE"
 
-if [[ "$TARGET" == "test" ]]; then
-  : "${SERVER_IP:?Thiếu SERVER_IP trong .env.test}"
-  : "${SERVER_USER:?Thiếu SERVER_USER trong .env.test}"
+if [[ "$TARGET" == test* ]]; then
+  : "${SERVER_IP:?Thiếu SERVER_IP trong ${DEPLOY_ENV_FILE}}"
+  : "${SERVER_USER:?Thiếu SERVER_USER trong ${DEPLOY_ENV_FILE}}"
 else
   SERVER_IP="${SERVER_IP:-192.168.10.215}"
   SERVER_USER="${SERVER_USER:-bateco_supplier}"
@@ -118,6 +122,9 @@ if [[ -f "$DEPLOY_ENV_FILE" ]]; then
   port_line="$(grep -E '^FRONTEND_PORT=' "$DEPLOY_ENV_FILE" | tail -1 || true)"
   [[ -n "$port_line" ]] && PUBLIC_PORT="${port_line#FRONTEND_PORT=}"
 fi
+# Tag image riêng cho từng bản trên cùng server (compose đọc IMAGE_TAG từ .env)
+IMAGE_TAG="$(grep -E '^IMAGE_TAG=' "$DEPLOY_ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+IMAGE_TAG="${IMAGE_TAG:-latest}"
 
 ASKPASS_FILE=""
 
@@ -175,14 +182,19 @@ echo "Target: ${SERVER_USER}@${SERVER_IP}:${REMOTE_PATH}"
 
 echo ""
 echo "[1/5] Building Docker images..."
+# Ghi commit vào label image; "-dirty" = build kèm thay đổi chưa commit
+REVISION="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+git diff --quiet HEAD 2>/dev/null || REVISION="${REVISION}-dirty"
+LABEL="--label org.opencontainers.image.revision=${REVISION}"
+echo "    Revision: ${REVISION}"
 if [[ "$BUILD_BACKEND" -eq 1 ]]; then
-  run "Backend image" docker build -t eoffice-backend:latest ./backend --target production
+  run "Backend image" docker build $LABEL -t eoffice-backend:${IMAGE_TAG} ./backend --target production
 fi
 if [[ "$BUILD_FRONTEND" -eq 1 ]]; then
-  if [[ "$TARGET" == "test" ]]; then
-    run "Frontend image (env test)" docker build --build-arg VITE_MODE=test -t eoffice-frontend:latest ./frontend
+  if [[ "$TARGET" == test* ]]; then
+    run "Frontend image (env test)" docker build $LABEL --build-arg VITE_MODE=${TARGET} -t eoffice-frontend:${IMAGE_TAG} ./frontend
   else
-    run "Frontend image" docker build -t eoffice-frontend:latest ./frontend
+    run "Frontend image" docker build $LABEL -t eoffice-frontend:${IMAGE_TAG} ./frontend
   fi
 fi
 
@@ -190,11 +202,11 @@ echo ""
 echo "[2/5] Archiving images to .tar..."
 SCP_FILES=()
 if [[ "$BUILD_BACKEND" -eq 1 ]]; then
-  run "Save backend" docker save -o backend.tar eoffice-backend:latest
+  run "Save backend" docker save -o backend.tar eoffice-backend:${IMAGE_TAG}
   SCP_FILES+=(backend.tar)
 fi
 if [[ "$BUILD_FRONTEND" -eq 1 ]]; then
-  run "Save frontend" docker save -o frontend.tar eoffice-frontend:latest
+  run "Save frontend" docker save -o frontend.tar eoffice-frontend:${IMAGE_TAG}
   SCP_FILES+=(frontend.tar)
 fi
 

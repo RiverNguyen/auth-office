@@ -7,6 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { HrFilesService, folderPaths } from './hr-files.service';
+import { withHrManagerGrant } from './hr-managers';
 import { InternalApiGuard, tokenMatches } from './internal-api.guard';
 import { InternalApiExceptionFilter } from './internal-api.filter';
 
@@ -71,7 +72,7 @@ const file = (name: string) => ({
   buffer: Buffer.from('abc'),
 });
 
-function setup() {
+function setup(env: Record<string, string> = {}) {
   const prisma = fakePrisma();
   const storage = {
     put: jest.fn(),
@@ -88,7 +89,8 @@ function setup() {
     prisma,
     storage as any,
     supplier as any,
-    new ConfigService({}),
+    new ConfigService(env),
+    { getUserAccounts: async () => [] } as any,
   );
   return { prisma, service, storage };
 }
@@ -147,6 +149,45 @@ describe('HrFilesService', () => {
     );
   });
 
+  it('HR_FILES_MANAGERS cấp quyền HR theo username, người khác chỉ thấy hồ sơ của mình', async () => {
+    const { service } = setup({ HR_FILES_MANAGERS: ' TuanDH, giangdg ' });
+    const as = (sub: string, permissions: string[] = []) =>
+      service.actor({ sub, permissions } as any);
+    expect((await as('tuandh')).canManage).toBe(true);
+    expect((await as('GIANGDG')).canManage).toBe(true);
+    expect((await as('nv.a')).canManage).toBe(false);
+    expect((await as('nv.a', ['HR_FILES_MANAGE'])).canManage).toBe(true);
+  });
+
+  it('folder nhân viên lấy tên thật: Supplier nếu có, không thì Bravo', async () => {
+    const { service, prisma } = setup();
+    (prisma.hrFileNode as any).groupBy = async () => [
+      { employeeUsername: 'nv.a', _count: { _all: 2 }, _sum: { size: 300 }, _max: { updatedAt: new Date('2026-11-01T00:00:00Z') } },
+      { employeeUsername: 'nv.b', _count: { _all: 1 }, _sum: { size: 5 }, _max: { updatedAt: null } },
+      { employeeUsername: 'nv.c', _count: { _all: 1 }, _sum: { size: null }, _max: { updatedAt: null } },
+    ];
+    (service as any).supplierUsers.findManyByUsernames = async () =>
+      new Map([
+        ['nv.a', { fullName: 'nv.a' }], // Supplier không có tên → rơi về username
+        ['nv.b', { fullName: 'Trần B' }],
+      ]);
+    (service as any).bravoEmployees.getUserAccounts = async () => [
+      { UserName: 'NV.A', FullName: 'Nguyễn A', Ma_CbNv: 'NV001' },
+      { UserName: 'nv.moi', FullName: 'Lê Mới' }, // chưa có hồ sơ vẫn hiện để HR upload
+    ];
+    expect(await service.employees(HR)).toEqual([
+      { username: 'nv.a', fullName: 'Nguyễn A', code: 'NV001', fileCount: 2, size: 300, updatedAt: new Date('2026-11-01T00:00:00Z') },
+      { username: 'nv.b', fullName: 'Trần B', code: null, fileCount: 1, size: 5, updatedAt: null },
+      { username: 'nv.c', fullName: null, code: null, fileCount: 1, size: 0, updatedAt: null },
+      { username: 'nv.moi', fullName: 'Lê Mới', code: null, fileCount: 0, size: 0, updatedAt: null },
+    ]);
+
+    (service as any).bravoEmployees.getUserAccounts = async () => {
+      throw new Error('bravo down');
+    };
+    expect((await service.employees(HR))[0].fullName).toBeNull();
+  });
+
   it('nhân viên B không xem được file của A kể cả khi biết id', async () => {
     const { service } = setup();
     const { node } = await service.storeFile('nv.a', null, file('cccd.pdf'), {
@@ -165,37 +206,38 @@ describe('HrFilesService', () => {
     });
   });
 
-  it('nhân viên tạo folder con, chuyển file vào được; không đổi tên, upload hay ẩn file', async () => {
+  it('nhân viên chỉ xem/tải hồ sơ của mình; mọi thao tác ghi bị chặn, HR thì được', async () => {
     const { service } = setup();
     const { node } = await service.storeFile('nv.a', null, file('hd.pdf'), {
       source: 'portal',
       createdBy: 'nv.a',
     });
-    const folder = await service.createFolder(A, undefined, null, 'Hợp đồng');
-    const moved = await service.update(A, node.id, { parentId: folder.id });
+    expect((await service.list(A)).items.map((n) => n.id)).toEqual([node.id]);
+    await expect(service.downloadUrl(A, node.id, true)).resolves.toBeTruthy();
+
+    for (const write of [
+      () => service.createFolder(A, undefined, null, 'Hợp đồng'),
+      () => service.update(A, node.id, { name: 'x.pdf' }),
+      () => service.update(A, node.id, { parentId: null }),
+      () => service.remove(A, node.id),
+      () => service.upload(A, undefined, null, file('a.pdf')),
+    ])
+      await expect(write()).rejects.toBeInstanceOf(ForbiddenException);
+
+    // HR tạo folder, chuyển và đổi tên được; id giữ nguyên
+    const folder = await service.createFolder(HR, 'nv.a', null, 'Hợp đồng');
+    const moved = await service.update(HR, node.id, { parentId: folder.id });
     expect(moved.parentId).toBe(folder.id);
-
-    await expect(
-      service.update(A, node.id, { name: 'x.pdf' }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.remove(A, node.id)).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
-    await expect(
-      service.upload(A, undefined, null, file('a.pdf')),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    // HR đổi tên được, id giữ nguyên
     const renamed = await service.update(HR, node.id, { name: 'hop-dong.pdf' });
     expect(renamed).toMatchObject({ id: node.id, name: 'hop-dong.pdf' });
   });
 
   it('không chuyển folder vào chính nó hoặc folder con', async () => {
     const { service } = setup();
-    const parent = await service.createFolder(A, undefined, null, 'cha');
-    const child = await service.createFolder(A, undefined, parent.id, 'con');
+    const parent = await service.createFolder(HR, 'nv.a', null, 'cha');
+    const child = await service.createFolder(HR, 'nv.a', parent.id, 'con');
     await expect(
-      service.update(A, parent.id, { parentId: child.id }),
+      service.update(HR, parent.id, { parentId: child.id }),
     ).rejects.toThrow('Không thể chuyển');
   });
 
@@ -211,14 +253,16 @@ describe('HrFilesService', () => {
     );
     expect(second.node.name).toBe('hop-dong (1).pdf');
 
-    const folder = await service.createFolder(A, undefined, null, 'f');
+    const folder = await service.createFolder(HR, 'nv.a', null, 'f');
     const inFolder = await service.storeFile(
       'nv.a',
       folder.id,
       file('hop-dong.pdf'),
       opts,
     );
-    const moved = await service.update(A, inFolder.node.id, { parentId: null });
+    const moved = await service.update(HR, inFolder.node.id, {
+      parentId: null,
+    });
     expect(moved.name).toBe('hop-dong (2).pdf');
   });
 
@@ -264,12 +308,14 @@ describe('HrFilesService', () => {
 
   it('chỉ xoá được folder trống', async () => {
     const { service } = setup();
-    const folder = await service.createFolder(A, undefined, null, 'f');
+    const folder = await service.createFolder(HR, 'nv.a', null, 'f');
     await service.storeFile('nv.a', folder.id, file('a.pdf'), {
       source: 'portal',
       createdBy: 'nv.a',
     });
-    await expect(service.remove(A, folder.id)).rejects.toThrow('thư mục trống');
+    await expect(service.remove(HR, folder.id)).rejects.toThrow(
+      'thư mục trống',
+    );
   });
 });
 
@@ -367,5 +413,21 @@ describe('InternalApiExceptionFilter', () => {
       error_code: 'INTERNAL_ERROR',
       detail: 'Lỗi hệ thống Office, vui lòng thử lại.',
     });
+  });
+});
+
+describe('withHrManagerGrant', () => {
+  it('cấp HR_FILES_MANAGE + FS_VIEW + FS_MANAGE cho username trong danh sách, không trùng, không phân biệt hoa thường', () => {
+    expect(withHrManagerGrant(['A'], 'TuanDH', ' tuandh, giangdg ')).toEqual([
+      'A',
+      'HR_FILES_MANAGE',
+      'FS_VIEW',
+      'FS_MANAGE',
+    ]);
+    expect(
+      withHrManagerGrant(['FS_VIEW', 'HR_FILES_MANAGE'], 'tuandh', 'tuandh'),
+    ).toEqual(['FS_VIEW', 'HR_FILES_MANAGE', 'FS_MANAGE']);
+    expect(withHrManagerGrant(['A'], 'nv.a', 'tuandh')).toEqual(['A']);
+    expect(withHrManagerGrant(['A'], 'nv.a', undefined)).toEqual(['A']);
   });
 });

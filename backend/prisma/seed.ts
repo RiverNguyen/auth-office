@@ -792,6 +792,21 @@ async function main() {
       module: 'workflows',
     },
     {
+      code: 'FS_VIEW',
+      name: 'Xem và dùng Quản lý file',
+      module: 'fs',
+    },
+    {
+      code: 'FS_MANAGE',
+      name: 'Quản lý file của người khác (file manager)',
+      module: 'fs',
+    },
+    {
+      code: 'HR_FILES_MANAGE',
+      name: 'Quản lý hồ sơ nhân sự của mọi nhân viên',
+      module: 'hr-files',
+    },
+    {
       code: 'ADMIN_DASHBOARD',
       name: 'Xem dashboard quản trị',
       module: 'admin',

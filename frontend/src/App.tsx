@@ -50,6 +50,7 @@ import ProfilePage from "@/pages/shared/profile/ProfilePage";
 import ArchivePage from "@/pages/shared/archive/ArchivePage";
 import ReportPage from "@/pages/shared/archive/ReportPage";
 import AIChatPage from "@/pages/shared/ai/AIChatPage";
+import FileManagerPage from "@/pages/shared/files/FileManagerPage";
 import NotificationsPage from "@/pages/shared/notifications/NotificationsPage";
 import Error403Page from "@/pages/shared/error/Error403Page";
 
@@ -286,7 +287,14 @@ const App: React.FC = () => {
               <Route
                 path="/admin/document-types"
                 element={
-                  <ProtectedRoute permissions={["WORKFLOW_MANAGE", "DOC_TYPE_CREATE", "DOC_TYPE_UPDATE", "DOC_TYPE_DELETE"]}>
+                  <ProtectedRoute
+                    permissions={[
+                      "WORKFLOW_MANAGE",
+                      "DOC_TYPE_CREATE",
+                      "DOC_TYPE_UPDATE",
+                      "DOC_TYPE_DELETE",
+                    ]}
+                  >
                     <DocumentTypesPage />
                   </ProtectedRoute>
                 }
@@ -397,6 +405,8 @@ const App: React.FC = () => {
                 element={<DocumentDetailPage />}
               />
               <Route path="/ai-chat" element={<AIChatPage />} />
+              {/* Mọi người vào được để xem hồ sơ nhân sự; ổ chung vẫn do backend chặn theo FS_VIEW */}
+              <Route path="/files" element={<FileManagerPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
             </Route>

@@ -814,3 +814,49 @@ model user_device_tokens {
 
   @@unique([username, token])
 }
+
+// Hồ sơ nhân sự: Portal ghi qua /internal/employee-files, nhân viên/HR thao tác trên Office
+model HrFileNode {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  employeeUsername String    @map("employee_username") @db.VarChar(50)
+  parentId         String?   @map("parent_id") @db.VarChar(36)
+  type             String    @db.VarChar(10)
+  name             String    @db.VarChar(255)
+  storageKey       String?   @map("storage_key") @db.VarChar(100)
+  mimeType         String?   @map("mime_type") @db.VarChar(255)
+  size             BigInt    @default(0)
+  checksumSha256   String?   @map("checksum_sha256") @db.VarChar(64)
+  source           String?   @db.VarChar(10)
+  externalKey      String?   @unique @map("external_key") @db.VarChar(200)
+  note             String?   @db.VarChar(255)
+  createdBy        String    @map("created_by") @db.VarChar(50)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+  deletedBy        String?   @map("deleted_by") @db.VarChar(50)
+
+  @@index([employeeUsername, parentId])
+  @@map("hr_file_nodes")
+}
+
+/// File manager (/fs): một bảng chung cho file và folder. File thật nằm trên MinIO/S3 theo storageKey.
+/// Tên trùng trong cùng thư mục được chặn ở tầng service (có soft delete nên không dùng unique DB).
+model FsNode {
+  id         String    @id @default(uuid()) @db.VarChar(36)
+  branchId   Int       @map("branch_id")
+  name       String    @db.VarChar(255)
+  type       String    @db.VarChar(10)
+  parentId   String?   @map("parent_id") @db.VarChar(36)
+  path       String    @db.VarChar(2000)
+  storageKey String?   @map("storage_key") @db.VarChar(100)
+  mimeType   String?   @map("mime_type") @db.VarChar(255)
+  size       BigInt    @default(0)
+  ownerId    String    @map("owner_id") @db.VarChar(50)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  @@index([branchId, parentId])
+  @@index([ownerId])
+  @@map("fs_nodes")
+}

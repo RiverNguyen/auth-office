@@ -37,6 +37,8 @@ import { TiptapConvertModule } from './modules/tiptap-convert/tiptap-convert.mod
 import { SystemLogModule } from './modules/system-log/system-log.module';
 import { DeadlineModule } from './modules/deadline/deadline.module';
 import { MisaEsignModule } from './modules/misa-esign/misa-esign.module';
+import { FsModule } from './modules/fs/fs.module';
+import { HrFilesModule } from './modules/hr-files/hr-files.module';
 
 // ── Global Guards ──────────────────────────────────────────────────────────────
 import { JwtAuthGuard } from './core/guards/jwt-auth.guard';
@@ -88,6 +90,8 @@ import { DomainsModule } from './modules/domains/domains.module';
     DeadlineModule,
     DomainsModule,
     MisaEsignModule,
+    FsModule,
+    HrFilesModule,
   ],
   controllers: [AppController],
   providers: [

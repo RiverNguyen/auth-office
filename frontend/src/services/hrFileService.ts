@@ -40,7 +40,7 @@ const hrFileService = {
   employees: () =>
     apiClient
       .get("/api/v1/hr-files/employees")
-      .then(unwrap<{ username: string; fullName: string | null; fileCount: number }[]>),
+      .then(unwrap<{ username: string; fullName: string | null; code?: string | null; fileCount: number; size?: number; updatedAt?: string | null }[]>),
 
   createFolder: (employee: string | undefined, parentId: string | null, name: string) =>
     apiClient.post("/api/v1/hr-files/folder", { ...who(employee), parentId, name }).then(unwrap<HrFileNode>),
