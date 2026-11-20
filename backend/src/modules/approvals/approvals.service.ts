@@ -34,6 +34,7 @@ import {
   resolveUsernameByPositionId,
 } from '../../utils/user-org.util';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { mobileTypeForStep } from '../notifications/mobile-notification.mapper';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -280,6 +281,7 @@ export class ApprovalsService {
             title: `Văn bản cần ${publishStep.stepName}`,
             message: `Văn bản "${doc.title}" đang chờ bạn ${'ban hành'}`,
             type: NOTIF_TYPE_MAP[publishStep.actionType] ?? 'info',
+            mobileType: mobileTypeForStep(publishStep.actionType),
             referenceType: 'document',
             referenceId: documentId,
           },
@@ -502,6 +504,7 @@ export class ApprovalsService {
                   title: `Văn bản cần ${currentActionTitle} (${totalAfterApprove + 1}/${subAssignees.length})`,
                   message: `Văn bản "${doc.title}" đang chờ bạn ${currentActionLabel}`,
                   type: NOTIF_TYPE_MAP[currentNotificationTypeKey] ?? 'info',
+                  mobileType: mobileTypeForStep(currentNotificationTypeKey),
                   referenceType: 'document',
                   referenceId: documentId,
                 },
@@ -1236,6 +1239,7 @@ export class ApprovalsService {
           title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
           message: `Văn bản "${doc.title}" được chuyển cho bạn ký hộ`,
           type: NOTIF_TYPE_MAP[currentStep.actionType] ?? 'approval',
+          mobileType: mobileTypeForStep(currentStep.actionType),
           referenceType: 'document',
           referenceId: documentId,
         },
@@ -1414,6 +1418,10 @@ export class ApprovalsService {
             title: notifTitle,
             message: notifMessage,
             type: NOTIF_TYPE_MAP[notificationTypeKey] ?? 'info',
+            // notifOverride chỉ dùng khi trả lại văn bản (sendBack)
+            mobileType: notifOverride
+              ? 'document.sent_back'
+              : mobileTypeForStep(notificationTypeKey),
             referenceType: 'document',
             referenceId: doc.id,
           },
