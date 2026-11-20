@@ -6,6 +6,7 @@ import { SystemLogModule } from '../system-log/system-log.module';
 import { ApprovalsModule } from '../approvals/approvals.module';
 import { MailerModule } from '../mailer/mailer.module';
 import { MisaEsignModule } from '../misa-esign/misa-esign.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { MisaEsignModule } from '../misa-esign/misa-esign.module';
     ApprovalsModule,
     MailerModule,
     MisaEsignModule,
+    NotificationsModule,
   ],
   controllers: [SignaturesController],
   providers: [SignaturesService],

@@ -15,6 +15,7 @@ import { SendBackDocumentDto } from './dto/send-back-document.dto';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+import { MobilePush } from '../notifications/mobile-push.interceptor';
 
 @ApiTags('Phê duyệt')
 @ApiBearerAuth()
@@ -30,6 +31,7 @@ export class ApprovalsController {
   }
 
   @Post(':documentId/approve')
+  @MobilePush()
   @ApiOperation({ summary: 'Phê duyệt văn bản' })
   approve(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -40,6 +42,7 @@ export class ApprovalsController {
   }
 
   @Post(':documentId/reject')
+  @MobilePush()
   @ApiOperation({ summary: 'Từ chối văn bản' })
   reject(
     @Param('documentId', ParseIntPipe) documentId: number,
@@ -50,6 +53,7 @@ export class ApprovalsController {
   }
 
   @Post(':documentId/send-back')
+  @MobilePush()
   @ApiOperation({
     summary: 'Gửi lại văn bản về bước trước (theo cấu hình sendBackToStep)',
   })
@@ -62,6 +66,7 @@ export class ApprovalsController {
   }
 
   @Post(':documentId/delegate')
+  @MobilePush()
   @ApiOperation({ summary: 'Chuyển ký hộ cho GĐ/TP khác' })
   delegate(
     @Param('documentId', ParseIntPipe) documentId: number,

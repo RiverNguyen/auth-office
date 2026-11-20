@@ -42,11 +42,22 @@ export function rewriteMobileUrl(
   // /api/mobile/uploads/x → /uploads/x (file tĩnh, cần phiên mobile)
   if (rest.startsWith('/uploads/')) return { path: rest, search };
   // /api/x → /api/mobile/x
-  if (rest === '/v1' || rest.startsWith('/v1/'))
-    return { path: `/api${rest}`, search };
-  if (rest === '/api' || rest.startsWith('/api/'))
-    return { path: rest, search };
-  return { path: `/api/v1${rest === '/' ? '' : rest}`, search };
+  let apiPath: string;
+  if (rest === '/v1' || rest.startsWith('/v1/')) apiPath = `/api${rest}`;
+  else if (rest === '/api' || rest.startsWith('/api/')) apiPath = rest;
+  else apiPath = `/api/v1${rest === '/' ? '' : rest}`;
+  // Thông báo mobile có format riêng (Push Guide v5 A7, A8); các route notifications khác vẫn dùng chung bản web.
+  if (
+    /^\/api\/v1\/notifications(\/(\d+\/read|mark-all-read|unread-counts))?\/?$/.test(
+      apiPath,
+    )
+  ) {
+    apiPath = apiPath.replace(
+      '/api/v1/notifications',
+      '/api/v1/mobile/notifications',
+    );
+  }
+  return { path: apiPath, search };
 }
 
 /** Login/refresh/logout/2FA/đổi mật khẩu thuộc Auth Gateway, không alias sang B-Office. */

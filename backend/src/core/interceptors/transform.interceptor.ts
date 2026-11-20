@@ -78,6 +78,8 @@ export class TransformInterceptor<T> implements NestInterceptor<
             ...(processedData.metadata
               ? { metadata: processedData.metadata }
               : {}),
+            // Khoá push cho app mobile (MobilePushInterceptor), nằm cạnh data
+            ...(processedData.push ? { push: processedData.push } : {}),
           };
         }
         return {
