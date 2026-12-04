@@ -49,7 +49,9 @@ export class NotificationsController {
   }
 
   @Put('preferences')
-  @ApiOperation({ summary: 'Cập nhật cài đặt thông báo cá nhân của user hiện tại' })
+  @ApiOperation({
+    summary: 'Cập nhật cài đặt thông báo cá nhân của user hiện tại',
+  })
   updatePreferences(
     @CurrentUser() user: JwtUser,
     @Body()

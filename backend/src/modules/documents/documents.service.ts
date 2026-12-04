@@ -5522,6 +5522,9 @@ export class DocumentsService {
       };
     }
 
+    const uploaderName =
+      (await this.bravoEmployees.displayName(doc.createdByUsername)) ||
+      'Người dùng';
     await this.prisma.notification.createMany({
       data: recipientsToNotify.map((recipient) => ({
         branchId: doc.branchId,
@@ -5531,7 +5534,7 @@ export class DocumentsService {
           doc.documentNumber,
           isReNotify ? 'có cập nhật người nhận' : 'mới được upload',
         ),
-        message: `${doc.createdByUsername ?? 'Người dùng'} đã upload văn bản "${doc.title}".`,
+        message: `${uploaderName} đã upload văn bản "${doc.title}".`,
         type: 'info',
         referenceType: 'document',
         referenceId: doc.id,

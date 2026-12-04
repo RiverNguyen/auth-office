@@ -272,17 +272,11 @@ export class NotificationsService implements OnModuleInit {
         if (!emailEnabled) continue;
 
         const { subject, html } = buildSigningEmail({
-          recipientName:
-            bravo?.fullName?.trim() || user.username || 'Anh/Chị',
+          recipientName: bravo?.fullName?.trim() || user.username || 'Anh/Chị',
           ...baseParams,
         });
 
-        await this.mailer.sendMail(
-          email,
-          subject,
-          html,
-          effectiveBranchId,
-        );
+        await this.mailer.sendMail(email, subject, html, effectiveBranchId);
       }
     } catch (error) {
       this.logger.error(
@@ -306,23 +300,19 @@ export class NotificationsService implements OnModuleInit {
         select: { documentNumber: true, title: true },
       });
       if (doc) {
-        await this.dispatchSigningEmailForUsers(
-          usernames,
-          opts.branchId ?? 0,
-          {
-            variant: 'custom',
-            documentId: opts.documentId,
-            documentNumber: doc.documentNumber,
-            documentTitle: doc.title,
-            subject: buildDocumentEmailSubject(
-              'THÔNG BÁO',
-              doc.documentNumber,
-              title,
-            ),
-            headline: title,
-            introParagraphs: [message.replace(/<[^>]+>/g, '')],
-          },
-        );
+        await this.dispatchSigningEmailForUsers(usernames, opts.branchId ?? 0, {
+          variant: 'custom',
+          documentId: opts.documentId,
+          documentNumber: doc.documentNumber,
+          documentTitle: doc.title,
+          subject: buildDocumentEmailSubject(
+            'THÔNG BÁO',
+            doc.documentNumber,
+            title,
+          ),
+          headline: title,
+          introParagraphs: [message.replace(/<[^>]+>/g, '')],
+        });
         return;
       }
     }
@@ -332,7 +322,11 @@ export class NotificationsService implements OnModuleInit {
       if (distinctIds.length === 0) return;
 
       const users = await this.prisma.userRole.findMany({
-        where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
+        where: {
+          username: { in: distinctIds },
+          deletedAt: null,
+          status: 'active',
+        },
         select: {
           username: true,
           Role: { select: { code: true } },
@@ -375,20 +369,30 @@ export class NotificationsService implements OnModuleInit {
         );
       }
     } catch (error) {
-      this.logger.error(`Failed to dispatch email: ${(error as Error).message}`);
+      this.logger.error(
+        `Failed to dispatch email: ${(error as Error).message}`,
+      );
     }
   }
 
   /**
    * Gửi SMS cho danh sách User
    */
-  async dispatchSmsForUsers(usernames: string[], title: string, message: string) {
+  async dispatchSmsForUsers(
+    usernames: string[],
+    title: string,
+    message: string,
+  ) {
     try {
       const distinctIds = [...new Set(usernames)].filter((id) => !!id);
       if (distinctIds.length === 0) return;
 
       const users = await this.prisma.userRole.findMany({
-        where: { username: { in: distinctIds }, deletedAt: null, status: 'active' },
+        where: {
+          username: { in: distinctIds },
+          deletedAt: null,
+          status: 'active',
+        },
         select: { username: true },
       });
 
@@ -396,10 +400,7 @@ export class NotificationsService implements OnModuleInit {
         // phone no longer on UserRole
         const phone: string | null = null;
         if (!phone) continue;
-        const smsEnabled = await this.isStepArrivalSmsEnabled(
-          user.username,
-          0,
-        );
+        const smsEnabled = await this.isStepArrivalSmsEnabled(user.username, 0);
         if (smsEnabled) {
           await this.sms.sendSms(phone, `${title}: ${message}`);
         }
@@ -576,7 +577,9 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async dispatchPushForUsers(usernames: string[]) {
-    const distinctIds = [...new Set(usernames)].filter((x) => typeof x === "string" && x.trim().length > 0);
+    const distinctIds = [...new Set(usernames)].filter(
+      (x) => typeof x === 'string' && x.trim().length > 0,
+    );
     if (!distinctIds.length) return { sent: 0, users: 0 };
 
     const notifications = await this.prisma.notification.findMany({

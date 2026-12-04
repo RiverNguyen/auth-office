@@ -826,7 +826,9 @@ export class DeadlineService {
       select: { id: true },
     });
 
-    const actorName = user.username ?? user.sub;
+    const actorName = await this.bravoEmployees.displayName(
+      user.username ?? user.sub,
+    );
 
     if (!recent) {
       await this.prisma.notification.create({
@@ -920,6 +922,9 @@ export class DeadlineService {
       const doc = approval.Document;
       if (doc.status === 'overdue') continue;
 
+      const approverName = await this.bravoEmployees.displayName(
+        approval.approverUsername,
+      );
       await this.prisma.$transaction([
         this.prisma.document.update({
           where: { id: doc.id },
@@ -950,7 +955,7 @@ export class DeadlineService {
             branchId: doc.branchId,
             username: doc.createdByUsername,
             title: `Văn bản quá hạn: ${doc.documentNumber}`,
-            message: `Văn bản "${doc.title}" đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approval.approverUsername}).`,
+            message: `Văn bản "${doc.title}" đã quá hạn tại bước ${approval.WorkflowStep.stepName} (${approverName}).`,
             type: 'error',
             referenceType: 'document',
             referenceId: doc.id,

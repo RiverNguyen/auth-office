@@ -7,11 +7,6 @@ export type MobileNotificationType =
   | 'document.status_changed'
   | 'system.announcement';
 
-export type MobileAction = {
-  key: 'approve' | 'reject' | 'sign' | 'view';
-  ref: { kind: 'document'; id: string };
-};
-
 type NotificationRow = {
   id: number;
   title: string;
@@ -67,17 +62,35 @@ export function toMobileChannel(type: MobileNotificationType) {
   return 'requests';
 }
 
-/** Văn bản không công khai: không đưa tiêu đề văn bản vào nội dung (A9). Message gốc có "${doc.title}". */
+/** Văn bản không công khai (Độ mật khác 'cong_khai'): câu chung, không lộ số, trích yếu hay lý do (B3). */
+const SAFE_TITLE: Record<MobileNotificationType, string> = {
+  'document.pending_sign': 'Văn bản cần ký',
+  'document.pending_review': 'Văn bản cần xem xét',
+  'document.sent_back': 'Văn bản bị trả lại',
+  'document.status_changed': 'Văn bản có cập nhật',
+  'system.announcement': 'Thông báo mới',
+};
 const SAFE_BODY: Record<MobileNotificationType, string> = {
   'document.pending_sign': 'Bạn có văn bản mới cần xử lý.',
   'document.pending_review': 'Bạn có văn bản mới cần xử lý.',
-  'document.sent_back': 'Văn bản bị trả lại, cần bạn xử lý lại.',
+  'document.sent_back':
+    'Văn bản của bạn bị trả lại, cần chỉnh và trình ký lại.',
   'document.status_changed': 'Văn bản của bạn có cập nhật trạng thái.',
   'system.announcement': 'Bạn có thông báo mới.',
 };
 
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** Bỏ tiền tố kiểu "[KQ trình ký] - ", câu "Bấm vào đường dẫn…" (app tự mở url) và ngoặc vuông quanh số văn bản. */
+export function toMobileText(text: string): string {
+  return text
+    .replace(/^\s*\[[^\]]*\]\s*-\s*/, '')
+    .replace(/\s*Bấm vào đường dẫn[^.]*\.?/g, '')
+    .replace(/\[([^\]]+)\]/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function toMobileUrl(
   type: MobileNotificationType,
@@ -95,30 +108,6 @@ export function toMobileUrl(
     default:
       return null;
   }
-}
-
-/** Action nhanh chỉ khi người gọi đang có bước chờ khớp loại thông báo (A7: quyền tại thời điểm trả). */
-export function toMobileActions(
-  type: MobileNotificationType,
-  referenceId: number | null,
-  pendingStepAction: string | undefined,
-): MobileAction[] {
-  if (referenceId == null || !pendingStepAction) return [];
-  const ref = { kind: 'document' as const, id: String(referenceId) };
-  const isSignStep = SIGN_STEP_ACTIONS.has(pendingStepAction);
-  if (type === 'document.pending_sign' && isSignStep) {
-    return [
-      { key: 'sign', ref },
-      { key: 'reject', ref },
-    ];
-  }
-  if (type === 'document.pending_review' && !isSignStep) {
-    return [
-      { key: 'approve', ref },
-      { key: 'reject', ref },
-    ];
-  }
-  return [];
 }
 
 /** ISO 8601 theo giờ Việt Nam, ví dụ 2026-11-12T09:30:00+07:00. */
@@ -151,24 +140,34 @@ export function decodeCursor(
   return null;
 }
 
-/** `confidentiality` của văn bản liên quan; khác 'cong_khai' (hoặc không rõ) thì dùng nội dung chung. */
+/** `confidentiality` của văn bản liên quan; khác 'cong_khai' (hoặc không rõ) thì dùng câu chung. */
 export function toMobileItem(
   n: NotificationRow,
-  pendingStepAction: string | undefined,
   confidentiality: string | undefined,
 ) {
   const type = toMobileType(n);
   const isPublic =
     type === 'system.announcement' || confidentiality === 'cong_khai';
+  let title = SAFE_TITLE[type];
+  let body = SAFE_BODY[type];
+  if (isPublic) {
+    title = toMobileText(n.title) || title;
+    const reason = /Lý do:\s*([\s\S]+)$/.exec(n.message)?.[1]?.trim();
+    body =
+      type === 'document.sent_back'
+        ? `Văn bản cần bạn chỉnh và trình ký lại.${reason ? ` Lý do: ${reason}` : ''}`
+        : toMobileText(n.message) || body;
+  }
   return {
     id: String(n.id),
     source: 'boffice' as const,
     type,
-    title: clip(n.title || 'B-Office', 100),
-    body: clip(isPublic ? n.message || SAFE_BODY[type] : SAFE_BODY[type], 240),
+    title: clip(title, 100),
+    body: clip(body, 240),
     url: toMobileUrl(type, n.referenceId),
     read: n.isRead,
     created_at: toVnIso(n.createdAt),
-    actions: toMobileActions(type, n.referenceId, pendingStepAction),
+    // "Để sau" theo tài liệu B-Office 02/12/2026: luôn [] cho tới khi chốt nút nhanh.
+    actions: [] as never[],
   };
 }
