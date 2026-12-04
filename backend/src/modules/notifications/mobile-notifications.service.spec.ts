@@ -44,14 +44,14 @@ function setup(gatewayItems: unknown, env = true) {
       env
         ? (
             {
-              PUSH_GATEWAY_URL: 'http://gw/',
-              PUSH_GATEWAY_SERVICE_KEY: 'k',
+              LOGIN_URL: 'http://gw/',
             } as Record<string, string>
           )[k]
         : undefined,
   };
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
+    status: 200,
     json: () => Promise.resolve({ items: gatewayItems }),
   }) as never;
   const svc = new MobileNotificationsService(
@@ -59,7 +59,7 @@ function setup(gatewayItems: unknown, env = true) {
     supplier as never,
     config as never,
   );
-  return { svc, supplier };
+  return { svc, supplier, prisma };
 }
 
 describe('MobileNotificationsService.buildPush', () => {
@@ -67,14 +67,30 @@ describe('MobileNotificationsService.buildPush', () => {
     const { svc } = setup([
       {
         user_id: '11',
-        tokens: [{ token: 'ExponentPushToken[a]', platform: 'ios' }],
+        tokens: [
+          {
+            mobile_notification_token: 'ExponentPushToken[a]',
+            platform: 'iOS',
+          },
+          {
+            mobile_notification_token: 'ExponentPushToken[a]',
+            platform: 'ios',
+          }, // trùng: bỏ
+          { mobile_notification_token: 'fcm-raw', platform: 'android' }, // sai định dạng: bỏ
+          {
+            mobile_notification_token: 'ExponentPushToken[c]',
+            platform: 'web',
+          },
+        ],
       },
       {
-        user_id: '12',
-        tokens: [{ token: 'ExponentPushToken[b]', platform: 'android' }],
+        user_id: 12, // Gateway có thể trả số
+        tokens: [
+          { mobile_notification_token: 'ExponentPushToken[b]', platform: null },
+        ],
       },
     ]);
-    const push = await svc.buildPush(10, 'ACTOR', 0);
+    const push = await svc.buildPush(10, 'ACTOR', 0, 'mobile-token');
     expect(push?.v).toBe(1);
     expect(push?.notifications.map((n) => n.id)).toEqual(['2', '3']);
     expect(push?.notifications[0]).toMatchObject({
@@ -82,27 +98,86 @@ describe('MobileNotificationsService.buildPush', () => {
       type: 'document.pending_sign',
       url: '/system/signing/10',
       channel: 'approvals',
-      body: 'Bạn có văn bản mới cần xử lý.', // văn bản không công khai
+      title: 'Văn bản cần ký', // văn bản không công khai
+      body: 'Bạn có văn bản mới cần xử lý.',
+      actions: [],
       recipients: [
         {
           user_id: '11',
-          tokens: [{ token: 'ExponentPushToken[a]', platform: 'ios' }],
+          tokens: [
+            { token: 'ExponentPushToken[a]', platform: 'ios' },
+            { token: 'ExponentPushToken[c]', platform: null },
+          ],
         },
       ],
     });
-    const [url, init] = (global.fetch as jest.Mock).mock.calls[0] as [
-      string,
-      { body: string },
-    ];
-    expect(url).toBe('http://gw/internal/device-tokens/lookup');
+    expect(push?.notifications[1].recipients[0]).toEqual({
+      user_id: '12',
+      tokens: [{ token: 'ExponentPushToken[b]', platform: null }],
+    });
+    const calls = (global.fetch as jest.Mock).mock.calls as Array<
+      [string, { body: string; headers: Record<string, string> }]
+    >;
+    expect(calls).toHaveLength(1);
+    const [url, init] = calls[0];
+    expect(url).toBe('http://gw/mobile/auth/notification-tokens');
+    expect(init.headers.Authorization).toBe('Bearer mobile-token');
     expect(JSON.parse(init.body)).toEqual({ user_ids: ['11', '12', '13'] });
   });
 
   it('returns null when gateway not configured, fails, or no tokens', async () => {
-    expect(await setup([], false).svc.buildPush(10, 'actor', 0)).toBeNull();
-    expect(await setup([]).svc.buildPush(10, 'actor', 0)).toBeNull();
+    expect(
+      await setup([], false).svc.buildPush(10, 'actor', 0, 'mobile-token'),
+    ).toBeNull();
+    expect(
+      await setup([]).svc.buildPush(10, 'actor', 0, 'mobile-token'),
+    ).toBeNull();
     const { svc } = setup([]);
     (global.fetch as jest.Mock).mockRejectedValue(new Error('timeout'));
-    expect(await svc.buildPush(10, 'actor', 0)).toBeNull();
+    expect(await svc.buildPush(10, 'actor', 0, 'mobile-token')).toBeNull();
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 401 });
+    expect(await svc.buildPush(10, 'actor', 0, 'mobile-token')).toBeNull();
+  });
+});
+
+describe('MobileNotificationsService.unreadCounts', () => {
+  it('counts case-insensitively by Supplier username, keeps order, 0 for unknown', async () => {
+    const prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([{ k: 'giang.nguyen', n: 143 }]),
+    };
+    const supplier = {
+      findManyByIds: jest
+        .fn()
+        .mockResolvedValue(
+          new Map([[501, { id: 501, username: 'Giang.Nguyen ' }]]),
+        ),
+    };
+    const svc = new MobileNotificationsService(
+      prisma as never,
+      supplier as never,
+      { get: () => undefined } as never,
+    );
+    expect(await svc.unreadCounts('caller', ['502', '501'])).toEqual({
+      items: [
+        { user_id: '502', unread: 0 },
+        { user_id: '501', unread: 143 },
+      ],
+    });
+    // tham số SQL là username đã trim + lowercase
+    expect((prisma.$queryRaw.mock.calls[0] as unknown[]).slice(1)).toEqual([
+      ['giang.nguyen'],
+    ]);
+  });
+
+  it('503 with UNREAD_COUNT_UNAVAILABLE when Supplier lookup fails', async () => {
+    const svc = new MobileNotificationsService(
+      {} as never,
+      { findManyByIds: jest.fn().mockRejectedValue(new Error('x')) } as never,
+      { get: () => undefined } as never,
+    );
+    await expect(svc.unreadCounts('c', ['1'])).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'UNREAD_COUNT_UNAVAILABLE' },
+    });
   });
 });

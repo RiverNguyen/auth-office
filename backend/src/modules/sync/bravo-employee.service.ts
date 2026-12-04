@@ -144,6 +144,16 @@ export class BravoEmployeeService {
   }
 
   /** Map username → FullName từ Bravo vB00UserList (batch). */
+  /** Tên đầy đủ để hiện trong nội dung thông báo; không tra được thì giữ username. */
+  async displayName(username?: string | null): Promise<string> {
+    const u = username?.trim() ?? '';
+    if (!u) return '';
+    const names = await this.findFullNamesByUsernames([u]).catch(
+      () => new Map<string, string>(),
+    );
+    return names.get(u.toLowerCase())?.trim() || u;
+  }
+
   async findFullNamesByUsernames(
     usernames: string[],
   ): Promise<Map<string, string>> {

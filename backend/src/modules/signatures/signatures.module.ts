@@ -7,6 +7,7 @@ import { ApprovalsModule } from '../approvals/approvals.module';
 import { MailerModule } from '../mailer/mailer.module';
 import { MisaEsignModule } from '../misa-esign/misa-esign.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { SyncModule } from '../sync/sync.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     MailerModule,
     MisaEsignModule,
     NotificationsModule,
+    SyncModule,
   ],
   controllers: [SignaturesController],
   providers: [SignaturesService],

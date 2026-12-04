@@ -34,7 +34,9 @@ export class TransformInterceptor<T> implements NestInterceptor<
       /\/office-template\/callback$/i.test(originalUrl) ||
       /\/office-draft\/[^/]+\/callback$/i.test(originalUrl) ||
       // API nội bộ cho Portal trả JSON trần theo hợp đồng, không bọc { statusCode, data }
-      /\/api\/v1\/internal\//i.test(originalUrl)
+      /\/api\/v1\/internal\//i.test(originalUrl) ||
+      // Push Guide v5 A7/A8: body trần { items, next_cursor, unread } / { items }
+      /\/api\/v1\/mobile\/notifications/i.test(originalUrl)
     ) {
       return next.handle() as any;
     }

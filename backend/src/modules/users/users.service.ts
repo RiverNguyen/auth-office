@@ -616,8 +616,19 @@ export class UsersService {
           unknown
         >;
 
+        // User Bravo có tài khoản local vẫn phải mang mảng permissions phẳng như
+        // formatLocalUserForList, nếu không sẽ trượt bộ lọc quyền ở các bước ký/duyệt.
+        const role = normalized.Role as
+          | { RolePermissions?: Array<{ Permission?: { code?: string } }> }
+          | undefined;
+        const permissions =
+          role?.RolePermissions?.map((rp) => rp.Permission?.code).filter(
+            Boolean,
+          ) ?? [];
+
         const merged = {
           ...normalized,
+          permissions,
           employeeCode: row.Code,
           fullName: row.Name || normalized.fullName,
           email: row.email ?? normalized.email,

@@ -315,6 +315,8 @@ export class ApprovalsService {
   ) {
     const approval = await this.findApproval(documentId, approverUsername);
     await this.assertApproveWithoutSignature(documentId, approval.stepId);
+    const approverName =
+      await this.bravoEmployees.displayName(approverUsername);
 
     // Prevent concurrent approve processing by atomic lock
     const { count } = await this.prisma.docApproval.updateMany({
@@ -674,7 +676,7 @@ export class ApprovalsService {
               branchId: doc.branchId,
               username: doc.createdByUsername,
               title: 'Văn bản đã được duyệt',
-              message: `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`,
+              message: `Văn bản "${doc.title}" đã được ${approverName} duyệt tại bước "${currentStep?.stepName ?? ''}".`,
               type: 'approval',
               referenceType: 'document',
               referenceId: documentId,
@@ -699,7 +701,7 @@ export class ApprovalsService {
         ? currentStep?.actionType === 'publish'
           ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`
           : `Văn bản "${doc.title}" đã hoàn tất luồng xử lý và được ban hành tự động.`
-        : `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`;
+        : `Văn bản "${doc.title}" đã được ${approverName} duyệt tại bước "${currentStep?.stepName ?? ''}".`;
       void this.notificationsService.dispatchSmsForUsers(
         [doc.createdByUsername],
         creatorTitle,
@@ -1788,6 +1790,9 @@ export class ApprovalsService {
       if (prevApproval) sendBackToUserId = prevApproval.approverUsername;
     }
 
+    const approverName = await this.bravoEmployees.displayName(
+      approver?.username,
+    );
     const txOps: any[] = [
       this.prisma.docApproval.update({
         where: { id: approval.id },
@@ -1816,7 +1821,7 @@ export class ApprovalsService {
           branchId: doc.branchId,
           username: sendBackToUserId,
           title: `Văn bản bị từ chối: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã bị ${approver?.username ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+          message: `Văn bản "${doc.title}" đã bị ${approverName} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
           type: 'rejection',
           referenceType: 'document',
           referenceId: documentId,
@@ -1845,7 +1850,7 @@ export class ApprovalsService {
       [sendBackToUserId, doc.createdByUsername],
       doc,
       `Văn bản bị từ chối: ${doc.documentNumber}`,
-      `Văn bản "${doc.title}" đã bị ${approver?.username ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+      `Văn bản "${doc.title}" đã bị ${approverName} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
     );
     return { message: 'Từ chối văn bản thành công' };
   }

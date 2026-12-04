@@ -23,7 +23,11 @@ const PUSH_MAX_RECIPIENTS = 200;
 const PUSH_MAX_TOKENS = 500;
 const GATEWAY_TIMEOUT_MS = 2000;
 
-type GatewayToken = { token: string; platform: 'ios' | 'android' };
+const EXPO_TOKEN_RE = /^ExponentPushToken\[[^\]]+\]$/;
+// dbo.users.id là INT: id lớn hơn chắc chắn không có user (tránh tràn tham số SQL).
+const SUPPLIER_ID_MAX = 2_147_483_647;
+
+type GatewayToken = { token: string; platform: 'ios' | 'android' | null };
 
 export type PushEnvelope = {
   v: 1;
@@ -36,6 +40,7 @@ export type PushEnvelope = {
     url: string | null;
     channel: string;
     created_at: string;
+    actions: never[];
     recipients: Array<{ user_id: string; tokens: GatewayToken[] }>;
   }>;
 };
@@ -55,10 +60,16 @@ export class MobileNotificationsService {
     private readonly config: ConfigService,
   ) {}
 
-  async list(username: string, limit: number, cursor?: string) {
+  async list(
+    username: string,
+    limit: number,
+    cursor?: string,
+    unreadOnly = false,
+  ) {
     const after = decodeCursor(cursor);
     const where: Prisma.NotificationWhereInput = {
       username,
+      ...(unreadOnly ? { isRead: false } : {}),
       ...(after
         ? {
             OR: [
@@ -79,33 +90,14 @@ export class MobileNotificationsService {
     ]);
     const page = rows.slice(0, limit);
 
-    const docIds = this.documentIdsOf(page);
-    const [confidentiality, pending] = await Promise.all([
-      this.confidentialityOf(docIds),
-      this.prisma.docApproval.findMany({
-        where: {
-          approverUsername: username,
-          status: 'waiting',
-          action: 'pending',
-          documentId: { in: docIds },
-        },
-        select: {
-          documentId: true,
-          WorkflowStep: { select: { actionType: true } },
-        },
-      }),
-    ]);
-    const stepByDoc = new Map<number, string>(
-      pending.map((p) => [p.documentId, String(p.WorkflowStep.actionType)]),
+    const confidentiality = await this.confidentialityOf(
+      this.documentIdsOf(page),
     );
 
     return {
       items: page.map((n) =>
         toMobileItem(
           n,
-          n.referenceType === 'document' && n.referenceId != null
-            ? stepByDoc.get(n.referenceId)
-            : undefined,
           n.referenceId != null
             ? confidentiality.get(n.referenceId)
             : undefined,
@@ -117,42 +109,48 @@ export class MobileNotificationsService {
     };
   }
 
+  /** `userIds` đã qua DTO: 1–100, không trùng, đúng ^[1-9]\d{0,17}$. */
   async unreadCounts(callerUsername: string, userIds: string[]) {
     this.consumeUnreadQuota(callerUsername);
-    const ids = [...new Set(userIds)];
-    this.logger.log(`unread-counts caller=${callerUsername} n=${ids.length}`);
+    this.logger.log(
+      `unread-counts caller=${callerUsername} n=${userIds.length}`,
+    );
 
     let users: Awaited<ReturnType<SupplierUsersRepository['findManyByIds']>>;
     try {
       users = await this.supplierUsers.findManyByIds(
-        ids.filter((id) => /^\d+$/.test(id)).map(Number),
+        userIds.map(Number).filter((id) => id <= SUPPLIER_ID_MAX),
         true,
       );
     } catch {
-      // Không trả 0 giả: app cần biết nguồn lỗi để bỏ badge (A6).
-      throw new ServiceUnavailableException(
-        'Không tra được người dùng Supplier',
-      );
+      // Không trả 0 giả: app cần biết nguồn lỗi để bỏ badge.
+      throw new ServiceUnavailableException({
+        message: 'Không tra được người dùng Supplier',
+        code: 'UNREAD_COUNT_UNAVAILABLE',
+      });
     }
 
-    const usernames = [...users.values()].map((u) => u.username);
-    const grouped = usernames.length
-      ? await this.prisma.notification.groupBy({
-          by: ['username'],
-          where: { username: { in: usernames }, isRead: false },
-          _count: { _all: true },
-        })
+    // notifications.username là username local B-Office, có thể khác hoa/thường hoặc khoảng trắng
+    // so với dbo.users.username → so khớp không phân biệt hoa thường (nguyên nhân unread-counts = 0).
+    const keyOf = (u: string) => u.trim().toLowerCase();
+    const keys = [
+      ...new Set([...users.values()].map((u) => keyOf(u.username))),
+    ];
+    const grouped = keys.length
+      ? await this.prisma.$queryRaw<Array<{ k: string; n: number }>>`
+          SELECT LOWER(TRIM(username)) AS k, COUNT(*)::int AS n
+          FROM notifications
+          WHERE is_read = false AND LOWER(TRIM(username)) = ANY(${keys})
+          GROUP BY 1`
       : [];
-    const unreadByUsername = new Map(
-      grouped.map((g) => [g.username, g._count._all]),
-    );
+    const unreadByKey = new Map(grouped.map((g) => [g.k, Number(g.n)]));
 
     return {
-      items: ids.map((id) => {
-        const user = /^\d+$/.test(id) ? users.get(Number(id)) : undefined;
+      items: userIds.map((id) => {
+        const user = users.get(Number(id));
         return {
           user_id: id,
-          unread: user ? (unreadByUsername.get(user.username) ?? 0) : 0,
+          unread: user ? (unreadByKey.get(keyOf(user.username)) ?? 0) : 0,
         };
       }),
     };
@@ -174,13 +172,14 @@ export class MobileNotificationsService {
     documentId: number,
     actorUsername: string,
     sinceId: number,
+    gatewayToken: string,
   ): Promise<PushEnvelope | null> {
     try {
-      const gatewayUrl = this.config.get<string>('PUSH_GATEWAY_URL')?.trim();
-      const serviceKey = this.config
-        .get<string>('PUSH_GATEWAY_SERVICE_KEY')
-        ?.trim();
-      if (!gatewayUrl || !serviceKey) return null;
+      const gatewayUrl = this.config
+        .get<string>('LOGIN_URL')
+        ?.trim()
+        .replace(/\/+$/, '');
+      if (!gatewayUrl || !gatewayToken) return null;
 
       const [rows, doc] = await Promise.all([
         this.prisma.notification.findMany({
@@ -205,7 +204,7 @@ export class MobileNotificationsService {
         .filter((n) => n.username.toLowerCase() !== actor)
         .map((n) => ({
           row: n,
-          item: toMobileItem(n, undefined, doc.confidentiality),
+          item: toMobileItem(n, doc.confidentiality),
         }))
         // A3: status_changed chỉ gửi người tạo văn bản (thông báo ban hành cho cả công ty không push).
         .filter(
@@ -219,10 +218,15 @@ export class MobileNotificationsService {
       const supplier = await this.supplierUsers.findManyByUsernames(
         items.map(({ row }) => row.username),
       );
-      const userIdOf = (username: string) => {
-        const u = supplier.get(username.toLowerCase());
-        return u ? String(u.id) : null;
-      };
+      // Khớp như unread-counts: bỏ khoảng trắng + không phân biệt hoa thường.
+      const idByKey = new Map(
+        [...supplier.values()].map((u) => [
+          u.username.trim().toLowerCase(),
+          String(u.id),
+        ]),
+      );
+      const userIdOf = (username: string) =>
+        idByKey.get(username.trim().toLowerCase()) ?? null;
       const userIds = [
         ...new Set(
           items
@@ -234,7 +238,7 @@ export class MobileNotificationsService {
 
       const tokensByUser = await this.lookupTokens(
         gatewayUrl,
-        serviceKey,
+        gatewayToken,
         userIds,
       );
       if (!tokensByUser) return null;
@@ -255,6 +259,7 @@ export class MobileNotificationsService {
           url: item.url,
           channel: toMobileChannel(item.type),
           created_at: item.created_at,
+          actions: [],
           recipients: [{ user_id: userId, tokens }],
         });
       }
@@ -274,44 +279,80 @@ export class MobileNotificationsService {
     }
   }
 
+  private async postTokens(base: string, token: string, userIds: string[]) {
+    return fetch(`${base}/mobile/auth/notification-tokens`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ user_ids: userIds }),
+      signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+    }).catch((err: unknown) => {
+      this.logger.warn(
+        `notification-tokens failed (${err instanceof Error ? err.name : 'error'}) ids=${userIds.length}`,
+      );
+      return null;
+    });
+  }
+
+  /**
+   * Gateway: POST {LOGIN_URL}/mobile/auth/notification-tokens (mục 3.5), gọi 1 lần, không thử lại.
+   * Lỗi HTTP/timeout/JSON sai → null (bỏ khoá push), log warn chỉ status và số id, không log token.
+   */
   private async lookupTokens(
     gatewayUrl: string,
-    serviceKey: string,
+    gatewayToken: string,
     userIds: string[],
   ): Promise<Map<string, GatewayToken[]> | null> {
-    const res = await fetch(
-      `${gatewayUrl.replace(/\/+$/, '')}/internal/device-tokens/lookup`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Service-Key': serviceKey,
-        },
-        body: JSON.stringify({ user_ids: userIds }),
-        signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
-      },
-    );
+    const res = await this.postTokens(gatewayUrl, gatewayToken, userIds);
+    if (!res) return null;
     if (!res.ok) {
-      this.logger.warn(`device-tokens/lookup HTTP ${res.status}`);
+      this.logger.warn(
+        `notification-tokens HTTP ${res.status} ids=${userIds.length}`,
+      );
       return null;
     }
-    const body = (await res.json()) as {
+    const body = (await res.json().catch(() => null)) as {
       items?: unknown;
-      data?: { items?: unknown };
-    };
-    const raw = Array.isArray(body.items) ? body.items : body.data?.items;
-    if (!Array.isArray(raw)) return null;
+    } | null;
+    if (!Array.isArray(body?.items)) {
+      this.logger.warn(
+        `notification-tokens invalid JSON ids=${userIds.length}`,
+      );
+      return null;
+    }
 
     const map = new Map<string, GatewayToken[]>();
-    for (const entry of raw as Array<{ user_id?: unknown; tokens?: unknown }>) {
-      if (typeof entry?.user_id !== 'string' || !Array.isArray(entry.tokens))
+    for (const entry of body.items as Array<{
+      user_id?: unknown;
+      tokens?: unknown;
+    }>) {
+      const userId = entry?.user_id;
+      if (
+        (typeof userId !== 'string' && typeof userId !== 'number') ||
+        !Array.isArray(entry.tokens)
+      )
         continue;
-      const tokens = (entry.tokens as Array<Partial<GatewayToken>>).filter(
-        (t): t is GatewayToken =>
-          typeof t?.token === 'string' &&
-          (t.platform === 'ios' || t.platform === 'android'),
-      );
-      if (tokens.length) map.set(entry.user_id, tokens);
+      const seen = new Set<string>();
+      const tokens: GatewayToken[] = [];
+      for (const t of entry.tokens as Array<{
+        mobile_notification_token?: unknown;
+        platform?: unknown;
+      }>) {
+        const token = t?.mobile_notification_token;
+        if (typeof token !== 'string' || !EXPO_TOKEN_RE.test(token)) continue;
+        if (seen.has(token)) continue;
+        seen.add(token);
+        const p =
+          typeof t.platform === 'string' ? t.platform.toLowerCase() : null;
+        tokens.push({
+          token,
+          platform: p === 'ios' || p === 'android' ? p : null,
+        });
+      }
+      if (tokens.length) map.set(String(userId), tokens);
     }
     return map;
   }
@@ -349,7 +390,11 @@ export class MobileNotificationsService {
     }
     if (++win.count > UNREAD_LIMIT_PER_MIN) {
       throw new HttpException(
-        'Quá 60 request mỗi phút',
+        {
+          message: 'Quá 60 request mỗi phút',
+          code: 'RATE_LIMITED',
+          retryAfter: Math.ceil((win.start + 60_000 - now) / 1000),
+        },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }

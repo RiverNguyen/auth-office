@@ -1,3 +1,4 @@
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 import {
   Injectable,
   NotFoundException,
@@ -61,6 +62,7 @@ export class SignaturesService {
     private readonly workflowStepMail: WorkflowStepMailService,
     private readonly mailerService: MailerService,
     private readonly misaEsignService: MisaEsignService,
+    private readonly bravoEmployees: BravoEmployeeService,
   ) {}
 
   private autoPublishIfWorkflowCompleted(
@@ -850,6 +852,7 @@ export class SignaturesService {
     dto: SignDocumentDto,
     ipAddress: string,
   ) {
+    const signerName = await this.bravoEmployees.displayName(signerUsername);
     const doc = await this.prisma.document.findUnique({
       where: { id: documentId },
       include: {
@@ -956,7 +959,7 @@ export class SignaturesService {
           branchId,
           username: doc.createdByUsername,
           title: `Văn bản đã được ký số: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã được ký số thành công.`,
+          message: `Văn bản "${doc.title}" đã được ${signerName} ký số thành công.`,
           type: 'signature',
           referenceType: 'document',
           referenceId: documentId,
@@ -1110,6 +1113,7 @@ export class SignaturesService {
       };
     }
 
+    const signerName = await this.bravoEmployees.displayName(signerUsername);
     const txOps: any[] = [
       this.prisma.document.update({
         where: { id: documentId },
@@ -1138,7 +1142,7 @@ export class SignaturesService {
           branchId: doc.branchId,
           username: sendBackToUserId,
           title: `Văn bản bị ${rejectMeta.notificationLabel}: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã bị ${signerUsername} ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+          message: `Văn bản "${doc.title}" đã bị ${signerName} ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
           type: 'rejection',
           referenceType: 'document',
           referenceId: documentId,
@@ -1167,7 +1171,7 @@ export class SignaturesService {
       [sendBackToUserId, doc.createdByUsername],
       doc,
       `Văn bản bị ${rejectMeta.notificationLabel}: ${doc.documentNumber}`,
-      `Văn bản "${doc.title}" đã bị ${signerUsername} ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
+      `Văn bản "${doc.title}" đã bị ${signerName} ${rejectMeta.notificationLabel} tại bước "${currentStep?.stepName ?? ''}". Lý do: ${reason}`,
     );
 
     void this.systemLog
@@ -2395,6 +2399,7 @@ export class SignaturesService {
     dto?: FinalizeSigningDto,
   ) {
     const doc = await this.checkSignPermission(documentId, signerUsername);
+    const signerName = await this.bravoEmployees.displayName(signerUsername);
 
     const verifiedSession = await this.ensureSessionForFinalize(
       dto?.sessionId?.trim() || undefined,
@@ -2730,7 +2735,7 @@ export class SignaturesService {
               branchId: doc.branchId,
               username: doc.createdByUsername,
               title: `Văn bản đã được xác nhận ký hộ: ${doc.documentNumber}`,
-              message: `Văn bản "${doc.title}" đã được xác nhận ký hộ thành công (${totalPdfCount} file).`,
+              message: `Văn bản "${doc.title}" đã được ${signerName} xác nhận ký hộ thành công (${totalPdfCount} file).`,
               type: 'signature',
               referenceType: 'document',
               referenceId: documentId,
@@ -2893,7 +2898,7 @@ export class SignaturesService {
               branchId: doc.branchId,
               username: doc.createdByUsername,
               title: `Văn bản đã được ký số: ${doc.documentNumber}`,
-              message: `Văn bản "${doc.title}" đã được ký số thành công bằng phần mềm CA.`,
+              message: `Văn bản "${doc.title}" đã được ${signerName} ký số thành công bằng phần mềm CA.`,
               type: 'signature',
               referenceType: 'document',
               referenceId: documentId,
@@ -3482,12 +3487,12 @@ export class SignaturesService {
                   ? `Văn bản đã được ký duyệt: ${doc.documentNumber}`
                   : `Văn bản đã được ký số: ${doc.documentNumber}`,
             message: isDelegatedToUser
-              ? `Văn bản "${doc.title}" đã được ký hộ thành công (${totalPdfCount} file). Chuyển sang bước tiếp theo.`
+              ? `Văn bản "${doc.title}" đã được ${signerName} ký hộ thành công (${totalPdfCount} file). Chuyển sang bước tiếp theo.`
               : stepWasInitialOnly
-                ? `Văn bản "${doc.title}" đã được ký nháy thành công (${totalPdfCount} file).`
+                ? `Văn bản "${doc.title}" đã được ${signerName} ký nháy thành công (${totalPdfCount} file).`
                 : stepWasApproval
-                  ? `Văn bản "${doc.title}" đã được ký duyệt thành công (${totalPdfCount} file).`
-                  : `Văn bản "${doc.title}" đã được ký số thành công (${totalPdfCount} file).`,
+                  ? `Văn bản "${doc.title}" đã được ${signerName} ký duyệt thành công (${totalPdfCount} file).`
+                  : `Văn bản "${doc.title}" đã được ${signerName} ký số thành công (${totalPdfCount} file).`,
             type: 'signature',
             referenceType: 'document',
             referenceId: documentId,

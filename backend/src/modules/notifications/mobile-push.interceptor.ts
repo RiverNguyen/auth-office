@@ -7,9 +7,9 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import {
+  ApiBearerAuth,
   ApiExtraModels,
   ApiProperty,
-  ApiPropertyOptional,
   ApiResponse,
   getSchemaPath,
 } from '@nestjs/swagger';
@@ -20,14 +20,14 @@ import { MobileNotificationsService } from './mobile-notifications.service';
 class PushTokenDto {
   @ApiProperty({ example: 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]' })
   token!: string;
-  @ApiProperty({ enum: ['ios', 'android'] })
-  platform!: string;
+  @ApiProperty({ type: String, enum: ['ios', 'android'], nullable: true })
+  platform!: string | null;
 }
 
 class PushRecipientDto {
-  @ApiProperty({ example: '123', description: 'id user Bateco Supplier' })
+  @ApiProperty({ example: '502', description: 'id user Bateco Supplier' })
   user_id!: string;
-  @ApiProperty({ type: [PushTokenDto] })
+  @ApiProperty({ type: [PushTokenDto], minItems: 1 })
   tokens!: PushTokenDto[];
 }
 
@@ -37,7 +37,7 @@ class PushNotificationDto {
     description: 'Trùng id trong danh sách thông báo',
   })
   id!: string;
-  @ApiProperty({ example: 'boffice' })
+  @ApiProperty({ enum: ['boffice'] })
   source!: string;
   @ApiProperty({
     enum: [
@@ -52,18 +52,24 @@ class PushNotificationDto {
   title!: string;
   @ApiProperty({ maxLength: 240 })
   body!: string;
-  @ApiProperty({ nullable: true, example: '/system/signing/5521' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '/system/documents/389',
+  })
   url!: string | null;
-  @ApiPropertyOptional({ enum: ['approvals', 'requests', 'default'] })
-  channel?: string;
-  @ApiProperty({ example: '2026-11-12T09:30:00+07:00' })
+  @ApiProperty({ enum: ['approvals', 'requests', 'default'] })
+  channel!: string;
+  @ApiProperty({ format: 'date-time', example: '2026-12-02T09:31:00+07:00' })
   created_at!: string;
-  @ApiProperty({ type: [PushRecipientDto] })
+  @ApiProperty({ type: 'array', items: { type: 'object' }, example: [] })
+  actions!: unknown[];
+  @ApiProperty({ type: [PushRecipientDto], minItems: 1, maxItems: 200 })
   recipients!: PushRecipientDto[];
 }
 
 export class PushEnvelopeDto {
-  @ApiProperty({ example: 1 })
+  @ApiProperty({ enum: [1] })
   v!: number;
   @ApiProperty({ type: [PushNotificationDto], minItems: 1, maxItems: 20 })
   notifications!: PushNotificationDto[];
@@ -87,7 +93,15 @@ export class MobilePushInterceptor implements NestInterceptor {
     >();
     const documentId = Number(req.params?.documentId);
     const actor = req.user?.sub;
-    if (!req.mobileAdapted || !actor || !Number.isInteger(documentId)) {
+    // Gateway nhận chính token mobile của app (mobile-access đã xác thực ở middleware).
+    const auth = req.headers.authorization ?? '';
+    const gatewayToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    if (
+      !req.mobileAdapted ||
+      !actor ||
+      !gatewayToken ||
+      !Number.isInteger(documentId)
+    ) {
       return next.handle();
     }
 
@@ -96,7 +110,12 @@ export class MobilePushInterceptor implements NestInterceptor {
 
     return next.handle().pipe(
       mergeMap(async (result: unknown) => {
-        const push = await this.mobile.buildPush(documentId, actor, sinceId);
+        const push = await this.mobile.buildPush(
+          documentId,
+          actor,
+          sinceId,
+          gatewayToken,
+        );
         if (!push) return result;
         http.getResponse<Response>().setHeader('Cache-Control', 'no-store');
         return result !== null && typeof result === 'object' && 'data' in result
@@ -111,6 +130,7 @@ export class MobilePushInterceptor implements NestInterceptor {
 export const MobilePush = () =>
   applyDecorators(
     UseInterceptors(MobilePushInterceptor),
+    ApiBearerAuth('MobileBearerAuth'),
     ApiExtraModels(PushEnvelopeDto),
     ApiResponse({
       status: 201,

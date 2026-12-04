@@ -4,11 +4,14 @@ import {
   ArgumentsHost,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger('MobileApi');
+
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -29,6 +32,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
       }
     } else if (exception instanceof Error) {
       message = exception.message;
+    }
+
+    // App mobile không gửi log về: ghi lỗi để dò (không ghi query/header vì có thể chứa token).
+    const req = ctx.getRequest<Request & { mobileAdapted?: boolean }>();
+    if (req?.mobileAdapted) {
+      this.logger.warn(
+        `${req.method} ${(req.originalUrl ?? req.url ?? '').split('?')[0]} -> ${status}${code ? ` ${code}` : ''}: ${Array.isArray(message) ? message.join('; ') : message}`,
+      );
     }
 
     if (response.headersSent) {

@@ -54,7 +54,9 @@ async function bootstrap() {
       ? header.slice(7).trim()
       : auth.readSessionTokens(req).accessToken;
     const deny = () =>
-      res.status(401).json({ statusCode: 401, message: 'Vui lòng đăng nhập để tải file' });
+      res
+        .status(401)
+        .json({ statusCode: 401, message: 'Vui lòng đăng nhập để tải file' });
     if (!token) return deny();
     auth.authenticateAccessToken(token).then(() => next(), deny);
   });
@@ -168,6 +170,14 @@ async function bootstrap() {
       metadata: { type: 'object', additionalProperties: true },
     },
   };
+  // App gọi /api/mobile/v1/notifications*; handler thật ở /api/v1/mobile/notifications* (rewrite).
+  for (const path of Object.keys(document.paths)) {
+    if (path.startsWith('/api/v1/mobile/notifications')) {
+      document.paths[path.replace('/api/v1/mobile/', '/api/mobile/v1/')] =
+        document.paths[path];
+      delete document.paths[path];
+    }
+  }
   SwaggerModule.setup('api-docs', app, document);
 
   const port = process.env.PORT ?? 4000;

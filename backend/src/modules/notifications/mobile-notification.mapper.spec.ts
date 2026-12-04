@@ -1,8 +1,8 @@
 import {
   decodeCursor,
   encodeCursor,
-  toMobileActions,
   toMobileItem,
+  toMobileText,
   mobileTypeForStep,
   toMobileType,
   toVnIso,
@@ -39,50 +39,43 @@ describe('mobile notification mapper', () => {
     ).toBe('system.announcement');
   });
 
-  it('only gives actions matching the caller pending step', () => {
-    expect(
-      toMobileActions('document.pending_sign', 5521, 'sign').map((a) => a.key),
-    ).toEqual(['sign', 'reject']);
-    expect(
-      toMobileActions('document.pending_review', 5521, 'review').map(
-        (a) => a.key,
-      ),
-    ).toEqual(['approve', 'reject']);
-    expect(toMobileActions('document.pending_sign', 5521, 'review')).toEqual(
-      [],
-    );
-    expect(toMobileActions('document.pending_sign', 5521, undefined)).toEqual(
-      [],
-    );
-  });
-
-  it('formats items per A7 and hides body of non-public documents', () => {
+  it('formats items and hides content of non-public documents', () => {
     const row = {
       id: 7,
-      title: '🔵 Văn bản cần Duyệt',
-      message: 'Văn bản "Kế hoạch mật" đang chờ bạn xét duyệt',
-      mobileType: 'document.pending_review',
+      title: '[KQ trình ký] - Văn bản [TEST-S124-008] bị trả lại',
+      message:
+        'Văn bản [TEST-S124-008] bị trả lại. Bấm vào đường dẫn để trình ký lại văn bản cập nhật. Lý do: Sai số liệu',
+      mobileType: 'document.sent_back',
       ...doc,
       isRead: false,
       createdAt: new Date('2026-11-12T01:10:00Z'),
     };
-    const item = toMobileItem(row, 'review', 'cong_khai');
-    expect(item).toMatchObject({
+    expect(toMobileItem(row, 'cong_khai')).toEqual({
       id: '7',
       source: 'boffice',
-      type: 'document.pending_review',
-      body: row.message,
-      url: '/system/signing/5521?from=review',
+      type: 'document.sent_back',
+      title: 'Văn bản TEST-S124-008 bị trả lại',
+      body: 'Văn bản cần bạn chỉnh và trình ký lại. Lý do: Sai số liệu',
+      url: '/system/documents/5521',
       read: false,
       created_at: '2026-11-12T08:10:00+07:00',
+      actions: [],
     });
-    expect(item.actions[0].ref).toEqual({ kind: 'document', id: '5521' });
-    expect(toMobileItem(row, undefined, 'mat').body).toBe(
-      'Bạn có văn bản mới cần xử lý.',
+    for (const conf of ['mat', undefined]) {
+      expect(toMobileItem(row, conf)).toMatchObject({
+        title: 'Văn bản bị trả lại',
+        body: 'Văn bản của bạn bị trả lại, cần chỉnh và trình ký lại.',
+      });
+    }
+    const review = { ...row, mobileType: 'document.pending_review' };
+    expect(toMobileItem(review, 'cong_khai').url).toBe(
+      '/system/signing/5521?from=review',
     );
-    expect(toMobileItem(row, undefined, undefined).body).toBe(
-      'Bạn có văn bản mới cần xử lý.',
-    );
+    expect(
+      toMobileText(
+        'Văn bản [X-1] đã được phát hành. Bấm vào đường dẫn để xem chi tiết văn bản.',
+      ),
+    ).toBe('Văn bản X-1 đã được phát hành.');
     expect(toVnIso(new Date('2026-11-12T17:30:00Z'))).toBe(
       '2026-11-13T00:30:00+07:00',
     );

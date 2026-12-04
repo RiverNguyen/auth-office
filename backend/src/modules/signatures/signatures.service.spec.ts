@@ -6,6 +6,7 @@ import { ApprovalsService } from '../approvals/approvals.service';
 import { WorkflowStepMailService } from '../mailer/workflow-step-mail.service';
 import { MailerService } from '../mailer/mailer.service';
 import { MisaEsignService } from '../misa-esign/misa-esign.service';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 import { NotFoundException } from '@nestjs/common';
 
 describe('SignaturesService', () => {
@@ -77,6 +78,10 @@ describe('SignaturesService', () => {
           useValue: {
             finalizePadesPdf: jest.fn(),
           },
+        },
+        {
+          provide: BravoEmployeeService,
+          useValue: { displayName: jest.fn((u: string) => u) },
         },
       ],
     }).compile();

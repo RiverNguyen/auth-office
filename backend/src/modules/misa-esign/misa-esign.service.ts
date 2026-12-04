@@ -1168,6 +1168,10 @@ export class MisaEsignService {
         certAlias,
         misaUserName,
       );
+      // Chẩn đoán MISA_NO_SIGNATURE_IMAGE: xem MISA trả field nào (không in giá trị).
+      this.logger.log(
+        `[MISA] cert detail keys: ${Object.keys(cert || {}).join(',')}`,
+      );
       const rawList =
         cert?.signatureImages ||
         cert?.signatures ||
