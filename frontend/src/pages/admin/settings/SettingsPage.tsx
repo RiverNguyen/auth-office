@@ -9,7 +9,7 @@ import RoleListPage from '../roles/RoleListPage';
 import PermissionMatrixPage from '../permissions/PermissionMatrixPage';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import AllowedExtensionsBreakdown from '@/components/AllowedExtensionsBreakdown';
-import { DEFAULT_ALLOWED_EXTS_STRING } from '@/utils/allowedFileExtensions';
+import { DEFAULT_ALLOWED_EXTS_STRING, validateUploadFile } from '@/utils/allowedFileExtensions';
 
 const SettingsPage: React.FC = () => {
     const { notification } = App.useApp();
@@ -715,8 +715,15 @@ const SettingsPage: React.FC = () => {
                                                                     customRequest={async ({ file, onSuccess, onError }) => {
                                                                         try {
                                                                             setUploading(true);
+                                                                            const uploadFile = file as File;
+                                                                            const unsafeErr = await validateUploadFile(uploadFile);
+                                                                            if (unsafeErr) {
+                                                                                message.error(unsafeErr);
+                                                                                onError?.(new Error(unsafeErr));
+                                                                                return;
+                                                                            }
                                                                             const formData = new FormData();
-                                                                            formData.append('file', file as File);
+                                                                            formData.append('file', uploadFile);
                                                                             const res = await apiClient.post('/api/v1/upload/image', formData, {
                                                                                 headers: { 'Content-Type': 'multipart/form-data' },
                                                                             });
@@ -729,7 +736,8 @@ const SettingsPage: React.FC = () => {
                                                                             }
                                                                             onSuccess?.(res.data);
                                                                         } catch (err: any) {
-                                                                            message.error('Upload logo thất bại');
+                                                                            const msg = err?.response?.data?.message;
+                                                                            message.error(Array.isArray(msg) ? msg.join(', ') : (msg || 'Upload logo thất bại'));
                                                                             onError?.(err);
                                                                         } finally {
                                                                             setUploading(false);

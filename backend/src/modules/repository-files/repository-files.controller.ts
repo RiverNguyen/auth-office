@@ -26,9 +26,10 @@ import { CreateRepositoryFileDto } from './dto/create-repository-file.dto';
 import { QueryRepositoryFilesDto } from './dto/query-repository-files.dto';
 import { UpdateRepositoryFileDto } from './dto/update-repository-file.dto';
 import { RepositoryFilesService } from './repository-files.service';
+import { assertSafeUploadFilename } from '../fs/upload-safety.util';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
 
 const UPLOAD_DIR = join(process.cwd(), 'uploads', 'repository');
-const BLOCKED_EXTS = new Set(['.exe', '.bat', '.cmd', '.sh', '.js', '.mjs', '.msi']);
 
 @ApiTags('Kho tài liệu')
 @ApiBearerAuth()
@@ -59,11 +60,12 @@ export class RepositoryFilesController {
       }),
       limits: { fileSize: 2048 * 1024 * 1024 },
       fileFilter: (_req, file, cb) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
-        if (BLOCKED_EXTS.has(ext)) {
-          return cb(new BadRequestException('Định dạng file không được phép upload'), false);
+        try {
+          assertSafeUploadFilename(decodeUploadedFileName(String(file.originalname)));
+          cb(null, true);
+        } catch (error) {
+          cb(error as BadRequestException, false);
         }
-        cb(null, true);
       },
     }),
   )

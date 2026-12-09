@@ -17,6 +17,12 @@ import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import { existsSync, mkdirSync } from 'fs';
 import { randomBytes } from 'crypto';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
+import {
+  assertSafeDiskUpload,
+  assertSafeUploadFilename,
+} from '../fs/upload-safety.util';
+import { VirusScanService } from '../fs/virus-scan.service';
 
 const UPLOAD_DIR = join(process.cwd(), 'uploads');
 
@@ -24,6 +30,8 @@ const UPLOAD_DIR = join(process.cwd(), 'uploads');
 @ApiBearerAuth()
 @Controller('upload')
 export class UploadController {
+  constructor(private readonly virusScan: VirusScanService) {}
+
   @Post('image')
   @ApiOperation({ summary: 'Upload ảnh (logo, avatar...)' })
   @ApiConsumes('multipart/form-data')
@@ -44,7 +52,13 @@ export class UploadController {
       }),
       limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
       fileFilter: (_req: any, file: any, cb: any) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         const imageTypes = ['.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp'];
         if (!imageTypes.includes(ext)) {
           return cb(
@@ -83,8 +97,10 @@ export class UploadController {
       },
     }),
   )
-  uploadImage(@UploadedFile() file: any) {
+  async uploadImage(@UploadedFile() file: any) {
     if (!file) throw new BadRequestException('Vui lòng chọn file');
+    const originalName = decodeUploadedFileName(String(file.originalname));
+    await assertSafeDiskUpload(file.path, originalName, file.mimetype, this.virusScan);
     return {
       message: 'Upload thành công',
       data: { url: `/uploads/${file.filename}`, filename: file.filename },

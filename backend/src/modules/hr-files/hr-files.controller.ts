@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -29,6 +30,7 @@ import {
   HrListDto,
   HrUpdateDto,
   HrUploadDto,
+  HrZipDto,
 } from './dto/hr-files.dto';
 import { HrFilesService } from './hr-files.service';
 
@@ -99,6 +101,22 @@ export class HrFilesController {
       dto.employee,
       dto.parentId,
       file,
+    );
+  }
+
+  @Post('zip')
+  @ApiOperation({
+    summary: 'Tải ZIP nhiều file/folder hồ sơ (bỏ id = cả hồ sơ nhân viên)',
+  })
+  async zip(
+    @Body() dto: HrZipDto,
+    @CurrentUser() user: JwtUser,
+    @Req() req: { res: any },
+  ) {
+    return this.service.zipDownload(
+      await this.service.actor(user),
+      dto.items,
+      req.res,
     );
   }
 

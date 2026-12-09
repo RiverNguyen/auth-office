@@ -20,6 +20,8 @@ import {
   FolderFilled,
   FolderOpenOutlined,
   HomeFilled,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -47,12 +49,18 @@ import {
   type UploadBatch,
   type UploadItem,
 } from "./folderUpload";
+import { getUnsafeUploadFilenameError } from "@/utils/allowedFileExtensions";
 import "./FileManagerPage.css";
 
 const ROOT = "root";
 // Ổ dùng chung cả chi nhánh, không phải file riêng của từng người
 const ROOT_NAME = "File chung";
 const VIEW_KEY = "fm-view";
+const SIDE_W_KEY = "fm-side-width";
+const SIDE_HIDE_KEY = "fm-side-hidden";
+const SIDE_W_DEFAULT = 300;
+const SIDE_W_MIN = 200;
+const SIDE_W_MAX = 480;
 const DND_TYPE = "application/x-fm-nodes";
 const keyOf = (id: string | null) => id ?? ROOT;
 
@@ -137,6 +145,13 @@ const FileManagerPage: React.FC = () => {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [dragging, setDragging] = useState<string[]>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [sideWidth, setSideWidth] = useState(() => {
+    const n = Number(localStorage.getItem(SIDE_W_KEY));
+    return Number.isFinite(n) && n >= SIDE_W_MIN && n <= SIDE_W_MAX ? n : SIDE_W_DEFAULT;
+  });
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem(SIDE_HIDE_KEY) === "1");
+  const sideWidthRef = useRef(sideWidth);
+  sideWidthRef.current = sideWidth;
   const dragIds = useRef<string[]>([]);
 
   // Màn cảm ứng không có double-click: chạm 1 lần là mở, đang chọn thì chạm để chọn thêm
@@ -246,7 +261,8 @@ const FileManagerPage: React.FC = () => {
     refreshDrive();
   };
 
-  const select = (id: string, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
+  // Click = chọn thêm/bỏ (không cần Ctrl); Shift = chọn dải; Esc / click nền = bỏ chọn
+  const select = (id: string, e: { shiftKey: boolean }) => {
     if (e.shiftKey && anchor) {
       const ids = rows.map((n) => n.id);
       const [from, to] = [ids.indexOf(anchor), ids.indexOf(id)].sort((a, b) => a - b);
@@ -254,11 +270,40 @@ const FileManagerPage: React.FC = () => {
       return;
     }
     setAnchor(id);
-    if (e.ctrlKey || e.metaKey) {
-      setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-    } else {
-      setSelected([id]);
-    }
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const selectAll = () => {
+    setSelected(rows.map((n) => n.id));
+    setAnchor(rows[0]?.id ?? null);
+  };
+
+  const toggleSide = () => {
+    setSideHidden((h) => {
+      const next = !h;
+      localStorage.setItem(SIDE_HIDE_KEY, next ? "1" : "0");
+      return next;
+    });
+  };
+
+  const startSideResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sideWidthRef.current;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    const onMove = (ev: PointerEvent) => {
+      const w = Math.min(SIDE_W_MAX, Math.max(SIDE_W_MIN, startW + ev.clientX - startX));
+      sideWidthRef.current = w;
+      setSideWidth(w);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      localStorage.setItem(SIDE_W_KEY, String(sideWidthRef.current));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   };
 
   // Chuột phải vào mục chưa chọn thì chọn riêng mục đó (như Drive)
@@ -321,6 +366,27 @@ const FileManagerPage: React.FC = () => {
     for (const [i, [, g]] of [...groups.entries()].entries()) {
       const { id } = tasks[i];
       try {
+        const failed: string[] = [];
+        let lastError = "";
+        const safeFiles: UploadItem[] = [];
+        for (const item of g.files) {
+          const err = getUnsafeUploadFilenameError(item.file.name);
+          if (err) {
+            failed.push(item.path);
+            lastError = err;
+          } else {
+            safeFiles.push(item);
+          }
+        }
+        // Không tạo thư mục rỗng nếu toàn bộ file trong nhóm đều không hợp lệ
+        if (g.files.length > 0 && safeFiles.length === 0) {
+          patch(id, {
+            status: "error",
+            error: g.isFolder ? `${failed.length}/${g.files.length} file lỗi: ${lastError}` : lastError,
+          });
+          continue;
+        }
+
         // Đường dẫn tương đối → id thư mục đã tạo (server tự đổi tên nếu trùng, vd. "A (1)")
         const folderIds = new Map<string, string | null>([["", parentId]]);
         for (const dir of g.dirs) {
@@ -330,11 +396,9 @@ const FileManagerPage: React.FC = () => {
           folderIds.set(dir, created.id);
         }
 
-        const total = g.files.reduce((s, f) => s + f.file.size, 0) || 1;
+        const total = safeFiles.reduce((s, f) => s + f.file.size, 0) || 1;
         const sent = new Map<string, number>();
-        const failed: string[] = [];
-        let lastError = "";
-        await runPool(g.files, 3, async ({ file, path }) => {
+        await runPool(safeFiles, 3, async ({ file, path }) => {
           const dir = path.slice(0, Math.max(0, path.lastIndexOf("/")));
           try {
             await fsService.upload(folderIds.get(dir) ?? null, file, (percent) => {
@@ -376,10 +440,20 @@ const FileManagerPage: React.FC = () => {
       .catch((error) => messageApi.error(errorText(error, "Không đọc được thư mục kéo vào")));
   };
 
-  const download = (n: FsNode) =>
-    run("Không tải được file", async () => {
-      window.location.href = await fsService.downloadUrl(n.id);
-    });
+  const canDownloadNodes = (nodes: FsNode[]) => {
+    if (!nodes.length) return false;
+    if (nodes.length === 1 && nodes[0].type === "file") return true;
+    // Folder / nhiều mục: chỉ ZIP trong Hồ sơ nhân sự (không gồm gốc "hr")
+    return nodes.every((n) => isHrId(n.id) && n.id !== "hr");
+  };
+
+  const download = (nodes: FsNode | FsNode[]) => {
+    const list = Array.isArray(nodes) ? nodes : [nodes];
+    if (!canDownloadNodes(list)) return;
+    run(list.length === 1 && list[0].type === "file" ? "Không tải được file" : "Không tải được ZIP", () =>
+      fsService.downloadNodes(list),
+    );
+  };
 
   const openInNewTab = (n: FsNode) => {
     // Mở tab ngay trong sự kiện click để không bị chặn popup, rồi mới gán URL
@@ -596,7 +670,16 @@ const FileManagerPage: React.FC = () => {
                     label: "Mở trong tab mới",
                     onClick: () => openInNewTab(one),
                   },
-                  { key: "download", icon: <DownloadOutlined />, label: "Tải xuống", onClick: () => download(one) },
+                ]
+              : []),
+            ...(canDownloadNodes([one])
+              ? [
+                  {
+                    key: "download",
+                    icon: <DownloadOutlined />,
+                    label: one.type === "folder" ? "Tải ZIP" : "Tải xuống",
+                    onClick: () => download(one),
+                  },
                 ]
               : []),
             { type: "divider" as const },
@@ -609,7 +692,19 @@ const FileManagerPage: React.FC = () => {
               onClick: () => startRename(one),
             },
           ]
-        : []),
+        : [
+            ...(canDownloadNodes(nodes)
+              ? [
+                  {
+                    key: "download",
+                    icon: <DownloadOutlined />,
+                    label: `Tải ZIP (${nodes.length} mục)`,
+                    onClick: () => download(nodes),
+                  },
+                  { type: "divider" as const },
+                ]
+              : []),
+          ]),
       {
         key: "move",
         icon: <DragOutlined />,
@@ -660,7 +755,7 @@ const FileManagerPage: React.FC = () => {
     if (e.key === "Escape") setSelected([]);
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
-      setSelected(rows.map((n) => n.id));
+      selectAll();
     } else if (e.key === "Delete" && selectedNodes.length && selectedNodes.every(canModify)) {
       confirmDelete(selectedNodes);
     } else if (e.key === "F2" && selectedNodes.length === 1 && canModify(selectedNodes[0])) {
@@ -678,13 +773,19 @@ const FileManagerPage: React.FC = () => {
       children[key]
         ?.filter((n) => n.type === "folder")
         .sort((a, b) => a.name.localeCompare(b.name, "vi", { numeric: true }))
-        .map((n) => ({
-          key: n.id,
-          title: n.name,
-          icon: <FolderFilled style={{ color: "#f5b400" }} />,
-          disabled: disabledIds?.has(n.id),
-          children: buildTree(n.id, disabledIds),
-        })),
+        .map((n) => {
+          const loaded = children[keyOf(n.id)] !== undefined;
+          const kids = buildTree(n.id, disabledIds);
+          return {
+            key: n.id,
+            title: n.name,
+            icon: <FolderFilled style={{ color: "#f5b400" }} />,
+            disabled: disabledIds?.has(n.id),
+            // Tree chỉ hiện thư mục con — đã load mà không có folder thì bỏ mũi tên (tránh bấm ra trống)
+            isLeaf: loaded ? !kids?.length : false,
+            children: kids,
+          };
+        }),
     [children],
   );
 
@@ -693,7 +794,19 @@ const FileManagerPage: React.FC = () => {
   ];
 
   const loadTreeNode = async ({ key }: { key: React.Key }) => {
-    if (!children[String(key)]) await load(key === ROOT ? null : String(key));
+    const id = key === ROOT ? null : String(key);
+    const k = keyOf(id);
+    if (children[k]) return;
+    try {
+      const nodes = await fsService.list(id);
+      setChildren((prev) => ({ ...prev, [k]: nodes }));
+      // Không có thư mục con → thu lại, bỏ mũi tên (tree chỉ hiện folder)
+      if (!nodes.some((n) => n.type === "folder")) {
+        setExpandedKeys((prev) => prev.filter((x) => x !== key));
+      }
+    } catch (error) {
+      messageApi.error(errorText(error, "Không tải được thư mục"));
+    }
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -763,8 +876,9 @@ const FileManagerPage: React.FC = () => {
       ...drop?.handlers,
       onClick: (e: React.MouseEvent) => {
         e.stopPropagation();
+        // Touch lần đầu: mở luôn; còn lại click = chọn thêm/bỏ (double-click vẫn mở)
         if (isTouch && !selected.length) openNode(n);
-        else select(n.id, isTouch ? { ctrlKey: true, metaKey: false, shiftKey: false } : e);
+        else select(n.id, { shiftKey: e.shiftKey });
       },
       onDoubleClick: () => openNode(n),
       onContextMenu: (e: React.MouseEvent) => {
@@ -887,66 +1001,89 @@ const FileManagerPage: React.FC = () => {
       />
 
       <div className="fm" tabIndex={-1} onKeyDown={onKeyDown}>
-        <aside className="fm-side">
-          <Dropdown menu={{ items: createMenu }} trigger={["click"]} disabled={!canCreate}>
-            <Button className="fm-new-btn" type="primary" icon={<PlusOutlined />} disabled={!canCreate}>
-              Mới
-            </Button>
-          </Dropdown>
-
-          <div className="fm-side-label">Thư mục</div>
-          <div className="fm-tree">
-            <Tree
-              showIcon
-              blockNode
-              treeData={treeData()}
-              loadData={loadTreeNode}
-              expandedKeys={expandedKeys}
-              onExpand={setExpandedKeys}
-              selectedKeys={[keyOf(current)]}
-              onSelect={(keys) => keys.length && openFolder(keys[0] === ROOT ? null : String(keys[0]))}
-              titleRender={(node) => {
-                const drop = dropProps(node.key === ROOT ? null : String(node.key));
-                return (
-                  <span
-                    className={`fm-tree-title${drop.isTarget ? " is-drop-target" : ""}`}
-                    title={String(node.title)}
-                    {...drop.handlers}
-                  >
-                    {node.title as React.ReactNode}
-                  </span>
-                );
-              }}
-            />
-          </div>
-
-          {drive && (
-            <div className="fm-storage">
-              <div className="fm-storage-title">
-                <CloudOutlined /> Hạn mức của bạn
-              </div>
-              <Progress
-                percent={Math.min(100, (drive.used / drive.total) * 100)}
-                showInfo={false}
-                size="small"
-                strokeColor={drive.used / drive.total > 0.9 ? "#ef4444" : { from: "#4f46e5", to: "#7c3aed" }}
-              />
-              <div className="fm-storage-text">
-                {/* Hạn mức tính theo file do chính mình tải lên, không phải cả ổ dùng chung của chi nhánh */}
-                Bạn đã tải lên {formatSize(drive.used)} / {formatSize(drive.total)}
-              </div>
-              {drive.system && (
-                <Tooltip
-                  title={`File chung ${formatSize(drive.system.fs)} · Hồ sơ nhân sự ${formatSize(drive.system.hr)}`}
-                >
-                  <div className="fm-storage-text">
-                    Toàn hệ thống: {formatSize(drive.system.fs + drive.system.hr)}
-                  </div>
-                </Tooltip>
-              )}
+        {!sideHidden && (
+          <aside className="fm-side" style={{ width: sideWidth }}>
+            <div className="fm-side-top">
+              <Dropdown menu={{ items: createMenu }} trigger={["click"]} disabled={!canCreate}>
+                <Button className="fm-new-btn" type="primary" icon={<PlusOutlined />} disabled={!canCreate}>
+                  Mới
+                </Button>
+              </Dropdown>
+              <Tooltip title="Ẩn thanh thư mục">
+                <Button
+                  type="text"
+                  shape="circle"
+                  icon={<MenuFoldOutlined />}
+                  onClick={toggleSide}
+                  aria-label="Ẩn thanh thư mục"
+                />
+              </Tooltip>
             </div>
-          )}
-        </aside>
+
+            <div className="fm-side-label">Thư mục</div>
+            <div className="fm-tree">
+              <Tree
+                showIcon
+                blockNode
+                treeData={treeData()}
+                loadData={loadTreeNode}
+                expandedKeys={expandedKeys}
+                onExpand={(keys) => setExpandedKeys(keys)}
+                selectedKeys={[keyOf(current)]}
+                onSelect={(keys) => keys.length && openFolder(keys[0] === ROOT ? null : String(keys[0]))}
+                titleRender={(node) => {
+                  const drop = dropProps(node.key === ROOT ? null : String(node.key));
+                  return (
+                    <span
+                      className={`fm-tree-title${drop.isTarget ? " is-drop-target" : ""}`}
+                      title={String(node.title)}
+                      {...drop.handlers}
+                    >
+                      {node.title as React.ReactNode}
+                    </span>
+                  );
+                }}
+              />
+            </div>
+
+            {drive && (
+              <div className="fm-storage">
+                <div className="fm-storage-title">
+                  <CloudOutlined /> Hạn mức của bạn
+                </div>
+                <Progress
+                  percent={Math.min(100, (drive.used / drive.total) * 100)}
+                  showInfo={false}
+                  size="small"
+                  strokeColor={drive.used / drive.total > 0.9 ? "#ef4444" : { from: "#4f46e5", to: "#7c3aed" }}
+                />
+                <div className="fm-storage-text">
+                  {/* Hạn mức tính theo file do chính mình tải lên, không phải cả ổ dùng chung của chi nhánh */}
+                  Bạn đã tải lên {formatSize(drive.used)} / {formatSize(drive.total)}
+                </div>
+                {drive.system && (
+                  <Tooltip
+                    title={`File chung ${formatSize(drive.system.fs)} · Hồ sơ nhân sự ${formatSize(drive.system.hr)}`}
+                  >
+                    <div className="fm-storage-text">
+                      Toàn hệ thống: {formatSize(drive.system.fs + drive.system.hr)}
+                    </div>
+                  </Tooltip>
+                )}
+              </div>
+            )}
+          </aside>
+        )}
+
+        {!sideHidden && (
+          <div
+            className="fm-side-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Kéo để đổi độ rộng thanh thư mục"
+            onPointerDown={startSideResize}
+          />
+        )}
 
         <main
           className="fm-main"
@@ -1000,13 +1137,19 @@ const FileManagerPage: React.FC = () => {
                   <Button type="text" shape="circle" icon={<CloseOutlined />} onClick={() => setSelected([])} />
                 </Tooltip>
                 <span className="fm-selbar-count">Đã chọn {selectedNodes.length}</span>
-                {selectedNodes.length === 1 && selectedNodes[0].type === "file" && (
-                  <Tooltip title="Tải xuống">
+                {canDownloadNodes(selectedNodes) && (
+                  <Tooltip
+                    title={
+                      selectedNodes.length === 1 && selectedNodes[0].type === "file"
+                        ? "Tải xuống"
+                        : "Tải ZIP"
+                    }
+                  >
                     <Button
                       type="text"
                       shape="circle"
                       icon={<DownloadOutlined />}
-                      onClick={() => download(selectedNodes[0])}
+                      onClick={() => download(selectedNodes)}
                     />
                   </Tooltip>
                 )}
@@ -1062,7 +1205,23 @@ const FileManagerPage: React.FC = () => {
                   : ""}
               </span>
             )}
+            {rows.length > 0 && selectedNodes.length < rows.length && (
+              <Button type="link" size="small" onClick={selectAll}>
+                Chọn tất cả
+              </Button>
+            )}
             <span style={{ flex: 1 }} />
+            {sideHidden && (
+              <Tooltip title="Hiện thanh thư mục">
+                <Button
+                  type="text"
+                  shape="circle"
+                  icon={<MenuUnfoldOutlined />}
+                  onClick={toggleSide}
+                  aria-label="Hiện thanh thư mục"
+                />
+              </Tooltip>
+            )}
             {canWriteHere && (
               <Dropdown menu={{ items: newMenu }} trigger={["click"]}>
                 <Button className="fm-new-inline" type="primary" icon={<PlusOutlined />} aria-label="Mới" />
@@ -1133,7 +1292,7 @@ const FileManagerPage: React.FC = () => {
                         // Checkbox tự xử lý qua rowSelection.onChange
                         if ((e.target as HTMLElement).closest(".ant-table-selection-column")) return;
                         if (isTouch && !selected.length) openNode(n);
-                        else select(n.id, isTouch ? { ctrlKey: true, metaKey: false, shiftKey: false } : e);
+                        else select(n.id, { shiftKey: e.shiftKey });
                       },
                       onDoubleClick: () => openNode(n),
                       onContextMenu: () => selectForMenu(n.id),

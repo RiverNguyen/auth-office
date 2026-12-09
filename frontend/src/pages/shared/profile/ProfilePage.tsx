@@ -66,6 +66,7 @@ import {
   formatExtList,
   getAllowedAvatarExtensions,
   getAllowedSignatureExtensions,
+  validateUploadFile,
 } from "@/utils/allowedFileExtensions";
 import { MisaSignatureCreatorModal } from "./MisaSignatureCreatorModal";
 import { ApprovalSignatureCreatorModal } from "./ApprovalSignatureCreatorModal";
@@ -1307,6 +1308,11 @@ const ProfilePage: React.FC = () => {
     type: "main" | "initial" = "main",
     options?: { skipBackgroundRemoval?: boolean },
   ) => {
+    const unsafeErr = await validateUploadFile(file);
+    if (unsafeErr) {
+      message.error(unsafeErr);
+      return false;
+    }
     const ext =
       "." +
       String(file.name ?? "")
@@ -1571,6 +1577,13 @@ const ProfilePage: React.FC = () => {
                     try {
                       setUploadingAvatar(true);
                       const avatarFile = file as File;
+                      const unsafeErr = await validateUploadFile(avatarFile);
+                      if (unsafeErr) {
+                        const err = new Error(unsafeErr);
+                        message.error(unsafeErr);
+                        onError?.(err as any);
+                        return;
+                      }
                       const ext =
                         "." +
                         String(avatarFile.name ?? "")

@@ -31,10 +31,16 @@ import {
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync, unlinkSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { ApiConsumes } from '@nestjs/swagger';
 import { Public } from '../../core/decorators/public.decorator';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
+import {
+  assertSafeDiskUpload,
+  assertSafeUploadFilename,
+} from '../fs/upload-safety.util';
+import { VirusScanService } from '../fs/virus-scan.service';
 
 const UPLOAD_DIR = join(process.cwd(), 'uploads', 'documents');
 
@@ -42,7 +48,10 @@ const UPLOAD_DIR = join(process.cwd(), 'uploads', 'documents');
 @ApiBearerAuth()
 @Controller('documents')
 export class DocumentsController {
-  constructor(private readonly service: DocumentsService) {}
+  constructor(
+    private readonly service: DocumentsService,
+    private readonly virusScan: VirusScanService,
+  ) {}
 
   @Get()
   @RequirePermissions('DOC_VIEW')
@@ -136,7 +145,13 @@ export class DocumentsController {
       }),
       limits: { fileSize: 100 * 1024 * 1024 },
       fileFilter: (_req: any, file: any, cb: any) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         if (ext !== '.docx') {
           return cb(
             new BadRequestException('Chỉ chấp nhận file biểu mẫu định dạng .docx'),
@@ -147,12 +162,14 @@ export class DocumentsController {
       },
     }),
   )
-  createOfficeDraftFromUpload(
+  async createOfficeDraftFromUpload(
     @UploadedFile() file: any,
     @Body() body: { documentTypeId?: number; documentNumber?: string; title?: string },
     @CurrentUser() user: JwtUser,
   ) {
     if (!file) throw new BadRequestException('Vui lòng chọn file DOCX');
+    const originalName = decodeUploadedFileName(String(file.originalname));
+    await assertSafeDiskUpload(file.path, originalName, file.mimetype, this.virusScan);
     return this.service.createOfficeDraftFromUpload({
       filePath: file.path,
       originalName: file.originalname,
@@ -290,7 +307,13 @@ export class DocumentsController {
       }),
       limits: { fileSize: 2048 * 1024 * 1024 }, // 2GB (Max supported range)
       fileFilter: (_req: any, file: any, cb: any) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         if (ext !== '.pdf') {
           return cb(
             new BadRequestException(
@@ -328,7 +351,7 @@ export class DocumentsController {
       },
     }),
   )
-  uploadAttachments(
+  async uploadAttachments(
     @Param('id', ParseIntPipe) id: number,
     @UploadedFiles() files: any[],
     @Req() req: any,
@@ -336,6 +359,26 @@ export class DocumentsController {
   ) {
     if (!files || files.length === 0) {
       throw new BadRequestException('Vui lòng chọn ít nhất 1 file');
+    }
+
+    try {
+      for (const file of files) {
+        await assertSafeDiskUpload(
+          file.path,
+          decodeUploadedFileName(String(file.originalname)),
+          file.mimetype,
+          this.virusScan,
+        );
+      }
+    } catch (error) {
+      for (const file of files) {
+        try {
+          unlinkSync(file.path);
+        } catch {
+          /* ignore */
+        }
+      }
+      throw error;
     }
     
     // Extract zones metadata from form fields (zones_${fileName})

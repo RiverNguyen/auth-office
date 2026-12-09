@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import { TABLE_SCROLL_Y } from '@/constants/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
+import { getUnsafeUploadFilenameError } from '@/utils/allowedFileExtensions';
 
 const { Text } = Typography;
 
@@ -516,6 +517,11 @@ const CustomerListPage: React.FC = () => {
                     accept=".xlsx,.xls,.csv"
                     maxCount={1}
                     beforeUpload={(file) => {
+                        const unsafeErr = getUnsafeUploadFilenameError(file.name);
+                        if (unsafeErr) {
+                            message.error(unsafeErr);
+                            return Upload.LIST_IGNORE;
+                        }
                         handleImportFile(file);
                         return false;
                     }}

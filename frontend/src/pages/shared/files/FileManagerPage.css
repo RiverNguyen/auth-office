@@ -39,14 +39,37 @@
 
 /* ── Sidebar ─────────────────────────────────────────────────────────────── */
 .fm-side {
-  width: 256px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 20px 12px 16px;
   background: var(--fm-side);
-  border-right: 1px solid var(--fm-border);
+  border-right: none;
+  min-width: 0;
+}
+
+.fm-side-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.fm-side-resizer {
+  flex-shrink: 0;
+  width: 5px;
+  cursor: col-resize;
+  background: var(--fm-border);
+  touch-action: none;
+  position: relative;
+  z-index: 2;
+}
+
+.fm-side-resizer:hover,
+.fm-side-resizer:active {
+  background: var(--fm-primary);
 }
 
 .fm-new-btn.ant-btn {
@@ -85,11 +108,11 @@
 
 .fm-tree .ant-tree .ant-tree-node-content-wrapper {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   min-height: 34px;
   border-radius: 10px;
-  padding: 0 8px;
-  white-space: nowrap;
+  padding: 6px 8px;
+  white-space: normal;
 }
 
 /* switcher mặc định của antd cao 24px + nền xám khi hover → lệch so với dòng 34px */
@@ -127,7 +150,7 @@
   font-weight: 600;
 }
 
-/* min-width: 0 để tên dài co lại thành "…" thay vì tràn và sinh thanh cuộn ngang */
+/* Tên nhân viên dài: xuống dòng đủ chữ, không cắt "…" */
 .fm-tree .ant-tree .ant-tree-node-content-wrapper {
   min-width: 0;
 }
@@ -135,7 +158,10 @@
 .fm-tree .ant-tree .ant-tree-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.35;
 }
 
 .fm-storage {
@@ -537,10 +563,11 @@
   white-space: nowrap;
 }
 
-/* Màn hình hẹp: ẩn sidebar, cây thư mục vẫn đi được qua breadcrumb */
+/* Màn hình hẹp: ẩn sidebar + resizer, cây thư mục vẫn đi được qua breadcrumb */
 @media (max-width: 900px) {
-  .fm-side {
-    display: none;
+  .fm-side,
+  .fm-side-resizer {
+    display: none !important;
   }
 
   .fm-header {
@@ -594,11 +621,12 @@
 
 .fm-tree-title {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
+  word-break: break-word;
   border-radius: 8px;
   padding: 0 4px;
+  line-height: 1.35;
 }
 
 .fm-card.is-dragging,

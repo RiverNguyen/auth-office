@@ -153,6 +153,45 @@ const drive = {
 
   downloadUrl: (id: string, inline = false) =>
     isHrId(id) ? hrFileService.downloadUrl(parseHrId(id).nodeId!, inline) : fsService.downloadUrl(id, inline),
+
+  /** Tải 1 file qua presign; folder / nhiều mục hồ sơ → ZIP. */
+  downloadNodes: async (nodes: { id: string; type: string }[]) => {
+    if (!nodes.length) return blocked("Chưa chọn mục nào");
+    if (nodes.length === 1 && nodes[0].type === "file") {
+      window.location.href = await drive.downloadUrl(nodes[0].id);
+      return;
+    }
+    if (!nodes.every((n) => isHrId(n.id) && n.id !== HR)) {
+      return blocked("Chỉ tải hàng loạt được trong Hồ sơ nhân sự");
+    }
+    const items = nodes.map((n) => {
+      const { employee, nodeId } = resolve(n.id);
+      if (!employee) throw new Error("Thiếu nhân viên");
+      return nodeId ? { employee, id: nodeId } : { employee };
+    });
+    try {
+      const res = await hrFileService.downloadZip(items);
+      const blob = new Blob([res.data], { type: "application/zip" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ho-so-nhan-su_${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (error: any) {
+      // responseType blob → body lỗi là Blob; đọc lại message JSON
+      const data = error?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const json = JSON.parse(await data.text());
+          throw new Error(json?.message || json?.data?.message || "Không tải được ZIP");
+        } catch (parsed) {
+          if (parsed instanceof Error && parsed.message !== "Không tải được ZIP") throw parsed;
+        }
+      }
+      throw error;
+    }
+  },
 };
 
 export default drive;

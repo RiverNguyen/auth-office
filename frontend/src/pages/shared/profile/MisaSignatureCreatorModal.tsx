@@ -5,6 +5,7 @@ import {
 } from 'antd';
 import { PlusOutlined, UndoOutlined, SafetyCertificateOutlined, DeleteOutlined } from '@ant-design/icons';
 import { processSignatureBackground } from '@/utils/imageUtils';
+import { validateUploadFile } from '@/utils/allowedFileExtensions';
 import signatureService from '@/services/signatureService';
 import { unwrapMisaCertList } from '@/utils/misaSigningToken';
 import companyLogo from '@/assets/logo.png';
@@ -690,6 +691,11 @@ export const MisaSignatureCreatorModal: React.FC<MisaSignatureCreatorModalProps>
 
     // ─── Upload handler ───
     const handleImageUpload = async (file: File) => {
+        const unsafeErr = await validateUploadFile(file);
+        if (unsafeErr) {
+            message.error(unsafeErr);
+            return false;
+        }
         setUploading(true);
         try {
             const { blob: cleanBlob, removedBackground } =

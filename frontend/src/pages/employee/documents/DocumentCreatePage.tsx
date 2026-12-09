@@ -18,6 +18,7 @@ import {
   Checkbox,
 } from "antd";
 import { Modal } from "antd";
+import { getUnsafeUploadFilenameError, validateUploadFile } from "@/utils/allowedFileExtensions";
 import {
   ArrowLeftOutlined,
   SaveOutlined,
@@ -1318,6 +1319,11 @@ const DocumentCreatePage: React.FC = () => {
 
   const uploadOfficeDraftDocx = React.useCallback(
     async (file: File) => {
+      const unsafeErr = await validateUploadFile(file);
+      if (unsafeErr) {
+        messageApi.error(unsafeErr);
+        return Upload.LIST_IGNORE;
+      }
       const ext = `.${String(file.name ?? "")
         .split(".")
         .pop()
@@ -4070,6 +4076,11 @@ const DocumentCreatePage: React.FC = () => {
                                   })
                                 }
                                 beforeUpload={(file, fl) => {
+                                  const unsafeErr = getUnsafeUploadFilenameError(file.name);
+                                  if (unsafeErr) {
+                                    message.error(unsafeErr);
+                                    return Upload.LIST_IGNORE;
+                                  }
                                   const currentCount = fileList.length;
                                   const newCount = fl.length;
                                   if (currentCount + newCount > 10) {

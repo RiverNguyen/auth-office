@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { getUnsafeUploadFilenameError, validateUploadFile } from "@/utils/allowedFileExtensions";
 import {
   Alert,
   Button,
@@ -331,6 +332,11 @@ export default function SignatureDetailPage() {
   };
 
   const handleUploadSignatureImage = async (file: File) => {
+    const unsafeErr = await validateUploadFile(file);
+    if (unsafeErr) {
+      message.error(unsafeErr);
+      return;
+    }
     setUploadingSignatureImage(true);
     try {
       const { blob: processedBlob } = await processSignatureBackground(file);
@@ -3406,6 +3412,11 @@ export default function SignatureDetailPage() {
                           disabled={uploadingSupportingFiles}
                           accept=".pdf,.doc,.docx,.xls,.xlsx,.zip,.rar,.txt"
                           beforeUpload={(file, fileList) => {
+                            const unsafeErr = getUnsafeUploadFilenameError(file.name);
+                            if (unsafeErr) {
+                              message.error(`${file.name}: ${unsafeErr}`);
+                              return Upload.LIST_IGNORE;
+                            }
                             const name = String(file.name || "").toLowerCase();
                             const allowed =
                               /\.(pdf|docx?|xlsx?|zip|rar|txt)$/i.test(name);
@@ -3416,13 +3427,16 @@ export default function SignatureDetailPage() {
                               return Upload.LIST_IGNORE;
                             }
                             if (file === fileList[0]) {
-                              void handleUploadSupportingFiles(
-                                (fileList as File[]).filter((f) =>
+                              const safeList = (fileList as File[]).filter(
+                                (f) =>
+                                  !getUnsafeUploadFilenameError(f.name) &&
                                   /\.(pdf|docx?|xlsx?|zip|rar|txt)$/i.test(
                                     String(f.name || ""),
                                   ),
-                                ),
                               );
+                              if (safeList.length) {
+                                void handleUploadSupportingFiles(safeList);
+                              }
                             }
                             return Upload.LIST_IGNORE;
                           }}

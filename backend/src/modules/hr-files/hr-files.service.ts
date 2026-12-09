@@ -8,8 +8,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HrFileNode, Prisma } from '@prisma/client';
+import archiver from 'archiver';
 import { createHash, randomUUID } from 'crypto';
-import { extname } from 'path';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SupplierUsersRepository } from '../sync/supplier-users.repository';
@@ -19,8 +19,12 @@ import { HR_FILES_MANAGE_PERMISSION, withHrManagerGrant } from './hr-managers';
 export { HR_FILES_MANAGE_PERMISSION };
 import { FsStorageService } from '../fs/fs-storage.service';
 import { nextFreeFsName, normalizeFsName } from '../fs/fs-path.util';
-import { BLOCKED_DETECTED_EXTS, BLOCKED_EXTS } from '../fs/fs.service';
 import type { UploadedMemoryFile } from '../fs/fs.service';
+import {
+  assertSafeUploadContent,
+  assertSafeUploadFilename,
+} from '../fs/upload-safety.util';
+import { VirusScanService } from '../fs/virus-scan.service';
 
 const MB = 1024 * 1024;
 
@@ -63,6 +67,7 @@ export class HrFilesService {
     private readonly supplierUsers: SupplierUsersRepository,
     private readonly config: ConfigService,
     private readonly bravoEmployees: BravoEmployeeService,
+    private readonly virusScan: VirusScanService,
   ) {}
 
   maxFileBytes() {
@@ -114,19 +119,36 @@ export class HrFilesService {
     } catch (error) {
       throw hrErrors.validation(`original_name: ${(error as Error).message}`);
     }
-    if (BLOCKED_EXTS.has(extname(name).toLowerCase()))
-      throw hrErrors.validation('định dạng file không được phép');
+    try {
+      assertSafeUploadFilename(name);
+    } catch (error) {
+      throw hrErrors.validation((error as Error).message);
+    }
     if (file.size > this.maxFileBytes())
       throw new PayloadTooLargeException({
         code: 'FILE_TOO_LARGE',
         message: `Tệp vượt quá dung lượng cho phép (${this.maxFileBytes() / MB} MB).`,
       });
-    const detected = await this.detectType(file.buffer);
-    if (detected && BLOCKED_DETECTED_EXTS.has(detected.ext))
-      throw hrErrors.validation('nội dung file là file thực thi');
+    let mimeType: string | null;
+    try {
+      mimeType = await assertSafeUploadContent(
+        file.buffer.subarray(0, 4100),
+        file.mimetype || null,
+        name,
+      );
+    } catch (error) {
+      throw hrErrors.validation((error as Error).message);
+    }
+    try {
+      await this.virusScan.scanBuffer(file.buffer, name);
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw hrErrors.validation((error as Error).message);
+      }
+      throw error;
+    }
 
     const storageKey = `hr/${randomUUID()}`;
-    const mimeType = detected?.mime ?? (file.mimetype || null);
     await this.storage.put(storageKey, file.buffer, mimeType ?? undefined);
     try {
       const node = await this.prisma.hrFileNode.create({
@@ -162,12 +184,6 @@ export class HrFilesService {
       }
       throw error;
     }
-  }
-
-  /** Nhận diện loại file theo nội dung (bắt file thực thi bị đổi đuôi). */
-  protected async detectType(buffer: Buffer) {
-    const { fileTypeFromBuffer } = await import('file-type');
-    return fileTypeFromBuffer(buffer.subarray(0, 4100));
   }
 
   // ── API nội bộ cho Portal ────────────────────────────────────────────────
@@ -264,7 +280,9 @@ export class HrFilesService {
       // Bravo lỗi thì vẫn liệt kê người đã có hồ sơ, chỉ thiếu tên
       this.bravoEmployees.getUserAccounts().catch(() => []),
     ]);
-    const counts = new Map(rows.map((r) => [r.employeeUsername, r._count._all]));
+    const counts = new Map(
+      rows.map((r) => [r.employeeUsername, r._count._all]),
+    );
     const stats = new Map(rows.map((r) => [r.employeeUsername, r]));
     const bravo = new Map<string, string | null>();
     const codes = new Map<string, string>();
@@ -274,7 +292,9 @@ export class HrFilesService {
       if (!bravo.get(u)) bravo.set(u, a.FullName?.trim() || null);
       if (a.Ma_CbNv?.trim() && !codes.has(u)) codes.set(u, a.Ma_CbNv.trim());
     }
-    const supplier = await this.supplierUsers.findManyByUsernames([...counts.keys()]);
+    const supplier = await this.supplierUsers.findManyByUsernames([
+      ...counts.keys(),
+    ]);
     // Supplier rơi về username khi profile không có tên → lấy tên thật từ Bravo
     const nameOf = (u: string) => {
       const s = supplier.get(u)?.fullName?.trim();
@@ -384,10 +404,14 @@ export class HrFilesService {
           'Không thể chuyển thư mục vào chính nó hoặc thư mục con',
         );
     }
+    const candidateName = renaming ? normalizeFsName(dto.name) : node.name;
+    if (node.type === 'file' && renaming) {
+      assertSafeUploadFilename(candidateName);
+    }
     const name = await this.freeName(
       node.employeeUsername,
       parentId,
-      renaming ? normalizeFsName(dto.name) : node.name,
+      candidateName,
       node.type === 'folder',
       node.id,
     );
@@ -428,6 +452,143 @@ export class HrFilesService {
         inline,
       ),
     };
+  }
+
+  /**
+   * ZIP nhiều file/folder hồ sơ (ai xem được thì tải được).
+   * `id` trống = cả hồ sơ nhân viên.
+   * Nhanh: store (không deflate — JPG/PDF gần như không nhỏ thêm) + prefetch stream S3.
+   */
+  async zipDownload(
+    actor: HrActor,
+    items: { employee: string; id?: string }[],
+    res: {
+      setHeader: (k: string, v: string) => void;
+      status: (code: number) => { json: (b: unknown) => void };
+    },
+  ) {
+    if (!items.length)
+      throw new BadRequestException('Chọn ít nhất một file hoặc thư mục');
+
+    const entries = await this.collectZipEntries(actor, items);
+    if (!entries.length)
+      throw new BadRequestException('Không có file nào để tải');
+
+    // store:true — bỏ nén zlib (CPU); ảnh/PDF đã nén sẵn
+    const archive = archiver('zip', { store: true });
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename*=UTF-8''${encodeURIComponent(`ho-so-nhan-su_${stamp}.zip`)}`,
+    );
+    archive.on('error', (err) => {
+      throw err;
+    });
+    archive.pipe(res as any);
+
+    // Prefetch 1 stream S3 phía trước để che latency giữa các object
+    let pending: Promise<{
+      zipPath: string;
+      stream: Awaited<ReturnType<FsStorageService['getStream']>>;
+    }> | null = null;
+    const pull = (entry: { zipPath: string; storageKey: string }) =>
+      this.storage
+        .getStream(entry.storageKey)
+        .then((stream) => ({ zipPath: entry.zipPath, stream }));
+
+    for (const entry of entries) {
+      const next = pull(entry);
+      if (pending) {
+        const cur = await pending;
+        archive.append(cur.stream, { name: cur.zipPath, store: true });
+      }
+      pending = next;
+    }
+    if (pending) {
+      const cur = await pending;
+      archive.append(cur.stream, { name: cur.zipPath, store: true });
+    }
+    await archive.finalize();
+  }
+
+  private async collectZipEntries(
+    actor: HrActor,
+    items: { employee: string; id?: string }[],
+  ) {
+    const employees = [
+      ...new Set(items.map((i) => this.employeeFor(actor, i.employee))),
+    ];
+    const multiEmp = employees.length > 1;
+    const byId = new Map<string, { zipPath: string; storageKey: string }>();
+
+    for (const raw of items) {
+      const employee = this.employeeFor(actor, raw.employee);
+      const nodes = await this.prisma.hrFileNode.findMany({
+        where: { employeeUsername: employee, deletedAt: null },
+      });
+      const pathOf = folderPaths(nodes);
+      const prefix = multiEmp ? `${employee}/` : '';
+
+      const addFile = (n: HrFileNode) => {
+        if (n.type !== 'file' || !n.storageKey || byId.has(n.id)) return;
+        const folder = pathOf(n.parentId).replace(/^\//, '');
+        const rel = folder ? `${folder}/${n.name}` : n.name;
+        byId.set(n.id, {
+          zipPath: uniqueZipPath(
+            `${prefix}${rel}`,
+            [...byId.values()].map((e) => e.zipPath),
+          ),
+          storageKey: n.storageKey,
+        });
+      };
+
+      if (!raw.id) {
+        nodes.forEach(addFile);
+        continue;
+      }
+
+      const root = nodes.find((n) => n.id === raw.id);
+      if (!root) throw new NotFoundException('Không tìm thấy file/thư mục');
+      if (root.type === 'file') {
+        addFile(root);
+        continue;
+      }
+
+      const under = new Set<string>([root.id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const n of nodes) {
+          if (n.parentId && under.has(n.parentId) && !under.has(n.id)) {
+            under.add(n.id);
+            grew = true;
+          }
+        }
+      }
+      // Đường dẫn trong ZIP tính từ folder đã chọn (không lặp lại tổ tiên)
+      const rootPath = pathOf(root.id).replace(/^\//, '');
+      for (const n of nodes) {
+        if (!under.has(n.id) || n.type !== 'file' || !n.storageKey) continue;
+        if (byId.has(n.id)) continue;
+        const full = pathOf(n.parentId).replace(/^\//, '');
+        const inside = full.startsWith(rootPath)
+          ? full.slice(rootPath.length).replace(/^\//, '')
+          : full;
+        const rel = inside
+          ? `${root.name}/${inside}/${n.name}`
+          : `${root.name}/${n.name}`;
+        byId.set(n.id, {
+          zipPath: uniqueZipPath(
+            `${prefix}${rel}`,
+            [...byId.values()].map((e) => e.zipPath),
+          ),
+          storageKey: n.storageKey,
+        });
+      }
+    }
+
+    return [...byId.values()];
   }
 
   // ── Nội bộ ───────────────────────────────────────────────────────────────
@@ -539,4 +700,20 @@ function toDto(n: HrFileNode) {
     createdAt: n.createdAt,
     updatedAt: n.updatedAt,
   };
+}
+
+/** Trùng tên trong ZIP → thêm (2), (3), … trước phần mở rộng. */
+function uniqueZipPath(path: string, taken: string[]) {
+  if (!taken.includes(path)) return path;
+  const slash = path.lastIndexOf('/');
+  const dir = slash >= 0 ? path.slice(0, slash + 1) : '';
+  const base = slash >= 0 ? path.slice(slash + 1) : path;
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : '';
+  for (let i = 2; i < 1000; i++) {
+    const next = `${dir}${stem} (${i})${ext}`;
+    if (!taken.includes(next)) return next;
+  }
+  return `${dir}${stem} (${Date.now()})${ext}`;
 }

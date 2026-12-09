@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { validateUploadFile } from '@/utils/allowedFileExtensions';
 import { Table, Tag, Button, Space, Modal, message, Badge, Tooltip, Spin, Input, Select, Upload, Card, Pagination } from 'antd';
 import { 
     EyeOutlined, 
@@ -80,13 +81,19 @@ const SignaturePendingPage: React.FC = () => {
     }, []);
 
     const handleUploadSignature = async (file: File) => {
+        const unsafeErr = await validateUploadFile(file);
+        if (unsafeErr) {
+            message.error(unsafeErr);
+            return false;
+        }
         setUploadingSignature(true);
         try {
             const res = await signatureService.uploadSignature(file);
             setMySignatureUrl(res.signatureUrl);
             message.success('Tải ảnh chữ ký thành công!');
-        } catch {
-            message.error('Lỗi tải ảnh chữ ký');
+        } catch (err: any) {
+            const msg = err?.response?.data?.message;
+            message.error(Array.isArray(msg) ? msg.join(', ') : (msg || 'Lỗi tải ảnh chữ ký'));
         } finally {
             setUploadingSignature(false);
         }

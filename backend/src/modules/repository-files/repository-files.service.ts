@@ -15,23 +15,31 @@ import { QueryRepositoryFilesDto } from './dto/query-repository-files.dto';
 import { UpdateRepositoryFileDto } from './dto/update-repository-file.dto';
 import { decodeUploadedFileName } from '../../utils/upload-filename.util';
 import { withOnlyOfficeToken } from '../../utils/onlyoffice-jwt.util';
+import { VirusScanService } from '../fs/virus-scan.service';
+import { assertSafeDiskUpload } from '../fs/upload-safety.util';
 
 @Injectable()
 export class RepositoryFilesService {
   private readonly logger = new Logger(RepositoryFilesService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private virusScan: VirusScanService,
+  ) {}
 
   async create(dto: CreateRepositoryFileDto, file: any, username: string, branchId: number) {
     if (!file) throw new NotFoundException('Không tìm thấy file upload');
+    const originalName = decodeUploadedFileName(file.originalname);
     const viewerUsernames = this.normalizeViewerIds(dto.viewerUsernames, username);
+
+    await assertSafeDiskUpload(file.path, originalName, file.mimetype, this.virusScan);
 
     const created = await this.prisma.documentRepositoryFile.create({
       data: {
         branchId,
-        title: dto.title.trim() || file.originalname,
+        title: dto.title.trim() || originalName,
         description: dto.description?.trim() || null,
-        originalName: decodeUploadedFileName(file.originalname),
+        originalName,
         fileName: file.filename,
         filePath: `/uploads/repository/${file.filename}`,
         mimeType: file.mimetype,

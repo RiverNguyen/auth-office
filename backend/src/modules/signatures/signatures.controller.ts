@@ -16,9 +16,15 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync, unlinkSync } from 'fs';
 import { extname, join } from 'path';
 import { randomBytes } from 'crypto';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
+import {
+  assertSafeDiskUpload,
+  assertSafeUploadFilename,
+} from '../fs/upload-safety.util';
+import { VirusScanService } from '../fs/virus-scan.service';
 import { SignaturesService } from './signatures.service';
 import { SignDocumentDto } from './dto/sign-document.dto';
 import { RejectSignDto } from './dto/reject-sign.dto';
@@ -48,7 +54,10 @@ const SUPPORTING_EXTS = new Set([
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('signatures')
 export class SignaturesController {
-  constructor(private readonly service: SignaturesService) {}
+  constructor(
+    private readonly service: SignaturesService,
+    private readonly virusScan: VirusScanService,
+  ) {}
 
   @Get('pending')
   @RequirePermissions('DOC_SIGN')
@@ -257,7 +266,13 @@ export class SignaturesController {
       }),
       limits: { fileSize: 100 * 1024 * 1024 },
       fileFilter: (_req: any, file: any, cb: any) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         if (!SUPPORTING_EXTS.has(ext)) {
           return cb(
             new BadRequestException(
@@ -270,13 +285,32 @@ export class SignaturesController {
       },
     }),
   )
-  uploadSupportingAttachments(
+  async uploadSupportingAttachments(
     @Param('documentId', ParseIntPipe) documentId: number,
     @UploadedFiles() files: any[],
     @CurrentUser() user: JwtUser,
   ) {
     if (!files || files.length === 0) {
       throw new BadRequestException('Vui lòng chọn ít nhất 1 file');
+    }
+    try {
+      for (const file of files) {
+        await assertSafeDiskUpload(
+          file.path,
+          decodeUploadedFileName(String(file.originalname)),
+          file.mimetype,
+          this.virusScan,
+        );
+      }
+    } catch (error) {
+      for (const file of files) {
+        try {
+          unlinkSync(file.path);
+        } catch {
+          /* ignore */
+        }
+      }
+      throw error;
     }
     return this.service.uploadSupportingAttachments(
       documentId,

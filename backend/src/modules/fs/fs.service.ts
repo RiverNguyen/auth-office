@@ -28,25 +28,19 @@ import {
   nextFreeFsName,
   normalizeFsName,
 } from './fs-path.util';
+import {
+  assertSafeUploadContent,
+  assertSafeUploadFilename,
+} from './upload-safety.util';
+import { VirusScanService } from './virus-scan.service';
 
+export {
+  BLOCKED_DETECTED_EXTS,
+  BLOCKED_EXTS,
+} from './upload-safety.util';
 export const FS_VIEW_PERMISSION = 'FS_VIEW';
 export const FS_MANAGE_PERMISSION = 'FS_MANAGE';
 const MB = 1024 * 1024;
-export const BLOCKED_EXTS = new Set([
-  '.exe',
-  '.bat',
-  '.cmd',
-  '.sh',
-  '.js',
-  '.mjs',
-  '.msi',
-  '.com',
-  '.scr',
-  '.ps1',
-  '.vbs',
-]);
-// Loại nhận diện theo nội dung (file-type), bắt cả file thực thi bị đổi đuôi
-export const BLOCKED_DETECTED_EXTS = new Set(['exe', 'elf', 'macho', 'msi']);
 const ONLYOFFICE_TYPES: Record<string, 'word' | 'cell' | 'slide'> = {
   doc: 'word',
   docx: 'word',
@@ -74,6 +68,7 @@ export class FsService {
     private readonly prisma: PrismaService,
     private readonly storage: FsStorageService,
     private readonly config: ConfigService,
+    private readonly virusScan: VirusScanService,
   ) {}
 
   ctx(user: JwtUser): Ctx {
@@ -207,7 +202,9 @@ export class FsService {
     const mimeType = await this.assertAllowedContent(
       file.buffer.subarray(0, 4100),
       file.mimetype,
+      name,
     );
+    await this.virusScan.scanBuffer(file.buffer, name);
 
     const storageKey = this.newStorageKey(ctx);
     await this.storage.put(storageKey, file.buffer, mimeType ?? undefined);
@@ -257,6 +254,12 @@ export class FsService {
       await this.assertQuota(size, ctx);
       const mimeType = await this.assertAllowedContent(
         await this.storage.head(dto.storageKey),
+        undefined,
+        name,
+      );
+      await this.virusScan.scanStream(
+        await this.storage.getStream(dto.storageKey),
+        name,
       );
       return await this.createFileNode(
         parent,
@@ -300,6 +303,9 @@ export class FsService {
 
     let name = dto.name !== undefined ? normalizeFsName(dto.name) : node.name;
     if (!moving && name === node.name) return this.toDto(node);
+    if (node.type === 'file' && dto.name !== undefined) {
+      this.assertAllowedExt(name);
+    }
     if (moving) {
       name = await this.freeName(
         parentId,
@@ -574,21 +580,16 @@ export class FsService {
   }
 
   private assertAllowedExt(name: string) {
-    if (BLOCKED_EXTS.has(extname(name).toLowerCase())) {
-      throw new BadRequestException('Định dạng file không được phép upload');
-    }
+    assertSafeUploadFilename(name);
   }
 
   /** Trả về mime theo nội dung thật (nếu nhận diện được). */
-  private async assertAllowedContent(head: Buffer, fallbackMime?: string) {
-    const { fileTypeFromBuffer } = await import('file-type');
-    const detected = await fileTypeFromBuffer(head);
-    if (detected && BLOCKED_DETECTED_EXTS.has(detected.ext)) {
-      throw new BadRequestException(
-        'Nội dung file là file thực thi, không được phép upload',
-      );
-    }
-    return detected?.mime ?? (fallbackMime || null);
+  private async assertAllowedContent(
+    head: Buffer,
+    fallbackMime?: string,
+    fileName?: string,
+  ) {
+    return assertSafeUploadContent(head, fallbackMime, fileName);
   }
 
   private assertFileSize(size: number) {

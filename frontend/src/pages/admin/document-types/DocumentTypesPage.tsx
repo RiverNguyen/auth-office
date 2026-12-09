@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { validateUploadFile } from "@/utils/allowedFileExtensions";
 import { useSearchParams } from "react-router-dom";
 import {
   Table,
@@ -389,7 +390,14 @@ const DocumentTypesPage: React.FC = () => {
     }
   };
 
-  const handleUploadWord = async (file: File) => importWordTemplate(file);
+  const handleUploadWord = async (file: File) => {
+    const unsafeErr = await validateUploadFile(file);
+    if (unsafeErr) {
+      messageApi.error(unsafeErr);
+      return false;
+    }
+    return importWordTemplate(file);
+  };
 
   const onSave = () => {
     form.validateFields().then(async (values) => {

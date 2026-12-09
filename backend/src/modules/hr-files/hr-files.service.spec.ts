@@ -6,15 +6,20 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+
+// file-type là ESM — jest không dynamic import được; magic-byte vẫn chạy trong util thật
+jest.mock('../fs/upload-safety.util', () => {
+  const actual = jest.requireActual('../fs/upload-safety.util');
+  return {
+    ...actual,
+    assertSafeUploadContent: jest.fn(async (_head: Buffer, mime?: string | null) => mime ?? null),
+  };
+});
+
 import { HrFilesService, folderPaths } from './hr-files.service';
 import { withHrManagerGrant } from './hr-managers';
 import { InternalApiGuard, tokenMatches } from './internal-api.guard';
 import { InternalApiExceptionFilter } from './internal-api.filter';
-
-// file-type là ESM, jest không import() được
-jest
-  .spyOn(HrFilesService.prototype as any, 'detectType')
-  .mockResolvedValue(undefined);
 
 type Row = Record<string, any>;
 
@@ -74,9 +79,11 @@ const file = (name: string) => ({
 
 function setup(env: Record<string, string> = {}) {
   const prisma = fakePrisma();
+  const { Readable } = require('stream') as typeof import('stream');
   const storage = {
     put: jest.fn(),
     delete: jest.fn(),
+    getStream: jest.fn(async () => Readable.from(['x'])),
     presignDownload: jest.fn(async () => 'url'),
   };
   const supplier = {
@@ -85,14 +92,16 @@ function setup(env: Record<string, string> = {}) {
       null,
     findManyByUsernames: async () => new Map(),
   };
+  const virusScan = { scanBuffer: jest.fn(), scanStream: jest.fn(), scanFile: jest.fn() };
   const service = new HrFilesService(
     prisma,
     storage as any,
     supplier as any,
     new ConfigService(env),
     { getUserAccounts: async () => [] } as any,
+    virusScan as any,
   );
-  return { prisma, service, storage };
+  return { prisma, service, storage, virusScan };
 }
 
 const A = { username: 'nv.a', canManage: false };
@@ -327,6 +336,33 @@ describe('folderPaths', () => {
     ]);
     expect(pathOf(null)).toBe('/');
     expect(pathOf('2')).toBe('/Hop-dong/2026');
+  });
+});
+
+describe('zipDownload', () => {
+  it('HR zip được folder; nhân viên khác không lấy hồ sơ người khác', async () => {
+    const { service, storage } = setup();
+    const folder = await service.createFolder(HR, 'nv.a', null, 'CCCD');
+    const { node } = await service.storeFile(
+      'nv.a',
+      folder.id,
+      file('mat-truoc.jpg'),
+      { source: 'portal', createdBy: 'nv.a' },
+    );
+
+    const { PassThrough } = require('stream') as typeof import('stream');
+    const res = new PassThrough() as any;
+    res.setHeader = jest.fn();
+    await service.zipDownload(HR, [{ employee: 'nv.a', id: folder.id }], res);
+    expect(storage.getStream).toHaveBeenCalledWith(node.storageKey);
+    expect(res.setHeader).toHaveBeenCalledWith(
+      'Content-Type',
+      'application/zip',
+    );
+
+    await expect(
+      service.zipDownload(B, [{ employee: 'nv.a' }], res),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 

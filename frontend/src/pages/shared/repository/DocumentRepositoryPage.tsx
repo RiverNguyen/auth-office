@@ -27,6 +27,7 @@ import dayjs from "dayjs";
 import repositoryFileService, {
   RepositoryFile,
 } from "@/services/repositoryFileService";
+import { getUnsafeUploadFilenameError } from "@/utils/allowedFileExtensions";
 import userService, { BackendUser } from "@/services/userService";
 import { useAuthStore } from "@/store/authStore";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -505,10 +506,20 @@ const DocumentRepositoryPage: React.FC = () => {
                   size: file.size,
                   type: file.type,
                 }))}
-                beforeUpload={(file, batch) => {
+                beforeUpload={(_file, batch) => {
+                  const safeBatch: File[] = [];
+                  for (const item of batch as File[]) {
+                    const unsafeErr = getUnsafeUploadFilenameError(item.name);
+                    if (unsafeErr) {
+                      message.error(`${item.name}: ${unsafeErr}`);
+                    } else {
+                      safeBatch.push(item);
+                    }
+                  }
+                  if (!safeBatch.length) return Upload.LIST_IGNORE;
                   setSelectedFiles((prev) => {
                     const next = [...prev];
-                    for (const item of batch as File[]) {
+                    for (const item of safeBatch) {
                       if (
                         !next.some(
                           (existing) =>
@@ -522,10 +533,10 @@ const DocumentRepositoryPage: React.FC = () => {
                     }
                     return next;
                   });
-                  if (!form.getFieldValue("title")) {
+                  if (!form.getFieldValue("title") && safeBatch[0]) {
                     form.setFieldValue(
                       "title",
-                      file.name.replace(/\.[^.]+$/, ""),
+                      safeBatch[0].name.replace(/\.[^.]+$/, ""),
                     );
                   }
                   return false;

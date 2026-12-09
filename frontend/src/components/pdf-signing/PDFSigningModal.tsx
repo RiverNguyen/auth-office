@@ -342,8 +342,11 @@ const SignatureOverlay = memo(function SignatureOverlay({
     startY: number;
     startW: number;
     startH: number;
+    startBoxX: number;
+    startBoxY: number;
     handle: "tl" | "tr" | "bl" | "br";
   } | null>(null);
+  const resizeMoveRef = useRef<(e: PointerEvent) => void>(() => {});
 
   useEffect(() => {
     if (type !== "INTERNAL" || isReadOnly) return;
@@ -376,52 +379,58 @@ const SignatureOverlay = memo(function SignatureOverlay({
     };
   }, [previewSigningTime, src]);
 
-  const stopResize = useCallback(() => {
-    resizeStateRef.current = null;
-    window.removeEventListener("mousemove", handleResizeMove);
-    window.removeEventListener("mouseup", stopResize);
-  }, []);
-
-  const handleResizeMove = useCallback(
-    (e: MouseEvent) => {
-      const state = resizeStateRef.current;
-      if (!state || !parentRef.current) return;
-      const aspect = state.startH / Math.max(state.startW, 1);
-      const parentRect = parentRef.current.getBoundingClientRect();
-      const dx = e.clientX - state.startX;
-      const growsRight = state.handle.includes("r");
-      const growsDown = state.handle.includes("b");
-      const maxW = growsRight
-        ? Math.max(24, parentRect.width - boxPos.x)
-        : Math.max(24, boxPos.x + state.startW);
-      const maxH = growsDown
-        ? Math.max(16, parentRect.height - boxPos.y)
-        : Math.max(16, boxPos.y + state.startH);
-      const nextW = clamp(state.startW + (growsRight ? dx : -dx), 24, maxW);
-      const nextH = clamp(nextW * aspect, 16, maxH);
-      const nextX = growsRight ? boxPos.x : boxPos.x + state.startW - nextW;
-      const nextY = growsDown ? boxPos.y : boxPos.y + state.startH - nextH;
-      onResize?.(nextW, nextH, nextX, nextY);
-    },
-    [boxPos.x, boxPos.y, onResize, parentRef],
-  );
+  resizeMoveRef.current = (e: PointerEvent) => {
+    const state = resizeStateRef.current;
+    if (!state || !parentRef.current) return;
+    const aspect = state.startH / Math.max(state.startW, 1);
+    const parentRect = parentRef.current.getBoundingClientRect();
+    const dx = e.clientX - state.startX;
+    const growsRight = state.handle.includes("r");
+    const growsDown = state.handle.includes("b");
+    const maxW = growsRight
+      ? Math.max(24, parentRect.width - state.startBoxX)
+      : Math.max(24, state.startBoxX + state.startW);
+    const maxH = growsDown
+      ? Math.max(16, parentRect.height - state.startBoxY)
+      : Math.max(16, state.startBoxY + state.startH);
+    const nextW = clamp(state.startW + (growsRight ? dx : -dx), 24, maxW);
+    const nextH = clamp(nextW * aspect, 16, maxH);
+    const nextX = growsRight
+      ? state.startBoxX
+      : state.startBoxX + state.startW - nextW;
+    const nextY = growsDown
+      ? state.startBoxY
+      : state.startBoxY + state.startH - nextH;
+    onResize?.(nextW, nextH, nextX, nextY);
+  };
 
   const startResize = (
     handle: "tl" | "tr" | "bl" | "br",
-    e: React.MouseEvent,
+    e: React.PointerEvent,
   ) => {
     if (isReadOnly) return;
     e.preventDefault();
     e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     resizeStateRef.current = {
       startX: e.clientX,
       startY: e.clientY,
       startW: size.w,
       startH: size.h,
+      startBoxX: boxPos.x,
+      startBoxY: boxPos.y,
       handle,
     };
-    window.addEventListener("mousemove", handleResizeMove);
-    window.addEventListener("mouseup", stopResize);
+    const onMove = (ev: PointerEvent) => resizeMoveRef.current(ev);
+    const onUp = () => {
+      resizeStateRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   // eslint-disable-next-line no-console
@@ -435,6 +444,7 @@ const SignatureOverlay = memo(function SignatureOverlay({
       bounds="parent"
       position={boxPos}
       disabled={isReadOnly}
+      cancel=".signature-resize-handle,.signature-remove-btn"
       onDrag={(_, data) => {
         const pageEl = parentRef.current;
         if (!pageEl) return;
@@ -502,7 +512,8 @@ const SignatureOverlay = memo(function SignatureOverlay({
         {!isReadOnly && (
           <button
             type="button"
-            onMouseDown={(e) => e.stopPropagation()}
+            className="signature-remove-btn"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onRemove(id);
@@ -561,52 +572,39 @@ const SignatureOverlay = memo(function SignatureOverlay({
           />
         </div>
         {!isReadOnly &&
-          (
-            [
-              {
-                handle: "tl",
-                left: -7 * scale,
-                top: -7 * scale,
-                cursor: "nwse-resize",
-              },
-              {
-                handle: "tr",
-                right: -7 * scale,
-                top: -7 * scale,
-                cursor: "nesw-resize",
-              },
-              {
-                handle: "bl",
-                left: -7 * scale,
-                bottom: -7 * scale,
-                cursor: "nesw-resize",
-              },
-              {
-                handle: "br",
-                right: -7 * scale,
-                bottom: -7 * scale,
-                cursor: "nwse-resize",
-              },
-            ] as const
-          ).map(({ handle, cursor, ...pos }) => (
-            <div
-              key={handle}
-              onMouseDown={(e) => startResize(handle, e)}
-              title="Kéo để đổi kích thước chữ ký"
-              style={{
-                position: "absolute",
-                ...pos,
-                width: 14 * scale,
-                height: 14 * scale,
-                borderRadius: 4 * scale,
-                background: "#6366f1",
-                border: `${2 * scale}px solid #fff`,
-                cursor,
-                zIndex: 12,
-                boxShadow: "0 2px 8px rgba(99,102,241,0.35)",
-              }}
-            />
-          ))}
+          (() => {
+            // shortcut: ≥28px for finger; shrink if desktop chrome feels too chunky
+            const hit = Math.max(14 * scale, 28);
+            const inset = -hit / 2;
+            return (
+              [
+                { handle: "tl" as const, left: inset, top: inset, cursor: "nwse-resize" },
+                { handle: "tr" as const, right: inset, top: inset, cursor: "nesw-resize" },
+                { handle: "bl" as const, left: inset, bottom: inset, cursor: "nesw-resize" },
+                { handle: "br" as const, right: inset, bottom: inset, cursor: "nwse-resize" },
+              ] as const
+            ).map(({ handle, cursor, ...pos }) => (
+              <div
+                key={handle}
+                className="signature-resize-handle"
+                onPointerDown={(e) => startResize(handle, e)}
+                title="Kéo để đổi kích thước chữ ký"
+                style={{
+                  position: "absolute",
+                  ...pos,
+                  width: hit,
+                  height: hit,
+                  borderRadius: 4 * scale,
+                  background: "#6366f1",
+                  border: `${2 * scale}px solid #fff`,
+                  cursor,
+                  zIndex: 12,
+                  touchAction: "none",
+                  boxShadow: "0 2px 8px rgba(99,102,241,0.35)",
+                }}
+              />
+            ));
+          })()}
       </div>
     </Draggable>
   );

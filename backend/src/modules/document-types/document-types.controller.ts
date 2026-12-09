@@ -35,6 +35,12 @@ import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { Public } from '../../core/decorators/public.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
+import {
+  assertSafeDiskUpload,
+  assertSafeUploadFilename,
+} from '../fs/upload-safety.util';
+import { VirusScanService } from '../fs/virus-scan.service';
 
 const OFFICE_TEMPLATE_DIR = join(process.cwd(), 'uploads', 'office-templates');
 
@@ -43,7 +49,10 @@ const OFFICE_TEMPLATE_DIR = join(process.cwd(), 'uploads', 'office-templates');
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('document-types')
 export class DocumentTypesController {
-  constructor(private readonly service: DocumentTypesService) {}
+  constructor(
+    private readonly service: DocumentTypesService,
+    private readonly virusScan: VirusScanService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Lấy danh sách loại văn bản' })
@@ -82,7 +91,13 @@ export class DocumentTypesController {
         },
       }),
       fileFilter: (_req, file, cb) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error as BadRequestException, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         if (ext !== '.docx') {
           return cb(
             new BadRequestException('ONLYOFFICE chỉ hỗ trợ biểu mẫu .docx'),
@@ -94,12 +109,15 @@ export class DocumentTypesController {
       limits: { fileSize: 100 * 1024 * 1024 },
     }),
   )
-  uploadOfficeTemplate(
+  async uploadOfficeTemplate(
     @Param('id', ParseIntPipe) id: number,
     @UploadedFile() file: any,
     @CurrentUser() user: JwtUser,
   ) {
-    return this.service.getOfficeTemplateConfig(id, file?.originalname, user);
+    if (!file) throw new BadRequestException('Vui lòng chọn file .docx');
+    const originalName = decodeUploadedFileName(String(file.originalname));
+    await assertSafeDiskUpload(file.path, originalName, file.mimetype, this.virusScan);
+    return this.service.getOfficeTemplateConfig(id, originalName, user);
   }
 
   @Get(':id/office-template/config')

@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMinSize,
+  IsArray,
   IsIn,
   IsInt,
   IsISO8601,
@@ -8,6 +10,7 @@ import {
   IsUUID,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -143,4 +146,26 @@ export class HrUpdateDto {
   @IsOptional()
   @IsUUID()
   parentId?: string | null;
+}
+
+export class HrZipItemDto {
+  @ApiProperty({ description: 'Username nhân viên sở hữu' })
+  @IsString()
+  employee: string;
+
+  @ApiPropertyOptional({
+    description: 'UUID file/folder; bỏ trống = cả hồ sơ nhân viên',
+  })
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+}
+
+export class HrZipDto {
+  @ApiProperty({ type: [HrZipItemDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => HrZipItemDto)
+  items: HrZipItemDto[];
 }

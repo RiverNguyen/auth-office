@@ -41,7 +41,8 @@ export class TransformInterceptor<T> implements NestInterceptor<
 
     return next.handle().pipe(
       map((data) => {
-        if (data instanceof StreamableFile) {
+        // ZIP/stream đã ghi thẳng vào res (vd. hr-files/zip, signatures download-all)
+        if (response.headersSent || data instanceof StreamableFile) {
           return data as any;
         }
 

@@ -8,6 +8,7 @@ import { ApprovalsModule } from '../approvals/approvals.module';
 import { PublishingModule } from '../publishing/publishing.module';
 import { MailerModule } from '../mailer/mailer.module';
 import { SyncModule } from '../sync/sync.module';
+import { FsModule } from '../fs/fs.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { SyncModule } from '../sync/sync.module';
     PublishingModule,
     MailerModule,
     SyncModule,
+    FsModule,
   ],
   controllers: [DocumentsController],
   providers: [DocumentsService],

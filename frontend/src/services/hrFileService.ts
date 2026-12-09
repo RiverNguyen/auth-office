@@ -63,6 +63,10 @@ const hrFileService = {
       .get(`/api/v1/hr-files/${id}/download`, { params: inline ? { inline: 1 } : {} })
       .then(unwrap<{ url: string }>)
       .then((r) => r.url),
+
+  /** ZIP nhiều file/folder; `id` trống = cả hồ sơ nhân viên. */
+  downloadZip: (items: { employee: string; id?: string }[]) =>
+    apiClient.post("/api/v1/hr-files/zip", { items }, { responseType: "blob", timeout: 0 }),
 };
 
 export default hrFileService;

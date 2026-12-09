@@ -210,8 +210,9 @@ if [[ "$BUILD_FRONTEND" -eq 1 ]]; then
   SCP_FILES+=(frontend.tar)
 fi
 
+# Compose luôn đẩy kèm (update cũng cần để service mới như clamav lên được).
+SCP_FILES+=(docker-compose.clean.yml)
 if [[ "$MODE" == "deploy" ]]; then
-  SCP_FILES+=(docker-compose.clean.yml)
   if [[ -z "${DEPLOY_ENV_FILE}" || ! -f "${DEPLOY_ENV_FILE}" ]]; then
     echo ""
     echo "⚠️  Không thấy ${DEPLOY_ENV_FILE} — deploy lần đầu cần file env của ${TARGET}."
@@ -262,13 +263,12 @@ if [[ "$MODE" == "deploy" ]]; then
   # Full stack recreate (postgres/redis data volumes giữ nguyên nếu không -v)
   REMOTE_UP="mv -f docker-compose.clean.yml docker-compose.yml && ${REMOTE_LOAD}docker compose up -d --force-recreate"
 else
-  # Update: chỉ recreate service đã build, giữ nguyên .env trên server
+  # Update: áp compose mới (service mới như clamav), rồi recreate app đã build
   SERVICES=()
   [[ "$BUILD_BACKEND" -eq 1 ]] && SERVICES+=(backend)
   [[ "$BUILD_FRONTEND" -eq 1 ]] && SERVICES+=(frontend)
-  REMOTE_UP="${REMOTE_LOAD}docker compose up -d --no-deps --force-recreate ${SERVICES[*]}"
+  REMOTE_UP="mv -f docker-compose.clean.yml docker-compose.yml && ${REMOTE_LOAD}docker compose up -d && docker compose up -d --no-deps --force-recreate ${SERVICES[*]}"
 fi
-
 REMOTE_CMD="cd ${REMOTE_PATH} && ${REMOTE_UP} && rm -f ${REMOTE_RM}"
 
 run "SSH ${MODE}" remote_ssh "${SERVER_USER}@${SERVER_IP}" "$REMOTE_CMD"

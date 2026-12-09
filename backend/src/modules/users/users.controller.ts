@@ -37,6 +37,13 @@ import { Roles } from '../../core/decorators/roles.decorator';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+import { decodeUploadedFileName } from '../../utils/upload-filename.util';
+import {
+  assertSafeBufferUpload,
+  assertSafeDiskUpload,
+  assertSafeUploadFilename,
+} from '../fs/upload-safety.util';
+import { VirusScanService } from '../fs/virus-scan.service';
 
 const SIGNATURE_UPLOAD_DIR = join(process.cwd(), 'uploads', 'signatures');
 const MISA_SIGNATURE_UPLOAD_DIR = join(
@@ -148,7 +155,10 @@ async function normalizeSignatureToTransparentPng(
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')
 export class UsersController {
-  constructor(private usersService: UsersService) {}
+  constructor(
+    private usersService: UsersService,
+    private virusScan: VirusScanService,
+  ) {}
 
   // ─── Signature Image (Personal) ───
 
@@ -178,7 +188,13 @@ export class UsersController {
       }),
       limits: { fileSize: 1024 * 1024 * 1024 }, // 1GB
       fileFilter: (_req: any, file: any, cb: any) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         const imageTypes = ['.png', '.jpg', '.jpeg', '.webp'];
         if (!imageTypes.includes(ext)) {
           return cb(
@@ -238,6 +254,13 @@ export class UsersController {
         'Không tìm thấy file ảnh chữ ký sau khi upload',
       );
     }
+
+    await assertSafeDiskUpload(
+      absInputPath,
+      decodeUploadedFileName(String(file.originalname)),
+      file.mimetype,
+      this.virusScan,
+    );
 
     // Luôn lưu chữ ký ở dạng PNG trong suốt đã tách nền
     const outFilename = file.filename.replace(/\.(png|jpe?g|webp)$/i, '.png');
@@ -344,7 +367,13 @@ export class UsersController {
       }),
       limits: { fileSize: 5 * 1024 * 1024 },
       fileFilter: (_req: any, file: any, cb: any) => {
-        const ext = extname(String(file.originalname)).toLowerCase();
+        const originalName = decodeUploadedFileName(String(file.originalname));
+        try {
+          assertSafeUploadFilename(originalName);
+        } catch (error) {
+          return cb(error, false);
+        }
+        const ext = extname(originalName).toLowerCase();
         const imageTypes = ['.png', '.jpg', '.jpeg', '.webp'];
         if (!imageTypes.includes(ext)) {
           return cb(
@@ -397,6 +426,13 @@ export class UsersController {
     if (!existsSync(absInputPath)) {
       throw new BadRequestException('Không tìm thấy file sau khi upload');
     }
+
+    await assertSafeDiskUpload(
+      absInputPath,
+      decodeUploadedFileName(String(file.originalname)),
+      file.mimetype,
+      this.virusScan,
+    );
 
     const outFilename = file.filename.replace(/\.(png|jpe?g|webp)$/i, '.png');
     const absOutPath = join(MISA_SIGNATURE_UPLOAD_DIR, outFilename);
@@ -458,7 +494,13 @@ export class UsersController {
   })
   @UseInterceptors(FileInterceptor('file'))
   async importExcel(@UploadedFile() file: any, @CurrentUser() user: JwtUser) {
-    if (!file) throw new BadRequestException('Vui lòng chọn file Excel');
+    if (!file?.buffer) throw new BadRequestException('Vui lòng chọn file Excel');
+    const originalName = decodeUploadedFileName(String(file.originalname || ''));
+    await assertSafeBufferUpload(file.buffer, originalName, file.mimetype, this.virusScan);
+    const ext = extname(originalName).toLowerCase();
+    if (ext !== '.xlsx' && ext !== '.xls') {
+      throw new BadRequestException('Chỉ chấp nhận file Excel (.xlsx, .xls)');
+    }
     return this.usersService.importFromExcel(file.buffer, user);
   }
 

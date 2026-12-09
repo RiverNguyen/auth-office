@@ -26,6 +26,7 @@ import {
   applyServerUserTheme,
   currentThemeRevision,
 } from "./themeService";
+import { validateUploadFile } from "@/utils/allowedFileExtensions";
 
 export interface AuthUser {
   id: number;
@@ -737,6 +738,8 @@ const authService = {
 
     // Supplier validate field `image` bằng rule file ảnh → phải multipart, không gửi path string.
     if (data.imageFile instanceof File) {
+      const unsafeErr = await validateUploadFile(data.imageFile);
+      if (unsafeErr) throw new Error(unsafeErr);
       const form = new FormData();
       form.append("email", email);
       form.append("name", name);
@@ -1090,6 +1093,8 @@ const authService = {
     certAlias?: string,
     replaceId?: string,
   ): Promise<MisaSignatureImage[]> => {
+    const unsafeErr = await validateUploadFile(file);
+    if (unsafeErr) throw new Error(unsafeErr);
     const imageBase64 = await fileToBase64(file);
     const current = await authService.listMisaSignatureImages();
     const next = replaceId

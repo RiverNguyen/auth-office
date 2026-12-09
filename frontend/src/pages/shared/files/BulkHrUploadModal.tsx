@@ -6,6 +6,7 @@ import hrFileService from "@/services/hrFileService";
 import { FileIcon, errorText, formatSize } from "./fileVisuals";
 import { batchFromEntries, batchFromFiles, entriesFromDrop, runPool, type UploadItem } from "./folderUpload";
 import { cleanFolder, duplicateKeys, matchBulk, targetOf, type BulkEmployee, type BulkRow } from "./bulkMatch";
+import { getUnsafeUploadFilenameError } from "@/utils/allowedFileExtensions";
 
 type Status = { state: "uploading" | "done" | "error"; error?: string };
 
@@ -85,12 +86,33 @@ const BulkHrUploadModal: React.FC<{ open: boolean; onClose: () => void; onDone: 
   // React chưa có kiểu cho webkitdirectory nên gắn thuộc tính trực tiếp
   useEffect(() => folderInput.current?.setAttribute("webkitdirectory", ""), [open]);
 
-  const add = (items: UploadItem[]) =>
+  const add = (items: UploadItem[]) => {
+    const safe: UploadItem[] = [];
+    const rejected: string[] = [];
+    let firstErr = "";
+    for (const item of items) {
+      const err = getUnsafeUploadFilenameError(item.file.name);
+      if (err) {
+        rejected.push(item.file.name);
+        if (!firstErr) firstErr = err;
+      } else {
+        safe.push(item);
+      }
+    }
+    if (rejected.length) {
+      messageApi.error(
+        rejected.length === 1
+          ? `Đã bỏ qua "${rejected[0]}": ${firstErr}`
+          : `Đã bỏ qua ${rejected.length} file không hợp lệ (${firstErr})`,
+      );
+    }
+    if (!safe.length) return;
     setRows((prev) => {
       const seen = new Set(prev.map((r) => r.path));
-      const fresh = matchBulk(items.filter((i) => !seen.has(i.path)), employees);
+      const fresh = matchBulk(safe.filter((i) => !seen.has(i.path)), employees);
       return [...prev, ...fresh.map((r) => ({ ...r, key: `${prev.length}:${r.key}` }))];
     });
+  };
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();

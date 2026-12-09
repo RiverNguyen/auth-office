@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { validateUploadFile } from "@/utils/allowedFileExtensions";
 import {
   Button,
   Checkbox,
@@ -458,6 +459,11 @@ export const ApprovalSignatureCreatorModal: React.FC<Props> = ({
     const hideLoading = message.loading("Đang xử lý ảnh chữ ký…", 0);
     void (async () => {
       try {
+        const unsafeErr = await validateUploadFile(file);
+        if (unsafeErr) {
+          message.error(unsafeErr);
+          return;
+        }
         const { blob: cleaned, removedBackground } =
           await processSignatureBackground(file);
         const url = URL.createObjectURL(cleaned);
