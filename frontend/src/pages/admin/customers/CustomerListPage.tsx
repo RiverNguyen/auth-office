@@ -3,7 +3,7 @@ import { Table, Button, Input, Space, Tag, message, Modal, Avatar, Dropdown, Spi
 import { SearchOutlined, EyeOutlined, MoreOutlined, UserOutlined, UploadOutlined, PlusOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import customerService, { Customer } from '../../../services/customerService';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import { TABLE_SCROLL_Y } from '@/constants/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { showErrorNotification } from '../../../utils/notificationUtils';
@@ -135,9 +135,30 @@ const CustomerListPage: React.FC = () => {
 
     const parseExcelFile = async (file: File) => {
         const data = await file.arrayBuffer();
-        const workbook = XLSX.read(data);
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        const raw: any[] = XLSX.utils.sheet_to_json(sheet, { header: 0 });
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(data);
+        const sheet = workbook.worksheets[0];
+        if (!sheet) return [];
+        const headers: string[] = [];
+        const raw: Record<string, any>[] = [];
+        sheet.eachRow((row, rowNumber) => {
+            const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+            if (rowNumber === 1) {
+                values.forEach((v, idx) => {
+                    headers[idx] = String(v ?? '').trim();
+                });
+                return;
+            }
+            const obj: Record<string, any> = {};
+            headers.forEach((h, idx) => {
+                if (!h) return;
+                const cell = values[idx];
+                obj[h] = cell && typeof cell === 'object' && 'text' in cell ? cell.text : cell ?? '';
+            });
+            if (Object.values(obj).some((v) => String(v).trim() !== '')) {
+                raw.push(obj);
+            }
+        });
         return raw;
     };
 
@@ -511,10 +532,10 @@ const CustomerListPage: React.FC = () => {
                 width={isCompact ? '100%' : 800}
             >
                 <div style={{ marginBottom: 16 }}>
-                    <Text>Chọn file Excel (.xlsx/.xls) có cột: <b>Họ tên</b>, <b>Email</b>, <b>SĐT</b>, <b>Địa chỉ</b>.</Text>
+                    <Text>Chọn file Excel (.xlsx) có cột: <b>Họ tên</b>, <b>Email</b>, <b>SĐT</b>, <b>Địa chỉ</b>.</Text>
                 </div>
                 <Upload
-                    accept=".xlsx,.xls,.csv"
+                    accept=".xlsx"
                     maxCount={1}
                     beforeUpload={(file) => {
                         const unsafeErr = getUnsafeUploadFilenameError(file.name);
