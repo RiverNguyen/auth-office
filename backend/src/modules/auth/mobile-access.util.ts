@@ -40,11 +40,22 @@ export function rewriteMobileUrl(
   let rest = path.slice('/api/mobile'.length) || '/';
   if (!rest.startsWith('/')) rest = `/${rest}`;
   // /api/x → /api/mobile/x
-  if (rest === '/v1' || rest.startsWith('/v1/'))
-    return { path: `/api${rest}`, search };
-  if (rest === '/api' || rest.startsWith('/api/'))
-    return { path: rest, search };
-  return { path: `/api/v1${rest === '/' ? '' : rest}`, search };
+  let apiPath: string;
+  if (rest === '/v1' || rest.startsWith('/v1/')) apiPath = `/api${rest}`;
+  else if (rest === '/api' || rest.startsWith('/api/')) apiPath = rest;
+  else apiPath = `/api/v1${rest === '/' ? '' : rest}`;
+  // Thông báo mobile có format riêng (Push Guide v5 A7, A8); các route notifications khác vẫn dùng chung bản web.
+  if (
+    /^\/api\/v1\/notifications(\/(\d+\/read|mark-all-read|unread-counts))?\/?$/.test(
+      apiPath,
+    )
+  ) {
+    apiPath = apiPath.replace(
+      '/api/v1/notifications',
+      '/api/v1/mobile/notifications',
+    );
+  }
+  return { path: apiPath, search };
 }
 
 /** Login/refresh/logout/2FA/đổi mật khẩu thuộc Auth Gateway, không alias sang B-Office. */
@@ -52,18 +63,4 @@ export function isBlockedMobileAuthPath(apiPath: string): boolean {
   return /^\/api\/v1\/auth\/(login|refresh|logout|logout-all|forgot-password|reset-password|verify-otp|change-password|2fa(?:\/.*)?|session\/clear|sso\/exchange|sso\/callback)$/.test(
     apiPath,
   );
-}
-
-export function singleFlight<T>(
-  flights: Map<string, Promise<T>>,
-  key: string,
-  run: () => Promise<T>,
-): Promise<T> {
-  const existing = flights.get(key);
-  if (existing) return existing;
-  const flight = run().finally(() => {
-    if (flights.get(key) === flight) flights.delete(key);
-  });
-  flights.set(key, flight);
-  return flight;
 }

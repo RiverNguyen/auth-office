@@ -13,7 +13,13 @@ import {
   UploadedFiles,
   BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { existsSync, mkdirSync, unlinkSync } from 'fs';
@@ -36,6 +42,7 @@ import { RolesGuard } from '../../core/guards/roles.guard';
 import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import type { JwtUser } from '../../core/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+import { MobilePush } from '../notifications/mobile-push.interceptor';
 
 const SUPPORTING_UPLOAD_DIR = join(process.cwd(), 'uploads', 'documents');
 const SUPPORTING_EXTS = new Set([
@@ -126,6 +133,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/finalize')
+  @MobilePush()
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({
     summary: 'Chốt ký số (Final Commit) và chuyển luồng trình ký',
@@ -157,6 +165,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/finalize-otp')
+  @MobilePush()
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Xác thực mã OTP và hoàn tất ký số văn bản' })
   finalizeWithOtp(
@@ -322,7 +331,9 @@ export class SignaturesController {
 
   @Delete(':documentId/supporting-attachments/:attachmentId')
   @RequirePermissions('DOC_SIGN')
-  @ApiOperation({ summary: 'Người ký xóa tệp bổ sung đã tải lên ở bước hiện tại' })
+  @ApiOperation({
+    summary: 'Người ký xóa tệp bổ sung đã tải lên ở bước hiện tại',
+  })
   deleteSupportingAttachment(
     @Param('documentId', ParseIntPipe) documentId: number,
     @Param('attachmentId', ParseIntPipe) attachmentId: number,
@@ -338,6 +349,7 @@ export class SignaturesController {
   // ─── Legacy Endpoints ───
 
   @Post(':documentId/sign')
+  @MobilePush()
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Thực hiện ký số bằng CA / Token' })
   sign(
@@ -357,6 +369,7 @@ export class SignaturesController {
   }
 
   @Post(':documentId/reject')
+  @MobilePush()
   @RequirePermissions('DOC_SIGN')
   @ApiOperation({ summary: 'Từ chối ký số' })
   reject(

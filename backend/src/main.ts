@@ -177,6 +177,14 @@ async function bootstrap() {
       metadata: { type: 'object', additionalProperties: true },
     },
   };
+  // App gọi /api/mobile/v1/notifications*; handler thật ở /api/v1/mobile/notifications* (rewrite).
+  for (const path of Object.keys(document.paths)) {
+    if (path.startsWith('/api/v1/mobile/notifications')) {
+      document.paths[path.replace('/api/v1/mobile/', '/api/mobile/v1/')] =
+        document.paths[path];
+      delete document.paths[path];
+    }
+  }
   SwaggerModule.setup('api-docs', app, document);
 
   const port = process.env.PORT ?? 4000;

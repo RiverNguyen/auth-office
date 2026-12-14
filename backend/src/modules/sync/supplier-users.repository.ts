@@ -116,7 +116,11 @@ export class SupplierUsersRepository {
     return map;
   }
 
-  async findManyByIds(ids: number[]): Promise<Map<number, SupplierDbUser>> {
+  /** `strict`: lỗi Supplier SQL (hoặc chưa cấu hình) ném ra thay vì trả map rỗng như "không có user". */
+  async findManyByIds(
+    ids: number[],
+    strict = false,
+  ): Promise<Map<number, SupplierDbUser>> {
     const map = new Map<number, SupplierDbUser>();
     const unique = [
       ...new Set(
@@ -124,7 +128,10 @@ export class SupplierUsersRepository {
       ),
     ];
     if (unique.length === 0) return map;
-    if (!this.supplierSql.isConfigured()) return map;
+    if (!this.supplierSql.isConfigured()) {
+      if (strict) throw new Error('Supplier SQL chưa cấu hình');
+      return map;
+    }
 
     try {
       const pool = await this.supplierSql.getPool();
@@ -157,6 +164,7 @@ export class SupplierUsersRepository {
       this.logger.warn(
         `Supplier findManyByIds failed: ${err instanceof Error ? err.message : err}`,
       );
+      if (strict) throw err;
     }
     return map;
   }

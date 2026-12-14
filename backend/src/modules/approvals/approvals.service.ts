@@ -34,6 +34,7 @@ import {
   resolveUsernameByPositionId,
 } from '../../utils/user-org.util';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
+import { mobileTypeForStep } from '../notifications/mobile-notification.mapper';
 
 export const STATUS_MAP: Record<string, string> = {
   submit: 'submitted',
@@ -280,6 +281,7 @@ export class ApprovalsService {
             title: `Văn bản cần ${publishStep.stepName}`,
             message: `Văn bản "${doc.title}" đang chờ bạn ${'ban hành'}`,
             type: NOTIF_TYPE_MAP[publishStep.actionType] ?? 'info',
+            mobileType: mobileTypeForStep(publishStep.actionType),
             referenceType: 'document',
             referenceId: documentId,
           },
@@ -309,6 +311,8 @@ export class ApprovalsService {
     dto: ApproveDocumentDto,
   ) {
     const approval = await this.findApproval(documentId, approverUsername);
+    const approverName =
+      await this.bravoEmployees.displayName(approverUsername);
 
     // Prevent concurrent approve processing by atomic lock
     const { count } = await this.prisma.docApproval.updateMany({
@@ -502,6 +506,7 @@ export class ApprovalsService {
                   title: `Văn bản cần ${currentActionTitle} (${totalAfterApprove + 1}/${subAssignees.length})`,
                   message: `Văn bản "${doc.title}" đang chờ bạn ${currentActionLabel}`,
                   type: NOTIF_TYPE_MAP[currentNotificationTypeKey] ?? 'info',
+                  mobileType: mobileTypeForStep(currentNotificationTypeKey),
                   referenceType: 'document',
                   referenceId: documentId,
                 },
@@ -667,7 +672,7 @@ export class ApprovalsService {
               branchId: doc.branchId,
               username: doc.createdByUsername,
               title: 'Văn bản đã được duyệt',
-              message: `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`,
+              message: `Văn bản "${doc.title}" đã được ${approverName} duyệt tại bước "${currentStep?.stepName ?? ''}".`,
               type: 'approval',
               referenceType: 'document',
               referenceId: documentId,
@@ -692,7 +697,7 @@ export class ApprovalsService {
         ? currentStep?.actionType === 'publish'
           ? `Văn bản "${doc.title}" đã hoàn tất tất cả các bước phê duyệt.`
           : `Văn bản "${doc.title}" đã hoàn tất luồng xử lý và được ban hành tự động.`
-        : `Văn bản "${doc.title}" đã được duyệt tại bước "${currentStep?.stepName ?? ''}".`;
+        : `Văn bản "${doc.title}" đã được ${approverName} duyệt tại bước "${currentStep?.stepName ?? ''}".`;
       void this.notificationsService.dispatchSmsForUsers(
         [doc.createdByUsername],
         creatorTitle,
@@ -1236,6 +1241,7 @@ export class ApprovalsService {
           title: `Văn bản cần ${currentStep.stepName} (ký hộ)`,
           message: `Văn bản "${doc.title}" được chuyển cho bạn ký hộ`,
           type: NOTIF_TYPE_MAP[currentStep.actionType] ?? 'approval',
+          mobileType: mobileTypeForStep(currentStep.actionType),
           referenceType: 'document',
           referenceId: documentId,
         },
@@ -1414,6 +1420,10 @@ export class ApprovalsService {
             title: notifTitle,
             message: notifMessage,
             type: NOTIF_TYPE_MAP[notificationTypeKey] ?? 'info',
+            // notifOverride chỉ dùng khi trả lại văn bản (sendBack)
+            mobileType: notifOverride
+              ? 'document.sent_back'
+              : mobileTypeForStep(notificationTypeKey),
             referenceType: 'document',
             referenceId: doc.id,
           },
@@ -1765,6 +1775,9 @@ export class ApprovalsService {
       if (prevApproval) sendBackToUserId = prevApproval.approverUsername;
     }
 
+    const approverName = await this.bravoEmployees.displayName(
+      approver?.username,
+    );
     const txOps: any[] = [
       this.prisma.docApproval.update({
         where: { id: approval.id },
@@ -1793,7 +1806,7 @@ export class ApprovalsService {
           branchId: doc.branchId,
           username: sendBackToUserId,
           title: `Văn bản bị từ chối: ${doc.documentNumber}`,
-          message: `Văn bản "${doc.title}" đã bị ${approver?.username ?? ''} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
+          message: `Văn bản "${doc.title}" đã bị ${approverName} từ chối tại bước "${currentStep?.stepName ?? ''}". Lý do: ${dto.reason || 'Không có lý do'}`,
           type: 'rejection',
           referenceType: 'document',
           referenceId: documentId,

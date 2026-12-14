@@ -599,6 +599,8 @@ model Notification {
   type          String    @default("info")
   referenceType String?   @map("reference_type") @db.VarChar(50)
   referenceId   Int?      @map("reference_id")
+  /// Loại thông báo chuẩn cho mobile (Push Guide v5 A3); null với văn bản = document.status_changed
+  mobileType    String?   @map("mobile_type") @db.VarChar(64)
   isRead        Boolean   @default(false) @map("is_read")
   readAt        DateTime? @map("read_at")
   isEmailSent   Boolean   @default(false) @map("is_email_sent")

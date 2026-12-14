@@ -62,6 +62,7 @@ import { buildDocumentEmailSubject } from '../../utils/email-subject.util';
 import { parseNumberArray } from '../../utils/json-array.util';
 import { BravoEmployeeService } from '../sync/bravo-employee.service';
 import { buildRevertSignedAttachmentOps } from './revert-signed-attachments.util';
+import { mobileTypeForStep } from '../notifications/mobile-notification.mapper';
 
 const STEP_ACTION_PERMISSION_MAP: Record<string, string | null> = {
   submit: null,
@@ -4113,6 +4114,7 @@ export class DocumentsService {
           title: `Văn bản cần ${notificationActionTitle}${subLabel}`,
           message: `Văn bản "${doc.title}" đang chờ bạn ${notificationActionLabel}`,
           type: notifTypeMap[notificationActionKey] ?? 'info',
+          mobileType: mobileTypeForStep(notificationActionKey),
           referenceType: 'document',
           referenceId: id,
         },
@@ -5520,6 +5522,9 @@ export class DocumentsService {
       };
     }
 
+    const uploaderName =
+      (await this.bravoEmployees.displayName(doc.createdByUsername)) ||
+      'Người dùng';
     await this.prisma.notification.createMany({
       data: recipientsToNotify.map((recipient) => ({
         branchId: doc.branchId,
@@ -5529,7 +5534,7 @@ export class DocumentsService {
           doc.documentNumber,
           isReNotify ? 'có cập nhật người nhận' : 'mới được upload',
         ),
-        message: `${doc.createdByUsername ?? 'Người dùng'} đã upload văn bản "${doc.title}".`,
+        message: `${uploaderName} đã upload văn bản "${doc.title}".`,
         type: 'info',
         referenceType: 'document',
         referenceId: doc.id,
@@ -6092,6 +6097,7 @@ export class DocumentsService {
             title: `Văn bản cần ${nextStep.stepName}`,
             message: `Văn bản "${doc.title}" đang chờ bạn ${(nextStep.stepName ?? nextStep.actionType).toLowerCase()}`,
             type: 'approval',
+            mobileType: mobileTypeForStep(nextStep.actionType),
             referenceType: 'document',
             referenceId: documentId,
           },

@@ -1,18 +1,22 @@
 import type { Position } from "@/services/positionService";
 import type { BackendUser } from "@/services/userService";
 
-function positionDedupeKey(
+// Một chức danh có thể lộ nhiều định danh (Bravo RowId, local id, code); trả về
+// TẤT CẢ để khử trùng chéo giữa bản từ API (keyed theo rowId) và bản suy ra từ
+// user (chỉ có id/code) — nếu chỉ lấy 1 key theo ưu tiên thì chúng không trùng nhau.
+function positionDedupeKeys(
   p: Pick<Position, "bravoRowId" | "localId" | "id" | "code">,
-): string {
+): string[] {
+  const keys: string[] = [];
   const rowId = String(p.bravoRowId ?? "").trim().toLowerCase();
-  if (rowId) return `row:${rowId}`;
+  if (rowId) keys.push(`row:${rowId}`);
   const localId = p.localId ?? p.id;
-  if (localId != null && Number.isFinite(Number(localId))) {
-    return `id:${localId}`;
+  if (localId != null && Number.isFinite(Number(localId)) && Number(localId) !== 0) {
+    keys.push(`id:${localId}`);
   }
   const code = String(p.code ?? "").trim().toLowerCase();
-  if (code) return `code:${code}`;
-  return "";
+  if (code) keys.push(`code:${code}`);
+  return keys;
 }
 
 /**
@@ -27,11 +31,9 @@ export function mergePositionCatalog(
   const out: Position[] = [];
 
   const push = (p: Position) => {
-    const key = positionDedupeKey(p);
-    if (key) {
-      if (seen.has(key)) return;
-      seen.add(key);
-    }
+    const keys = positionDedupeKeys(p);
+    if (keys.some((k) => seen.has(k))) return;
+    keys.forEach((k) => seen.add(k));
     out.push(p);
   };
 
