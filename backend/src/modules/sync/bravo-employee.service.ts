@@ -201,7 +201,11 @@ export class BravoEmployeeService {
       SELECT
         ul.UserName,
         ul.FullName,
-        e.email
+        -- Người đã nghỉ việc (ResignDate đã qua) không nhận mail; vẫn giữ tên để hiển thị lịch sử.
+        CASE
+          WHEN e.ResignDate IS NULL OR e.ResignDate > CAST(GETDATE() AS date)
+          THEN e.email
+        END AS email
       FROM ${this.userListViewName} ul
       LEFT JOIN ${this.viewName} e
         ON e.IsGroup = 0
@@ -225,6 +229,25 @@ export class BravoEmployeeService {
       });
     }
     return map;
+  }
+
+  /** Email chỉ thuộc nhân viên đã nghỉ việc (ResignDate đã qua), không còn ai đang làm dùng chung. */
+  async isResignedEmail(email: string): Promise<boolean> {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !this.isConfigured()) return false;
+    const pool = await this.sqlServer.getPool();
+    const result = await pool
+      .request()
+      .input('email', sql.NVarChar, normalized)
+      .query<{ resigned: number | null; working: number | null }>(`
+        SELECT
+          SUM(CASE WHEN ResignDate <= CAST(GETDATE() AS date) THEN 1 ELSE 0 END) AS resigned,
+          SUM(CASE WHEN ResignDate IS NULL OR ResignDate > CAST(GETDATE() AS date) THEN 1 ELSE 0 END) AS working
+        FROM ${this.viewName}
+        WHERE IsGroup = 0 AND LOWER(LTRIM(RTRIM(Email))) = @email
+      `);
+    const row = result.recordset[0];
+    return Number(row?.resigned ?? 0) > 0 && Number(row?.working ?? 0) === 0;
   }
 
   /** Map Bravo vB00UserList.Id → UserName (token legacy dạng số). */

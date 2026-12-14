@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as nodemailer from 'nodemailer';
+import { BravoEmployeeService } from '../sync/bravo-employee.service';
 
 export interface MailAttachment {
   filename: string;
@@ -12,7 +13,10 @@ export interface MailAttachment {
 export class MailerService {
   private readonly logger = new Logger(MailerService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly bravoEmployees: BravoEmployeeService,
+  ) {}
 
   private async getSmtpSettings(branchId?: number) {
     // Merge strategy:
@@ -213,6 +217,15 @@ export class MailerService {
     branchId?: number,
     attachments?: MailAttachment[],
   ): Promise<boolean> {
+    // Mọi mail nghiệp vụ đi qua đây: chặn người đã nghỉ việc (kể cả email gõ tay trong cấu hình bước).
+    const resigned = await this.bravoEmployees.isResignedEmail(to).catch((err) => {
+      this.logger.warn(`Không kiểm tra được trạng thái nghỉ việc của ${to}: ${err?.message ?? err}`);
+      return false;
+    });
+    if (resigned) {
+      this.logger.log(`Bỏ qua email tới ${to} (đã nghỉ việc): ${subject}`);
+      return false;
+    }
     const result = await this.sendMailDetailed(to, subject, html, branchId, attachments);
     return result.ok;
   }
