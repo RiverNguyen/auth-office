@@ -64,17 +64,3 @@ export function isBlockedMobileAuthPath(apiPath: string): boolean {
     apiPath,
   );
 }
-
-export function singleFlight<T>(
-  flights: Map<string, Promise<T>>,
-  key: string,
-  run: () => Promise<T>,
-): Promise<T> {
-  const existing = flights.get(key);
-  if (existing) return existing;
-  const flight = run().finally(() => {
-    if (flights.get(key) === flight) flights.delete(key);
-  });
-  flights.set(key, flight);
-  return flight;
-}

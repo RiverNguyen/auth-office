@@ -12,7 +12,6 @@ import {
   isBlockedMobileAuthPath,
   isPast,
   rewriteMobileUrl,
-  singleFlight,
 } from './mobile-access.util';
 
 type MobileSessionRow = {
@@ -43,14 +42,12 @@ type DownstreamRow = {
 type PatRow = {
   id: number;
   abilities: unknown;
-  expiresAt: Date | null;
 };
 
 @Injectable()
 export class MobileAccessService {
   private readonly logger = new Logger(MobileAccessService.name);
   private bofficeAppId: number | null = null;
-  private readonly refreshFlights = new Map<string, Promise<void>>();
 
   constructor(
     private readonly config: ConfigService,
@@ -127,22 +124,14 @@ export class MobileAccessService {
     }
 
     const appId = await this.getBofficeAppId();
-    let downstream = await this.findDownstream(session.id, appId);
-    if (!downstream) throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
-    let pat = await this.findPat(downstream.accessTokenId);
+    const downstream = await this.findDownstream(session.id, appId);
+    // PAT downstream sống 15', token mobile 30' — chỉ dùng PAT để xét quyền, hạn phiên theo token mobile + refresh_tokens.
+    if (!downstream || isPast(downstream.expiresAt)) {
+      throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
+    }
+    const pat = await this.findPat(downstream.accessTokenId);
     if (!pat || !hasBofficeAbilities(pat.abilities)) {
       throw new MobileAuthException('TOKEN_APP_MISMATCH');
-    }
-    if (isPast(pat.expiresAt) || isPast(downstream.expiresAt)) {
-      await this.refreshUnderLock(session.id, appId);
-      downstream = await this.findDownstream(session.id, appId);
-      pat = downstream ? await this.findPat(downstream.accessTokenId) : null;
-      if (!downstream || !pat || isPast(pat.expiresAt) || isPast(downstream.expiresAt)) {
-        throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
-      }
-      if (!hasBofficeAbilities(pat.abilities)) {
-        throw new MobileAuthException('TOKEN_APP_MISMATCH');
-      }
     }
 
     return this.auth.establishSession({
@@ -158,60 +147,6 @@ export class MobileAccessService {
         email: account.email,
       },
     });
-  }
-
-  private async refreshUnderLock(sessionId: number, appId: number): Promise<void> {
-    const key = `${sessionId}:${appId}`;
-    await singleFlight(this.refreshFlights, key, () =>
-      this.refreshOnce(sessionId, appId),
-    );
-  }
-
-  private async refreshOnce(sessionId: number, appId: number): Promise<void> {
-    const pool = await this.supplierSql.getPool();
-    const tx = new sql.Transaction(pool);
-    await tx.begin();
-    try {
-      const locked = await this.lockDownstream(tx, sessionId, appId);
-      if (!locked) throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
-      const current = await this.findDownstream(sessionId, appId, tx);
-      const pat = current ? await this.findPat(current.accessTokenId, tx) : null;
-      if (
-        !current ||
-        !pat ||
-        !hasBofficeAbilities(pat.abilities) ||
-        isPast(pat.expiresAt) ||
-        isPast(current.expiresAt)
-      ) {
-        // shortcut: prod refresh_tokens chỉ có token_hash, không gọi /refresh bằng hash
-        throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
-      }
-      await tx.commit();
-    } catch (error) {
-      await tx.rollback().catch(() => undefined);
-      if (error instanceof MobileAuthException) throw error;
-      this.logger.warn('downstream PAT refresh failed');
-      throw new MobileAuthException('MOBILE_APP_SESSION_UNAVAILABLE');
-    }
-  }
-
-  private async lockDownstream(
-    tx: sql.Transaction,
-    sessionId: number,
-    appId: number,
-  ): Promise<boolean> {
-    const request = new sql.Request(tx);
-    request.input('resource', sql.NVarChar(255), `boffice-pat:${sessionId}:${appId}`);
-    const result = await request.query(`
-      DECLARE @result int;
-      EXEC @result = sp_getapplock
-        @Resource = @resource,
-        @LockMode = 'Exclusive',
-        @LockOwner = 'Transaction',
-        @LockTimeout = 8000;
-      SELECT @result AS result;
-    `);
-    return Number(result.recordset?.[0]?.result) >= 0;
   }
 
   private async findSession(hash: string): Promise<MobileSessionRow | null> {
@@ -299,7 +234,6 @@ export class MobileAccessService {
   private async findDownstream(
     sessionId: number,
     appId: number,
-    tx?: sql.Transaction,
   ): Promise<DownstreamRow | null> {
     const rows = await this.query(
       `
@@ -316,7 +250,6 @@ export class MobileAccessService {
         request.input('sessionId', sql.BigInt, sessionId);
         request.input('appId', sql.BigInt, appId);
       },
-      tx,
     );
     const row = rows[0];
     if (!row) return null;
@@ -329,36 +262,30 @@ export class MobileAccessService {
 
   private async findPat(
     patId: number,
-    tx?: sql.Transaction,
   ): Promise<PatRow | null> {
     if (!Number.isInteger(patId) || patId <= 0) return null;
     const result = await this.query(
       `
-        SELECT TOP 1 id, abilities, expires_at AS expiresAt
+        SELECT TOP 1 id, abilities
         FROM dbo.personal_access_tokens
         WHERE id = @id
       `,
       (request) => request.input('id', sql.BigInt, patId),
-      tx,
     );
     const row = result[0];
     if (!row) return null;
     return {
       id: Number(row.id),
       abilities: row.abilities,
-      expiresAt: (row.expiresAt as Date | null) ?? null,
     };
   }
 
   private async query(
     text: string,
     bind: (request: sql.Request) => void,
-    tx?: sql.Transaction,
   ): Promise<Array<Record<string, unknown>>> {
     try {
-      const request = tx
-        ? new sql.Request(tx)
-        : (await this.supplierSql.getPool()).request();
+      const request = (await this.supplierSql.getPool()).request();
       bind(request);
       const result = await request.query(text);
       return (result.recordset ?? []) as Array<Record<string, unknown>>;
