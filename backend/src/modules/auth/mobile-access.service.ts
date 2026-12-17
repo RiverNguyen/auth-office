@@ -245,6 +245,8 @@ export class MobileAccessService {
         WHERE mobile_session_id = @sessionId
           AND application_id = @appId
           AND revoked_at IS NULL
+        -- Phiên quá 30 ngày: Gateway tạo dòng mới nhưng không thu hồi dòng cũ, phải lấy dòng còn hạn lâu nhất.
+        ORDER BY expires_at DESC, id DESC
       `,
       (request) => {
         request.input('sessionId', sql.BigInt, sessionId);
