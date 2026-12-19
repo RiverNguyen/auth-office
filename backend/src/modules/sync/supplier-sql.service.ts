@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import * as sql from 'mssql';
 
 /**
- * SQL Server pool for Supplier_Bateco (identity).
+ * SQL Server pool for Bateco_Auth (identity).
  * Same machine as Bravo ERP — falls back to SQLSERVER_* for host/port/user/password
  * when SUPPLIER_SQLSERVER_* is omitted; only DATABASE must differ.
  */
@@ -28,7 +28,7 @@ export class SupplierSqlService implements OnModuleDestroy {
     const user = this.conf('SUPPLIER_SQLSERVER_USER', 'SQLSERVER_USER');
     const database =
       this.config.get<string>('SUPPLIER_SQLSERVER_DATABASE')?.trim() ||
-      'Supplier_Bateco';
+      'Bateco_Auth';
     return Boolean(host && user && database);
   }
 
@@ -67,7 +67,7 @@ export class SupplierSqlService implements OnModuleDestroy {
       ),
       database:
         this.config.get<string>('SUPPLIER_SQLSERVER_DATABASE')?.trim() ||
-        'Supplier_Bateco',
+        'Bateco_Auth',
       user: this.conf('SUPPLIER_SQLSERVER_USER', 'SQLSERVER_USER'),
       password: this.conf(
         'SUPPLIER_SQLSERVER_PASSWORD',
